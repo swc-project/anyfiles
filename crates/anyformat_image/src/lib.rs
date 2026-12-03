@@ -6,6 +6,7 @@
 #![deny(unsafe_code)]
 
 mod codec;
+pub mod compare;
 mod error;
 mod orientation;
 pub mod png;

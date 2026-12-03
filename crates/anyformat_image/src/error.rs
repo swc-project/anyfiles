@@ -125,6 +125,12 @@ impl ImageError {
         }
     }
 
+    pub(crate) fn invalid_argument(message: impl Into<String>) -> Self {
+        Self::InvalidArgument {
+            message: message.into(),
+        }
+    }
+
     pub(crate) fn invalid_image(message: impl Into<String>) -> Self {
         Self::InvalidImage {
             message: message.into(),
