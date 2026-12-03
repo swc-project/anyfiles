@@ -4,6 +4,6 @@
   "description": "Turborepo tasks for the anyformat-pdf Python package. Not published to npm.",
   "scripts": {
     "build": "uv build --wheel --out-dir dist",
-    "test": "uv run --locked --package anyformat-pdf pytest tests"
+    "test": "uv run --locked --package anyformat-pdf --group dev pytest tests"
   }
 }

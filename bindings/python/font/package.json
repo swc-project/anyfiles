@@ -4,6 +4,6 @@
   "description": "Turborepo tasks for the anyformat-font Python package. Not published to npm.",
   "scripts": {
     "build": "uv build --wheel --out-dir dist",
-    "test": "uv run --locked --package anyformat-font pytest tests"
+    "test": "uv run --locked --package anyformat-font --group dev pytest tests"
   }
 }
