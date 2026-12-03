@@ -711,8 +711,9 @@ fn load<'a>(input: ImageInput<'a>, options: &DecodeOptions) -> Result<Loaded<'a>
 /// Compares two images that are raw images or encoded files. Decodes the
 /// encoded files, compares the pixels, and makes the diff output.
 ///
-/// When both inputs are byte-identical encoded files and there is no diff
-/// output, the function reads only the header of one file.
+/// When both inputs are encoded files, the function decodes them in
+/// parallel. When they are byte-identical and there is no diff output, the
+/// function reads only the header of one file.
 pub fn compare_images(
     a: ImageInput<'_>,
     b: ImageInput<'_>,
@@ -750,8 +751,14 @@ pub fn compare_images(
         });
     }
 
-    let a = load(a, &options.decode)?;
-    let b = load(b, &options.decode)?;
+    // Decode the two inputs on two threads when both are encoded files.
+    let (a, b) = match (a, b) {
+        (ImageInput::Encoded(_), ImageInput::Encoded(_)) => {
+            rayon::join(|| load(a, &options.decode), || load(b, &options.decode))
+        }
+        _ => (load(a, &options.decode), load(b, &options.decode)),
+    };
+    let (a, b) = (a?, b?);
     let (a, b) = (a.image(), b.image());
     let mut diff = match options.diff {
         DiffOutput::None => None,
