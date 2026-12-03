@@ -1,0 +1,88 @@
+# AGENTS.md
+
+Instructions for coding agents that work in this repository. Read
+[README.md](README.md) for the project overview, the package names, and the
+Turborepo task table.
+
+More specific instructions are in the `AGENTS.md` file of each directory.
+Read the file of each directory that you change:
+
+- [`crates/AGENTS.md`](crates/AGENTS.md): the Rust crates.
+- [`bindings/AGENTS.md`](bindings/AGENTS.md): rules for both bindings.
+- [`bindings/node/AGENTS.md`](bindings/node/AGENTS.md): the Node.js bindings.
+- [`bindings/python/AGENTS.md`](bindings/python/AGENTS.md): the Python
+  bindings.
+
+## Project summary
+
+anyformat processes the file formats of the web. The core is Rust. Each format
+family (image, audio, video, font, pdf, office) has:
+
+- A Rust crate in `crates/anyformat_<family>`.
+- A Node.js binding (napi-rs) in `bindings/node/<family>`, published as
+  `@swc/anyformat-<family>`.
+- A Python binding (PyO3 and maturin) in `bindings/python/<family>`, published
+  as `anyformat-<family>`.
+
+The repository is a Turborepo monorepo on a pnpm workspace. The Rust crates
+are one Cargo workspace, and the Python packages are one uv workspace.
+
+## Commands
+
+Run the commands from the repository root. Install the workspace first with
+`pnpm install`.
+
+| Purpose                       | Command                                                    |
+| ----------------------------- | ---------------------------------------------------------- |
+| All tests (Rust and bindings) | `pnpm test`                                                |
+| rustfmt and clippy            | `pnpm lint`                                                |
+| Format Rust code              | `cargo fmt --all`                                          |
+| Tests of one Rust crate       | `cargo test -p anyformat_image --locked`                   |
+| Tests of one Node.js package  | `pnpm turbo run test --filter=@swc/anyformat-image`        |
+| Tests of one Python package   | `pnpm turbo run test --filter=@swc/anyformat-image-python` |
+| Tests of all Node.js packages | `pnpm turbo run test --filter='./bindings/node/*'`         |
+| Tests of all Python packages  | `pnpm turbo run test --filter='./bindings/python/*'`       |
+
+- Clippy runs with `-D warnings`. A warning fails CI.
+- Cargo commands in CI use `--locked`. If you change a dependency, commit the
+  updated `Cargo.lock`, `pnpm-lock.yaml`, or `uv.lock`.
+- Every binding task lists `crates/**` as a Turborepo input. A change to a
+  Rust crate makes Turborepo run the binding tasks again.
+
+Before you commit a change, run the checks that apply to it:
+
+- Rust change: `pnpm lint` and `cargo test --workspace --locked`.
+- Binding change: also run the tests of the changed Node.js and Python
+  packages.
+
+## Add a format family
+
+Copy the structure of an existing family, for example image. Then:
+
+1. Add the binding crates to `members` and the family crate to
+   `[workspace.dependencies]` in the root `Cargo.toml`. The `crates/*` glob
+   already includes the family crate.
+2. Use the package names `@swc/anyformat-<family>` (Node.js),
+   `@swc/anyformat-<family>-python` (private Turborepo package), and
+   `anyformat-<family>` (PyPI).
+3. Run `pnpm install` and `uv lock`, and commit the lock files.
+4. Add the family to the tables in `README.md`.
+
+The pnpm workspace (`pnpm-workspace.yaml`) and the uv workspace
+(`pyproject.toml`) use globs, so they need no change.
+
+## Style
+
+- Formatting follows `.editorconfig`: 4 spaces for Rust, Python, and TOML,
+  and 2 spaces for other files. Use LF line endings.
+- Write comments and documentation in English. Use short, direct sentences.
+
+## Commits and pull requests
+
+- Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
+  for commit messages and PR titles, for example `fix(ci): ...` or
+  `refactor: ...`.
+- Keep one logical change in each commit.
+- CI (`.github/workflows/CI.yml`) runs the Rust checks on Linux and the Node.js
+  and Python tests on Linux, macOS, and Windows. The `CI Done` job fails when
+  any of these jobs does not succeed.

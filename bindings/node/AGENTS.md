@@ -1,0 +1,51 @@
+# AGENTS.md: Node.js bindings
+
+Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
+[`../AGENTS.md`](../AGENTS.md) and the [root `AGENTS.md`](../../AGENTS.md).
+
+## Files of a package
+
+| File                    | Kind         | Purpose                                              |
+| ----------------------- | ------------ | ---------------------------------------------------- |
+| `src/lib.rs`            | Hand-written | Native functions and types, with `#[napi]`           |
+| `binding.js`            | Generated    | Loader of the native addon, made by `napi build`     |
+| `binding.d.ts`          | Generated    | Types of the native addon, made by `napi build`      |
+| `index.js`              | Hand-written | Public entry point of the package                    |
+| `index.d.ts`            | Hand-written | Public types of the package                          |
+| `__test__/*.test.mjs`   | Hand-written | Tests with `node:test`                               |
+
+## Rules
+
+- Do not edit `binding.js` or `binding.d.ts` by hand. Regenerate them with
+  `pnpm turbo run build:debug --filter=@swc/anyformat-<family>`, and commit
+  them when the native API changes. CI fails when the committed files differ
+  from the generated files.
+- napi-rs converts Rust `snake_case` names to `camelCase` in JavaScript, for
+  example `supported_formats` to `supportedFormats`.
+- `index.js` and `index.d.ts` re-export the public names of `binding.js` one
+  by one. Do not re-export everything from `binding.js`, because the
+  generated loader also exports internal names such as `__napiBindingTarget`.
+- Import from `../index.js` in tests, not from `../binding.js`.
+- Keep the `files` list of `package.json` in sync with the files that the
+  package must publish.
+- The packages support Node.js 18 and later. Do not use newer Node.js APIs
+  in `index.js`.
+- Use CommonJS (`'use strict'` and `require`) in `index.js`. Use single quotes
+  and no semicolons in JavaScript files.
+
+## Commands
+
+- Test one package: `pnpm turbo run test --filter=@swc/anyformat-<family>`.
+  The `test` task runs `build:debug` first, so it also regenerates
+  `binding.js` and `binding.d.ts`.
+- Test all packages: `pnpm turbo run test --filter='./bindings/node/*'`.
+
+## Add or change a function
+
+1. Add or change the `#[napi]` function in `src/lib.rs`.
+2. Regenerate `binding.js` and `binding.d.ts`.
+3. Export the function from `index.js`. Export the function and any new type
+   from `index.d.ts`.
+4. Add a test to `__test__/index.test.mjs`.
+5. Make the equivalent change in the Python binding. See
+   [`../python/AGENTS.md`](../python/AGENTS.md).
