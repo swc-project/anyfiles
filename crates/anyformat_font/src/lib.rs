@@ -1,6 +1,5 @@
 //! High-performance font format processing.
 
-#![no_std]
 #![deny(unsafe_code)]
 
 use anyformat_core::read_u32_le;

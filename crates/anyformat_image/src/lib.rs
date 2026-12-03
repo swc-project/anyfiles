@@ -1,6 +1,5 @@
 //! High-performance image format processing.
 
-#![no_std]
 #![deny(unsafe_code)]
 
 use anyformat_core::{isobmff::FileType, read_u16_le, read_u32_le, riff};

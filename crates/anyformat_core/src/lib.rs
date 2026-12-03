@@ -5,7 +5,6 @@
 //! (M4A), and video (MP4, MOV). RIFF is used by images (WebP), audio (WAV), and
 //! video (AVI).
 
-#![no_std]
 #![deny(unsafe_code)]
 
 pub mod isobmff;

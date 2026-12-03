@@ -1,9 +1,8 @@
 //! High-performance PDF processing.
 
-#![no_std]
 #![deny(unsafe_code)]
 
-use core::fmt;
+use std::fmt;
 
 /// The PDF specification lets a header start anywhere in the first 1024 bytes.
 const HEADER_SEARCH_LIMIT: usize = 1024;
@@ -61,11 +60,6 @@ pub fn detect_version(data: &[u8]) -> Option<PdfVersion> {
 
 #[cfg(test)]
 mod tests {
-    extern crate std;
-
-    use std::string::ToString;
-    use std::vec::Vec;
-
     use super::*;
 
     #[test]

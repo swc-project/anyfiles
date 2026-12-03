@@ -1,6 +1,5 @@
 //! High-performance audio format processing.
 
-#![no_std]
 #![deny(unsafe_code)]
 
 use anyformat_core::{isobmff::FileType, read_fourcc, riff};

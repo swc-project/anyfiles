@@ -14,8 +14,8 @@ Instructions for the crates in `crates/`. Also read the
 
 ## Rules
 
-- Every crate is `#![no_std]` and `#![deny(unsafe_code)]`. Keep both
-  attributes. Do not add `std` or `alloc` to a crate without a clear reason.
+- Every crate uses `std` and sets `#![deny(unsafe_code)]`. Keep the
+  attribute. Do not add `#![no_std]` to a crate.
 - Use the workspace settings. A new crate sets `edition`, `license`,
   `repository`, `rust-version`, and `version` with `.workspace = true`, and
   sets `publish = false`. Add new dependencies to `[workspace.dependencies]` in
@@ -32,8 +32,7 @@ Instructions for the crates in `crates/`. Also read the
   `core::arch` intrinsics, the unstable `std::simd`, or a different SIMD crate.
   `swc_next_simd` follows the `std::simd` API on stable Rust, so the code can
   change to `std::simd` when portable SIMD becomes stable. Add it to
-  `[workspace.dependencies]` like other dependencies. The crate links `std`,
-  so a crate that uses it cannot build for a target without `std`.
+  `[workspace.dependencies]` like other dependencies.
 - Put a helper in `anyformat_core` only when more than one family needs it.
   Keep a family-specific helper in a private module of the family crate, for
   example `anyformat_office/src/zip.rs`.

@@ -1,6 +1,5 @@
 //! High-performance office document processing.
 
-#![no_std]
 #![deny(unsafe_code)]
 
 mod zip;
@@ -84,10 +83,6 @@ fn detect_zip(data: &[u8]) -> Option<OfficeFormat> {
 
 #[cfg(test)]
 mod tests {
-    extern crate std;
-
-    use std::vec::Vec;
-
     use super::*;
 
     fn zip(entries: &[(&[u8], &[u8])]) -> Vec<u8> {

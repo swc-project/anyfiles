@@ -49,7 +49,7 @@ impl<'a> FileType<'a> {
 
     /// Returns the major brand followed by the compatible brands.
     pub fn brands(&self) -> impl Iterator<Item = FourCc> + 'a {
-        core::iter::once(self.major_brand).chain(self.compatible_brands())
+        std::iter::once(self.major_brand).chain(self.compatible_brands())
     }
 
     /// Returns `true` when the major brand or a compatible brand is `brand`.
