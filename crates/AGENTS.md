@@ -27,6 +27,13 @@ Instructions for the crates in `crates/`. Also read the
   `anyformat_core` (`read_u32_be`, `read_u32_le`, `read_u16_le`,
   `read_fourcc`) or `slice::get`. Do not index a slice with an offset that
   comes from the input.
+- When code needs SIMD, use
+  [`swc_next_simd`](https://crates.io/crates/swc_next_simd). Do not use
+  `core::arch` intrinsics, the unstable `std::simd`, or a different SIMD crate.
+  `swc_next_simd` follows the `std::simd` API on stable Rust, so the code can
+  change to `std::simd` when portable SIMD becomes stable. Add it to
+  `[workspace.dependencies]` like other dependencies. The crate links `std`,
+  so a crate that uses it cannot build for a target without `std`.
 - Put a helper in `anyformat_core` only when more than one family needs it.
   Keep a family-specific helper in a private module of the family crate, for
   example `anyformat_office/src/zip.rs`.
