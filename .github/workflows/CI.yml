@@ -55,3 +55,13 @@ jobs:
       - uses: ./.github/actions/setup
       - uses: astral-sh/setup-uv@v10.4.2
       - run: pnpm turbo run test --filter='./bindings/python/*'
+
+  done:
+    name: CI Done
+    if: always()
+    needs: [rust, node, python]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if a required job did not succeed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
