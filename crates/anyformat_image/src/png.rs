@@ -3,9 +3,14 @@
 //! The decoder converts pixels to RGBA8 with the rules of `PNG.sync.read` of
 //! the npm package pngjs, so that the two give byte-identical pixels.
 
+mod filter;
+
+use std::borrow::Cow;
 use std::io::{self, Cursor};
 
-use ::png::{BitDepth, ColorType, Compression, Filter, Transformations};
+use ::png::{BitDepth, ColorType, Transformations};
+
+use self::filter::{FilterMode, RowFilter, filter_image};
 
 use crate::ImageFormat;
 use crate::codec::{DecodeOptions, DecodedImage, FormatDetails, ImageInfo, Orientation};
@@ -131,19 +136,22 @@ impl PngEncodeColorType {
 }
 
 /// The compression level of an encoded PNG file.
+///
+/// The encoder compresses chunks of the data on several threads. The output
+/// does not depend on the number of threads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PngCompression {
-    /// No compression.
+    /// No compression, and no filter by default.
     None,
-    /// The fastest compression.
+    /// zlib level 1, and the `Up` filter by default.
     Fastest,
-    /// Fast compression.
+    /// zlib level 3.
     Fast,
-    /// A balance of speed and size.
+    /// zlib level 6.
     #[default]
     Balanced,
-    /// The smallest files.
+    /// zlib level 9.
     High,
 }
 
@@ -176,13 +184,24 @@ impl PngCompression {
             .find(|value| value.as_str() == name)
     }
 
-    const fn to_png(self) -> Compression {
+    /// The zlib compression level.
+    const fn zlib_level(self) -> u32 {
         match self {
-            Self::None => Compression::NoCompression,
-            Self::Fastest => Compression::Fastest,
-            Self::Fast => Compression::Fast,
-            Self::Balanced => Compression::Balanced,
-            Self::High => Compression::High,
+            Self::None => 0,
+            Self::Fastest => 1,
+            Self::Fast => 3,
+            Self::Balanced => 6,
+            Self::High => 9,
+        }
+    }
+
+    /// The filter mode when the options do not select a filter.
+    const fn default_filter(self) -> FilterMode {
+        match self {
+            // Filters do not make stored data smaller.
+            Self::None => FilterMode::Fixed(RowFilter::None),
+            Self::Fastest => FilterMode::Fixed(RowFilter::Up),
+            Self::Fast | Self::Balanced | Self::High => FilterMode::Adaptive,
         }
     }
 }
@@ -236,14 +255,14 @@ impl PngFilter {
             .find(|value| value.as_str() == name)
     }
 
-    const fn to_png(self) -> Filter {
+    const fn mode(self) -> FilterMode {
         match self {
-            Self::Adaptive => Filter::Adaptive,
-            Self::None => Filter::NoFilter,
-            Self::Sub => Filter::Sub,
-            Self::Up => Filter::Up,
-            Self::Average => Filter::Avg,
-            Self::Paeth => Filter::Paeth,
+            Self::Adaptive => FilterMode::Adaptive,
+            Self::None => FilterMode::Fixed(RowFilter::None),
+            Self::Sub => FilterMode::Fixed(RowFilter::Sub),
+            Self::Up => FilterMode::Fixed(RowFilter::Up),
+            Self::Average => FilterMode::Fixed(RowFilter::Average),
+            Self::Paeth => FilterMode::Fixed(RowFilter::Paeth),
         }
     }
 }
@@ -278,10 +297,10 @@ fn decode_error(error: ::png::DecodingError) -> ImageError {
     }
 }
 
-fn encode_error(error: ::png::EncodingError) -> ImageError {
+fn encode_error(message: String) -> ImageError {
     ImageError::Encode {
         format: ImageFormat::Png,
-        message: error.to_string(),
+        message,
     }
 }
 
@@ -459,20 +478,21 @@ const fn gray(r: u8, g: u8, b: u8) -> u8 {
 }
 
 /// The pixels and the PNG settings of an image to encode.
-struct Packed {
+struct Packed<'a> {
     color_type: ColorType,
     bit_depth: BitDepth,
-    data: Vec<u8>,
+    /// The rows of samples. Each row starts on a new byte.
+    data: Cow<'a, [u8]>,
     palette: Option<Vec<u8>>,
     trns: Option<Vec<u8>>,
 }
 
-impl Packed {
-    fn simple(color_type: ColorType, data: Vec<u8>) -> Self {
+impl<'a> Packed<'a> {
+    fn simple(color_type: ColorType, data: impl Into<Cow<'a, [u8]>>) -> Self {
         Self {
             color_type,
             bit_depth: BitDepth::Eight,
-            data,
+            data: data.into(),
             palette: None,
             trns: None,
         }
@@ -518,7 +538,7 @@ fn pack_indices(indices: &[u8], width: usize, bits: u8) -> Vec<u8> {
 }
 
 /// Selects the smallest lossless color type and packs the pixels.
-fn pack_auto(rgba: &[u8], width: usize) -> Packed {
+fn pack_auto(rgba: &[u8], width: usize) -> Packed<'_> {
     let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
     let grayscale = rgba
         .as_chunks::<4>()
@@ -528,7 +548,11 @@ fn pack_auto(rgba: &[u8], width: usize) -> Packed {
     if grayscale && opaque {
         return Packed::simple(
             ColorType::Grayscale,
-            rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect(),
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[0])
+                .collect::<Vec<u8>>(),
         );
     }
 
@@ -589,7 +613,7 @@ fn pack_auto(rgba: &[u8], width: usize) -> Packed {
         return Packed {
             color_type: ColorType::Indexed,
             bit_depth,
-            data: pack_indices(&indices, width, bits),
+            data: pack_indices(&indices, width, bits).into(),
             palette: Some(palette),
             trns: (!trns.is_empty()).then_some(trns),
         };
@@ -602,7 +626,7 @@ fn pack_auto(rgba: &[u8], width: usize) -> Packed {
                 .0
                 .iter()
                 .flat_map(|p| [p[0], p[3]])
-                .collect(),
+                .collect::<Vec<u8>>(),
         );
     }
     if opaque {
@@ -612,10 +636,10 @@ fn pack_auto(rgba: &[u8], width: usize) -> Packed {
                 .0
                 .iter()
                 .flat_map(|p| [p[0], p[1], p[2]])
-                .collect(),
+                .collect::<Vec<u8>>(),
         );
     }
-    Packed::simple(ColorType::Rgba, rgba.to_vec())
+    Packed::simple(ColorType::Rgba, rgba)
 }
 
 /// Encodes a raw image as a PNG file.
@@ -627,7 +651,7 @@ pub(crate) fn encode(
     let rgba = image.data();
     let background = options.background.unwrap_or(WHITE);
     let packed = match options.color_type {
-        PngEncodeColorType::Rgba => Packed::simple(ColorType::Rgba, rgba.to_vec()),
+        PngEncodeColorType::Rgba => Packed::simple(ColorType::Rgba, rgba),
         PngEncodeColorType::Rgb => {
             Packed::simple(ColorType::Rgb, pack_flattened(rgba, background, false))
         }
@@ -640,31 +664,57 @@ pub(crate) fn encode(
                 .0
                 .iter()
                 .flat_map(|p| [gray(p[0], p[1], p[2]), p[3]])
-                .collect(),
+                .collect::<Vec<u8>>(),
         ),
         PngEncodeColorType::Auto => pack_auto(rgba, image.width() as usize),
     };
 
-    let mut out = Vec::new();
-    let mut encoder = ::png::Encoder::new(&mut out, image.width(), image.height());
-    encoder.set_color(packed.color_type);
-    encoder.set_depth(packed.bit_depth);
-    encoder.set_compression(options.compression.to_png());
-    if let Some(filter) = options.filter {
-        encoder.set_filter(filter.to_png());
+    let bits_per_pixel = packed.color_type.samples() * packed.bit_depth as usize;
+    let stride = (image.width() as usize * bits_per_pixel).div_ceil(8);
+    let mode = options
+        .filter
+        .map_or(options.compression.default_filter(), PngFilter::mode);
+    let filtered = filter_image(&packed.data, stride, (bits_per_pixel / 8).max(1), mode);
+    let compressed =
+        crate::zlib::compress(&filtered, options.compression.zlib_level()).map_err(encode_error)?;
+    drop(filtered);
+
+    let mut header = [0; 13];
+    header[..4].copy_from_slice(&image.width().to_be_bytes());
+    header[4..8].copy_from_slice(&image.height().to_be_bytes());
+    // Compression method 0, filter method 0, and no interlacing.
+    header[8] = packed.bit_depth as u8;
+    header[9] = packed.color_type as u8;
+
+    let mut out = Vec::with_capacity(compressed.len() + 1024);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    write_chunk(&mut out, b"IHDR", &header);
+    if let Some(palette) = &packed.palette {
+        write_chunk(&mut out, b"PLTE", palette);
     }
-    if let Some(palette) = packed.palette {
-        encoder.set_palette(palette);
+    if let Some(trns) = &packed.trns {
+        write_chunk(&mut out, b"tRNS", trns);
     }
-    if let Some(trns) = packed.trns {
-        encoder.set_trns(trns);
+    for data in compressed.chunks(IDAT_BYTES) {
+        write_chunk(&mut out, b"IDAT", data);
     }
-    let mut writer = encoder.write_header().map_err(encode_error)?;
-    writer
-        .write_image_data(&packed.data)
-        .map_err(encode_error)?;
-    writer.finish().map_err(encode_error)?;
+    write_chunk(&mut out, b"IEND", &[]);
     Ok(out)
+}
+
+/// The largest data of one IDAT chunk.
+const IDAT_BYTES: usize = 1 << 20;
+
+/// Appends a chunk: the length, the type, the data, and the CRC.
+fn write_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    let len = u32::try_from(data.len()).expect("chunks are at most IDAT_BYTES long");
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(kind);
+    crc.update(data);
+    out.extend_from_slice(&crc.finalize().to_be_bytes());
 }
 
 impl ImageInfo {
@@ -705,21 +755,46 @@ mod tests {
 
     #[test]
     fn round_trips_rgba() {
-        let image = rgba_image(13, 7, 1);
-        for compression in PngCompression::ALL {
-            let data = encode_png(
-                &image,
-                PngEncodeOptions {
-                    compression: *compression,
+        // The large image has several zlib chunks and filter bands.
+        for image in [rgba_image(13, 7, 1), rgba_image(700, 300, 2)] {
+            for compression in PngCompression::ALL {
+                let data = encode_png(
+                    &image,
+                    PngEncodeOptions {
+                        compression: *compression,
+                        ..PngEncodeOptions::default()
+                    },
+                );
+                let decoded = decode_png(&data);
+                assert_eq!(decoded.image, image, "{compression:?}");
+                let details = decoded.info.png().unwrap();
+                assert_eq!(details.color_type, PngColorType::Rgba);
+                assert_eq!(details.bit_depth, 8);
+                assert!(decoded.info.has_alpha);
+            }
+        }
+    }
+
+    #[test]
+    fn round_trips_every_filter() {
+        let image = rgba_image(31, 9, 3);
+        for filter in PngFilter::ALL {
+            for color_type in [PngEncodeColorType::Rgba, PngEncodeColorType::GrayAlpha] {
+                let options = PngEncodeOptions {
+                    color_type,
+                    filter: Some(*filter),
                     ..PngEncodeOptions::default()
-                },
-            );
-            let decoded = decode_png(&data);
-            assert_eq!(decoded.image, image);
-            let details = decoded.info.png().unwrap();
-            assert_eq!(details.color_type, PngColorType::Rgba);
-            assert_eq!(details.bit_depth, 8);
-            assert!(decoded.info.has_alpha);
+                };
+                let decoded = decode_png(&encode_png(&image, options.clone()));
+                let expected = decode_png(&encode_png(
+                    &image,
+                    PngEncodeOptions {
+                        filter: Some(PngFilter::None),
+                        ..options
+                    },
+                ));
+                assert_eq!(decoded.image, expected.image, "{filter:?} {color_type:?}");
+            }
         }
     }
 

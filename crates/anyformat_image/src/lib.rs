@@ -11,6 +11,7 @@ mod error;
 mod orientation;
 pub mod png;
 mod raw;
+mod zlib;
 
 use anyformat_core::{isobmff::FileType, read_u16_le, read_u32_le, riff};
 

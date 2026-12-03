@@ -69,8 +69,11 @@ name = "anyformat_image"
 version = "0.1.0"
 dependencies = [
  "anyformat_core",
+ "crc32fast",
+ "flate2",
  "png",
  "rayon",
+ "simd-adler32",
 ]
 
 [[package]]
