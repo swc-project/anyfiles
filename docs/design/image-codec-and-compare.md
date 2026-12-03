@@ -1,6 +1,7 @@
 # Design: image codec and image comparison
 
-Status: proposal. Nothing in this document is implemented yet.
+Status: PNG is implemented in the Rust crate and in both bindings (steps 1
+to 5 of "Implementation order"). The other formats are proposals.
 
 This document designs the decode, encode, and comparison API of the image
 family. The first version replaces two npm packages:
@@ -194,8 +195,10 @@ class RawImage:
 
 In the stubs of this document, `Buffer` is any object that supports the
 buffer protocol: `bytes`, `bytearray`, `memoryview`, or a C-contiguous NumPy
-`uint8` array. The constructor copies the data once and validates the
-length. A Pillow image converts with
+`uint8` array. The functions use `bytes` without a copy. They copy other
+objects once with `memoryview(obj).tobytes()`, because the limited API of
+Python 3.10 (`abi3-py310`) has no buffer protocol functions. The constructor
+validates the length. A Pillow image converts with
 `RawImage(img.width, img.height, img.convert("RGBA").tobytes())`.
 
 ### `ImageInfo`
@@ -338,7 +341,9 @@ All decoders convert to `rgba8` with the same rules. For PNG, the rules give
 the same pixels as `PNG.sync.read` of pngjs:
 
 - Gray, gray-alpha, RGB, and indexed pixels expand to RGBA. Transparency
-  information, for example the PNG `tRNS` chunk, sets the alpha.
+  information, for example the PNG `tRNS` chunk, sets the alpha. In a gray or
+  RGB PNG image, a pixel that `tRNS` makes transparent becomes `0, 0, 0, 0`,
+  as in pngjs.
 - A sample with N bits scales to 8 bits with
   `floor(v * 255 / (2^N - 1) + 0.5)`. For 16-bit samples, this rounds; it
   does not take the high byte.
@@ -348,8 +353,10 @@ the same pixels as `PNG.sync.read` of pngjs:
 - The decoder does not apply gamma or ICC profiles. The PNG `gAMA` value is
   in `info.gamma`, and `info.hasIccProfile` tells if a profile exists.
 
-PNG goal: for every file of PngSuite that pngjs decodes,
-`decodeSync(file).data` is byte-identical to `PNG.sync.read(file).data`.
+PNG result: for each of the 162 valid files of PngSuite,
+`decodeSync(file).data` is byte-identical to `PNG.sync.read(file).data`. The
+corrupted file `xdtn0g01.png` has no `IDAT` chunk. pngjs returns zero pixels
+for it, and this decoder reports `ERR_IMAGE_DECODE`.
 
 ### Encode
 
@@ -375,7 +382,7 @@ export interface PngEncodeOptions extends EncodeOptionsBase {
   colorType?: 'rgba' | 'rgb' | 'gray' | 'gray-alpha' | 'auto'
   /** Default: 'balanced'. */
   compression?: 'none' | 'fastest' | 'fast' | 'balanced' | 'high'
-  /** The scanline filter. Default: 'adaptive'. */
+  /** The scanline filter. Default: the filter that suits the compression level. */
   filter?: 'adaptive' | 'none' | 'sub' | 'up' | 'average' | 'paeth'
 }
 
@@ -568,11 +575,16 @@ Node.js errors have a `code` property. Python errors are subclasses of
 | The image is larger than `maxPixels`                            | `ERR_IMAGE_LIMIT`         | `ImageLimitError`         |
 | `data.length` does not match the size, or a bad size            | `ERR_INVALID_IMAGE`       | `InvalidImageError`       |
 | The two images have different dimensions                        | `ERR_IMAGE_SIZE_MISMATCH` | `ImageSizeMismatchError`  |
-| An option has a bad type or value                               | `ERR_INVALID_ARG_VALUE`   | `ValueError` or `TypeError` |
+| An option has a bad value                                       | `ERR_INVALID_ARG_VALUE`   | `ValueError`              |
+| An argument has a bad type                                      | `ERR_INVALID_ARG_TYPE` (a `TypeError`) | `TypeError`  |
 
 `ERR_IMAGE_SIZE_MISMATCH` errors also have the properties `expected` and
-`actual`, each with `width` and `height`. A test tool can show the two sizes
-without parsing the message.
+`actual`, each with `width` and `height`. In Python, `expected` and `actual`
+are `(width, height)` tuples. A test tool can show the two sizes without
+parsing the message.
+
+The asynchronous Node.js functions report every error as a rejected promise,
+also an argument error that the function finds before it starts the work.
 
 ## Python API
 
@@ -641,7 +653,8 @@ Differences from Node.js, as the binding rules require:
 - `null` is `None`. Objects are frozen classes with the same fields in
   snake_case.
 - Nested option objects are frozen classes with keyword-only constructors:
-  `DecodeOptions`, `PngDecodeOptions`, and `PngEncodeOptions`. The class
+  `DecodeOptions` (for the `decode` argument of `compare_images`),
+  `PngDecodeOptions`, and `PngEncodeOptions`. The class
   selects the format, so `PngEncodeOptions` has no `format` field. A new
   format adds a class, for example `JpegEncodeOptions`, and `encode` accepts
   a union of the classes.
@@ -692,26 +705,36 @@ pub fn encode(image: RawImageRef<'_>, options: &EncodeOptions) -> Result<Vec<u8>
 /// Encode options for one format.
 #[non_exhaustive]
 pub enum EncodeOptions {
-    Png(png::EncodeOptions),
+    Png(png::PngEncodeOptions),
 }
 
 pub mod compare {
+    /// Compares two raw images.
     pub fn compare(
         a: RawImageRef<'_>,
         b: RawImageRef<'_>,
         output: Option<&mut [u8]>,
         options: &CompareOptions<'_>,
     ) -> Result<CompareResult, ImageError>;
+
+    /// Compares raw images or encoded files, and makes the diff output.
+    /// Both bindings call this function.
+    pub fn compare_images(
+        a: ImageInput<'_>,
+        b: ImageInput<'_>,
+        options: &CompareImagesOptions<'_>,
+    ) -> Result<CompareImagesResult, ImageError>;
 }
 ```
 
-- Each format has a private codec module (`src/codec/png.rs`), and a public
-  module for its option and info types (`anyformat_image::png`).
+- Each format has a public module for its option and info types and its
+  codec (`anyformat_image::png`). The codec functions are `pub(crate)`.
 - `decode` dispatches on the result of `detect`. `encode` dispatches on the
   `EncodeOptions` variant.
-- Each codec is behind a Cargo feature of the same name (`png`, `jpeg`, ...).
-  The bindings enable the features of the formats that they ship.
-  `formatSupport` reports the enabled features.
+- Later, each codec can be behind a Cargo feature of the same name (`png`,
+  `jpeg`, ...). The bindings enable the features of the formats that they
+  ship, and `formatSupport` reports the enabled features. PNG has no feature
+  yet.
 - The options structs and enums are `#[non_exhaustive]`, so a new option or
   format is not a breaking change. The options structs implement `Default`.
 - `compare` writes into `output` when it is `Some`. The bindings allocate the
@@ -823,16 +846,15 @@ packages is not part of this document.
 
 ## Tests
 
-- **pngjs parity.** A development script decodes PngSuite and the fixtures
-  of pngjs with pngjs and writes the RGBA output as fixtures. The Rust tests
-  compare `decode` with the fixtures. The script is not a runtime
-  dependency.
-- **pixelmatch parity.** For each `algorithm`, a development script runs the
-  pinned pixelmatch version on the fixtures of pixelmatch and on random image
-  pairs with semi-transparent pixels, and writes the counts and diff images.
-  The Rust tests compare `diffPixels`, `windowDiffPixels`, and the diff
-  image bytes. Run the parity tests on all CI platforms to find floating-point
-  differences.
+- **pngjs parity.** `bindings/node/image/__test__/parity.test.mjs` decodes
+  PngSuite with pngjs 7.0.0 and with `decodeSync`, and compares the pixels.
+  It also checks that the PNG encoder and pngjs give the same pixels for each
+  color type. pngjs is a development dependency only.
+- **pixelmatch parity.** The same test file runs pixelmatch 8.0.0, 7.2.0, and
+  6.0.0 (as development dependencies) on three pixelmatch fixtures and on
+  random image pairs with anti-aliased edges and semi-transparent pixels. It
+  compares `diffPixels`, `windowDiffPixels`, and the diff image bytes. The
+  tests run on all CI platforms, so they find floating-point differences.
 - **Round trip.** For random images and every lossless setting of every
   encoder, `decode(encode(image))` returns the same pixels.
 - **Reference decoders.** For each new format, compare the decoded pixels with
@@ -860,10 +882,23 @@ identical images, images with a small change, and images with a large change.
 
 For each new format, compare with `sharp` in Node.js and Pillow in Python.
 
+A first measurement on one Apple Silicon Mac with Node.js 24 and a release
+build, with one synthetic 1920 x 1080 screenshot and a changed copy:
+
+| Operation                                   | pngjs / pixelmatch 8 | This package |
+| ------------------------------------------- | -------------------- | ------------ |
+| Decode PNG                                  | 33.5 ms              | 8.6 ms       |
+| Encode PNG (`'balanced'`)                   | 71.6 ms              | 37.5 ms      |
+| Compare raw images with a diff image        | 14.6 ms              | 7.1 ms       |
+| Decode two files, compare, encode the diff  | 138.5 ms             | 61.4 ms      |
+
+With `compression: 'fast'` for the diff, the last row takes 27.9 ms. The
+diff counts were identical. The comparison does not use SIMD yet.
+
 ## Implementation order
 
-Each step is one pull request. Each step adds the Rust code, both bindings,
-and their tests.
+Each step adds the Rust code, both bindings, and their tests. Steps 1 to 5
+are done.
 
 1. `RawImage`, `ImageInfo`, `formatSupport`, and `readImageInfo` for PNG.
 2. `decode` for PNG.
@@ -897,6 +932,9 @@ and their tests.
    the synchronous forms can have the original signatures.
 3. Is the default PNG compression `'balanced'` or `'high'`? pngjs uses
    level 9. Smaller diff files are less important than speed in a test run.
+   In the measurement above, `'balanced'` made a file of 193 KiB in 37 ms,
+   `'high'` 187 KiB in 80 ms, `'fast'` 2108 KiB in 8 ms, and pngjs 1118 KiB.
+   The implementation uses `'balanced'`.
 4. Does one comparison use more than one thread? This makes one call faster,
    but it competes with the libuv thread pool when many calls run.
 5. Is `maxPixels` = 16384 * 16384 a good default? It allows a 1 GiB pixel

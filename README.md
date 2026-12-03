@@ -16,7 +16,12 @@ and published for Node.js and Python.
 
 Each family is implemented in a Rust crate (`crates/anyformat_<family>`) and
 starts with format detection from the leading bytes of a file. Decoding,
-encoding, and conversion are added per family. The Rust crates are not
+encoding, and conversion are added per family.
+
+The image family also decodes and encodes PNG, and compares images pixel by
+pixel with the same results as pixelmatch 8, 7, or 6. It replaces pngjs and
+pixelmatch. See the design in
+[`docs/design/image-codec-and-compare.md`](docs/design/image-codec-and-compare.md). The Rust crates are not
 published to crates.io yet.
 
 ## Repository layout
@@ -44,6 +49,20 @@ detect(await readFile('photo.avif'))
 // => { format: 'avif', mimeType: 'image/avif' }
 ```
 
+Compare two screenshots and write a diff image, off the main thread:
+
+```js
+import { readFile, writeFile } from 'node:fs/promises'
+import { compareImages } from '@swc/anyformat-image'
+
+const result = await compareImages(
+  await readFile('expected.png'),
+  await readFile('actual.png'),
+  { threshold: 0.1, diff: { format: 'png' } },
+)
+if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
+```
+
 ### Python
 
 ```python
@@ -53,6 +72,15 @@ import anyformat_image
 
 anyformat_image.detect(Path("photo.avif").read_bytes())
 # => DetectedFormat(format='avif', mime_type='image/avif')
+
+result = anyformat_image.compare_images(
+    Path("expected.png").read_bytes(),
+    Path("actual.png").read_bytes(),
+    threshold=0.1,
+    diff=anyformat_image.PngEncodeOptions(),
+)
+if result.diff_pixels > 0:
+    Path("diff.png").write_bytes(result.diff_encoded)
 ```
 
 ## Documentation
