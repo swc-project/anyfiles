@@ -33,6 +33,14 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 - Use CommonJS (`'use strict'` and `require`) in `index.js`. Use single quotes
   and no semicolons in JavaScript files.
 
+## Synchronous and asynchronous functions
+
+- The default form of a Node.js function is asynchronous. A function name
+  without the `Sync` suffix must return a `Promise`.
+- A synchronous function must have the `Sync` suffix, for example
+  `detectSync`. This is the convention of the Node.js core modules, for
+  example `fs.readFile` and `fs.readFileSync`.
+
 ## Commands
 
 - Test one package: `pnpm turbo run test --filter=@swc/anyformat-<family>`.
@@ -42,7 +50,8 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 
 ## Add or change a function
 
-1. Add or change the `#[napi]` function in `src/lib.rs`.
+1. Add or change the `#[napi]` function in `src/lib.rs`. Name it as
+   "Synchronous and asynchronous functions" specifies.
 2. Regenerate `binding.js` and `binding.d.ts`.
 3. Export the function from `index.js`. Export the function and any new type
    from `index.d.ts`.
