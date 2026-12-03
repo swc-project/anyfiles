@@ -1,0 +1,170 @@
+//! The error type of the image API.
+
+use std::fmt;
+
+use crate::ImageFormat;
+
+/// An operation on an encoded image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Operation {
+    /// Read the header and the metadata.
+    ReadInfo,
+    /// Decode the pixels.
+    Decode,
+    /// Encode the pixels.
+    Encode,
+}
+
+impl Operation {
+    /// Returns a lowercase name of the operation for error messages.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadInfo => "read info",
+            Self::Decode => "decode",
+            Self::Encode => "encode",
+        }
+    }
+}
+
+/// The width and the height of an image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Dimensions {
+    /// The width in pixels.
+    pub width: u32,
+    /// The height in pixels.
+    pub height: u32,
+}
+
+impl fmt::Display for Dimensions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x{}", self.width, self.height)
+    }
+}
+
+/// An error of the image API.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ImageError {
+    /// The format is unknown, has no implementation of the operation, or is
+    /// not in the list of allowed formats.
+    UnsupportedFormat {
+        /// The detected format, or `None` when the format is unknown.
+        format: Option<ImageFormat>,
+        /// The operation that failed.
+        operation: Operation,
+    },
+    /// The data is not a valid file of its format.
+    Decode {
+        /// The format of the file.
+        format: ImageFormat,
+        /// A description of the problem.
+        message: String,
+    },
+    /// The encoder cannot encode the image.
+    Encode {
+        /// The format of the output.
+        format: ImageFormat,
+        /// A description of the problem.
+        message: String,
+    },
+    /// The image has more pixels than the limit allows.
+    Limit {
+        /// The format of the file.
+        format: ImageFormat,
+        /// The dimensions of the image.
+        dimensions: Dimensions,
+        /// The maximum number of pixels.
+        max_pixels: u64,
+    },
+    /// The dimensions or the pixel data of a raw image are not valid.
+    InvalidImage {
+        /// A description of the problem.
+        message: String,
+    },
+    /// Two images that must have the same dimensions have different
+    /// dimensions.
+    SizeMismatch {
+        /// The dimensions of the first image.
+        expected: Dimensions,
+        /// The dimensions of the second image.
+        actual: Dimensions,
+    },
+    /// An option has a value that is not valid.
+    InvalidArgument {
+        /// A description of the problem.
+        message: String,
+    },
+}
+
+impl ImageError {
+    /// Returns the stable error code that the Node.js binding uses, for
+    /// example `"ERR_IMAGE_DECODE"`.
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::UnsupportedFormat { .. } => "ERR_UNSUPPORTED_FORMAT",
+            Self::Decode { .. } => "ERR_IMAGE_DECODE",
+            Self::Encode { .. } => "ERR_IMAGE_ENCODE",
+            Self::Limit { .. } => "ERR_IMAGE_LIMIT",
+            Self::InvalidImage { .. } => "ERR_INVALID_IMAGE",
+            Self::SizeMismatch { .. } => "ERR_IMAGE_SIZE_MISMATCH",
+            Self::InvalidArgument { .. } => "ERR_INVALID_ARG_VALUE",
+        }
+    }
+
+    /// Returns the format that the error is about, when there is one.
+    pub const fn format(&self) -> Option<ImageFormat> {
+        match self {
+            Self::UnsupportedFormat { format, .. } => *format,
+            Self::Decode { format, .. }
+            | Self::Encode { format, .. }
+            | Self::Limit { format, .. } => Some(*format),
+            Self::InvalidImage { .. }
+            | Self::SizeMismatch { .. }
+            | Self::InvalidArgument { .. } => None,
+        }
+    }
+
+    pub(crate) fn invalid_image(message: impl Into<String>) -> Self {
+        Self::InvalidImage {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ImageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedFormat {
+                format: None,
+                operation,
+            } => write!(f, "cannot {}: unknown image format", operation.as_str()),
+            Self::UnsupportedFormat {
+                format: Some(format),
+                operation,
+            } => write!(
+                f,
+                "cannot {}: the format {format} is not supported or not allowed",
+                operation.as_str()
+            ),
+            Self::Decode { format, message } => write!(f, "invalid {format} file: {message}"),
+            Self::Encode { format, message } => write!(f, "cannot encode {format}: {message}"),
+            Self::Limit {
+                format,
+                dimensions,
+                max_pixels,
+            } => write!(
+                f,
+                "the {format} image is {dimensions}, which is more than {max_pixels} pixels"
+            ),
+            Self::InvalidImage { message } => write!(f, "invalid image: {message}"),
+            Self::SizeMismatch { expected, actual } => write!(
+                f,
+                "the images have different dimensions: {expected} and {actual}"
+            ),
+            Self::InvalidArgument { message } => write!(f, "invalid argument: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ImageError {}

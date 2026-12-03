@@ -10,3 +10,4 @@ version.workspace = true
 
 [dependencies]
 anyformat_core = { workspace = true }
+png = { workspace = true }

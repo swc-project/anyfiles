@@ -1,0 +1,906 @@
+//! PNG: options, metadata, and the codec.
+//!
+//! The decoder converts pixels to RGBA8 with the rules of `PNG.sync.read` of
+//! the npm package pngjs, so that the two give byte-identical pixels.
+
+use std::io::{self, Cursor};
+
+use ::png::{BitDepth, ColorType, Compression, Filter, Transformations};
+
+use crate::ImageFormat;
+use crate::codec::{DecodeOptions, DecodedImage, FormatDetails, ImageInfo, Orientation};
+use crate::error::ImageError;
+use crate::orientation::{apply_orientation, parse_exif_orientation};
+use crate::raw::{PixelFormat, RawImage, RawImageRef};
+
+/// The color type of a PNG file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PngColorType {
+    /// Grayscale.
+    Gray,
+    /// Grayscale with alpha.
+    GrayAlpha,
+    /// Truecolor.
+    Rgb,
+    /// Truecolor with alpha.
+    Rgba,
+    /// Indexed color with a palette.
+    Indexed,
+}
+
+impl PngColorType {
+    /// Returns the stable identifier of the color type, for example
+    /// `"gray-alpha"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gray => "gray",
+            Self::GrayAlpha => "gray-alpha",
+            Self::Rgb => "rgb",
+            Self::Rgba => "rgba",
+            Self::Indexed => "indexed",
+        }
+    }
+
+    const fn from_png(color_type: ColorType) -> Self {
+        match color_type {
+            ColorType::Grayscale => Self::Gray,
+            ColorType::GrayscaleAlpha => Self::GrayAlpha,
+            ColorType::Rgb => Self::Rgb,
+            ColorType::Rgba => Self::Rgba,
+            ColorType::Indexed => Self::Indexed,
+        }
+    }
+}
+
+/// The fields of [`ImageInfo`] that only PNG files have.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PngDetails {
+    /// The bit depth of each sample: 1, 2, 4, 8, or 16.
+    pub bit_depth: u8,
+    /// The color type of the file.
+    pub color_type: PngColorType,
+    /// The file uses Adam7 interlacing.
+    pub interlaced: bool,
+    /// The value of the `gAMA` chunk, or `None` when the file has no `gAMA`
+    /// chunk.
+    pub gamma: Option<f64>,
+}
+
+/// Decode options for PNG files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PngDecodeOptions {
+    /// Verify the CRC of each chunk. Default: `true`.
+    pub check_crc: bool,
+}
+
+impl Default for PngDecodeOptions {
+    fn default() -> Self {
+        Self { check_crc: true }
+    }
+}
+
+/// The color type of an encoded PNG file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PngEncodeColorType {
+    /// Truecolor with alpha. Keeps every pixel.
+    #[default]
+    Rgba,
+    /// Truecolor. Blends each pixel with the background.
+    Rgb,
+    /// Grayscale. Blends each pixel with the background, then uses
+    /// `trunc((r + g + b) / 3)`.
+    Gray,
+    /// Grayscale with alpha. Uses `trunc((r + g + b) / 3)`.
+    GrayAlpha,
+    /// The smallest color type that keeps every pixel.
+    Auto,
+}
+
+impl PngEncodeColorType {
+    /// Every value.
+    pub const ALL: &'static [Self] = &[
+        Self::Rgba,
+        Self::Rgb,
+        Self::Gray,
+        Self::GrayAlpha,
+        Self::Auto,
+    ];
+
+    /// Returns the stable identifier of the value, for example `"rgba"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rgba => "rgba",
+            Self::Rgb => "rgb",
+            Self::Gray => "gray",
+            Self::GrayAlpha => "gray-alpha",
+            Self::Auto => "auto",
+        }
+    }
+
+    /// Returns the value with the identifier `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|value| value.as_str() == name)
+    }
+}
+
+/// The compression level of an encoded PNG file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PngCompression {
+    /// No compression.
+    None,
+    /// The fastest compression.
+    Fastest,
+    /// Fast compression.
+    Fast,
+    /// A balance of speed and size.
+    #[default]
+    Balanced,
+    /// The smallest files.
+    High,
+}
+
+impl PngCompression {
+    /// Every value.
+    pub const ALL: &'static [Self] = &[
+        Self::None,
+        Self::Fastest,
+        Self::Fast,
+        Self::Balanced,
+        Self::High,
+    ];
+
+    /// Returns the stable identifier of the value, for example `"balanced"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Fastest => "fastest",
+            Self::Fast => "fast",
+            Self::Balanced => "balanced",
+            Self::High => "high",
+        }
+    }
+
+    /// Returns the value with the identifier `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|value| value.as_str() == name)
+    }
+
+    const fn to_png(self) -> Compression {
+        match self {
+            Self::None => Compression::NoCompression,
+            Self::Fastest => Compression::Fastest,
+            Self::Fast => Compression::Fast,
+            Self::Balanced => Compression::Balanced,
+            Self::High => Compression::High,
+        }
+    }
+}
+
+/// The scanline filter of an encoded PNG file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PngFilter {
+    /// Select a filter for each row.
+    Adaptive,
+    /// No filter.
+    None,
+    /// The `Sub` filter.
+    Sub,
+    /// The `Up` filter.
+    Up,
+    /// The `Average` filter.
+    Average,
+    /// The `Paeth` filter.
+    Paeth,
+}
+
+impl PngFilter {
+    /// Every value.
+    pub const ALL: &'static [Self] = &[
+        Self::Adaptive,
+        Self::None,
+        Self::Sub,
+        Self::Up,
+        Self::Average,
+        Self::Paeth,
+    ];
+
+    /// Returns the stable identifier of the value, for example `"paeth"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Adaptive => "adaptive",
+            Self::None => "none",
+            Self::Sub => "sub",
+            Self::Up => "up",
+            Self::Average => "average",
+            Self::Paeth => "paeth",
+        }
+    }
+
+    /// Returns the value with the identifier `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|value| value.as_str() == name)
+    }
+
+    const fn to_png(self) -> Filter {
+        match self {
+            Self::Adaptive => Filter::Adaptive,
+            Self::None => Filter::NoFilter,
+            Self::Sub => Filter::Sub,
+            Self::Up => Filter::Up,
+            Self::Average => Filter::Avg,
+            Self::Paeth => Filter::Paeth,
+        }
+    }
+}
+
+/// Encode options for PNG files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PngEncodeOptions {
+    /// The color type of the file. Default: `Rgba`.
+    pub color_type: PngEncodeColorType,
+    /// The compression level. Default: `Balanced`.
+    pub compression: PngCompression,
+    /// The scanline filter. `None` selects the filter that suits the
+    /// compression level.
+    pub filter: Option<PngFilter>,
+    /// The background color for a color type without alpha. Default: white.
+    pub background: Option<[u8; 3]>,
+}
+
+const WHITE: [u8; 3] = [255, 255, 255];
+
+fn decode_error(error: ::png::DecodingError) -> ImageError {
+    let message = match error {
+        ::png::DecodingError::IoError(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+            "unexpected end of file".to_owned()
+        }
+        error => error.to_string(),
+    };
+    ImageError::Decode {
+        format: ImageFormat::Png,
+        message,
+    }
+}
+
+fn encode_error(error: ::png::EncodingError) -> ImageError {
+    ImageError::Encode {
+        format: ImageFormat::Png,
+        message: error.to_string(),
+    }
+}
+
+fn image_info(info: &::png::Info<'_>) -> ImageInfo {
+    let has_alpha =
+        info.color_type.samples() == 2 || info.color_type.samples() == 4 || info.trns.is_some();
+    ImageInfo {
+        format: ImageFormat::Png,
+        width: info.width,
+        height: info.height,
+        has_alpha,
+        frame_count: info
+            .animation_control
+            .map_or(1, |control| control.num_frames.max(1)),
+        orientation: info
+            .exif_metadata
+            .as_deref()
+            .and_then(parse_exif_orientation)
+            .unwrap_or(1),
+        has_icc_profile: info.icc_profile.is_some(),
+        details: FormatDetails::Png(PngDetails {
+            bit_depth: info.bit_depth as u8,
+            color_type: PngColorType::from_png(info.color_type),
+            interlaced: info.interlaced,
+            gamma: info
+                .gama_chunk
+                .map(|gamma| f64::from(gamma.into_scaled()) / 100_000.0),
+        }),
+    }
+}
+
+fn png_decoder(data: &[u8], check_crc: bool) -> ::png::Decoder<Cursor<&[u8]>> {
+    let mut options = ::png::DecodeOptions::default();
+    options.set_ignore_crc(!check_crc);
+    options.set_ignore_text_chunk(true);
+    ::png::Decoder::new_with_options(Cursor::new(data), options)
+}
+
+/// Parses the chunks before the first `IDAT` chunk.
+pub(crate) fn read_info(data: &[u8]) -> Result<ImageInfo, ImageError> {
+    let mut decoder = png_decoder(data, true);
+    decoder.set_transformations(Transformations::EXPAND);
+    let reader = decoder.read_info().map_err(decode_error)?;
+    Ok(image_info(reader.info()))
+}
+
+/// Scales a 16-bit sample to 8 bits as pngjs does:
+/// `floor(v * 255 / 65535 + 0.5)`.
+const fn scale_16(high: u8, low: u8) -> u8 {
+    let value = (high as u32) << 8 | low as u32;
+    ((2 * value * 255 + 65535) / 131070) as u8
+}
+
+/// Converts the output of the `png` crate with the `EXPAND` transformation to
+/// RGBA8.
+fn to_rgba8(
+    data: Vec<u8>,
+    color_type: ColorType,
+    bit_depth: BitDepth,
+    pixels: usize,
+) -> Result<Vec<u8>, ImageError> {
+    let samples = color_type.samples();
+    if color_type == ColorType::Rgba && bit_depth == BitDepth::Eight {
+        return Ok(data);
+    }
+    let mut out = Vec::with_capacity(pixels * 4);
+    match bit_depth {
+        BitDepth::Eight => {
+            for pixel in data.chunks_exact(samples) {
+                match *pixel {
+                    [g] => out.extend_from_slice(&[g, g, g, 255]),
+                    [g, a] => out.extend_from_slice(&[g, g, g, a]),
+                    [r, g, b] => out.extend_from_slice(&[r, g, b, 255]),
+                    _ => unreachable!("chunks of 1 to 3 samples"),
+                }
+            }
+        }
+        BitDepth::Sixteen => {
+            for pixel in data.chunks_exact(samples * 2) {
+                let s = |index: usize| scale_16(pixel[index * 2], pixel[index * 2 + 1]);
+                match samples {
+                    1 => out.extend_from_slice(&[s(0), s(0), s(0), 255]),
+                    2 => out.extend_from_slice(&[s(0), s(0), s(0), s(1)]),
+                    3 => out.extend_from_slice(&[s(0), s(1), s(2), 255]),
+                    _ => out.extend_from_slice(&[s(0), s(1), s(2), s(3)]),
+                }
+            }
+        }
+        _ => {
+            return Err(ImageError::Decode {
+                format: ImageFormat::Png,
+                message: format!("unexpected decoder output: {bit_depth:?} bits"),
+            });
+        }
+    }
+    if out.len() != pixels * 4 {
+        return Err(ImageError::Decode {
+            format: ImageFormat::Png,
+            message: "the decoder returned a wrong number of pixels".to_owned(),
+        });
+    }
+    Ok(out)
+}
+
+/// Sets the pixels that the `tRNS` chunk makes transparent to `0, 0, 0, 0`, as
+/// pngjs does for grayscale and truecolor images. Only these pixels have an
+/// alpha of 0 in an image without an alpha channel.
+fn clear_transparent(rgba: &mut [u8]) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        if pixel[3] == 0 {
+            pixel.copy_from_slice(&[0, 0, 0, 0]);
+        }
+    }
+}
+
+/// Decodes the default image of a PNG file.
+pub(crate) fn decode(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, ImageError> {
+    let PixelFormat::Rgba8 = options.pixel_format;
+    let mut decoder = png_decoder(data, options.png.check_crc);
+    decoder.set_transformations(Transformations::EXPAND);
+    let mut reader = decoder.read_info().map_err(decode_error)?;
+    let info = image_info(reader.info());
+
+    let pixels = u64::from(info.width) * u64::from(info.height);
+    if pixels > options.max_pixels {
+        return Err(ImageError::Limit {
+            format: ImageFormat::Png,
+            dimensions: info.dimensions(),
+            max_pixels: options.max_pixels,
+        });
+    }
+    let pixels = usize::try_from(pixels)
+        .ok()
+        .filter(|pixels| pixels.checked_mul(4).is_some())
+        .ok_or_else(|| ImageError::Limit {
+            format: ImageFormat::Png,
+            dimensions: info.dimensions(),
+            max_pixels: options.max_pixels,
+        })?;
+
+    let size = reader
+        .output_buffer_size()
+        .ok_or_else(|| ImageError::Decode {
+            format: ImageFormat::Png,
+            message: "the image is too large".to_owned(),
+        })?;
+    let mut buffer = vec![0; size];
+    let output = reader.next_frame(&mut buffer).map_err(decode_error)?;
+    buffer.truncate(output.buffer_size());
+    let mut rgba = to_rgba8(buffer, output.color_type, output.bit_depth, pixels)?;
+    let details = info.png().expect("PNG info");
+    if details.color_type != PngColorType::Indexed && reader.info().trns.is_some() {
+        clear_transparent(&mut rgba);
+    }
+
+    let (width, height, rgba) = match options.orientation {
+        Orientation::Apply => apply_orientation(info.orientation, info.width, info.height, rgba),
+        Orientation::Ignore => (info.width, info.height, rgba),
+    };
+    let image = RawImage::new(width, height, PixelFormat::Rgba8, rgba)?;
+    Ok(DecodedImage { image, info })
+}
+
+/// Blends a color channel with the background as pngjs does:
+/// `round((1 - a) * background + a * color)` with `a = alpha / 255`.
+fn blend(color: u8, alpha: f64, background: u8) -> u8 {
+    ((1.0 - alpha) * f64::from(background) + alpha * f64::from(color))
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
+/// The gray value of pngjs: `trunc((r + g + b) / 3)`.
+const fn gray(r: u8, g: u8, b: u8) -> u8 {
+    ((r as u16 + g as u16 + b as u16) / 3) as u8
+}
+
+/// The pixels and the PNG settings of an image to encode.
+struct Packed {
+    color_type: ColorType,
+    bit_depth: BitDepth,
+    data: Vec<u8>,
+    palette: Option<Vec<u8>>,
+    trns: Option<Vec<u8>>,
+}
+
+impl Packed {
+    fn simple(color_type: ColorType, data: Vec<u8>) -> Self {
+        Self {
+            color_type,
+            bit_depth: BitDepth::Eight,
+            data,
+            palette: None,
+            trns: None,
+        }
+    }
+}
+
+fn pack_flattened(rgba: &[u8], background: [u8; 3], gray_output: bool) -> Vec<u8> {
+    let samples = if gray_output { 1 } else { 3 };
+    let mut out = Vec::with_capacity(rgba.len() / 4 * samples);
+    for pixel in rgba.as_chunks::<4>().0.iter() {
+        let alpha = f64::from(pixel[3]) / 255.0;
+        let r = blend(pixel[0], alpha, background[0]);
+        let g = blend(pixel[1], alpha, background[1]);
+        let b = blend(pixel[2], alpha, background[2]);
+        if gray_output {
+            out.push(gray(r, g, b));
+        } else {
+            out.extend_from_slice(&[r, g, b]);
+        }
+    }
+    out
+}
+
+/// Packs indexed pixels with `bits` bits for each pixel. Each row starts on
+/// a new byte.
+fn pack_indices(indices: &[u8], width: usize, bits: u8) -> Vec<u8> {
+    if bits == 8 {
+        return indices.to_vec();
+    }
+    let per_byte = usize::from(8 / bits);
+    let row_bytes = width.div_ceil(per_byte);
+    let mut out = Vec::with_capacity(row_bytes * (indices.len() / width));
+    for row in indices.chunks_exact(width) {
+        for chunk in row.chunks(per_byte) {
+            let mut byte = 0u8;
+            for (i, &index) in chunk.iter().enumerate() {
+                byte |= index << (8 - bits as usize * (i + 1));
+            }
+            out.push(byte);
+        }
+    }
+    out
+}
+
+/// Selects the smallest lossless color type and packs the pixels.
+fn pack_auto(rgba: &[u8], width: usize) -> Packed {
+    let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+    let grayscale = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| p[0] == p[1] && p[1] == p[2]);
+    if grayscale && opaque {
+        return Packed::simple(
+            ColorType::Grayscale,
+            rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect(),
+        );
+    }
+
+    // Try a palette of 256 colors or fewer.
+    let mut colors: Vec<u32> = Vec::new();
+    let mut lookup = std::collections::HashMap::new();
+    let mut indices = Vec::with_capacity(rgba.len() / 4);
+    let mut fits = true;
+    for pixel in rgba.as_chunks::<4>().0.iter() {
+        let key = u32::from_be_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
+        let index = match lookup.get(&key) {
+            Some(&index) => index,
+            None => {
+                if colors.len() == 256 {
+                    fits = false;
+                    break;
+                }
+                let index = colors.len() as u8;
+                colors.push(key);
+                lookup.insert(key, index);
+                index
+            }
+        };
+        indices.push(index);
+    }
+    if fits {
+        // Put the transparent colors first, so that the tRNS chunk is short.
+        let mut order: Vec<usize> = (0..colors.len()).collect();
+        order.sort_by_key(|&i| colors[i] & 0xff == 0xff);
+        let mut remap = vec![0u8; colors.len()];
+        for (new, &old) in order.iter().enumerate() {
+            remap[old] = new as u8;
+        }
+        let mut palette = Vec::with_capacity(colors.len() * 3);
+        let mut trns = Vec::new();
+        for &old in &order {
+            let [r, g, b, a] = colors[old].to_be_bytes();
+            palette.extend_from_slice(&[r, g, b]);
+            if a != 255 {
+                trns.push(a);
+            }
+        }
+        for index in &mut indices {
+            *index = remap[usize::from(*index)];
+        }
+        let bits = match colors.len() {
+            0..=2 => 1,
+            3..=4 => 2,
+            5..=16 => 4,
+            _ => 8,
+        };
+        let bit_depth = match bits {
+            1 => BitDepth::One,
+            2 => BitDepth::Two,
+            4 => BitDepth::Four,
+            _ => BitDepth::Eight,
+        };
+        return Packed {
+            color_type: ColorType::Indexed,
+            bit_depth,
+            data: pack_indices(&indices, width, bits),
+            palette: Some(palette),
+            trns: (!trns.is_empty()).then_some(trns),
+        };
+    }
+
+    if grayscale {
+        return Packed::simple(
+            ColorType::GrayscaleAlpha,
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[3]])
+                .collect(),
+        );
+    }
+    if opaque {
+        return Packed::simple(
+            ColorType::Rgb,
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[1], p[2]])
+                .collect(),
+        );
+    }
+    Packed::simple(ColorType::Rgba, rgba.to_vec())
+}
+
+/// Encodes a raw image as a PNG file.
+pub(crate) fn encode(
+    image: RawImageRef<'_>,
+    options: &PngEncodeOptions,
+) -> Result<Vec<u8>, ImageError> {
+    let PixelFormat::Rgba8 = image.pixel_format();
+    let rgba = image.data();
+    let background = options.background.unwrap_or(WHITE);
+    let packed = match options.color_type {
+        PngEncodeColorType::Rgba => Packed::simple(ColorType::Rgba, rgba.to_vec()),
+        PngEncodeColorType::Rgb => {
+            Packed::simple(ColorType::Rgb, pack_flattened(rgba, background, false))
+        }
+        PngEncodeColorType::Gray => {
+            Packed::simple(ColorType::Grayscale, pack_flattened(rgba, background, true))
+        }
+        PngEncodeColorType::GrayAlpha => Packed::simple(
+            ColorType::GrayscaleAlpha,
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [gray(p[0], p[1], p[2]), p[3]])
+                .collect(),
+        ),
+        PngEncodeColorType::Auto => pack_auto(rgba, image.width() as usize),
+    };
+
+    let mut out = Vec::new();
+    let mut encoder = ::png::Encoder::new(&mut out, image.width(), image.height());
+    encoder.set_color(packed.color_type);
+    encoder.set_depth(packed.bit_depth);
+    encoder.set_compression(options.compression.to_png());
+    if let Some(filter) = options.filter {
+        encoder.set_filter(filter.to_png());
+    }
+    if let Some(palette) = packed.palette {
+        encoder.set_palette(palette);
+    }
+    if let Some(trns) = packed.trns {
+        encoder.set_trns(trns);
+    }
+    let mut writer = encoder.write_header().map_err(encode_error)?;
+    writer
+        .write_image_data(&packed.data)
+        .map_err(encode_error)?;
+    writer.finish().map_err(encode_error)?;
+    Ok(out)
+}
+
+impl ImageInfo {
+    /// The PNG fields, when the file is a PNG file.
+    pub fn png(&self) -> Option<&PngDetails> {
+        match &self.details {
+            FormatDetails::Png(details) => Some(details),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::{
+        EncodeOptions, ReadInfoOptions, decode as decode_any, encode as encode_any,
+    };
+    use crate::error::Dimensions;
+
+    fn rgba_image(width: u32, height: u32, seed: u32) -> RawImage {
+        let mut state = seed;
+        let data = (0..width * height * 4)
+            .map(|_| {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (state >> 16) as u8
+            })
+            .collect();
+        RawImage::new(width, height, PixelFormat::Rgba8, data).unwrap()
+    }
+
+    fn encode_png(image: &RawImage, options: PngEncodeOptions) -> Vec<u8> {
+        encode_any(image.as_ref(), &EncodeOptions::Png(options)).unwrap()
+    }
+
+    fn decode_png(data: &[u8]) -> DecodedImage {
+        decode_any(data, &DecodeOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn round_trips_rgba() {
+        let image = rgba_image(13, 7, 1);
+        for compression in PngCompression::ALL {
+            let data = encode_png(
+                &image,
+                PngEncodeOptions {
+                    compression: *compression,
+                    ..PngEncodeOptions::default()
+                },
+            );
+            let decoded = decode_png(&data);
+            assert_eq!(decoded.image, image);
+            let details = decoded.info.png().unwrap();
+            assert_eq!(details.color_type, PngColorType::Rgba);
+            assert_eq!(details.bit_depth, 8);
+            assert!(decoded.info.has_alpha);
+        }
+    }
+
+    #[test]
+    fn auto_color_type_is_lossless() {
+        let opaque_gray = RawImage::new(
+            3,
+            1,
+            PixelFormat::Rgba8,
+            vec![1, 1, 1, 255, 2, 2, 2, 255, 3, 3, 3, 255],
+        )
+        .unwrap();
+        let few_colors = RawImage::new(
+            5,
+            2,
+            PixelFormat::Rgba8,
+            [[255, 0, 0, 255], [0, 0, 255, 128], [0, 255, 0, 255]]
+                .iter()
+                .cycle()
+                .take(10)
+                .flatten()
+                .copied()
+                .collect(),
+        )
+        .unwrap();
+        let many_colors = rgba_image(40, 40, 2);
+        let cases = [
+            (&opaque_gray, PngColorType::Gray),
+            (&few_colors, PngColorType::Indexed),
+            (&many_colors, PngColorType::Rgba),
+        ];
+        for (image, color_type) in cases {
+            let data = encode_png(
+                image,
+                PngEncodeOptions {
+                    color_type: PngEncodeColorType::Auto,
+                    ..PngEncodeOptions::default()
+                },
+            );
+            let decoded = decode_png(&data);
+            assert_eq!(&decoded.image, image);
+            assert_eq!(decoded.info.png().unwrap().color_type, color_type);
+        }
+    }
+
+    #[test]
+    fn flattens_alpha_like_pngjs() {
+        let image = RawImage::new(1, 1, PixelFormat::Rgba8, vec![200, 100, 0, 128]).unwrap();
+        let data = encode_png(
+            &image,
+            PngEncodeOptions {
+                color_type: PngEncodeColorType::Rgb,
+                background: Some([0, 0, 255]),
+                ..PngEncodeOptions::default()
+            },
+        );
+        // round((1 - 128/255) * bg + 128/255 * c)
+        assert_eq!(decode_png(&data).image.data(), &[100, 50, 127, 255]);
+
+        let data = encode_png(
+            &image,
+            PngEncodeOptions {
+                color_type: PngEncodeColorType::GrayAlpha,
+                ..PngEncodeOptions::default()
+            },
+        );
+        assert_eq!(decode_png(&data).image.data(), &[100, 100, 100, 128]);
+    }
+
+    #[test]
+    fn scales_16_bit_samples_with_rounding() {
+        assert_eq!(scale_16(0, 0), 0);
+        assert_eq!(scale_16(0xff, 0xff), 255);
+        assert_eq!(scale_16(0x00, 0x80), 0);
+        assert_eq!(scale_16(0x00, 0x81), 1);
+        assert_eq!(scale_16(0x12, 0xff), 0x13);
+        for value in 0..=u16::MAX {
+            let expected = (f64::from(value) * 255.0 / 65535.0 + 0.5).floor() as u8;
+            let [high, low] = value.to_be_bytes();
+            assert_eq!(scale_16(high, low), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn reads_info_without_decoding() {
+        let data = encode_png(&rgba_image(9, 4, 3), PngEncodeOptions::default());
+        let info = crate::codec::read_info(&data[..60], &ReadInfoOptions::default());
+        // The IDAT chunk is incomplete, but the header is complete.
+        let info = info.unwrap();
+        assert_eq!((info.width, info.height), (9, 4));
+        assert_eq!(info.frame_count, 1);
+        assert_eq!(info.orientation, 1);
+        assert_eq!(info.png().unwrap().gamma, None);
+    }
+
+    #[test]
+    fn reports_decode_errors() {
+        let data = encode_png(&rgba_image(9, 4, 4), PngEncodeOptions::default());
+        let truncated = decode_any(&data[..data.len() - 20], &DecodeOptions::default());
+        assert!(
+            matches!(truncated, Err(ImageError::Decode { .. })),
+            "{truncated:?}"
+        );
+
+        let mut corrupted = data.clone();
+        corrupted[20] ^= 0xff;
+        let result = decode_any(&corrupted, &DecodeOptions::default());
+        assert!(
+            matches!(result, Err(ImageError::Decode { .. })),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn enforces_the_pixel_limit() {
+        let data = encode_png(&rgba_image(9, 4, 5), PngEncodeOptions::default());
+        let options = DecodeOptions {
+            max_pixels: 35,
+            ..DecodeOptions::default()
+        };
+        assert!(matches!(
+            decode_any(&data, &options),
+            Err(ImageError::Limit { max_pixels: 35, .. })
+        ));
+    }
+
+    #[test]
+    fn applies_exif_orientation() {
+        // A 2x1 image with an eXIf chunk that holds orientation 6.
+        let image =
+            RawImage::new(2, 1, PixelFormat::Rgba8, vec![1, 0, 0, 255, 2, 0, 0, 255]).unwrap();
+        let png = encode_png(&image, PngEncodeOptions::default());
+        let exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        let mut chunk = Vec::new();
+        chunk.extend_from_slice(&(exif.len() as u32).to_be_bytes());
+        let mut body = b"eXIf".to_vec();
+        body.extend_from_slice(exif);
+        chunk.extend_from_slice(&body);
+        chunk.extend_from_slice(&crc32(&body).to_be_bytes());
+        // Insert the chunk after IHDR (8 + 25 bytes).
+        let mut data = png[..33].to_vec();
+        data.extend_from_slice(&chunk);
+        data.extend_from_slice(&png[33..]);
+
+        let decoded = decode_png(&data);
+        assert_eq!(decoded.info.orientation, 6);
+        assert_eq!(
+            decoded.image.dimensions(),
+            Dimensions {
+                width: 1,
+                height: 2
+            }
+        );
+        assert_eq!(decoded.image.data(), &[1, 0, 0, 255, 2, 0, 0, 255]);
+
+        let options = DecodeOptions {
+            orientation: Orientation::Ignore,
+            ..DecodeOptions::default()
+        };
+        let decoded = decode_any(&data, &options).unwrap();
+        assert_eq!(
+            decoded.image.dimensions(),
+            Dimensions {
+                width: 2,
+                height: 1
+            }
+        );
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+}

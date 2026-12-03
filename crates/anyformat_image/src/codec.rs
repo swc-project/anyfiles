@@ -1,0 +1,267 @@
+//! Format-independent entry points: read info, decode, and encode.
+
+use crate::error::{Dimensions, ImageError, Operation};
+use crate::png::{PngDecodeOptions, PngDetails, PngEncodeOptions};
+use crate::raw::{PixelFormat, RawImage, RawImageRef};
+use crate::{ImageFormat, detect};
+
+/// Which operations are available for a format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct FormatSupport {
+    /// The format.
+    pub format: ImageFormat,
+    /// `read_info` can read files of the format.
+    pub read_info: bool,
+    /// `decode` can decode files of the format.
+    pub decode: bool,
+    /// `encode` can encode files of the format.
+    pub encode: bool,
+}
+
+/// Returns the operations that are available for `format`.
+pub const fn format_support(format: ImageFormat) -> FormatSupport {
+    let png = matches!(format, ImageFormat::Png);
+    FormatSupport {
+        format,
+        read_info: png,
+        decode: png,
+        encode: png,
+    }
+}
+
+/// The fields of [`ImageInfo`] that only one format has.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum FormatDetails {
+    /// The fields of a PNG file.
+    Png(PngDetails),
+}
+
+/// The header and the metadata of an encoded image.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ImageInfo {
+    /// The format of the file.
+    pub format: ImageFormat,
+    /// The width that the file stores, before the orientation is applied.
+    pub width: u32,
+    /// The height that the file stores, before the orientation is applied.
+    pub height: u32,
+    /// The image has an alpha channel or transparent pixels.
+    pub has_alpha: bool,
+    /// The number of frames, pages, or sub-images. 1 for a still image.
+    pub frame_count: u32,
+    /// The EXIF orientation from 1 to 8. 1 when the file has no orientation.
+    pub orientation: u8,
+    /// The file contains an ICC profile.
+    pub has_icc_profile: bool,
+    /// The fields that only this format has.
+    pub details: FormatDetails,
+}
+
+impl ImageInfo {
+    /// The width and the height that the file stores.
+    pub const fn dimensions(&self) -> Dimensions {
+        Dimensions {
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
+/// Options of [`read_info`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReadInfoOptions {
+    /// Accept only these formats. `None` accepts every format.
+    pub formats: Option<Vec<ImageFormat>>,
+}
+
+/// What the decoder does with the EXIF orientation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Orientation {
+    /// Rotate and flip the pixels as the orientation tells, as browsers do.
+    #[default]
+    Apply,
+    /// Return the pixels as the file stores them.
+    Ignore,
+}
+
+impl Orientation {
+    /// Returns the identifier of the value, for example `"apply"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Apply => "apply",
+            Self::Ignore => "ignore",
+        }
+    }
+
+    /// Returns the value with the identifier `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "apply" => Some(Self::Apply),
+            "ignore" => Some(Self::Ignore),
+            _ => None,
+        }
+    }
+}
+
+/// The default value of [`DecodeOptions::max_pixels`]: 16384 * 16384.
+pub const DEFAULT_MAX_PIXELS: u64 = 16384 * 16384;
+
+/// Options of [`decode`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DecodeOptions {
+    /// Accept only these formats. `None` accepts every format that has a
+    /// decoder.
+    pub formats: Option<Vec<ImageFormat>>,
+    /// The maximum value of width * height.
+    pub max_pixels: u64,
+    /// What the decoder does with the EXIF orientation.
+    pub orientation: Orientation,
+    /// The pixel format of the output.
+    pub pixel_format: PixelFormat,
+    /// Options for PNG files.
+    pub png: PngDecodeOptions,
+}
+
+impl Default for DecodeOptions {
+    fn default() -> Self {
+        Self {
+            formats: None,
+            max_pixels: DEFAULT_MAX_PIXELS,
+            orientation: Orientation::Apply,
+            pixel_format: PixelFormat::Rgba8,
+            png: PngDecodeOptions::default(),
+        }
+    }
+}
+
+/// A decoded image and the metadata of its file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedImage {
+    /// The pixels.
+    pub image: RawImage,
+    /// The metadata of the file.
+    pub info: ImageInfo,
+}
+
+/// Options of [`encode`]. The variant selects the output format.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EncodeOptions {
+    /// Encode a PNG file.
+    Png(PngEncodeOptions),
+}
+
+impl EncodeOptions {
+    /// The output format.
+    pub const fn format(&self) -> ImageFormat {
+        match self {
+            Self::Png(_) => ImageFormat::Png,
+        }
+    }
+}
+
+fn select_format(
+    data: &[u8],
+    formats: Option<&[ImageFormat]>,
+    operation: Operation,
+) -> Result<ImageFormat, ImageError> {
+    let format = detect(data).ok_or(ImageError::UnsupportedFormat {
+        format: None,
+        operation,
+    })?;
+    let support = format_support(format);
+    let available = match operation {
+        Operation::ReadInfo => support.read_info,
+        Operation::Decode => support.decode,
+        Operation::Encode => support.encode,
+    };
+    let allowed = formats.is_none_or(|formats| formats.contains(&format));
+    if !available || !allowed {
+        return Err(ImageError::UnsupportedFormat {
+            format: Some(format),
+            operation,
+        });
+    }
+    Ok(format)
+}
+
+/// Parses the header and the metadata of an encoded image. Does not
+/// decompress the pixel data.
+pub fn read_info(data: &[u8], options: &ReadInfoOptions) -> Result<ImageInfo, ImageError> {
+    match select_format(data, options.formats.as_deref(), Operation::ReadInfo)? {
+        ImageFormat::Png => crate::png::read_info(data),
+        format => Err(ImageError::UnsupportedFormat {
+            format: Some(format),
+            operation: Operation::ReadInfo,
+        }),
+    }
+}
+
+/// Decodes an encoded image. Detects the format with [`detect`].
+pub fn decode(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, ImageError> {
+    match select_format(data, options.formats.as_deref(), Operation::Decode)? {
+        ImageFormat::Png => crate::png::decode(data, options),
+        format => Err(ImageError::UnsupportedFormat {
+            format: Some(format),
+            operation: Operation::Decode,
+        }),
+    }
+}
+
+/// Encodes a raw image in the format that `options` selects.
+pub fn encode(image: RawImageRef<'_>, options: &EncodeOptions) -> Result<Vec<u8>, ImageError> {
+    match options {
+        EncodeOptions::Png(options) => crate::png::encode(image, options),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unsupported_formats() {
+        let jpeg = b"\xff\xd8\xff\xe0\0\x10JFIF\0";
+        assert_eq!(
+            decode(jpeg, &DecodeOptions::default()),
+            Err(ImageError::UnsupportedFormat {
+                format: Some(ImageFormat::Jpeg),
+                operation: Operation::Decode,
+            })
+        );
+        assert_eq!(
+            read_info(b"plain text", &ReadInfoOptions::default()),
+            Err(ImageError::UnsupportedFormat {
+                format: None,
+                operation: Operation::ReadInfo,
+            })
+        );
+    }
+
+    #[test]
+    fn honors_the_format_list() {
+        let png = b"\x89PNG\r\n\x1a\n";
+        let options = DecodeOptions {
+            formats: Some(vec![ImageFormat::Jpeg]),
+            ..DecodeOptions::default()
+        };
+        assert_eq!(
+            decode(png, &options),
+            Err(ImageError::UnsupportedFormat {
+                format: Some(ImageFormat::Png),
+                operation: Operation::Decode,
+            })
+        );
+    }
+
+    #[test]
+    fn reports_format_support() {
+        assert!(format_support(ImageFormat::Png).decode);
+        assert!(!format_support(ImageFormat::Jpeg).decode);
+    }
+}
