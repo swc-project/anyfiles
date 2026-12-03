@@ -38,6 +38,10 @@
     "test": "node --test"
   },
   "devDependencies": {
-    "@napi-rs/cli": "catalog:"
+    "@napi-rs/cli": "catalog:",
+    "pixelmatch": "8.0.0",
+    "pixelmatch-6": "npm:pixelmatch@6.0.0",
+    "pixelmatch-7": "npm:pixelmatch@7.2.0",
+    "pngjs": "7.0.0"
   }
 }

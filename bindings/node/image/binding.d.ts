@@ -9,6 +9,96 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+/** Compares two images on the thread pool. */
+export declare function compareImages(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: CompareOptions | undefined | null): Promise<CompareResult>
+
+/** Compares two images that are raw images or encoded files. */
+export declare function compareImagesSync(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: CompareOptions | undefined | null): CompareResult
+
+/** Options of `compareImages`. */
+export interface CompareOptions {
+  /** 'pixelmatch8', 'pixelmatch7', or 'pixelmatch6'. */
+  algorithm?: string
+  /** From 0 to 1. */
+  threshold?: number
+  /** Count anti-aliased pixels as differences. */
+  includeAA?: boolean
+  /** The opacity of unchanged pixels in the diff image. */
+  alpha?: number
+  /** The color of anti-aliased pixels. */
+  aaColor?: Array<number>
+  /** The color of different pixels. */
+  diffColor?: Array<number>
+  /** The color of different pixels that are darker in the second image. */
+  diffColorAlt?: Array<number> | null
+  /** Draw the diff on a transparent background. */
+  diffMask?: boolean
+  /** Blend semi-transparent pixels with a checkerboard. */
+  checkerboard?: boolean
+  /** Also calculate the largest diff count in any N x N window. */
+  windowSize?: number | null
+  /** One byte for each pixel. The comparison skips pixels with a non-zero value. */
+  ignoreMask?: Uint8Array | Uint8ClampedArray | null
+  /** The decode options for inputs that are encoded files. */
+  decode?: DecodeOptions
+  /** 'raw' or encode options. */
+  diff?: 'raw' | EncodeOptions | null
+}
+
+/** The result of `compareImages`. */
+export interface CompareResult {
+  /** The width of the images. */
+  width: number
+  /** The height of the images. */
+  height: number
+  /** The number of different pixels. */
+  diffPixels: number
+  /** The number of different pixels that the comparison ignored as anti-aliasing. */
+  antialiasedPixels: number
+  /** The largest number of different pixels in any window. */
+  windowDiffPixels: number | null
+  /** The smallest rectangle that contains all different pixels. */
+  diffBounds: Rect | null
+  /** The diff image when `diff` is 'raw'. */
+  diffImage: RawImage | null
+  /** The encoded diff image when `diff` is encode options. */
+  diffEncoded: Buffer | null
+}
+
+/** Decodes an encoded image on the thread pool. */
+export declare function decode(data: Uint8Array, options?: DecodeOptions | undefined | null): Promise<DecodedImage>
+
+/** A decoded image and the metadata of its file. */
+export interface DecodedImage {
+  /** The width in pixels, after the orientation is applied. */
+  width: number
+  /** The height in pixels, after the orientation is applied. */
+  height: number
+  /** The pixel format. */
+  pixelFormat: string
+  /** The pixel data. */
+  data: Buffer
+  /** The metadata of the file. */
+  info: ImageInfo
+}
+
+/** Options of `decode`. */
+export interface DecodeOptions {
+  /** Accept only these formats. */
+  formats?: Array<string>
+  /** The maximum value of width * height. */
+  maxPixels?: number
+  /** 'apply' or 'ignore'. */
+  orientation?: string
+  /** The pixel format of the output. */
+  pixelFormat?: string
+  /** Options for PNG files. */
+  png?: PngDecodeOptionsInput
+}
+
+/** Decodes an encoded image. */
+export declare function decodeSync(data: Uint8Array, options?: DecodeOptions | undefined | null): DecodedImage
+
 /**
  * Identifies the image format of `data` from its leading bytes.
  *
@@ -22,6 +112,128 @@ export interface DetectedFormat {
   format: string
   /** The most common MIME type of the format. */
   mimeType: string
+}
+
+/** Encodes a raw image on the thread pool. */
+export declare function encode(image: RawImageInput, options: EncodeOptions): Promise<Buffer>
+
+/** Options of `encode`. `format` selects the output format. */
+export interface EncodeOptions {
+  /** The output format. */
+  format: string
+  /** The background color for an output without alpha. */
+  background?: Array<number>
+  /** PNG: the color type. */
+  colorType?: string
+  /** PNG: the compression level. */
+  compression?: string
+  /** PNG: the scanline filter. */
+  filter?: string
+}
+
+/** Encodes a raw image in the format that `options.format` selects. */
+export declare function encodeSync(image: RawImageInput, options: EncodeOptions): Buffer
+
+/** The operations that are available for a format. */
+export interface FormatSupport {
+  /** The format. */
+  format: string
+  /** The MIME type of the format. */
+  mimeType: string
+  /** `readImageInfo` can read files of the format. */
+  readInfo: boolean
+  /** `decode` can decode files of the format. */
+  decode: boolean
+  /** `encode` can encode files of the format. */
+  encode: boolean
+}
+
+/** The header and the metadata of an encoded image. */
+export interface ImageInfo {
+  /** The format of the file. */
+  format: string
+  /** The MIME type of the format. */
+  mimeType: string
+  /** The width that the file stores. */
+  width: number
+  /** The height that the file stores. */
+  height: number
+  /** The image has an alpha channel or transparent pixels. */
+  hasAlpha: boolean
+  /** The number of frames, pages, or sub-images. */
+  frameCount: number
+  /** The EXIF orientation from 1 to 8. */
+  orientation: number
+  /** The file contains an ICC profile. */
+  hasIccProfile: boolean
+  /** PNG: the bit depth of each sample. */
+  bitDepth: number | null
+  /** PNG: the color type. */
+  colorType: string | null
+  /** PNG: the file uses Adam7 interlacing. */
+  interlaced: boolean | null
+  /** PNG: the value of the gAMA chunk. */
+  gamma: number | null
+}
+
+/**
+ * Returns the operations that are available for each format. The public
+ * API exposes the result as the `formatSupport` constant.
+ */
+export declare function listFormatSupport(): Array<FormatSupport>
+
+/** Decode options for PNG files. */
+export interface PngDecodeOptionsInput {
+  /** Verify the CRC of each chunk. Default: true. */
+  checkCrc?: boolean
+}
+
+/** A raw image that a function returns. */
+export interface RawImage {
+  /** The width in pixels. */
+  width: number
+  /** The height in pixels. */
+  height: number
+  /** The pixel format. */
+  pixelFormat: string
+  /** The pixel data. */
+  data: Buffer
+}
+
+/** A raw image from JavaScript: pixels in memory, not an encoded file. */
+export interface RawImageInput {
+  /** The width in pixels. */
+  width: number
+  /** The height in pixels. */
+  height: number
+  /** The pixel format. Default: 'rgba8'. */
+  pixelFormat?: string
+  /** The pixel data. */
+  data: Uint8Array | Uint8ClampedArray
+}
+
+/** Reads the header and the metadata of an encoded image on the thread pool. */
+export declare function readImageInfo(data: Uint8Array, options?: ReadImageInfoOptions | undefined | null): Promise<ImageInfo>
+
+/** Options of `readImageInfo`. */
+export interface ReadImageInfoOptions {
+  /** Accept only these formats. */
+  formats?: Array<string>
+}
+
+/** Reads the header and the metadata of an encoded image. */
+export declare function readImageInfoSync(data: Uint8Array, options?: ReadImageInfoOptions | undefined | null): ImageInfo
+
+/** A rectangle in pixels. */
+export interface Rect {
+  /** The left edge. */
+  x: number
+  /** The top edge. */
+  y: number
+  /** The width. */
+  width: number
+  /** The height. */
+  height: number
 }
 
 /** Returns the identifiers of every format that `detect` can return. */

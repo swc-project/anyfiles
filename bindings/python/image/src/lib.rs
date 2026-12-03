@@ -1,7 +1,90 @@
 //! Python binding for `anyformat_image`.
 
-use anyformat_image::ImageFormat;
+use anyformat_image::compare::{
+    Algorithm, CompareImagesOptions, CompareImagesResult, DiffOutput, ImageInput,
+};
+use anyformat_image::png::{
+    PngCompression, PngDecodeOptions as CorePngDecodeOptions, PngEncodeColorType,
+    PngEncodeOptions as CorePngEncodeOptions, PngFilter,
+};
+use anyformat_image::{FormatDetails, ImageError, ImageFormat, Orientation, PixelFormat};
+use pyo3::create_exception;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyString, PyTuple};
+
+create_exception!(
+    anyformat_image,
+    UnsupportedFormatError,
+    PyValueError,
+    "The format is unknown, has no implementation of the operation, or is not allowed."
+);
+create_exception!(
+    anyformat_image,
+    ImageDecodeError,
+    PyValueError,
+    "The data is not a valid file of its format."
+);
+create_exception!(
+    anyformat_image,
+    ImageEncodeError,
+    PyValueError,
+    "The encoder cannot encode the image with the options."
+);
+create_exception!(
+    anyformat_image,
+    ImageLimitError,
+    PyValueError,
+    "The image has more pixels than `max_pixels` allows."
+);
+create_exception!(
+    anyformat_image,
+    InvalidImageError,
+    PyValueError,
+    "The dimensions or the pixel data of a raw image are not valid."
+);
+create_exception!(
+    anyformat_image,
+    ImageSizeMismatchError,
+    PyValueError,
+    "The two images have different dimensions."
+);
+
+/// Converts an error of the family crate to a Python exception.
+fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
+    let message = error.to_string();
+    let err = match &error {
+        ImageError::UnsupportedFormat { .. } => UnsupportedFormatError::new_err(message),
+        ImageError::Decode { .. } => ImageDecodeError::new_err(message),
+        ImageError::Encode { .. } => ImageEncodeError::new_err(message),
+        ImageError::Limit { .. } => ImageLimitError::new_err(message),
+        ImageError::InvalidImage { .. } => InvalidImageError::new_err(message),
+        ImageError::SizeMismatch { .. } => ImageSizeMismatchError::new_err(message),
+        _ => PyValueError::new_err(message),
+    };
+    let value = err.value(py);
+    let set = || -> PyResult<()> {
+        if !matches!(
+            error,
+            ImageError::InvalidImage { .. } | ImageError::InvalidArgument { .. }
+        ) {
+            value.setattr("format", error.format().map(ImageFormat::as_str))?;
+        }
+        if let ImageError::SizeMismatch { expected, actual } = &error {
+            value.setattr("expected", (expected.width, expected.height))?;
+            value.setattr("actual", (actual.width, actual.height))?;
+        }
+        Ok(())
+    };
+    match set() {
+        Ok(()) => err,
+        Err(other) => other,
+    }
+}
+
+fn invalid_image(message: String) -> PyErr {
+    InvalidImageError::new_err(message)
+}
 
 /// A format identified by `detect`.
 #[pyclass(frozen, eq, hash, get_all, module = "anyformat_image")]
@@ -44,10 +127,773 @@ fn supported_formats() -> Vec<&'static str> {
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// Arguments
+// ---------------------------------------------------------------------------
+
+/// Returns the bytes of a bytes-like object. `bytes` is not copied. Other
+/// objects that support the buffer protocol are copied once.
+fn bytes_of<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
+    if let Ok(bytes) = data.cast::<PyBytes>() {
+        return Ok(bytes.clone());
+    }
+    if data.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "expected a bytes-like object, not str",
+        ));
+    }
+    let builtins = data.py().import("builtins")?;
+    let view = builtins
+        .getattr("memoryview")?
+        .call1((data,))
+        .map_err(|_| {
+            PyTypeError::new_err(format!(
+                "expected a bytes-like object, not {}",
+                data.get_type()
+                    .name()
+                    .map_or_else(|_| "?".to_owned(), |n| n.to_string())
+            ))
+        })?;
+    Ok(view.call_method0("tobytes")?.cast_into::<PyBytes>()?)
+}
+
+fn parse_format(name: &str) -> PyResult<ImageFormat> {
+    ImageFormat::ALL
+        .iter()
+        .copied()
+        .find(|format| format.as_str() == name)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown image format '{name}'")))
+}
+
+fn parse_formats(names: Option<Vec<String>>) -> PyResult<Option<Vec<ImageFormat>>> {
+    names
+        .map(|names| names.iter().map(|name| parse_format(name)).collect())
+        .transpose()
+}
+
+fn parse_name<T>(option: &str, value: &str, parse: impl Fn(&str) -> Option<T>) -> PyResult<T> {
+    parse(value).ok_or_else(|| PyValueError::new_err(format!("{option} has a bad value '{value}'")))
+}
+
+fn parse_color(option: &str, value: Option<(i64, i64, i64)>) -> PyResult<Option<[u8; 3]>> {
+    value
+        .map(
+            |(r, g, b)| match (u8::try_from(r), u8::try_from(g), u8::try_from(b)) {
+                (Ok(r), Ok(g), Ok(b)) => Ok([r, g, b]),
+                _ => Err(PyValueError::new_err(format!(
+                    "{option} must have three integers from 0 to 255"
+                ))),
+            },
+        )
+        .transpose()
+}
+
+fn dimension(name: &str, value: i64) -> PyResult<u32> {
+    u32::try_from(value)
+        .ok()
+        .filter(|value| (1..=anyformat_image::MAX_DIMENSION).contains(value))
+        .ok_or_else(|| {
+            invalid_image(format!(
+                "{name} must be an integer from 1 to {}, not {value}",
+                anyformat_image::MAX_DIMENSION
+            ))
+        })
+}
+
+// ---------------------------------------------------------------------------
+// Classes
+// ---------------------------------------------------------------------------
+
+/// The operations that are available for a format.
+#[pyclass(frozen, eq, get_all, module = "anyformat_image")]
+#[derive(PartialEq, Eq)]
+struct FormatSupport {
+    /// The format.
+    format: &'static str,
+    /// The MIME type of the format.
+    mime_type: &'static str,
+    /// `read_image_info` can read files of the format.
+    read_info: bool,
+    /// `decode` can decode files of the format.
+    decode: bool,
+    /// `encode` can encode files of the format.
+    encode: bool,
+}
+
+#[pymethods]
+impl FormatSupport {
+    fn __repr__(&self) -> String {
+        format!(
+            "FormatSupport(format='{}', read_info={}, decode={}, encode={})",
+            self.format,
+            py_bool(self.read_info),
+            py_bool(self.decode),
+            py_bool(self.encode)
+        )
+    }
+}
+
+fn py_bool(value: bool) -> &'static str {
+    if value { "True" } else { "False" }
+}
+
+/// A decoded image: pixels in memory, not an encoded file.
+#[pyclass(frozen, subclass, module = "anyformat_image")]
+struct RawImage {
+    width: u32,
+    height: u32,
+    pixel_format: PixelFormat,
+    data: Py<PyBytes>,
+}
+
+impl RawImage {
+    fn from_core(py: Python<'_>, image: anyformat_image::RawImage) -> Self {
+        Self {
+            width: image.width(),
+            height: image.height(),
+            pixel_format: image.pixel_format(),
+            data: PyBytes::new(py, image.data()).unbind(),
+        }
+    }
+
+    fn image<'a>(&self, data: &'a [u8]) -> anyformat_image::RawImageRef<'a> {
+        anyformat_image::RawImageRef::new(self.width, self.height, self.pixel_format, data)
+            .expect("checked in the constructor")
+    }
+}
+
+#[pymethods]
+impl RawImage {
+    #[new]
+    #[pyo3(signature = (width, height, data, pixel_format = "rgba8"))]
+    fn new(width: i64, height: i64, data: &Bound<'_, PyAny>, pixel_format: &str) -> PyResult<Self> {
+        let py = data.py();
+        let width = dimension("width", width)?;
+        let height = dimension("height", height)?;
+        let pixel_format = parse_name("pixel_format", pixel_format, PixelFormat::from_name)?;
+        let data = bytes_of(data)?;
+        anyformat_image::RawImageRef::new(width, height, pixel_format, data.as_bytes())
+            .map_err(|error| to_py_err(py, error))?;
+        Ok(Self {
+            width,
+            height,
+            pixel_format,
+            data: data.unbind(),
+        })
+    }
+
+    /// The width in pixels.
+    #[getter]
+    fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// The height in pixels.
+    #[getter]
+    fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// The pixel format.
+    #[getter]
+    fn pixel_format(&self) -> &'static str {
+        self.pixel_format.as_str()
+    }
+
+    /// The pixel data.
+    #[getter]
+    fn data(&self, py: Python<'_>) -> Py<PyBytes> {
+        self.data.clone_ref(py)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RawImage(width={}, height={}, pixel_format='{}')",
+            self.width,
+            self.height,
+            self.pixel_format.as_str()
+        )
+    }
+}
+
+/// The header and the metadata of an encoded image.
+#[pyclass(frozen, subclass, get_all, module = "anyformat_image")]
+struct ImageInfo {
+    /// The format of the file.
+    format: &'static str,
+    /// The MIME type of the format.
+    mime_type: &'static str,
+    /// The width that the file stores, before the orientation is applied.
+    width: u32,
+    /// The height that the file stores, before the orientation is applied.
+    height: u32,
+    /// The image has an alpha channel or transparent pixels.
+    has_alpha: bool,
+    /// The number of frames, pages, or sub-images. 1 for a still image.
+    frame_count: u32,
+    /// The EXIF orientation from 1 to 8. 1 when the file has no orientation.
+    orientation: u8,
+    /// The file contains an ICC profile.
+    has_icc_profile: bool,
+}
+
+#[pymethods]
+impl ImageInfo {
+    fn __repr__(&self) -> String {
+        format!(
+            "ImageInfo(format='{}', width={}, height={})",
+            self.format, self.width, self.height
+        )
+    }
+}
+
+/// The info of a PNG file.
+#[pyclass(frozen, extends = ImageInfo, get_all, module = "anyformat_image")]
+struct PngInfo {
+    /// The bit depth of each sample: 1, 2, 4, 8, or 16.
+    bit_depth: u8,
+    /// The color type: "gray", "gray-alpha", "rgb", "rgba", or "indexed".
+    color_type: &'static str,
+    /// The file uses Adam7 interlacing.
+    interlaced: bool,
+    /// The value of the gAMA chunk, or None when the file has no gAMA chunk.
+    gamma: Option<f64>,
+}
+
+#[pymethods]
+impl PngInfo {
+    fn __repr__(slf: &Bound<'_, Self>) -> String {
+        let base = slf.as_super().get();
+        let png = slf.get();
+        format!(
+            "PngInfo(width={}, height={}, bit_depth={}, color_type='{}')",
+            base.width, base.height, png.bit_depth, png.color_type
+        )
+    }
+}
+
+fn info_to_py(py: Python<'_>, info: anyformat_image::ImageInfo) -> PyResult<Py<PyAny>> {
+    let base = ImageInfo {
+        format: info.format.as_str(),
+        mime_type: info.format.mime_type(),
+        width: info.width,
+        height: info.height,
+        has_alpha: info.has_alpha,
+        frame_count: info.frame_count,
+        orientation: info.orientation,
+        has_icc_profile: info.has_icc_profile,
+    };
+    if let FormatDetails::Png(png) = info.details {
+        let initializer = PyClassInitializer::from(base).add_subclass(PngInfo {
+            bit_depth: png.bit_depth,
+            color_type: png.color_type.as_str(),
+            interlaced: png.interlaced,
+            gamma: png.gamma,
+        });
+        return Ok(Py::new(py, initializer)?.into_any());
+    }
+    Ok(Py::new(py, base)?.into_any())
+}
+
+/// A decoded image and the metadata of its file.
+#[pyclass(frozen, extends = RawImage, module = "anyformat_image")]
+struct DecodedImage {
+    info: Py<PyAny>,
+}
+
+#[pymethods]
+impl DecodedImage {
+    /// The metadata of the file.
+    #[getter]
+    fn info(&self, py: Python<'_>) -> Py<PyAny> {
+        self.info.clone_ref(py)
+    }
+
+    fn __repr__(slf: &Bound<'_, Self>) -> String {
+        let base = slf.as_super().get();
+        format!(
+            "DecodedImage(width={}, height={}, pixel_format='{}')",
+            base.width,
+            base.height,
+            base.pixel_format.as_str()
+        )
+    }
+}
+
+/// Decode options for PNG files.
+#[pyclass(frozen, get_all, module = "anyformat_image")]
+struct PngDecodeOptions {
+    /// Verify the CRC of each chunk.
+    check_crc: bool,
+}
+
+#[pymethods]
+impl PngDecodeOptions {
+    #[new]
+    #[pyo3(signature = (*, check_crc = true))]
+    fn new(check_crc: bool) -> Self {
+        Self { check_crc }
+    }
+}
+
+const DEFAULT_ORIENTATION: &str = "apply";
+const DEFAULT_PIXEL_FORMAT: &str = "rgba8";
+
+fn decode_options(
+    formats: Option<Vec<String>>,
+    max_pixels: u64,
+    orientation: &str,
+    pixel_format: &str,
+    png: Option<&PngDecodeOptions>,
+) -> PyResult<anyformat_image::DecodeOptions> {
+    if max_pixels == 0 {
+        return Err(PyValueError::new_err("max_pixels must be 1 or more"));
+    }
+    let mut options = anyformat_image::DecodeOptions::default();
+    options.formats = parse_formats(formats)?;
+    options.max_pixels = max_pixels;
+    options.orientation = parse_name("orientation", orientation, Orientation::from_name)?;
+    options.pixel_format = parse_name("pixel_format", pixel_format, PixelFormat::from_name)?;
+    if let Some(png) = png {
+        let mut png_options = CorePngDecodeOptions::default();
+        png_options.check_crc = png.check_crc;
+        options.png = png_options;
+    }
+    Ok(options)
+}
+
+/// Options of `decode`, for `compare_images`.
+#[pyclass(frozen, module = "anyformat_image")]
+struct DecodeOptions {
+    options: anyformat_image::DecodeOptions,
+}
+
+#[pymethods]
+impl DecodeOptions {
+    #[new]
+    #[pyo3(signature = (
+        *,
+        formats = None,
+        max_pixels = anyformat_image::DEFAULT_MAX_PIXELS,
+        orientation = DEFAULT_ORIENTATION,
+        pixel_format = DEFAULT_PIXEL_FORMAT,
+        png = None,
+    ))]
+    fn new(
+        formats: Option<Vec<String>>,
+        max_pixels: u64,
+        orientation: &str,
+        pixel_format: &str,
+        png: Option<PyRef<'_, PngDecodeOptions>>,
+    ) -> PyResult<Self> {
+        let options = decode_options(
+            formats,
+            max_pixels,
+            orientation,
+            pixel_format,
+            png.as_deref(),
+        )?;
+        Ok(Self { options })
+    }
+}
+
+/// Encode options for PNG files.
+#[pyclass(frozen, module = "anyformat_image")]
+struct PngEncodeOptions {
+    options: CorePngEncodeOptions,
+}
+
+#[pymethods]
+impl PngEncodeOptions {
+    #[new]
+    #[pyo3(signature = (*, color_type = "rgba", compression = "balanced", filter = None, background = None))]
+    fn new(
+        color_type: &str,
+        compression: &str,
+        filter: Option<&str>,
+        background: Option<(i64, i64, i64)>,
+    ) -> PyResult<Self> {
+        let mut options = CorePngEncodeOptions::default();
+        options.color_type = parse_name("color_type", color_type, PngEncodeColorType::from_name)?;
+        options.compression = parse_name("compression", compression, PngCompression::from_name)?;
+        options.filter = filter
+            .map(|filter| parse_name("filter", filter, PngFilter::from_name))
+            .transpose()?;
+        options.background = parse_color("background", background)?;
+        Ok(Self { options })
+    }
+
+    /// The output format, "png".
+    #[getter]
+    fn format(&self) -> &'static str {
+        "png"
+    }
+
+    /// The color type of the file.
+    #[getter]
+    fn color_type(&self) -> &'static str {
+        self.options.color_type.as_str()
+    }
+
+    /// The compression level.
+    #[getter]
+    fn compression(&self) -> &'static str {
+        self.options.compression.as_str()
+    }
+
+    /// The scanline filter, or None for the filter that suits the compression level.
+    #[getter]
+    fn filter(&self) -> Option<&'static str> {
+        self.options.filter.map(PngFilter::as_str)
+    }
+
+    /// The background color for an output without alpha, or None for white.
+    #[getter]
+    fn background(&self) -> Option<(u8, u8, u8)> {
+        self.options.background.map(|[r, g, b]| (r, g, b))
+    }
+}
+
+fn encode_options(options: &Bound<'_, PyAny>) -> PyResult<anyformat_image::EncodeOptions> {
+    if let Ok(png) = options.cast::<PngEncodeOptions>() {
+        return Ok(anyformat_image::EncodeOptions::Png(
+            png.get().options.clone(),
+        ));
+    }
+    Err(PyTypeError::new_err(
+        "options must be encode options, for example PngEncodeOptions()",
+    ))
+}
+
+/// A rectangle in pixels.
+#[pyclass(frozen, eq, get_all, module = "anyformat_image")]
+#[derive(PartialEq, Eq)]
+struct Rect {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+#[pymethods]
+impl Rect {
+    fn __repr__(&self) -> String {
+        format!(
+            "Rect(x={}, y={}, width={}, height={})",
+            self.x, self.y, self.width, self.height
+        )
+    }
+}
+
+/// The result of `compare_images`.
+#[pyclass(frozen, get_all, module = "anyformat_image")]
+struct CompareResult {
+    /// The width of the images.
+    width: u32,
+    /// The height of the images.
+    height: u32,
+    /// The number of different pixels.
+    diff_pixels: u64,
+    /// The number of different pixels that the comparison ignored as anti-aliasing.
+    antialiased_pixels: u64,
+    /// The largest number of different pixels in any window, or None.
+    window_diff_pixels: Option<u64>,
+    /// The smallest rectangle that contains all different pixels, or None.
+    diff_bounds: Option<Py<Rect>>,
+    /// The diff image when `diff` is "raw", otherwise None.
+    diff_image: Option<Py<RawImage>>,
+    /// The encoded diff image when `diff` is encode options, otherwise None.
+    diff_encoded: Option<Py<PyBytes>>,
+}
+
+#[pymethods]
+impl CompareResult {
+    fn __repr__(&self) -> String {
+        format!(
+            "CompareResult(width={}, height={}, diff_pixels={})",
+            self.width, self.height, self.diff_pixels
+        )
+    }
+}
+
+impl CompareResult {
+    fn from_core(py: Python<'_>, output: CompareImagesResult) -> PyResult<Self> {
+        let result = output.result;
+        Ok(Self {
+            width: result.width,
+            height: result.height,
+            diff_pixels: result.diff_pixels,
+            antialiased_pixels: result.antialiased_pixels,
+            window_diff_pixels: result.window_diff_pixels,
+            diff_bounds: result
+                .diff_bounds
+                .map(|rect| {
+                    Py::new(
+                        py,
+                        Rect {
+                            x: rect.x,
+                            y: rect.y,
+                            width: rect.width,
+                            height: rect.height,
+                        },
+                    )
+                })
+                .transpose()?,
+            diff_image: output
+                .diff_image
+                .map(|image| Py::new(py, RawImage::from_core(py, image)))
+                .transpose()?,
+            diff_encoded: output
+                .diff_encoded
+                .map(|data| PyBytes::new(py, &data).unbind()),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Functions
+// ---------------------------------------------------------------------------
+
+/// Parses the header and the metadata of an encoded image. Does not
+/// decompress the pixel data.
+#[pyfunction]
+#[pyo3(signature = (data, *, formats = None))]
+fn read_image_info(
+    py: Python<'_>,
+    data: &Bound<'_, PyAny>,
+    formats: Option<Vec<String>>,
+) -> PyResult<Py<PyAny>> {
+    let mut options = anyformat_image::ReadInfoOptions::default();
+    options.formats = parse_formats(formats)?;
+    let data = bytes_of(data)?;
+    let bytes = data.as_bytes();
+    let info = py
+        .detach(|| anyformat_image::read_info(bytes, &options))
+        .map_err(|error| to_py_err(py, error))?;
+    info_to_py(py, info)
+}
+
+/// Decodes an encoded image. Detects the format with `detect`.
+#[pyfunction]
+#[pyo3(signature = (
+    data,
+    *,
+    formats = None,
+    max_pixels = anyformat_image::DEFAULT_MAX_PIXELS,
+    orientation = DEFAULT_ORIENTATION,
+    pixel_format = DEFAULT_PIXEL_FORMAT,
+    png = None,
+))]
+fn decode(
+    py: Python<'_>,
+    data: &Bound<'_, PyAny>,
+    formats: Option<Vec<String>>,
+    max_pixels: u64,
+    orientation: &str,
+    pixel_format: &str,
+    png: Option<PyRef<'_, PngDecodeOptions>>,
+) -> PyResult<Py<DecodedImage>> {
+    let options = decode_options(
+        formats,
+        max_pixels,
+        orientation,
+        pixel_format,
+        png.as_deref(),
+    )?;
+    let data = bytes_of(data)?;
+    let bytes = data.as_bytes();
+    let decoded = py
+        .detach(|| anyformat_image::decode(bytes, &options))
+        .map_err(|error| to_py_err(py, error))?;
+    let info = info_to_py(py, decoded.info)?;
+    let initializer = PyClassInitializer::from(RawImage::from_core(py, decoded.image))
+        .add_subclass(DecodedImage { info });
+    Py::new(py, initializer)
+}
+
+/// Encodes a raw image in the format that `options` selects.
+#[pyfunction]
+fn encode(
+    py: Python<'_>,
+    image: PyRef<'_, RawImage>,
+    options: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyBytes>> {
+    let options = encode_options(options)?;
+    let data = image.data.bind(py);
+    let raw = image.image(data.as_bytes());
+    let encoded = py
+        .detach(|| anyformat_image::encode(raw, &options))
+        .map_err(|error| to_py_err(py, error))?;
+    Ok(PyBytes::new(py, &encoded).unbind())
+}
+
+/// An input of `compare_images` with its bytes.
+enum Input<'py> {
+    Raw(PyRef<'py, RawImage>, Bound<'py, PyBytes>),
+    Encoded(Bound<'py, PyBytes>),
+}
+
+impl<'py> Input<'py> {
+    fn new(value: &Bound<'py, PyAny>) -> PyResult<Self> {
+        if let Ok(image) = value.cast::<RawImage>() {
+            let image = image.borrow();
+            let data = image.data.bind(value.py()).clone();
+            return Ok(Self::Raw(image, data));
+        }
+        Ok(Self::Encoded(bytes_of(value)?))
+    }
+
+    fn core(&self) -> ImageInput<'_> {
+        match self {
+            Self::Raw(image, data) => ImageInput::Raw(image.image(data.as_bytes())),
+            Self::Encoded(data) => ImageInput::Encoded(data.as_bytes()),
+        }
+    }
+}
+
+/// Compares two images pixel by pixel with the algorithm of pixelmatch.
+///
+/// Each input is a `RawImage` or an encoded file.
+#[pyfunction]
+#[pyo3(signature = (
+    a,
+    b,
+    *,
+    algorithm = "pixelmatch8",
+    threshold = 0.1,
+    include_aa = false,
+    alpha = 0.1,
+    aa_color = (255, 255, 0),
+    diff_color = (255, 0, 0),
+    diff_color_alt = None,
+    diff_mask = false,
+    checkerboard = true,
+    window_size = None,
+    ignore_mask = None,
+    decode = None,
+    diff = None,
+))]
+#[allow(clippy::too_many_arguments)]
+fn compare_images(
+    py: Python<'_>,
+    a: &Bound<'_, PyAny>,
+    b: &Bound<'_, PyAny>,
+    algorithm: &str,
+    threshold: f64,
+    include_aa: bool,
+    alpha: f64,
+    aa_color: (i64, i64, i64),
+    diff_color: (i64, i64, i64),
+    diff_color_alt: Option<(i64, i64, i64)>,
+    diff_mask: bool,
+    checkerboard: bool,
+    window_size: Option<i64>,
+    ignore_mask: Option<&Bound<'_, PyAny>>,
+    decode: Option<PyRef<'_, DecodeOptions>>,
+    diff: Option<&Bound<'_, PyAny>>,
+) -> PyResult<CompareResult> {
+    let window_size = window_size
+        .map(|size| {
+            u32::try_from(size)
+                .ok()
+                .filter(|size| *size >= 1)
+                .ok_or_else(|| PyValueError::new_err("window_size must be 1 or more"))
+        })
+        .transpose()?;
+    let ignore_mask = ignore_mask.map(bytes_of).transpose()?;
+    let diff = match diff {
+        None => DiffOutput::None,
+        Some(value) if value.is_instance_of::<PyString>() => {
+            let name: String = value.extract()?;
+            if name != "raw" {
+                return Err(PyValueError::new_err(format!(
+                    "diff must be 'raw', encode options, or None, not '{name}'"
+                )));
+            }
+            DiffOutput::Raw
+        }
+        Some(value) => DiffOutput::Encoded(encode_options(value)?),
+    };
+    let a = Input::new(a)?;
+    let b = Input::new(b)?;
+
+    let mut compare = anyformat_image::compare::CompareOptions::default();
+    compare.algorithm = parse_name("algorithm", algorithm, Algorithm::from_name)?;
+    compare.threshold = threshold;
+    compare.include_aa = include_aa;
+    compare.alpha = alpha;
+    compare.aa_color = parse_color("aa_color", Some(aa_color))?.expect("a color");
+    compare.diff_color = parse_color("diff_color", Some(diff_color))?.expect("a color");
+    compare.diff_color_alt = parse_color("diff_color_alt", diff_color_alt)?;
+    compare.diff_mask = diff_mask;
+    compare.checkerboard = checkerboard;
+    compare.window_size = window_size;
+    compare.ignore_mask = ignore_mask.as_ref().map(|mask| mask.as_bytes());
+    let mut options = CompareImagesOptions::default();
+    options.compare = compare;
+    options.decode = decode
+        .map(|decode| decode.options.clone())
+        .unwrap_or_default();
+    options.diff = diff;
+
+    let (a, b) = (a.core(), b.core());
+    let output = py
+        .detach(|| anyformat_image::compare::compare_images(a, b, &options))
+        .map_err(|error| to_py_err(py, error))?;
+    CompareResult::from_core(py, output)
+}
+
 #[pymodule(name = "_native")]
 fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = m.py();
     m.add_class::<DetectedFormat>()?;
+    m.add_class::<FormatSupport>()?;
+    m.add_class::<RawImage>()?;
+    m.add_class::<ImageInfo>()?;
+    m.add_class::<PngInfo>()?;
+    m.add_class::<DecodedImage>()?;
+    m.add_class::<PngDecodeOptions>()?;
+    m.add_class::<DecodeOptions>()?;
+    m.add_class::<PngEncodeOptions>()?;
+    m.add_class::<Rect>()?;
+    m.add_class::<CompareResult>()?;
+    m.add(
+        "UnsupportedFormatError",
+        py.get_type::<UnsupportedFormatError>(),
+    )?;
+    m.add("ImageDecodeError", py.get_type::<ImageDecodeError>())?;
+    m.add("ImageEncodeError", py.get_type::<ImageEncodeError>())?;
+    m.add("ImageLimitError", py.get_type::<ImageLimitError>())?;
+    m.add("InvalidImageError", py.get_type::<InvalidImageError>())?;
+    m.add(
+        "ImageSizeMismatchError",
+        py.get_type::<ImageSizeMismatchError>(),
+    )?;
+
+    let support = ImageFormat::ALL
+        .iter()
+        .map(|&format| {
+            let support = anyformat_image::format_support(format);
+            Py::new(
+                py,
+                FormatSupport {
+                    format: format.as_str(),
+                    mime_type: format.mime_type(),
+                    read_info: support.read_info,
+                    decode: support.decode,
+                    encode: support.encode,
+                },
+            )
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    m.add("FORMAT_SUPPORT", PyTuple::new(py, support)?)?;
+    m.add("DEFAULT_MAX_PIXELS", anyformat_image::DEFAULT_MAX_PIXELS)?;
+
     m.add_function(wrap_pyfunction!(detect, m)?)?;
     m.add_function(wrap_pyfunction!(supported_formats, m)?)?;
+    m.add_function(wrap_pyfunction!(read_image_info, m)?)?;
+    m.add_function(wrap_pyfunction!(decode, m)?)?;
+    m.add_function(wrap_pyfunction!(encode, m)?)?;
+    m.add_function(wrap_pyfunction!(compare_images, m)?)?;
     Ok(())
 }

@@ -1,9 +1,37 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { detect, supportedFormats } from '../index.js'
+import {
+  compareImages,
+  compareImagesSync,
+  decode,
+  decodeSync,
+  detect,
+  encode,
+  encodeSync,
+  formatSupport,
+  readImageInfo,
+  readImageInfoSync,
+  supportedFormats,
+} from '../index.js'
 
 const encoder = new TextEncoder()
+
+function solid(width, height, color) {
+  const data = new Uint8Array(width * height * 4)
+  for (let i = 0; i < data.length; i += 4) data.set(color, i)
+  return { width, height, data }
+}
+
+function checkered(width, height) {
+  const image = solid(width, height, [255, 255, 255, 255])
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if ((x + y) % 2) image.data.set([20, 40, 60, 128], (y * width + x) * 4)
+    }
+  }
+  return image
+}
 
 test('detects a png header', () => {
   const data = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1')
@@ -22,4 +50,189 @@ test('returns null for unknown data', () => {
 
 test('lists supported formats', () => {
   assert.ok(supportedFormats().includes('png'))
+})
+
+test('reports format support', () => {
+  assert.ok(Object.isFrozen(formatSupport))
+  assert.equal(formatSupport.length, supportedFormats().length)
+  assert.deepEqual(
+    formatSupport.find((support) => support.format === 'png'),
+    { format: 'png', mimeType: 'image/png', readInfo: true, decode: true, encode: true },
+  )
+  assert.equal(formatSupport.find((support) => support.format === 'jpeg').decode, false)
+})
+
+test('encodes and decodes png', async () => {
+  const image = checkered(7, 5)
+  const png = encodeSync(image, { format: 'png' })
+  assert.ok(Buffer.isBuffer(png))
+  assert.equal(detect(png).format, 'png')
+
+  const decoded = decodeSync(png)
+  assert.equal(decoded.width, 7)
+  assert.equal(decoded.height, 5)
+  assert.equal(decoded.pixelFormat, 'rgba8')
+  assert.ok(Buffer.isBuffer(decoded.data))
+  assert.deepEqual(new Uint8Array(decoded.data), image.data)
+  assert.deepEqual(decoded.info, {
+    format: 'png',
+    mimeType: 'image/png',
+    width: 7,
+    height: 5,
+    hasAlpha: true,
+    frameCount: 1,
+    orientation: 1,
+    hasIccProfile: false,
+    bitDepth: 8,
+    colorType: 'rgba',
+    interlaced: false,
+    gamma: null,
+  })
+
+  const asyncPng = await encode(image, { format: 'png' })
+  const asyncDecoded = await decode(asyncPng)
+  assert.deepEqual(asyncDecoded.data, decoded.data)
+})
+
+test('selects png color types', () => {
+  const gray = solid(3, 2, [9, 9, 9, 255])
+  for (const [image, colorType, expected] of [
+    [gray, 'auto', 'gray'],
+    [checkered(4, 4), 'auto', 'indexed'],
+    [gray, 'rgb', 'rgb'],
+    [gray, 'gray-alpha', 'gray-alpha'],
+  ]) {
+    const png = encodeSync(image, { format: 'png', colorType, compression: 'high', filter: 'paeth' })
+    assert.equal(readImageInfoSync(png).colorType, expected, colorType)
+    assert.deepEqual(new Uint8Array(decodeSync(png).data), image.data, colorType)
+  }
+})
+
+test('accepts ImageData-like and pngjs-like images', () => {
+  const image = checkered(2, 2)
+  const clamped = { width: 2, height: 2, data: new Uint8ClampedArray(image.data) }
+  const buffer = { width: 2, height: 2, data: Buffer.from(image.data), gamma: 0, depth: 8 }
+  assert.deepEqual(encodeSync(clamped, { format: 'png' }), encodeSync(buffer, { format: 'png' }))
+})
+
+test('reads image info', async () => {
+  const png = encodeSync(solid(9, 4, [1, 2, 3, 255]), { format: 'png', colorType: 'rgb' })
+  const info = await readImageInfo(png)
+  assert.equal(info.width, 9)
+  assert.equal(info.colorType, 'rgb')
+  assert.equal(info.hasAlpha, false)
+})
+
+test('reports decode errors with codes', async () => {
+  const png = encodeSync(checkered(8, 8), { format: 'png' })
+  assert.throws(() => decodeSync(png.subarray(0, png.length - 20)), {
+    code: 'ERR_IMAGE_DECODE',
+    format: 'png',
+  })
+  assert.throws(() => decodeSync(encoder.encode('plain text')), { code: 'ERR_UNSUPPORTED_FORMAT' })
+  assert.throws(() => decodeSync(Buffer.from('\xff\xd8\xff\xe0', 'latin1')), {
+    code: 'ERR_UNSUPPORTED_FORMAT',
+    format: 'jpeg',
+  })
+  assert.throws(() => decodeSync(png, { formats: ['jpeg'] }), { code: 'ERR_UNSUPPORTED_FORMAT' })
+  assert.throws(() => decodeSync(png, { maxPixels: 63 }), { code: 'ERR_IMAGE_LIMIT' })
+  assert.throws(() => decodeSync(png, { orientation: 'sideways' }), {
+    code: 'ERR_INVALID_ARG_VALUE',
+  })
+  await assert.rejects(decode(png.subarray(0, 40)), { code: 'ERR_IMAGE_DECODE' })
+})
+
+test('can skip the crc check', () => {
+  const image = checkered(3, 3)
+  const png = Buffer.from(encodeSync(image, { format: 'png' }))
+  // The CRC of the IHDR chunk is at bytes 29 to 32.
+  png[30] ^= 0xff
+  assert.throws(() => decodeSync(png), { code: 'ERR_IMAGE_DECODE' })
+  assert.deepEqual(new Uint8Array(decodeSync(png, { png: { checkCrc: false } }).data), image.data)
+})
+
+test('reports argument errors of async functions as rejections', async () => {
+  const result = decode(42)
+  assert.ok(result instanceof Promise)
+  await assert.rejects(result, { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(() => decodeSync('text'), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  await assert.rejects(encode(solid(1, 1, [0, 0, 0, 0]), { format: 'gif' }), {
+    code: 'ERR_UNSUPPORTED_FORMAT',
+  })
+})
+
+test('validates raw images', () => {
+  assert.throws(() => encodeSync({ width: 2, height: 2, data: new Uint8Array(15) }, { format: 'png' }), {
+    code: 'ERR_INVALID_IMAGE',
+  })
+  assert.throws(() => encodeSync({ width: 1.5, height: 2, data: new Uint8Array(12) }, { format: 'png' }), {
+    code: 'ERR_INVALID_IMAGE',
+  })
+  assert.throws(
+    () => encodeSync(solid(1, 1, [0, 0, 0, 0]), { format: 'png', background: [0, 0, 256] }),
+    { code: 'ERR_INVALID_ARG_VALUE' },
+  )
+})
+
+test('compares raw images', async () => {
+  const a = solid(6, 4, [255, 255, 255, 255])
+  const b = solid(6, 4, [255, 255, 255, 255])
+  b.data.set([0, 0, 0, 255], (2 * 6 + 3) * 4)
+
+  const result = await compareImages(a, b, { diff: 'raw', windowSize: 3 })
+  assert.equal(result.diffPixels, 1)
+  assert.equal(result.antialiasedPixels, 0)
+  assert.equal(result.windowDiffPixels, 1)
+  assert.deepEqual(result.diffBounds, { x: 3, y: 2, width: 1, height: 1 })
+  assert.equal(result.diffEncoded, null)
+  assert.equal(result.diffImage.width, 6)
+  assert.deepEqual([...result.diffImage.data.subarray(60, 64)], [255, 0, 0, 255])
+
+  const same = compareImagesSync(a, a)
+  assert.equal(same.diffPixels, 0)
+  assert.equal(same.windowDiffPixels, null)
+  assert.equal(same.diffBounds, null)
+  assert.equal(same.diffImage, null)
+})
+
+test('compares encoded files and encodes the diff', () => {
+  const a = solid(5, 5, [0, 0, 0, 255])
+  const b = solid(5, 5, [255, 255, 255, 255])
+  const aPng = encodeSync(a, { format: 'png' })
+  const result = compareImagesSync(aPng, b, {
+    diff: { format: 'png' },
+    diffColorAlt: [0, 255, 0],
+    includeAA: true,
+  })
+  assert.equal(result.diffPixels, 25)
+  const diff = decodeSync(result.diffEncoded)
+  assert.deepEqual([...diff.data.subarray(0, 4)], [255, 0, 0, 255])
+
+  const reverse = compareImagesSync(b, aPng, { diff: 'raw', diffColorAlt: [0, 255, 0] })
+  assert.deepEqual([...reverse.diffImage.data.subarray(0, 4)], [0, 255, 0, 255])
+
+  const same = compareImagesSync(aPng, Buffer.from(aPng))
+  assert.equal(same.diffPixels, 0)
+  assert.equal(same.width, 5)
+})
+
+test('reports a size mismatch with the dimensions', async () => {
+  await assert.rejects(compareImages(solid(2, 3, [0, 0, 0, 255]), solid(3, 2, [0, 0, 0, 255])), {
+    code: 'ERR_IMAGE_SIZE_MISMATCH',
+    expected: { width: 2, height: 3 },
+    actual: { width: 3, height: 2 },
+  })
+})
+
+test('validates compare options', () => {
+  const image = solid(2, 2, [0, 0, 0, 255])
+  for (const options of [
+    { threshold: 1.5 },
+    { algorithm: 'pixelmatch9' },
+    { diffColor: [1, 2] },
+    { diff: 'png' },
+    { ignoreMask: new Uint8Array(3) },
+  ]) {
+    assert.throws(() => compareImagesSync(image, image, options), { code: 'ERR_INVALID_ARG_VALUE' })
+  }
 })
