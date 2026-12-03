@@ -146,6 +146,59 @@ test('compares images with the same results as pixelmatch', () => {
   assert.equal(compared, 27 * 3 * 4)
 })
 
+// The comparison splits a large image into bands of rows and runs them on
+// several threads. These images have many bands, and differences and
+// anti-aliased edges cross the band boundaries.
+test('compares large images with the same results as pixelmatch', () => {
+  const rnd = random(5)
+  const width = 640
+  const height = 360
+  const byte = () => Math.floor(rnd() * 256)
+  const scene = {
+    background: [byte(), byte(), byte()],
+    circles: Array.from({ length: 12 }, () => ({
+      x: rnd() * width,
+      y: rnd() * height,
+      r: 10 + rnd() * 120,
+      color: [byte(), byte(), byte()],
+      alpha: byte(),
+    })),
+  }
+  const pairs = [0, 1, 2].map((alphaMode) => {
+    const a = synthetic(rnd, width, height, 0, alphaMode, scene)
+    const b = synthetic(rnd, width, height, 0.4, alphaMode, scene)
+    for (let k = 0; k < 2000; k++) b[Math.floor(rnd() * b.length)] ^= 1 << Math.floor(rnd() * 8)
+    return { a, b }
+  })
+  const ignoreMask = new Uint8Array(width * height).map(() => (rnd() < 0.1 ? 1 : 0))
+  for (const [index, { a, b }] of pairs.entries()) {
+    for (const [algorithm, pixelmatch] of VERSIONS) {
+      for (const options of [{}, { includeAA: true, diffMask: true, diffColorAlt: [0, 128, 255] }]) {
+        const expected = new Uint8Array(a.length)
+        const count = pixelmatch(a, b, expected, width, height, options)
+        const result = compareImagesSync(
+          { width, height, data: a },
+          { width, height, data: b },
+          { ...options, algorithm, diff: 'raw' },
+        )
+        const label = `pair ${index} ${algorithm} ${JSON.stringify(options)}`
+        assert.equal(result.diffPixels, count, label)
+        assert.ok(result.diffImage.data.equals(expected), label)
+      }
+    }
+    const options = { windowSize: 9, ignoreMask }
+    const expected = new Uint8Array(a.length)
+    const windowed = pixelmatch8(a, b, expected, width, height, options)
+    const result = compareImagesSync(
+      { width, height, data: a },
+      { width, height, data: b },
+      { ...options, diff: 'raw' },
+    )
+    assert.equal(result.windowDiffPixels, windowed, `pair ${index} window`)
+    assert.ok(result.diffImage.data.equals(expected), `pair ${index} window`)
+  }
+})
+
 test('matches the windowed count and the ignore mask of pixelmatch 8', () => {
   const rnd = random(11)
   for (const pair of [...fixturePairs(), ...syntheticPairs()]) {
