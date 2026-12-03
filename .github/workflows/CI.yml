@@ -41,7 +41,7 @@ jobs:
       - run: pnpm turbo run test --filter='./bindings/node/*'
       - name: Check that the generated bindings are committed
         if: matrix.os == 'ubuntu-latest'
-        run: git diff --exit-code -- 'bindings/node/*/index.js' 'bindings/node/*/index.d.ts'
+        run: git diff --exit-code -- 'bindings/node/*/binding.js' 'bindings/node/*/binding.d.ts'
 
   python:
     name: Python (${{ matrix.os }})

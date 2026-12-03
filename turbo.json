@@ -22,8 +22,8 @@
       ],
       "outputs": [
         "*.node",
-        "index.js",
-        "index.d.ts",
+        "binding.js",
+        "binding.d.ts",
         "dist/**"
       ]
     },
@@ -34,8 +34,8 @@
       ],
       "outputs": [
         "*.node",
-        "index.js",
-        "index.d.ts"
+        "binding.js",
+        "binding.d.ts"
       ]
     },
     "test": {
