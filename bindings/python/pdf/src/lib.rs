@@ -17,7 +17,7 @@ fn detect_version(data: &[u8]) -> Option<String> {
     anyformat_pdf::detect_version(data).map(|version| version.to_string())
 }
 
-#[pymodule(name = "anyformat_pdf")]
+#[pymodule(name = "_native")]
 fn anyformat_pdf_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(is_pdf, m)?)?;
     m.add_function(wrap_pyfunction!(detect_version, m)?)?;

@@ -18,7 +18,12 @@ classifiers = [
 Repository = "https://github.com/swc-project/anyformat"
 
 [tool.maturin]
-module-name = "anyformat_font"
+# The native extension module is private. The public API of the package is
+# `python/anyformat_font/__init__.py`.
+python-source = "python"
+module-name = "anyformat_font._native"
+# Keep the bytecode of local test runs out of the wheels and sdists.
+exclude = ["python/**/__pycache__/**"]
 
 [tool.uv]
 # Rebuild the extension when Rust sources change.

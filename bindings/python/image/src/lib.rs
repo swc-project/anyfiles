@@ -44,7 +44,7 @@ fn supported_formats() -> Vec<&'static str> {
         .collect()
 }
 
-#[pymodule(name = "anyformat_image")]
+#[pymodule(name = "_native")]
 fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DetectedFormat>()?;
     m.add_function(wrap_pyfunction!(detect, m)?)?;

@@ -103,9 +103,14 @@ Each Node.js binding has two layers. `napi build` generates `binding.js` and
 changes. The hand-written `index.js` and `index.d.ts` are the public entry
 point of the package: they select the exports of the generated binding that
 are the public API. When you add a binding function, also export it from
-`index.js` and `index.d.ts`. Each Python binding
-has a hand-written `anyformat_<family>.pyi` type stub; update it with the
-binding API.
+`index.js` and `index.d.ts`.
+
+Each Python binding has the same two layers. The native extension module is
+the private `anyformat_<family>._native` module, and its hand-written type stub
+is `python/anyformat_<family>/_native.pyi`. The hand-written
+`python/anyformat_<family>/__init__.py` is the public API of the package. When
+you add a binding function, update the type stub and export the function from
+`__init__.py`.
 
 `.cargo/config.toml` lets plain Cargo commands build the Python binding crates
 without a Python interpreter. maturin replaces that configuration when it
