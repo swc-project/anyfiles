@@ -4,7 +4,8 @@ Visual regression tools often use [pngjs](https://github.com/pngjs/pngjs) to
 read and write PNG files and [pixelmatch](https://github.com/mapbox/pixelmatch)
 to compare the pixels. `@swc/anyformat-image` replaces both packages:
 
-- The decoded pixels are the same as the pixels from pngjs 7.0.0.
+- The decoded pixels are the same as the pixels from pngjs 7.0.0, except for
+  the differences in [Decoding](#decoding).
 - The diff count and the diff image are the same as the results of
   pixelmatch 8.0.0, 7.2.0, or 6.0.0.
 - One call can decode two files, compare them, and encode the diff image.
@@ -38,7 +39,7 @@ With `@swc/anyformat-image`:
 
 ```js
 import fs from 'node:fs/promises'
-import { compareImages } from '@swc/anyformat-image'
+import { compareImages, compareImagesSync } from '@swc/anyformat-image'
 
 const result = await compareImages(
   await fs.readFile('expected.png'),
@@ -81,7 +82,7 @@ result.diffImage.data // the pixels that pixelmatch writes into the output
 | `deflateLevel: 9` with `deflateStrategy: 0`               | `compression: 'high'`                                                          |
 | `filterType: 4`                                           | `filter: 'paeth'`                                                              |
 | `pixelmatch(a.data, b.data, null, w, h, opts)`            | `(await compareImages(a, b, opts)).diffPixels`                                 |
-| `pixelmatch(a.data, b.data, out.data, w, h, opts)`        | `compareImages(a, b, { ...opts, diff: 'raw' })`                                |
+| `pixelmatch(a.data, b.data, out.data, w, h, opts)`        | `(await compareImages(a, b, { ...opts, diff: 'raw' })).diffImage`              |
 | `pixelmatch(..., { windowSize: 16 })`                     | `result.windowDiffPixels`                                                      |
 | pixelmatch 6 or 7 pinned in `package.json`                | `algorithm: 'pixelmatch6'` or `'pixelmatch7'`                                  |
 | pngjs + pixelmatch + pngjs                                | `compareImages(bufA, bufB, { ...opts, diff: { format: 'png' } })`              |
@@ -98,6 +99,20 @@ These features of pngjs have no replacement:
   `PNG.sync.write`.
 - Input that is not RGBA: `inputColorType` and `inputHasAlpha` of
   `PNG.sync.write`.
+
+## Decoding
+
+`decode` and pngjs give different results in these cases:
+
+- **EXIF orientation.** `decode` applies the orientation of an `eXIf` chunk
+  by default, as browsers do, so the width and the height can change. pngjs
+  ignores it. Pass `orientation: 'ignore'` to get the pixels of pngjs, also
+  in the `decode` option of `compareImages`.
+- **Files that are not valid.** pngjs rejects a bad CRC in the chunks that it
+  reads, for example `gAMA`, `tRNS`, and `IEND`. `decode` checks the CRC of
+  the critical chunks only, and ignores an ancillary chunk with a bad CRC. See
+  [Conversion to `rgba8`](../api/image#conversion-to-rgba8) for the other
+  cases.
 
 ## PNG compression
 
