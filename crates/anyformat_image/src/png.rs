@@ -337,12 +337,44 @@ fn png_decoder(data: &[u8], check_crc: bool) -> ::png::Decoder<Cursor<&[u8]>> {
     ::png::Decoder::new_with_options(Cursor::new(data), options)
 }
 
+/// Runs a function of the `png` crate and reports a panic as a decode
+/// error, so that a bug in the decoder does not abort the process.
+fn catch_decoder_panic<T>(
+    run: impl FnOnce() -> Result<T, ImageError> + std::panic::UnwindSafe,
+) -> Result<T, ImageError> {
+    std::panic::catch_unwind(run).unwrap_or_else(|_| {
+        Err(ImageError::Decode {
+            format: ImageFormat::Png,
+            message: "the PNG decoder failed on this file".to_owned(),
+        })
+    })
+}
+
+/// Rejects a `PLTE` chunk that the `png` crate accepts but cannot expand.
+fn check_palette(info: &::png::Info<'_>) -> Result<(), ImageError> {
+    if let Some(palette) = &info.palette
+        && (palette.is_empty() || palette.len() % 3 != 0 || palette.len() > 256 * 3)
+    {
+        return Err(ImageError::Decode {
+            format: ImageFormat::Png,
+            message: format!(
+                "the PLTE chunk has {} bytes, but it must have 3 to 768 bytes, a multiple of 3",
+                palette.len()
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// Parses the chunks before the first `IDAT` chunk.
 pub(crate) fn read_info(data: &[u8]) -> Result<ImageInfo, ImageError> {
-    let mut decoder = png_decoder(data, true);
-    decoder.set_transformations(Transformations::EXPAND);
-    let reader = decoder.read_info().map_err(decode_error)?;
-    Ok(image_info(reader.info()))
+    catch_decoder_panic(|| {
+        let mut decoder = png_decoder(data, true);
+        decoder.set_transformations(Transformations::EXPAND);
+        let reader = decoder.read_info().map_err(decode_error)?;
+        check_palette(reader.info())?;
+        Ok(image_info(reader.info()))
+    })
 }
 
 /// Scales a 16-bit sample to 8 bits as pngjs does:
@@ -416,10 +448,15 @@ fn clear_transparent(rgba: &mut [u8]) {
 
 /// Decodes the default image of a PNG file.
 pub(crate) fn decode(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, ImageError> {
+    catch_decoder_panic(|| decode_unchecked(data, options))
+}
+
+fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, ImageError> {
     let PixelFormat::Rgba8 = options.pixel_format;
     let mut decoder = png_decoder(data, options.png.check_crc);
     decoder.set_transformations(Transformations::EXPAND);
     let mut reader = decoder.read_info().map_err(decode_error)?;
+    check_palette(reader.info())?;
     let info = image_info(reader.info());
 
     let pixels = u64::from(info.width) * u64::from(info.height);
@@ -918,6 +955,33 @@ mod tests {
             decode_any(&data, &options),
             Err(ImageError::Limit { max_pixels: 35, .. })
         ));
+    }
+
+    #[test]
+    fn rejects_a_palette_that_is_not_a_multiple_of_3() {
+        let chunk = |kind: &[u8], payload: &[u8]| {
+            let mut body = kind.to_vec();
+            body.extend_from_slice(payload);
+            let mut chunk = (payload.len() as u32).to_be_bytes().to_vec();
+            chunk.extend_from_slice(&body);
+            chunk.extend_from_slice(&crc32(&body).to_be_bytes());
+            chunk
+        };
+        // A 4x1 indexed image with a PLTE chunk of 4 bytes.
+        let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+        data.extend(chunk(b"IHDR", &[0, 0, 0, 4, 0, 0, 0, 1, 8, 3, 0, 0, 0]));
+        data.extend(chunk(b"PLTE", &[1, 2, 3, 4]));
+        data.extend(chunk(
+            b"IDAT",
+            &crate::zlib::compress(&[0, 1, 1, 1, 1], 6).unwrap(),
+        ));
+        data.extend(chunk(b"IEND", &[]));
+        for error in [
+            read_info(&data).unwrap_err(),
+            decode(&data, &DecodeOptions::default()).unwrap_err(),
+        ] {
+            assert_eq!(error.code(), "ERR_IMAGE_DECODE", "{error}");
+        }
     }
 
     #[test]
