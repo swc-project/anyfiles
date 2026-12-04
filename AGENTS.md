@@ -42,6 +42,7 @@ Run the commands from the repository root. Install the workspace first with
 | Tests of one Python package   | `pnpm turbo run test --filter=@swc/anyformat-image-python` |
 | Tests of all Node.js packages | `pnpm turbo run test --filter='./bindings/node/*'`         |
 | Tests of all Python packages  | `pnpm turbo run test --filter='./bindings/python/*'`       |
+| Build the documentation site  | `pnpm turbo run build --filter=@swc/anyformat-docs`        |
 
 - Clippy runs with `-D warnings`. A warning fails CI.
 - Cargo commands in CI use `--locked`. If you change a dependency, commit the
@@ -54,6 +55,15 @@ Before you commit a change, run the checks that apply to it:
 - Rust change: `pnpm lint` and `cargo test --workspace --locked`.
 - Binding change: also run the tests of the changed Node.js and Python
   packages.
+- Documentation site change (`apps/docs`): build the site. The build fails
+  on a dead link.
+
+## Documentation site
+
+`apps/docs` is the documentation site, built with Rspress. When you change
+the public API of a binding, update the page of its family in
+`apps/docs/docs/api`. Keep the Node.js and Python sections of each page
+equivalent.
 
 ## Add a format family
 
@@ -67,6 +77,10 @@ Copy the structure of an existing family, for example image. Then:
    `anyformat-<family>` (PyPI).
 3. Run `pnpm install` and `uv lock`, and commit the lock files.
 4. Add the family to the tables in `README.md`.
+5. Add a page for the family in `apps/docs/docs/api`, and add the family to
+   the sidebar in `apps/docs/rspress.config.ts`, the home page, and the
+   tables in `apps/docs/docs/guide/introduction.md` and
+   `apps/docs/docs/api/index.md`.
 
 The pnpm workspace (`pnpm-workspace.yaml`) and the uv workspace
 (`pyproject.toml`) use globs, so they need no change.

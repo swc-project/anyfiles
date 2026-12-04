@@ -1,7 +1,9 @@
 packages:
+  - apps/*
   - bindings/node/*
   - bindings/python/*
 
 catalog:
   '@napi-rs/cli': ^3.11.1
+  '@rspress/core': ^2.1.6
   turbo: ^2.11.13

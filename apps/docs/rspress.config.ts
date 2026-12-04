@@ -1,0 +1,50 @@
+import { defineConfig } from '@rspress/core'
+
+const repository = 'https://github.com/swc-project/anyformat'
+
+const families = ['image', 'audio', 'video', 'font', 'pdf', 'office']
+
+export default defineConfig({
+  root: 'docs',
+  outDir: 'dist',
+  title: 'anyformat',
+  description:
+    'High-performance processing for the file formats of the web, written in Rust and published for Node.js and Python.',
+  themeConfig: {
+    nav: [
+      { text: 'Guide', link: '/guide/introduction' },
+      { text: 'API', link: '/api/' },
+    ],
+    sidebar: {
+      '/guide/': [
+        {
+          text: 'Guide',
+          items: [
+            { text: 'Introduction', link: '/guide/introduction' },
+            { text: 'Getting started', link: '/guide/getting-started' },
+            { text: 'Development', link: '/guide/development' },
+          ],
+        },
+      ],
+      '/api/': [
+        {
+          text: 'API',
+          items: [
+            { text: 'Overview', link: '/api/' },
+            ...families.map((family) => ({
+              text:
+                family === 'pdf'
+                  ? 'PDF'
+                  : family[0].toUpperCase() + family.slice(1),
+              link: `/api/${family}`,
+            })),
+          ],
+        },
+      ],
+    },
+    socialLinks: [{ icon: 'github', mode: 'link', content: repository }],
+    editLink: {
+      docRepoBaseUrl: `${repository}/tree/main/apps/docs/docs`,
+    },
+  },
+})

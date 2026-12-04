@@ -1,0 +1,42 @@
+# Introduction
+
+anyformat processes the file formats of the web. The core is written in Rust,
+and each format family is published as a package for Node.js and for Python.
+
+## Format families
+
+| Family                  | npm package             | PyPI package       |
+| ----------------------- | ----------------------- | ------------------ |
+| [Image](../api/image)   | `@swc/anyformat-image`  | `anyformat-image`  |
+| [Audio](../api/audio)   | `@swc/anyformat-audio`  | `anyformat-audio`  |
+| [Video](../api/video)   | `@swc/anyformat-video`  | `anyformat-video`  |
+| [Font](../api/font)     | `@swc/anyformat-font`   | `anyformat-font`   |
+| [PDF](../api/pdf)       | `@swc/anyformat-pdf`    | `anyformat-pdf`    |
+| [Office](../api/office) | `@swc/anyformat-office` | `anyformat-office` |
+
+Install only the families that you use. Each package contains one native module
+and has no runtime dependencies.
+
+## What a package does today
+
+Each family starts with format detection. The `detect` function reads the
+leading bytes of a file and returns the format and its MIME type. It does not
+use the file name or the file extension.
+
+Decoding, encoding, and conversion will be added per family.
+
+## One API for Node.js and Python
+
+The Node.js package and the Python package of a family have the same API. Each
+language uses its own naming style:
+
+| Node.js              | Python                |
+| -------------------- | --------------------- |
+| `supportedFormats()` | `supported_formats()` |
+| `mimeType`           | `mime_type`           |
+| `null`               | `None`                |
+
+## Status
+
+The packages are at version 0.1.0. The API can change before version 1.0. The
+Rust crates are not published to crates.io yet.

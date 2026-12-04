@@ -22,6 +22,8 @@ published to crates.io yet.
 ## Repository layout
 
 ```text
+apps/
+  docs/               Documentation site (Rspress), @swc/anyformat-docs
 crates/
   anyformat_core/     Shared container helpers (ISO BMFF, RIFF) and macros
   anyformat_<family>/ One crate per format family
@@ -53,6 +55,16 @@ anyformat_image.detect(Path("photo.avif").read_bytes())
 # => DetectedFormat(format='avif', mime_type='image/avif')
 ```
 
+## Documentation
+
+The documentation site is in `apps/docs`. It uses
+[Rspress](https://rspress.rs).
+
+```sh
+pnpm --filter @swc/anyformat-docs dev     # start a development server
+pnpm --filter @swc/anyformat-docs build   # build the site into apps/docs/dist
+```
+
 ## Development
 
 The repository is a [Turborepo](https://turborepo.dev) monorepo on a pnpm
@@ -77,7 +89,7 @@ pnpm install
 
 pnpm test          # Rust tests and the tests of every binding
 pnpm lint          # rustfmt and clippy
-pnpm build         # release builds of every binding
+pnpm build         # release builds of every binding and the docs site
 pnpm build:debug   # debug builds of the Node.js bindings
 ```
 
