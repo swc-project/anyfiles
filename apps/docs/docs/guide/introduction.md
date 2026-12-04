@@ -31,8 +31,8 @@ Decoding, encoding, and conversion will be added to the other families.
 
 ## One API for Node.js and Python
 
-The Node.js package and the Python package of a family have the same API. Each
-language uses its own naming style:
+The Node.js package and the Python package of a family have the same functions
+and options. Each language uses its own naming style:
 
 | Node.js              | Python                |
 | -------------------- | --------------------- |

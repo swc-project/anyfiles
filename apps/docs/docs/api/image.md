@@ -42,31 +42,46 @@ functions replace pngjs and pixelmatch. See
 | Encode pixels to a file           | `encode` / `encodeSync`               | `encode`            |
 | Compare two images or files       | `compareImages` / `compareImagesSync` | `compare_images`    |
 
-- `readImageInfo`, `decode`, `encode`, and `compareImages` return a
-  `Promise` in Node.js and run on the libuv thread pool, so they do not block
-  the event loop. Their `Sync` forms return the value directly. `detect` and
+### Asynchronous calls and threads
+
+- In Node.js, `readImageInfo`, `decode`, `encode`, and `compareImages` return
+  a `Promise` and run on the libuv thread pool, so they do not block the
+  event loop. Their `Sync` forms return the value directly. `detect` and
   `supportedFormats` are fast and synchronous.
 - The libuv thread pool has 4 threads by default, and `fs`, `zlib`, and
   `crypto` use the same pool. To run more comparisons at the same time, set
   the `UV_THREADPOOL_SIZE` environment variable before the process starts.
   In a worker thread, use the `Sync` forms: the worker is already off the
   main thread.
-- A Python function releases the GIL while it works. `asyncio.to_thread` and
-  thread pools can run several calls in parallel.
+- In Python, the functions release the GIL while they work.
+  `asyncio.to_thread` and thread pools can run several calls in parallel.
+- One call uses one thread.
+
+### Buffers
+
 - The asynchronous Node.js functions copy their input buffers before they
   start. You can change or reuse a buffer after the call returns.
 - The Node.js functions return normal `Buffer` objects that JavaScript owns.
   You can transfer them to a worker with `postMessage`.
-- One call uses one thread.
+
+### Options
+
 - In Node.js, an option that is `null` or `undefined` has its default value.
   The functions read the options by name, so an options object can be a
-  class instance or have a prototype. In Python, the options are
-  keyword-only arguments; an option whose default is `None` also accepts
-  `None`.
+  class instance or have a prototype. The functions ignore unknown option
+  names, so check the spelling of each option.
+- In Python, the options are keyword-only arguments. An option whose default
+  is `None` accepts `None`. `max_pixels`, `aa_color`, and `diff_color` also
+  accept `None` for their default value.
+
+### Types
+
 - The TypeScript declarations use the `Buffer` type, so a TypeScript project
-  needs `@types/node`. The type `ImageFormat` is the union of the format
-  identifiers. In Python, `anyformat_image.ImageFormat` is the same `Literal`
-  type.
+  needs `@types/node`.
+- The type `ImageFormat` is the union of the format identifiers. In Python,
+  `anyformat_image.ImageFormat` is the same `Literal` type.
+- In TypeScript, `ImageError` describes the errors and `ImageErrorCode` lists
+  their codes. See [Errors](#errors).
 
 ## `detect`
 
@@ -116,8 +131,8 @@ A format identified by `detect`.
 | `format`   | `format`    | `ImageFormat` | The stable lowercase identifier of the format, for example `"png"`. |
 | `mimeType` | `mime_type` | `string`      | The most common MIME type of the format.                            |
 
-In Python, `DetectedFormat` is a final class with read-only properties, and the
-type of each property is `str`.
+In Python, `DetectedFormat` is a final class with read-only properties. The
+type of `format` is `ImageFormat`, and the type of `mime_type` is `str`.
 
 ## `supportedFormats`
 
@@ -292,20 +307,22 @@ info.width, info.height
 
 The header and the metadata of an encoded image.
 
-| Node.js         | Python            | Type          | Description                                                                                                |
-| --------------- | ----------------- | ------------- | ---------------------------------------------------------------------------------------------------------- |
-| `format`        | `format`          | `ImageFormat` | The format of the file.                                                                                    |
-| `mimeType`      | `mime_type`       | `string`      | The MIME type of the format.                                                                               |
-| `width`         | `width`           | `number`      | The width that the file stores, before the orientation is applied.                                         |
-| `height`        | `height`          | `number`      | The height that the file stores, before the orientation is applied.                                        |
-| `hasAlpha`      | `has_alpha`       | `boolean`     | The image has an alpha channel or a `tRNS` chunk. A `tRNS` chunk does not always make a pixel transparent. |
-| `frameCount`    | `frame_count`     | `number`      | The number of frames, pages, or sub-images. 1 for a still image.                                           |
-| `orientation`   | `orientation`     | `number`      | The EXIF orientation from 1 to 8. 1 when the file has none.                                                |
-| `hasIccProfile` | `has_icc_profile` | `boolean`     | The file contains an ICC profile.                                                                          |
+| Node.js         | Python            | Type          | Description                                                                                                                                   |
+| --------------- | ----------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`        | `format`          | `ImageFormat` | The format of the file.                                                                                                                       |
+| `mimeType`      | `mime_type`       | `string`      | The MIME type of the format.                                                                                                                  |
+| `width`         | `width`           | `number`      | The width that the file stores, before the orientation is applied.                                                                            |
+| `height`        | `height`          | `number`      | The height that the file stores, before the orientation is applied.                                                                           |
+| `hasAlpha`      | `has_alpha`       | `boolean`     | The image has an alpha channel or a `tRNS` chunk. A `tRNS` chunk does not always make a pixel transparent.                                    |
+| `frameCount`    | `frame_count`     | `number`      | The number of frames, pages, or sub-images. 1 for a still image. For APNG, the value of the `acTL` chunk, which the function does not verify. |
+| `orientation`   | `orientation`     | `number`      | The EXIF orientation from 1 to 8. 1 when the file has none.                                                                                   |
+| `hasIccProfile` | `has_icc_profile` | `boolean`     | The file contains an ICC profile.                                                                                                             |
 
 A PNG file also has these fields. In Node.js, the object has
 `format: 'png'`. In Python, the object is a `PngInfo`, a subclass of
-`ImageInfo`.
+`ImageInfo`. Check the format before you read these fields: in TypeScript,
+`if (info.format === 'png')`, and in Python,
+`if isinstance(info, anyformat_image.PngInfo)`.
 
 | Node.js      | Python       | Type             | Description                                                                    |
 | ------------ | ------------ | ---------------- | ------------------------------------------------------------------------------ |
@@ -396,17 +413,19 @@ allocates the pixel buffer. In Python, `anyformat_image.DEFAULT_MAX_PIXELS`
 is the default value.
 
 The memory that a call needs grows with the number of pixels. These are
-typical values for an 8-bit RGBA file:
+typical peak values for an 8-bit RGBA file:
 
 | Call                                              | Bytes for each pixel |
 | ------------------------------------------------- | -------------------- |
-| `decode`                                          | 4                    |
+| `decode`                                          | 8                    |
 | `compareImages` with two encoded inputs, no diff  | 8                    |
-| `compareImages` with two encoded inputs, `'raw'`  | 12                   |
+| `compareImages` with two encoded inputs, `'raw'`  | 16                   |
 | `compareImages` with two encoded inputs, PNG diff | 16                   |
 
-A decode of a 16-bit file or of a file without alpha needs up to 12 bytes
-for each pixel. The asynchronous Node.js functions also copy raw inputs. At
+The result of `decode` keeps 4 bytes for each pixel. The peak is higher,
+because the binding copies the pixels into a `Buffer` or `bytes` object. A
+decode of a 16-bit file or of a file without alpha needs up to 12 bytes for
+each pixel. The asynchronous Node.js functions also copy raw inputs. At
 the default `maxPixels`, a small file can make a decode use about 3 GB. For
 a server, set `maxPixels` to the largest image that you expect.
 
@@ -414,8 +433,9 @@ When the orientation is from 5 to 8 and `orientation` is `'apply'`, the
 `width` and `height` of the result are the `height` and `width` of `info`.
 The decoder reads the `eXIf`, `gAMA`, and `tRNS` chunks before the image
 data, as the PNG specification requires. It ignores these chunks after the
-image data. The pixels of a `tRNS` chunk after the image data are the same
-as in pngjs, but `hasAlpha` is `false`.
+image data. pngjs applies a `tRNS` chunk after the image data, so the pixels
+that it makes transparent differ: they stay opaque in `decode`, and
+`hasAlpha` is `false`.
 
 ### Conversion to `rgba8`
 
@@ -577,8 +597,9 @@ const result = await compareImages(
 if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
 ```
 
-A `Uint8Array`, for example a `Buffer`, is an encoded file. Another object is
-a raw image. Other typed arrays are not accepted as encoded files.
+A `Uint8Array`, for example a `Buffer`, is an encoded file. An object with
+`width`, `height`, and `data` is a raw image. Other values, including other
+typed arrays and `ArrayBuffer`, fail with `ERR_INVALID_ARG_TYPE`.
 
 ### Python
 
@@ -627,11 +648,11 @@ project tuned for one version does not give the same results with another
 version. `algorithm` selects the behavior of one pixelmatch version, so a
 project can change packages without new baselines.
 
-| `algorithm`     | Same results as  | Color metric | Background of semi-transparent pixels |
-| --------------- | ---------------- | ------------ | ------------------------------------- |
-| `'pixelmatch8'` | pixelmatch 8.0.0 | OKLab HyAB   | Checkerboard (hash), or white         |
-| `'pixelmatch7'` | pixelmatch 7.2.0 | YIQ          | Checkerboard (pattern), or white      |
-| `'pixelmatch6'` | pixelmatch 6.0.0 | YIQ          | White                                 |
+| `algorithm`     | Same results as            | Color metric | Background of semi-transparent pixels |
+| --------------- | -------------------------- | ------------ | ------------------------------------- |
+| `'pixelmatch8'` | pixelmatch 8.0.0           | OKLab HyAB   | Checkerboard (hash), or white         |
+| `'pixelmatch7'` | pixelmatch 7.2.0           | YIQ          | Checkerboard (pattern), or white      |
+| `'pixelmatch6'` | pixelmatch 6.0.0 and 5.3.0 | YIQ          | White                                 |
 
 `windowSize` and `ignoreMask` are options of pixelmatch 8. This function
 applies them with every algorithm.
@@ -648,7 +669,7 @@ checks the values more strictly than pixelmatch:
 - `includeAA`, `diffMask`, and `checkerboard` must be booleans.
 - In Node.js, `windowSize` works as in pixelmatch 8: a value that is not
   finite means no window, and another value is rounded down to an integer of
-  1 or more. In Python, `window_size` must be an integer of 1 or more.
+  1 or more. In Python, `window_size` must be an integer from 1 to 4294967295.
 
 | Node.js        | Python           | Default         | Description                                                                                                                        |
 | -------------- | ---------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -710,10 +731,16 @@ that is not valid raises `TypeError`, and the other errors are subclasses of
 a `format` property in Node.js and a `format` attribute in Python when the
 format is known. In Python, `format` is `None` when the format is unknown.
 
-When an encoded input of `compareImages` causes the error, the error also has
-an `input` property (Python: attribute) with the value `'a'` or `'b'`, and the
-message starts with `input a:` or `input b:`. In Python, `input` is `None`
-for other errors.
+When one input of `compareImages` causes the error, the error also has an
+`input` property (Python: attribute) with the value `'a'` or `'b'`, and the
+message starts with `input a:` or `input b:`. Examples are an encoded file
+that is not valid and, in Node.js, a raw image with data of a wrong length.
+In Python, every exception class of this package has the `format` and
+`input` attributes, which are `None` when they do not apply.
+
+In TypeScript, the `ImageError` interface describes these properties. The
+functions do not throw a special class, so narrow a caught value yourself,
+for example `if (error instanceof Error && 'code' in error)`.
 
 | Condition                                                                | Node.js `code`                         | Python exception         |
 | ------------------------------------------------------------------------ | -------------------------------------- | ------------------------ |

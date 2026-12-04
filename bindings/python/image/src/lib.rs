@@ -411,7 +411,7 @@ struct ImageInfo {
     width: u32,
     /// The height that the file stores, before the orientation is applied.
     height: u32,
-    /// The image has an alpha channel or transparent pixels.
+    /// The image has an alpha channel or a tRNS chunk.
     has_alpha: bool,
     /// The number of frames, pages, or sub-images. 1 for a still image.
     frame_count: u32,
@@ -440,7 +440,7 @@ struct PngInfo {
     color_type: &'static str,
     /// The file uses Adam7 interlacing.
     interlaced: bool,
-    /// The value of the gAMA chunk, or None when the file has no gAMA chunk.
+    /// The value of the gAMA chunk, or None when there is none or its value is 0.
     gamma: Option<f64>,
 }
 

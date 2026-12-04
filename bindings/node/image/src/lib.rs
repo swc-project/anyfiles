@@ -460,7 +460,7 @@ pub struct ImageInfo {
     pub width: u32,
     /// The height that the file stores.
     pub height: u32,
-    /// The image has an alpha channel or transparent pixels.
+    /// The image has an alpha channel or a tRNS chunk.
     pub has_alpha: bool,
     /// The number of frames, pages, or sub-images.
     pub frame_count: u32,
@@ -474,7 +474,7 @@ pub struct ImageInfo {
     pub color_type: Option<String>,
     /// PNG: the file uses Adam7 interlacing.
     pub interlaced: Option<bool>,
-    /// PNG: the value of the gAMA chunk.
+    /// PNG: the value of the gAMA chunk, or null when there is none or its value is 0.
     pub gamma: Option<f64>,
 }
 

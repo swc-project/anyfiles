@@ -48,7 +48,7 @@ pub struct ImageInfo {
     pub width: u32,
     /// The height that the file stores, before the orientation is applied.
     pub height: u32,
-    /// The image has an alpha channel or transparent pixels.
+    /// The image has an alpha channel or a tRNS chunk.
     pub has_alpha: bool,
     /// The number of frames, pages, or sub-images. 1 for a still image.
     pub frame_count: u32,

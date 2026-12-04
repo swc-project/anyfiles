@@ -158,7 +158,7 @@ export interface ImageInfo {
   width: number
   /** The height that the file stores. */
   height: number
-  /** The image has an alpha channel or transparent pixels. */
+  /** The image has an alpha channel or a tRNS chunk. */
   hasAlpha: boolean
   /** The number of frames, pages, or sub-images. */
   frameCount: number
@@ -172,7 +172,7 @@ export interface ImageInfo {
   colorType: string | null
   /** PNG: the file uses Adam7 interlacing. */
   interlaced: boolean | null
-  /** PNG: the value of the gAMA chunk. */
+  /** PNG: the value of the gAMA chunk, or null when there is none or its value is 0. */
   gamma: number | null
 }
 

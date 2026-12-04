@@ -7,12 +7,14 @@ to compare the pixels. `@swc/anyformat-image` replaces both packages:
 - The decoded pixels are the same as the pixels from pngjs 7.0.0, except for
   the differences in [Decoding](#decoding).
 - The diff count and the diff image are the same as the results of
-  pixelmatch 8.0.0, 7.2.0, or 6.0.0.
+  pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0.
 - One call can decode two files, compare them, and encode the diff image.
 - Every function that decodes, encodes, or compares has an asynchronous form
   that does not block the event loop.
 
-See the [image API reference](../api/image) for the full API.
+See the [image API reference](../api/image) for the full API. The examples
+on this page use Node.js. In Python, use `decode`, `encode`, and
+`compare_images` with the same options in snake case.
 
 ## Compare two PNG files
 
@@ -39,7 +41,7 @@ With `@swc/anyformat-image`:
 
 ```js
 import fs from 'node:fs/promises'
-import { compareImages, compareImagesSync } from '@swc/anyformat-image'
+import { compareImages } from '@swc/anyformat-image'
 
 const result = await compareImages(
   await fs.readFile('expected.png'),
@@ -55,6 +57,8 @@ are already in memory, pass raw images. A pngjs `PNG` object is a valid raw
 image, so you can migrate one step at a time:
 
 ```js
+import { compareImagesSync } from '@swc/anyformat-image'
+
 const result = compareImagesSync(img1, img2, { threshold: 0.1, diff: 'raw' })
 result.diffPixels // the return value of pixelmatch
 result.diffImage.data // the pixels that pixelmatch writes into the output
@@ -75,7 +79,7 @@ result.diffImage.data // the pixels that pixelmatch writes into the output
 | `PNG.sync.write(png, { colorType: 4 })`                   | `encodeSync(png, { format: 'png', colorType: 'gray-alpha' })`                  |
 | `bgColor: { red, green, blue }`                           | `background: [red, green, blue]`                                               |
 | `deflateLevel: 0`                                         | `compression: 'none'`                                                          |
-| `deflateLevel` 1 to 9 with `deflateStrategy: 3` (default) | `compression: 'fastest'` or the default `'balanced'`                           |
+| `deflateLevel` 1 to 9 with `deflateStrategy: 3` (default) | `'balanced'` (default) or `'fastest'`; see [PNG compression](#png-compression) |
 | `deflateLevel: 1` with `deflateStrategy: 0`               | `compression: 'fastest', filter: 'adaptive'`                                   |
 | `deflateLevel: 3` with `deflateStrategy: 0`               | `compression: 'fast'`                                                          |
 | `deflateLevel: 6` with `deflateStrategy: 0`               | `compression: 'balanced'`                                                      |
@@ -109,7 +113,12 @@ These features of pngjs have no replacement:
   ignores it. Pass `orientation: 'ignore'` to get the pixels of pngjs, also
   in the `decode` option of `compareImages`.
 - **Gamma.** pngjs sets `png.gamma` to `0` when the file has no `gAMA` chunk.
-  `info.gamma` is `null` in this case.
+  `info.gamma` is `null` in this case. `gamma`, `bitDepth`, and the other PNG
+  fields exist only when `info.format` is `'png'`; check it first in
+  TypeScript.
+- **Chunks after the image data.** pngjs applies a `tRNS` chunk that comes
+  after the image data. `decode` ignores it, as the PNG specification
+  requires, so the pixels that it makes transparent stay opaque.
 - **Files that are not valid.** pngjs rejects a bad CRC in the chunks that it
   reads, for example `gAMA`, `tRNS`, and `IEND`. `decode` checks the CRC of
   `IHDR`, `PLTE`, and `IDAT` only, and ignores an ancillary chunk with a bad
@@ -132,8 +141,11 @@ finds only matches at distance 1, and the level has almost no effect: levels
   about twice as slow as the pngjs default and made a file that was about 6
   times smaller. The ratios depend on the image. On some images, `'high'`
   makes a file that is not smaller than with `'balanced'`.
-- To keep the speed of the pngjs default, use `'fastest'`. To get a smaller
-  file, use the default `'balanced'`.
+- `'fastest'` is about as fast as the pngjs default or faster, but its file
+  can be larger than the file of pngjs, for example for line art.
+  `'balanced'` is usually smaller than the pngjs default. On images with
+  large flat areas, the pngjs default can be smaller. Measure with your own
+  images if the file size matters.
 - With `deflateStrategy: 0`, the levels in the table above are the same
   zlib levels. The files are not identical, because zlib-rs and the zlib of
   Node.js are different implementations. `'fastest'` uses the `'up'` filter

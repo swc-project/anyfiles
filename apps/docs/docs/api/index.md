@@ -1,7 +1,9 @@
 # API reference
 
 Each format family is one package for Node.js and one package for Python. The
-two packages of a family have the same API.
+two packages of a family have the same functions and options. Some Node.js
+functions also have a synchronous form with the `Sync` suffix, and the image
+family also has the constant `formatSupport` (`FORMAT_SUPPORT` in Python).
 
 | Family             | Node.js functions                                                                  | Python functions                                                                       |
 | ------------------ | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |

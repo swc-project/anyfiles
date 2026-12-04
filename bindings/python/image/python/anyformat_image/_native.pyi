@@ -102,7 +102,7 @@ DEFAULT_MAX_PIXELS: Final[int]
 class RawImage:
     """A decoded image: pixels in memory, not an encoded file.
 
-    "rgba8" is 8-bit RGBA, non-premultiplied, sRGB, row-major, with no padding
+    "rgba8" is 8-bit RGBA, non-premultiplied, row-major, with no padding
     between rows. The constructor copies `data` unless it is `bytes`, and
     checks that it has `width * height * 4` bytes.
     """
@@ -151,7 +151,7 @@ class ImageInfo:
 
     @property
     def has_alpha(self) -> bool:
-        """The image has an alpha channel or transparent pixels."""
+        """The image has an alpha channel or a tRNS chunk."""
 
     @property
     def frame_count(self) -> int:
@@ -183,7 +183,7 @@ class PngInfo(ImageInfo):
 
     @property
     def gamma(self) -> float | None:
-        """The value of the gAMA chunk, or None when the file has no gAMA chunk."""
+        """The value of the gAMA chunk, or None when there is none or its value is 0."""
 
 @final
 class DecodedImage(RawImage):

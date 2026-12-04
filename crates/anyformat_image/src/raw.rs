@@ -9,7 +9,7 @@ pub const MAX_DIMENSION: u32 = i32::MAX as u32;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PixelFormat {
-    /// 8-bit RGBA, non-premultiplied, sRGB, row-major, with no padding
+    /// 8-bit RGBA, non-premultiplied, row-major, with no padding
     /// between rows.
     #[default]
     Rgba8,

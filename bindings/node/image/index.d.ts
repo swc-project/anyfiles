@@ -87,7 +87,7 @@ export interface FormatSupport {
 export declare const formatSupport: readonly FormatSupport[]
 
 /**
- * The layout of the pixels. `'rgba8'` is 8-bit RGBA, non-premultiplied, sRGB,
+ * The layout of the pixels. `'rgba8'` is 8-bit RGBA, non-premultiplied,
  * row-major, with no padding between rows.
  */
 export type PixelFormat = 'rgba8'
@@ -119,7 +119,7 @@ interface ImageInfoBase {
   width: number
   /** The height that the file stores, before the orientation is applied. */
   height: number
-  /** True when the image has an alpha channel or transparent pixels. */
+  /** True when the image has an alpha channel or a tRNS chunk. */
   hasAlpha: boolean
   /** The number of frames, pages, or sub-images. 1 for a still image. */
   frameCount: number
@@ -138,7 +138,7 @@ export interface PngInfo extends ImageInfoBase {
   bitDepth: number
   colorType: PngColorType
   interlaced: boolean
-  /** The value of the gAMA chunk, or null when the file has no gAMA chunk. */
+  /** The value of the gAMA chunk, or null when there is none or its value is 0. */
   gamma: number | null
 }
 
