@@ -290,10 +290,29 @@ impl EncodeOptions {
 /// The pixel data of a raw image.
 type PixelData = Either<Uint8Array, Uint8ClampedArray>;
 
-fn pixel_bytes(data: &PixelData) -> &[u8] {
-    match data {
-        Either::A(data) => data,
-        Either::B(data) => data,
+/// Bytes from JavaScript. A synchronous call reads the JavaScript buffer.
+/// An asynchronous task copies the bytes first, because JavaScript can
+/// change or detach the buffer while the task runs on another thread.
+enum Bytes {
+    Js(PixelData),
+    Owned(Vec<u8>),
+}
+
+impl Bytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Js(Either::A(data)) => data,
+            Self::Js(Either::B(data)) => data,
+            Self::Owned(data) => data,
+        }
+    }
+
+    /// Copies the bytes. Call it on the JavaScript thread.
+    fn into_owned(self) -> Self {
+        match self {
+            Self::Js(_) => Self::Owned(self.as_slice().to_vec()),
+            Self::Owned(_) => self,
+        }
     }
 }
 
@@ -316,7 +335,7 @@ struct RawImageHandle {
     width: u32,
     height: u32,
     pixel_format: PixelFormat,
-    data: PixelData,
+    data: Bytes,
 }
 
 impl RawImageHandle {
@@ -329,10 +348,17 @@ impl RawImageHandle {
             width,
             height,
             pixel_format,
-            data: input.data,
+            data: Bytes::Js(input.data),
         };
         handle.image()?;
         Ok(handle)
+    }
+
+    fn into_owned(self) -> Self {
+        Self {
+            data: self.data.into_owned(),
+            ..self
+        }
     }
 
     fn image(&self) -> BindingResult<anyformat_image::RawImageRef<'_>> {
@@ -340,7 +366,7 @@ impl RawImageHandle {
             self.width,
             self.height,
             self.pixel_format,
-            pixel_bytes(&self.data),
+            self.data.as_slice(),
         )?)
     }
 }
@@ -509,7 +535,7 @@ fn read_image_info_impl(
 }
 
 pub struct ReadImageInfoTask {
-    data: Uint8Array,
+    data: Vec<u8>,
     options: anyformat_image::ReadInfoOptions,
 }
 
@@ -536,7 +562,10 @@ pub fn read_image_info(
     options: Option<ReadImageInfoOptions>,
 ) -> Result<AsyncTask<ReadImageInfoTask>> {
     let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
-    Ok(AsyncTask::new(ReadImageInfoTask { data, options }))
+    Ok(AsyncTask::new(ReadImageInfoTask {
+        data: data.to_vec(),
+        options,
+    }))
 }
 
 /// Decodes an encoded image.
@@ -548,7 +577,7 @@ pub fn decode_sync(env: Env, data: &[u8], options: Option<DecodeOptions>) -> Res
 }
 
 pub struct DecodeTask {
-    data: Uint8Array,
+    data: Vec<u8>,
     options: anyformat_image::DecodeOptions,
 }
 
@@ -575,7 +604,10 @@ pub fn decode(
     options: Option<DecodeOptions>,
 ) -> Result<AsyncTask<DecodeTask>> {
     let options = sync_result(&env, DecodeOptions::to_core(options))?;
-    Ok(AsyncTask::new(DecodeTask { data, options }))
+    Ok(AsyncTask::new(DecodeTask {
+        data: data.to_vec(),
+        options,
+    }))
 }
 
 /// Encodes a raw image in the format that `options.format` selects.
@@ -621,7 +653,7 @@ pub fn encode(
 ) -> Result<AsyncTask<EncodeTask>> {
     let result = (|| {
         Ok(EncodeTask {
-            image: RawImageHandle::new(image)?,
+            image: RawImageHandle::new(image)?.into_owned(),
             options: options.into_core()?,
         })
     })();
@@ -671,7 +703,7 @@ pub struct CompareOptions {
 /// The compare options without the borrowed ignore mask.
 struct ParsedCompareOptions {
     compare: anyformat_image::compare::CompareOptions<'static>,
-    ignore_mask: Option<PixelData>,
+    ignore_mask: Option<Bytes>,
     decode: anyformat_image::DecodeOptions,
     diff: DiffOutput,
 }
@@ -730,7 +762,7 @@ impl ParsedCompareOptions {
         };
         Ok(Self {
             compare,
-            ignore_mask: options.ignore_mask,
+            ignore_mask: options.ignore_mask.map(Bytes::Js),
             decode: DecodeOptions::to_core(options.decode)?,
             diff,
         })
@@ -738,7 +770,7 @@ impl ParsedCompareOptions {
 
     fn core(&self) -> CompareImagesOptions<'_> {
         let mut compare = self.compare.clone();
-        compare.ignore_mask = self.ignore_mask.as_ref().map(pixel_bytes);
+        compare.ignore_mask = self.ignore_mask.as_ref().map(Bytes::as_slice);
         let mut options = CompareImagesOptions::default();
         options.compare = compare;
         options.decode = self.decode.clone();
@@ -751,21 +783,28 @@ impl ParsedCompareOptions {
 type ImageInput = Either<Uint8Array, RawImageInput>;
 
 enum InputHandle {
-    Encoded(Uint8Array),
+    Encoded(Bytes),
     Raw(RawImageHandle),
 }
 
 impl InputHandle {
     fn new(input: ImageInput) -> BindingResult<Self> {
         Ok(match input {
-            Either::A(data) => Self::Encoded(data),
+            Either::A(data) => Self::Encoded(Bytes::Js(Either::A(data))),
             Either::B(image) => Self::Raw(RawImageHandle::new(image)?),
         })
     }
 
+    fn into_owned(self) -> Self {
+        match self {
+            Self::Encoded(data) => Self::Encoded(data.into_owned()),
+            Self::Raw(image) => Self::Raw(image.into_owned()),
+        }
+    }
+
     fn core(&self) -> BindingResult<CoreImageInput<'_>> {
         Ok(match self {
-            Self::Encoded(data) => CoreImageInput::Encoded(data),
+            Self::Encoded(data) => CoreImageInput::Encoded(data.as_slice()),
             Self::Raw(image) => CoreImageInput::Raw(image.image()?),
         })
     }
@@ -841,6 +880,18 @@ impl CompareJob {
         })
     }
 
+    /// Copies the JavaScript buffers for an asynchronous task.
+    fn into_owned(self) -> Self {
+        Self {
+            a: self.a.into_owned(),
+            b: self.b.into_owned(),
+            options: ParsedCompareOptions {
+                ignore_mask: self.options.ignore_mask.map(Bytes::into_owned),
+                ..self.options
+            },
+        }
+    }
+
     fn run(&self) -> BindingResult<anyformat_image::compare::CompareImagesResult> {
         Ok(anyformat_image::compare::compare_images(
             self.a.core()?,
@@ -896,6 +947,6 @@ pub fn compare_images(
     b: ImageInput,
     options: Option<CompareOptions>,
 ) -> Result<AsyncTask<CompareTask>> {
-    let job = sync_result(&env, CompareJob::new(a, b, options))?;
+    let job = sync_result(&env, CompareJob::new(a, b, options))?.into_owned();
     Ok(AsyncTask::new(CompareTask { job }))
 }

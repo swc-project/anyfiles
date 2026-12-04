@@ -236,3 +236,63 @@ test('validates compare options', () => {
     assert.throws(() => compareImagesSync(image, image, options), { code: 'ERR_INVALID_ARG_VALUE' })
   }
 })
+
+test('treats null options as the defaults', async () => {
+  const a = solid(4, 4, [10, 20, 30, 255])
+  const nulls = {
+    algorithm: null,
+    threshold: null,
+    includeAA: null,
+    alpha: null,
+    aaColor: null,
+    diffColor: null,
+    diffColorAlt: null,
+    diffMask: null,
+    checkerboard: null,
+    windowSize: null,
+    ignoreMask: null,
+    decode: { formats: null, maxPixels: null, orientation: null, pixelFormat: null, png: null },
+    diff: null,
+  }
+  assert.equal(compareImagesSync(a, a, nulls).diffPixels, 0)
+  assert.equal((await compareImages(a, a, null)).diffImage, null)
+  const png = encodeSync(a, { format: 'png', colorType: null, compression: null, filter: null, background: null })
+  assert.equal(decodeSync(png, { png: { checkCrc: null }, maxPixels: null }).width, 4)
+  assert.equal(readImageInfoSync(png, { formats: null }).width, 4)
+})
+
+test('reports arguments of a wrong type as ERR_INVALID_ARG_TYPE', async () => {
+  const image = solid(2, 2, [0, 0, 0, 255])
+  const wrongType = { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' }
+  assert.throws(() => compareImagesSync(image, image, { includeAA: 1 }), wrongType)
+  assert.throws(() => compareImagesSync(image, image, { threshold: '0.1' }), wrongType)
+  assert.throws(() => encodeSync(image), wrongType)
+  assert.throws(() => encodeSync(image, { format: 'png', compression: 9 }), wrongType)
+  assert.throws(() => decodeSync(encoder.encode('x'), { maxPixels: '5' }), wrongType)
+  assert.throws(() => detect(123), wrongType)
+  await assert.rejects(compareImages(image, image, { diffColor: 'red' }), wrongType)
+})
+
+test('copies the inputs of asynchronous calls', async () => {
+  const a = solid(64, 64, [10, 20, 30, 255])
+  const b = solid(64, 64, [10, 20, 30, 255])
+  const pending = compareImages(a, b, { diff: 'raw' })
+  b.data.fill(0)
+  assert.equal((await pending).diffPixels, 0)
+
+  const png = encodeSync(a, { format: 'png' })
+  const decoding = decode(png)
+  png.fill(0)
+  assert.equal((await decoding).width, 64)
+
+  const encoding = encode(a, { format: 'png' })
+  a.data.fill(0)
+  assert.deepEqual([...decodeSync(await encoding).data.subarray(0, 4)], [10, 20, 30, 255])
+})
+
+test('checks the header of identical encoded inputs', () => {
+  const png = encodeSync(solid(4, 4, [0, 0, 0, 255]), { format: 'png' })
+  assert.throws(() => compareImagesSync(png, Buffer.from(png), { decode: { maxPixels: 8 } }), {
+    code: 'ERR_IMAGE_LIMIT',
+  })
+})
