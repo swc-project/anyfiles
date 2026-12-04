@@ -133,6 +133,30 @@ you add a binding function, update the type stub and export the function from
 without a Python interpreter. maturin replaces that configuration when it
 builds wheels.
 
+## Release
+
+The [Publish workflow](.github/workflows/publish.yml) builds and publishes the
+packages. npm and PyPI trust this workflow (trusted publishing with OIDC), so
+the repository stores no registry token.
+
+- npm: each family has a main package and one package for each platform, for
+  example `@swc/anyformat-image-linux-x64-gnu`. `napi create-npm-dirs` makes
+  the platform packages in the workflow, and the main package lists them in
+  `optionalDependencies`.
+- PyPI: each family has abi3 wheels for each platform and an sdist.
+
+To release:
+
+1. Set the new version in `[workspace.package]` of the root `Cargo.toml`
+   (the Python packages read it) and in each
+   `bindings/node/<family>/package.json`.
+2. Merge the change to `main`.
+3. Run the Publish workflow on `main` from the Actions tab. The workflow
+   skips versions that are already published.
+
+A pull request that changes the workflow or the package manifests runs the
+same builds and packs the packages, but does not publish them.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

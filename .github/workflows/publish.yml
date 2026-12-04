@@ -1,0 +1,258 @@
+name: Publish
+
+# Builds the Node.js and Python packages of every format family and publishes
+# them to npm and PyPI with trusted publishing (OIDC). No registry token is
+# stored in the repository.
+#
+# - workflow_dispatch on main: build and publish the versions in the package
+#   manifests. A version that is already published is skipped. On another
+#   branch, the workflow only builds and packs, as for pull_request.
+# - pull_request: build and pack everything, but do not publish. This checks
+#   changes to the release pipeline before they are merged.
+#
+# npm and PyPI trust this file by its name, `publish.yml`. If you rename it,
+# update the trusted publisher of each package.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/publish.yml
+      - bindings/node/*/package.json
+      - bindings/python/*/pyproject.toml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The oldest macOS release that the native binaries support.
+  MACOSX_DEPLOYMENT_TARGET: '10.13'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  node-build:
+    name: Node.js build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: macos-latest
+            target: x86_64-apple-darwin
+          - host: macos-latest
+            target: aarch64-apple-darwin
+          - host: windows-latest
+            target: x86_64-pc-windows-msvc
+          - host: windows-latest
+            target: aarch64-pc-windows-msvc
+          # The napi-rs cross toolchain links against glibc 2.17.
+          - host: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            flags: --use-napi-cross
+          - host: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            flags: --use-napi-cross
+          # `-x` builds with cargo-zigbuild.
+          - host: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            flags: -x
+          - host: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            flags: -x
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: node-${{ matrix.target }}
+      - uses: mlugg/setup-zig@v2
+        if: contains(matrix.target, 'musl')
+        with:
+          version: 0.15.2
+      - uses: taiki-e/install-action@v2
+        if: contains(matrix.target, 'musl')
+        with:
+          tool: cargo-zigbuild
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the native addons
+        run: >-
+          pnpm --filter './bindings/node/*' --workspace-concurrency=1
+          run build --target ${{ matrix.target }} ${{ matrix.flags }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: node-${{ matrix.target }}
+          path: bindings/node/*/*.node
+          if-no-files-found: error
+
+  node-publish:
+    name: Node.js publish
+    needs: node-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Trusted publishing to npm. npm also creates provenance statements.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: node-*
+          path: artifacts
+          merge-multiple: true
+      - name: Publish the packages
+        env:
+          DRY_RUN: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
+        run: |
+          for dir in bindings/node/*/; do
+            (
+              cd "$dir"
+              name=$(node -p "require('./package.json').name")
+              version=$(node -p "require('./package.json').version")
+              echo "::group::$name@$version"
+
+              # Make one package for each platform in npm/, and copy the native
+              # addons into them. Add the platform packages to the
+              # optionalDependencies of the main package.
+              pnpm napi create-npm-dirs
+              pnpm napi artifacts --output-dir ../../../artifacts
+              if [ "$DRY_RUN" = true ]; then
+                pnpm napi prepublish --tag-style npm --no-gh-release --skip-optional-publish
+                for platform in npm/*/; do
+                  (cd "$platform" && npm pack --dry-run)
+                done
+                pnpm pack --out ../../../package.tgz
+                tar -tzf ../../../package.tgz
+              else
+                # Publish the platform packages before the main package.
+                # Versions that are already published are skipped.
+                pnpm napi prepublish --tag-style npm --no-gh-release
+                if npm view "$name@$version" version > /dev/null 2>&1; then
+                  echo "$name@$version is already published"
+                else
+                  # pnpm pack replaces the catalog: versions. npm publish uses
+                  # the OIDC token of the workflow.
+                  pnpm pack --out ../../../package.tgz
+                  npm publish ../../../package.tgz
+                fi
+              fi
+              echo "::endgroup::"
+            )
+          done
+
+  python-build:
+    name: Python build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: macos-latest
+            target: x86_64-apple-darwin
+          - host: macos-latest
+            target: aarch64-apple-darwin
+          - host: windows-latest
+            target: x86_64-pc-windows-msvc
+          # Linking an abi3 module on Windows needs a Python of the target
+          # architecture, so this target does not cross-compile.
+          - host: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - host: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            flags: --zig --compatibility manylinux2014
+          - host: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            flags: --zig --compatibility manylinux2014
+          - host: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            flags: --zig --compatibility musllinux_1_2
+          - host: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            flags: --zig --compatibility musllinux_1_2
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: python-${{ matrix.target }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Build the wheels
+        run: |
+          # The zig extra installs the Zig compiler that the Linux targets use
+          # to link against old glibc and musl versions.
+          for manifest in bindings/python/*/Cargo.toml; do
+            uvx --from 'maturin[zig]>=1.16,<2' maturin build --release --locked \
+              --manifest-path "$manifest" --out dist \
+              --target ${{ matrix.target }} ${{ matrix.flags }}
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  python-sdist:
+    name: Python sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Build the source distributions
+        run: |
+          for manifest in bindings/python/*/Cargo.toml; do
+            uvx --from 'maturin>=1.16,<2' maturin sdist \
+              --manifest-path "$manifest" --out dist
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  python-publish:
+    name: Python publish
+    needs: [python-build, python-sdist]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Trusted publishing to PyPI.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: python-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          skip-existing: true

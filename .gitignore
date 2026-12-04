@@ -25,5 +25,8 @@ dist/
 .*.napi-stage-*/
 .napi-rs-filesystem-reconciliation.*
 
+# Platform packages that `napi create-npm-dirs` makes in the Publish workflow
+/bindings/node/*/npm/
+
 # Turborepo
 .turbo/
