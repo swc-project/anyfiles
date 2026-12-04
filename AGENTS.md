@@ -65,6 +65,21 @@ the public API of a binding, update the page of its family in
 `apps/docs/docs/api`. Keep the Node.js and Python sections of each page
 equivalent.
 
+Cloudflare Pages (project `anyformat`) deploys the site to
+<https://anyformat.swc.rs>. It builds `main` for production and other
+branches for previews. The build settings are in the Cloudflare dashboard,
+not in this repository:
+
+- Build command: `pnpm install --frozen-lockfile --filter @swc/anyformat-docs && pnpm --filter @swc/anyformat-docs build`
+- Build output directory: `apps/docs/dist`
+- Environment variables: `NODE_VERSION=24`, `PNPM_VERSION=12.18.0`, and
+  `SKIP_DEPENDENCY_INSTALL=1`. Without `SKIP_DEPENDENCY_INSTALL`, Pages
+  finds the root `pyproject.toml` and tries to install the repository with
+  pip, which fails.
+
+If you change `packageManager` in `package.json`, also change
+`PNPM_VERSION` in the Cloudflare dashboard.
+
 ## Add a format family
 
 Copy the structure of an existing family, for example image. Then:

@@ -65,6 +65,9 @@ pnpm --filter @swc/anyformat-docs dev     # start a development server
 pnpm --filter @swc/anyformat-docs build   # build the site into apps/docs/dist
 ```
 
+Cloudflare Pages builds the site from `main` and serves it at
+<https://anyformat.swc.rs>.
+
 ## Development
 
 The repository is a [Turborepo](https://turborepo.dev) monorepo on a pnpm
