@@ -19,7 +19,7 @@ pub use codec::{
     DEFAULT_MAX_PIXELS, DecodeOptions, DecodedImage, EncodeOptions, FormatDetails, FormatSupport,
     ImageInfo, Orientation, ReadInfoOptions, decode, encode, format_support, read_info,
 };
-pub use error::{Dimensions, ImageError, Operation};
+pub use error::{CompareInput, Dimensions, ImageError, Operation};
 pub use raw::{MAX_DIMENSION, PixelFormat, RawImage, RawImageRef};
 
 anyformat_core::define_formats! {

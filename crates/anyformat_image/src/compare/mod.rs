@@ -30,7 +30,7 @@ mod pixelmatch7;
 mod pixelmatch8;
 
 use crate::codec::{DecodeOptions, EncodeOptions, decode, encode, read_decode_header};
-use crate::error::ImageError;
+use crate::error::{CompareInput, ImageError};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 
 /// The pixelmatch version whose results [`compare`] reproduces.
@@ -619,7 +619,8 @@ pub fn compare_images(
         (a, b, &options.diff)
         && a == b
     {
-        let info = read_decode_header(a, &options.decode)?;
+        let info = read_decode_header(a, &options.decode)
+            .map_err(|error| error.in_input(CompareInput::A))?;
         let (width, height) = crate::orientation::oriented_dimensions(
             match options.decode.orientation {
                 crate::Orientation::Apply => info.orientation,
@@ -644,8 +645,8 @@ pub fn compare_images(
         });
     }
 
-    let a = load(a, &options.decode)?;
-    let b = load(b, &options.decode)?;
+    let a = load(a, &options.decode).map_err(|error| error.in_input(CompareInput::A))?;
+    let b = load(b, &options.decode).map_err(|error| error.in_input(CompareInput::B))?;
     let (a, b) = (a.image(), b.image());
     let mut diff = match options.diff {
         DiffOutput::None => None,
@@ -821,6 +822,8 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code(), "ERR_IMAGE_LIMIT");
+        assert_eq!(error.input(), Some(CompareInput::A));
+        assert!(error.to_string().starts_with("input a: "), "{error}");
         let mut other_format = CompareImagesOptions::default();
         other_format.decode.formats = Some(vec![crate::ImageFormat::Jpeg]);
         let error = compare_images(

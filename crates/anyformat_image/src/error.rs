@@ -42,6 +42,25 @@ impl fmt::Display for Dimensions {
     }
 }
 
+/// One of the two inputs of a comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CompareInput {
+    /// The first input, `a`.
+    A,
+    /// The second input, `b`.
+    B,
+}
+
+impl CompareInput {
+    /// Returns the name of the argument: `"a"` or `"b"`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::A => "a",
+            Self::B => "b",
+        }
+    }
+}
+
 /// An error of the image API.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -95,13 +114,23 @@ pub enum ImageError {
         /// A description of the problem.
         message: String,
     },
+    /// An error that one input of a comparison caused, for example a file
+    /// that is not valid. [`code`](Self::code) and [`format`](Self::format)
+    /// are the values of the inner error.
+    Input {
+        /// The input that caused the error.
+        input: CompareInput,
+        /// The error.
+        error: Box<ImageError>,
+    },
 }
 
 impl ImageError {
     /// Returns the stable error code that the Node.js binding uses, for
     /// example `"ERR_IMAGE_DECODE"`.
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
+            Self::Input { error, .. } => error.code(),
             Self::UnsupportedFormat { .. } => "ERR_UNSUPPORTED_FORMAT",
             Self::Decode { .. } => "ERR_IMAGE_DECODE",
             Self::Encode { .. } => "ERR_IMAGE_ENCODE",
@@ -113,8 +142,9 @@ impl ImageError {
     }
 
     /// Returns the format that the error is about, when there is one.
-    pub const fn format(&self) -> Option<ImageFormat> {
+    pub fn format(&self) -> Option<ImageFormat> {
         match self {
+            Self::Input { error, .. } => error.format(),
             Self::UnsupportedFormat { format, .. } => *format,
             Self::Decode { format, .. }
             | Self::Encode { format, .. }
@@ -122,6 +152,30 @@ impl ImageError {
             Self::InvalidImage { .. }
             | Self::SizeMismatch { .. }
             | Self::InvalidArgument { .. } => None,
+        }
+    }
+
+    /// Returns the input of a comparison that caused the error, when the
+    /// error is about one input.
+    pub const fn input(&self) -> Option<CompareInput> {
+        match self {
+            Self::Input { input, .. } => Some(*input),
+            _ => None,
+        }
+    }
+
+    /// Returns the error without the input of a comparison.
+    pub fn without_input(&self) -> &Self {
+        match self {
+            Self::Input { error, .. } => error.without_input(),
+            _ => self,
+        }
+    }
+
+    pub(crate) fn in_input(self, input: CompareInput) -> Self {
+        Self::Input {
+            input,
+            error: Box::new(self),
         }
     }
 
@@ -169,6 +223,7 @@ impl fmt::Display for ImageError {
                 "the images have different dimensions: {expected} and {actual}"
             ),
             Self::InvalidArgument { message } => write!(f, "invalid argument: {message}"),
+            Self::Input { input, error } => write!(f, "input {}: {error}", input.as_str()),
         }
     }
 }

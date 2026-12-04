@@ -79,7 +79,7 @@ fn dimensions_object(env: &Env, dimensions: anyformat_image::Dimensions) -> Resu
 }
 
 /// Makes a JavaScript `Error` with a `code` property, and the `format`,
-/// `expected`, and `actual` properties when they apply.
+/// `input`, `expected`, and `actual` properties when they apply.
 fn to_js_error(env: &Env, error: BindingError) -> Error {
     let build = || -> Result<Error> {
         let (code, message) = match &error {
@@ -92,7 +92,10 @@ fn to_js_error(env: &Env, error: BindingError) -> Error {
             if let Some(format) = error.format() {
                 object.set_named_property("format", format.as_str())?;
             }
-            if let ImageError::SizeMismatch { expected, actual } = error {
+            if let Some(input) = error.input() {
+                object.set_named_property("input", input.as_str())?;
+            }
+            if let ImageError::SizeMismatch { expected, actual } = error.without_input() {
                 object.set_named_property("expected", dimensions_object(env, *expected)?)?;
                 object.set_named_property("actual", dimensions_object(env, *actual)?)?;
             }

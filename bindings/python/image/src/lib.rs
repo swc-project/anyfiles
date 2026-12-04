@@ -7,7 +7,9 @@ use anyformat_image::png::{
     PngCompression, PngDecodeOptions as CorePngDecodeOptions, PngEncodeColorType,
     PngEncodeOptions as CorePngEncodeOptions, PngFilter,
 };
-use anyformat_image::{FormatDetails, ImageError, ImageFormat, Orientation, PixelFormat};
+use anyformat_image::{
+    CompareInput, FormatDetails, ImageError, ImageFormat, Orientation, PixelFormat,
+};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -53,7 +55,7 @@ create_exception!(
 /// Converts an error of the family crate to a Python exception.
 fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
     let message = error.to_string();
-    let err = match &error {
+    let err = match error.without_input() {
         ImageError::UnsupportedFormat { .. } => UnsupportedFormatError::new_err(message),
         ImageError::Decode { .. } => ImageDecodeError::new_err(message),
         ImageError::Encode { .. } => ImageEncodeError::new_err(message),
@@ -65,12 +67,13 @@ fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
     let value = err.value(py);
     let set = || -> PyResult<()> {
         if !matches!(
-            error,
+            error.without_input(),
             ImageError::InvalidImage { .. } | ImageError::InvalidArgument { .. }
         ) {
             value.setattr("format", error.format().map(ImageFormat::as_str))?;
+            value.setattr("input", error.input().map(CompareInput::as_str))?;
         }
-        if let ImageError::SizeMismatch { expected, actual } = &error {
+        if let ImageError::SizeMismatch { expected, actual } = error.without_input() {
             value.setattr("expected", (expected.width, expected.height))?;
             value.setattr("actual", (actual.width, actual.height))?;
         }
@@ -902,6 +905,17 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "ImageSizeMismatchError",
         py.get_type::<ImageSizeMismatchError>(),
     )?;
+    // Class defaults, so that the attributes exist on an exception that
+    // code creates itself, for example in a test.
+    for error_type in [
+        py.get_type::<UnsupportedFormatError>(),
+        py.get_type::<ImageDecodeError>(),
+        py.get_type::<ImageEncodeError>(),
+        py.get_type::<ImageLimitError>(),
+    ] {
+        error_type.setattr("format", py.None())?;
+        error_type.setattr("input", py.None())?;
+    }
 
     let support = ImageFormat::ALL
         .iter()

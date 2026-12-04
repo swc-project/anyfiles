@@ -11,22 +11,26 @@ ImageFormat = Literal[
 class UnsupportedFormatError(ValueError):
     """The format is unknown, has no implementation of the operation, or is not allowed."""
 
-    format: str | None
+    format: ImageFormat | None
+    input: Literal["a", "b"] | None
 
 class ImageDecodeError(ValueError):
     """The data is not a valid file of its format."""
 
-    format: str | None
+    format: ImageFormat | None
+    input: Literal["a", "b"] | None
 
 class ImageEncodeError(ValueError):
     """The encoder cannot encode the image with the options."""
 
-    format: str | None
+    format: ImageFormat | None
+    input: Literal["a", "b"] | None
 
 class ImageLimitError(ValueError):
     """The image has more pixels than `max_pixels` allows."""
 
-    format: str | None
+    format: ImageFormat | None
+    input: Literal["a", "b"] | None
 
 class InvalidImageError(ValueError):
     """The dimensions or the pixel data of a raw image are not valid."""
