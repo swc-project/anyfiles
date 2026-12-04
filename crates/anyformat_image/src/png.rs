@@ -291,9 +291,16 @@ fn without_chunk_type_debug(message: &str) -> String {
     while let Some(start) = rest.find(START) {
         out.push_str(&rest[..start]);
         let after = &rest[start + START.len()..];
-        let name_end = after.find([',', ' ']).unwrap_or(after.len());
+        // The name can hold escapes such as `\u{1}`, so look for the fields
+        // that follow it.
+        let name_end = after.find(", critical: ").unwrap_or(after.len());
         out.push_str(&after[..name_end]);
-        rest = after.find('}').map_or("", |end| &after[end + 1..]);
+        let fields = &after[name_end..];
+        let end = fields
+            .find("safecopy: ")
+            .and_then(|field| fields[field..].find('}').map(|end| field + end + 1))
+            .or_else(|| fields.find('}').map(|end| end + 1));
+        rest = end.map_or("", |end| &fields[end..]);
     }
     out.push_str(rest);
     out
@@ -989,6 +996,12 @@ mod tests {
             "CRC error while decoding IDAT chunk."
         );
         assert_eq!(without_chunk_type_debug("no chunk"), "no chunk");
+        assert_eq!(
+            without_chunk_type_debug(
+                "Unrecognized critical chunk: ChunkType { type: A\\u{1}CD, critical: true, private: false, reserved: false, safecopy: false }"
+            ),
+            "Unrecognized critical chunk: A\\u{1}CD"
+        );
     }
 
     #[test]
