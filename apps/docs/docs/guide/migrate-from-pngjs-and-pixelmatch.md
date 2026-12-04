@@ -87,8 +87,17 @@ result.diffImage.data // the pixels that pixelmatch writes into the output
 | pngjs + pixelmatch + pngjs                                | `compareImages(bufA, bufB, { ...opts, diff: { format: 'png' } })`              |
 
 The comparison options have the same names and defaults as pixelmatch 8.
-The stream API of pngjs (`parse`, `pack`, and the events), `bitblt`, and
-`adjustGamma` have no replacement.
+The values are checked more strictly than in pixelmatch. See
+[Options](../api/image#compare-options).
+
+These features of pngjs have no replacement:
+
+- The stream API (`parse`, `pack`, and the events), `bitblt`, and
+  `adjustGamma`.
+- 16-bit output: `skipRescale` of `PNG.sync.read` and `bitDepth: 16` of
+  `PNG.sync.write`.
+- Input that is not RGBA: `inputColorType` and `inputHasAlpha` of
+  `PNG.sync.write`.
 
 ## PNG compression
 
@@ -101,8 +110,10 @@ finds only matches at distance 1, and the level has almost no effect: levels
 1 and 9 give the same file. So the pngjs default makes large files quickly.
 
 - Do not map the pngjs default to `'high'`. `'high'` is zlib level 9 with
-  the default strategy. It is about twice as slow as the pngjs default, and
-  it makes a file that is about 6 times smaller.
+  the default strategy. In the [measurement below](#performance), it was
+  about twice as slow as the pngjs default and made a file that was about 6
+  times smaller. The ratios depend on the image. On some images, `'high'`
+  makes a file that is not smaller than with `'balanced'`.
 - To keep the speed of the pngjs default, use `'fastest'`. To get a smaller
   file, use the default `'balanced'`.
 - With `deflateStrategy: 0`, the levels in the table above are the same

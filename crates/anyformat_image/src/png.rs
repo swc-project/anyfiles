@@ -101,7 +101,8 @@ pub enum PngEncodeColorType {
     Gray,
     /// Grayscale with alpha. Uses `trunc((r + g + b) / 3)`.
     GrayAlpha,
-    /// The smallest color type that keeps every pixel.
+    /// The first of gray, indexed, gray with alpha, RGB, and RGBA that keeps
+    /// every pixel. The file is not always smaller than with RGBA.
     Auto,
 }
 
@@ -534,7 +535,8 @@ fn pack_indices(indices: &[u8], width: usize, bits: u8) -> Vec<u8> {
     out
 }
 
-/// Selects the smallest lossless color type and packs the pixels.
+/// Selects the first lossless color type of gray, indexed, gray with alpha,
+/// RGB, and RGBA, and packs the pixels.
 fn pack_auto(rgba: &[u8], width: usize) -> Packed<'_> {
     let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
     let grayscale = rgba
