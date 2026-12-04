@@ -75,8 +75,9 @@ impl Rows {
                 *kind = filter as u8;
             }
             FilterMode::Adaptive => {
-                let mut best = (RowFilter::Up, u64::MAX);
+                let mut best = (RowFilter::None, u64::MAX);
                 for filter in [
+                    RowFilter::None,
                     RowFilter::Up,
                     RowFilter::Sub,
                     RowFilter::Average,
@@ -200,6 +201,19 @@ mod tests {
         } else {
             c
         }
+    }
+
+    #[test]
+    fn adaptive_selects_none_when_it_costs_least() {
+        // The second row costs 32 with None and more with the other filters.
+        let stride = 64;
+        let mut data = vec![128; stride];
+        data.extend((0..stride).map(|i| u8::from(i % 8 >= 4)));
+        let out = filter_image(&data, stride, 4, FilterMode::Adaptive);
+        assert_eq!(out[stride + 1], RowFilter::None as u8);
+        // A row of zeros costs 0 with None.
+        let out = filter_image(&[0; 8], 4, 4, FilterMode::Adaptive);
+        assert_eq!((out[0], out[5]), (0, 0));
     }
 
     #[test]

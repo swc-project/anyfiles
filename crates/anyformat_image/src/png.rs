@@ -707,9 +707,15 @@ pub(crate) fn encode(
 
     let bits_per_pixel = packed.color_type.samples() * packed.bit_depth as usize;
     let stride = (image.width() as usize * bits_per_pixel).div_ceil(8);
-    let mode = options
-        .filter
-        .map_or(options.compression.default_filter(), PngFilter::mode);
+    // Like libpng, do not filter indexed data or samples of fewer than 8
+    // bits by default: the filters seldom make such data smaller.
+    let default_filter = if packed.color_type == ColorType::Indexed || (packed.bit_depth as u8) < 8
+    {
+        FilterMode::Fixed(RowFilter::None)
+    } else {
+        options.compression.default_filter()
+    };
+    let mode = options.filter.map_or(default_filter, PngFilter::mode);
     let filtered = filter_image(&packed.data, stride, (bits_per_pixel / 8).max(1), mode);
     let compressed =
         crate::zlib::compress(&filtered, options.compression.zlib_level()).map_err(encode_error)?;
