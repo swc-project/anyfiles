@@ -282,12 +282,29 @@ pub struct PngEncodeOptions {
 
 const WHITE: [u8; 3] = [255, 255, 255];
 
+/// The `png` crate writes a chunk type in its debug form, for example
+/// `ChunkType { type: IDAT, critical: true, ... }`. Keeps only the name.
+fn without_chunk_type_debug(message: &str) -> String {
+    const START: &str = "ChunkType { type: ";
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(start) = rest.find(START) {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + START.len()..];
+        let name_end = after.find([',', ' ']).unwrap_or(after.len());
+        out.push_str(&after[..name_end]);
+        rest = after.find('}').map_or("", |end| &after[end + 1..]);
+    }
+    out.push_str(rest);
+    out
+}
+
 fn decode_error(error: ::png::DecodingError) -> ImageError {
     let message = match error {
         ::png::DecodingError::IoError(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
             "unexpected end of file".to_owned()
         }
-        error => error.to_string(),
+        error => without_chunk_type_debug(&error.to_string()),
     };
     ImageError::Decode {
         format: ImageFormat::Png,
@@ -961,6 +978,17 @@ mod tests {
             decode_any(&data, &options),
             Err(ImageError::Limit { max_pixels: 35, .. })
         ));
+    }
+
+    #[test]
+    fn writes_chunk_types_by_name() {
+        assert_eq!(
+            without_chunk_type_debug(
+                "CRC error while decoding ChunkType { type: IDAT, critical: true, private: false } chunk."
+            ),
+            "CRC error while decoding IDAT chunk."
+        );
+        assert_eq!(without_chunk_type_debug("no chunk"), "no chunk");
     }
 
     #[test]
