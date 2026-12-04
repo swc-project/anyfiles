@@ -13,7 +13,7 @@ use anyformat_image::{
 use pyo3::create_exception;
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyString, PyTuple};
+use pyo3::types::{PyBool, PyBytes, PyString, PyTuple};
 
 create_exception!(
     anyformat_image,
@@ -86,7 +86,7 @@ fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
 }
 
 fn invalid_image(message: String) -> PyErr {
-    InvalidImageError::new_err(message)
+    InvalidImageError::new_err(format!("invalid image: {message}"))
 }
 
 /// A format identified by `detect`.
@@ -171,19 +171,63 @@ fn parse_format(name: &str) -> PyResult<ImageFormat> {
         .ok_or_else(|| PyValueError::new_err(format!("unknown image format '{name}'")))
 }
 
-fn parse_formats(names: Option<Vec<String>>) -> PyResult<Option<Vec<ImageFormat>>> {
+/// Extracts `formats`: a sequence of format names, or None.
+fn parse_formats(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<ImageFormat>>> {
+    let Some(names) = names else {
+        return Ok(None);
+    };
+    let message = "formats must be a sequence of format names, for example ['png']";
+    if names.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(format!("{message}, not a string")));
+    }
+    let names: Vec<String> = names.extract().map_err(|_| PyTypeError::new_err(message))?;
     names
-        .map(|names| names.iter().map(|name| parse_format(name)).collect())
-        .transpose()
+        .iter()
+        .map(|name| parse_format(name))
+        .collect::<PyResult<_>>()
+        .map(Some)
 }
 
-fn parse_name<T>(option: &str, value: &str, parse: impl Fn(&str) -> Option<T>) -> PyResult<T> {
-    parse(value).ok_or_else(|| PyValueError::new_err(format!("{option} has a bad value '{value}'")))
+/// Lists the names of the values for an error message, for example
+/// `'apply' or 'ignore'`.
+fn one_of<T: Copy>(all: &[T], as_str: fn(T) -> &'static str) -> String {
+    let names: Vec<String> = all
+        .iter()
+        .map(|value| format!("'{}'", as_str(*value)))
+        .collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} or {second}"),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    }
+}
+
+fn parse_name<T: Copy>(
+    option: &str,
+    value: &str,
+    all: &[T],
+    as_str: fn(T) -> &'static str,
+) -> PyResult<T> {
+    all.iter()
+        .copied()
+        .find(|candidate| as_str(*candidate) == value)
+        .ok_or_else(|| {
+            PyValueError::new_err(format!(
+                "{option} must be {}, not '{value}'",
+                one_of(all, as_str)
+            ))
+        })
 }
 
 /// Extracts an integer from 1 to `max`. A Python integer out of the range
 /// of the Rust type raises `ValueError`, not `OverflowError`.
 fn positive_int(option: &str, value: &Bound<'_, PyAny>, max: u64) -> PyResult<u64> {
+    if value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(format!(
+            "{option} must be an integer, not bool"
+        )));
+    }
     let range_error =
         || PyValueError::new_err(format!("{option} must be an integer from 1 to {max}"));
     match value.extract::<u64>() {
@@ -305,7 +349,12 @@ impl RawImage {
         let py = data.py();
         let width = dimension("width", width)?;
         let height = dimension("height", height)?;
-        let pixel_format = parse_name("pixel_format", pixel_format, PixelFormat::from_name)?;
+        let pixel_format = parse_name(
+            "pixel_format",
+            pixel_format,
+            PixelFormat::ALL,
+            PixelFormat::as_str,
+        )?;
         let data = bytes_of(data)?;
         anyformat_image::RawImageRef::new(width, height, pixel_format, data.as_bytes())
             .map_err(|error| to_py_err(py, error))?;
@@ -469,13 +518,18 @@ impl PngDecodeOptions {
     fn new(check_crc: bool) -> Self {
         Self { check_crc }
     }
+
+    fn __repr__(&self) -> String {
+        let check_crc = if self.check_crc { "True" } else { "False" };
+        format!("PngDecodeOptions(check_crc={check_crc})")
+    }
 }
 
 const DEFAULT_ORIENTATION: &str = "apply";
 const DEFAULT_PIXEL_FORMAT: &str = "rgba8";
 
 fn decode_options(
-    formats: Option<Vec<String>>,
+    formats: Option<&Bound<'_, PyAny>>,
     max_pixels: Option<&Bound<'_, PyAny>>,
     orientation: &str,
     pixel_format: &str,
@@ -486,8 +540,18 @@ fn decode_options(
     if let Some(max_pixels) = max_pixels {
         options.max_pixels = positive_int("max_pixels", max_pixels, u64::MAX)?;
     }
-    options.orientation = parse_name("orientation", orientation, Orientation::from_name)?;
-    options.pixel_format = parse_name("pixel_format", pixel_format, PixelFormat::from_name)?;
+    options.orientation = parse_name(
+        "orientation",
+        orientation,
+        Orientation::ALL,
+        Orientation::as_str,
+    )?;
+    options.pixel_format = parse_name(
+        "pixel_format",
+        pixel_format,
+        PixelFormat::ALL,
+        PixelFormat::as_str,
+    )?;
     if let Some(png) = png {
         let mut png_options = CorePngDecodeOptions::default();
         png_options.check_crc = png.check_crc;
@@ -517,7 +581,7 @@ impl DecodeOptions {
         png = None,
     ))]
     fn new(
-        formats: Option<Vec<String>>,
+        formats: Option<&Bound<'_, PyAny>>,
         max_pixels: Option<&Bound<'_, PyAny>>,
         orientation: &str,
         pixel_format: &str,
@@ -531,6 +595,55 @@ impl DecodeOptions {
             png.as_deref(),
         )?;
         Ok(Self { options })
+    }
+
+    /// The formats to accept, or None for every format that has a decoder.
+    #[getter]
+    fn formats(&self) -> Option<Vec<&'static str>> {
+        self.options
+            .formats
+            .as_ref()
+            .map(|formats| formats.iter().map(|format| format.as_str()).collect())
+    }
+
+    /// The maximum value of `width * height`.
+    #[getter]
+    fn max_pixels(&self) -> u64 {
+        self.options.max_pixels
+    }
+
+    /// "apply" or "ignore".
+    #[getter]
+    fn orientation(&self) -> &'static str {
+        self.options.orientation.as_str()
+    }
+
+    /// The pixel format of the result.
+    #[getter]
+    fn pixel_format(&self) -> &'static str {
+        self.options.pixel_format.as_str()
+    }
+
+    /// The options for PNG files.
+    #[getter]
+    fn png(&self) -> PngDecodeOptions {
+        PngDecodeOptions {
+            check_crc: self.options.png.check_crc,
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "DecodeOptions(formats={}, max_pixels={}, orientation='{}', pixel_format='{}', png={})",
+            self.formats().map_or_else(
+                || "None".to_owned(),
+                |formats| format!("{formats:?}").replace('"', "'")
+            ),
+            self.options.max_pixels,
+            self.options.orientation.as_str(),
+            self.options.pixel_format.as_str(),
+            self.png().__repr__()
+        )
     }
 }
 
@@ -551,10 +664,20 @@ impl PngEncodeOptions {
         background: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let mut options = CorePngEncodeOptions::default();
-        options.color_type = parse_name("color_type", color_type, PngEncodeColorType::from_name)?;
-        options.compression = parse_name("compression", compression, PngCompression::from_name)?;
+        options.color_type = parse_name(
+            "color_type",
+            color_type,
+            PngEncodeColorType::ALL,
+            PngEncodeColorType::as_str,
+        )?;
+        options.compression = parse_name(
+            "compression",
+            compression,
+            PngCompression::ALL,
+            PngCompression::as_str,
+        )?;
         options.filter = filter
-            .map(|filter| parse_name("filter", filter, PngFilter::from_name))
+            .map(|filter| parse_name("filter", filter, PngFilter::ALL, PngFilter::as_str))
             .transpose()?;
         options.background = parse_color("background", background)?;
         Ok(Self { options })
@@ -588,6 +711,21 @@ impl PngEncodeOptions {
     #[getter]
     fn background(&self) -> Option<(u8, u8, u8)> {
         self.options.background.map(|[r, g, b]| (r, g, b))
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "PngEncodeOptions(color_type='{}', compression='{}', filter={}, background={})",
+            self.options.color_type.as_str(),
+            self.options.compression.as_str(),
+            self.options.filter.map_or_else(
+                || "None".to_owned(),
+                |filter| format!("'{}'", filter.as_str())
+            ),
+            self.options
+                .background
+                .map_or_else(|| "None".to_owned(), |[r, g, b]| format!("({r}, {g}, {b})"))
+        )
     }
 }
 
@@ -698,7 +836,7 @@ impl CompareResult {
 fn read_image_info(
     py: Python<'_>,
     data: &Bound<'_, PyAny>,
-    formats: Option<Vec<String>>,
+    formats: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
     let mut options = anyformat_image::ReadInfoOptions::default();
     options.formats = parse_formats(formats)?;
@@ -727,7 +865,7 @@ fn read_image_info(
 fn decode(
     py: Python<'_>,
     data: &Bound<'_, PyAny>,
-    formats: Option<Vec<String>>,
+    formats: Option<&Bound<'_, PyAny>>,
     max_pixels: Option<&Bound<'_, PyAny>>,
     orientation: &str,
     pixel_format: &str,
@@ -859,7 +997,7 @@ fn compare_images(
     let b = Input::new(b)?;
 
     let mut compare = anyformat_image::compare::CompareOptions::default();
-    compare.algorithm = parse_name("algorithm", algorithm, Algorithm::from_name)?;
+    compare.algorithm = parse_name("algorithm", algorithm, Algorithm::ALL, Algorithm::as_str)?;
     compare.threshold = threshold;
     compare.include_aa = include_aa;
     compare.alpha = alpha;
@@ -921,6 +1059,8 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
         py.get_type::<ImageDecodeError>(),
         py.get_type::<ImageEncodeError>(),
         py.get_type::<ImageLimitError>(),
+        py.get_type::<InvalidImageError>(),
+        py.get_type::<ImageSizeMismatchError>(),
     ] {
         error_type.setattr("format", py.None())?;
         error_type.setattr("input", py.None())?;

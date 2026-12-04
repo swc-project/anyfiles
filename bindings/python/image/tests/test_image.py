@@ -281,3 +281,29 @@ def test_shows_the_default_values_in_the_signatures() -> None:
     assert decode_signature.parameters["orientation"].default == "apply"
     compare_signature = inspect.signature(compare_images)
     assert compare_signature.parameters["aa_color"].default == (255, 255, 0)
+
+
+def test_reports_clear_argument_errors() -> None:
+    png = encode(solid(2, 2, (0, 0, 0, 255)), PngEncodeOptions())
+    with pytest.raises(TypeError, match="formats must be a sequence"):
+        decode(png, formats="png")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="max_pixels must be an integer, not bool"):
+        decode(png, max_pixels=True)
+    with pytest.raises(ValueError, match="compression must be 'none', 'fastest'"):
+        PngEncodeOptions(compression="max")  # type: ignore[arg-type]
+    with pytest.raises(anyformat_image.InvalidImageError, match="^invalid image: ") as error:
+        RawImage(0, 1, b"")
+    assert (error.value.format, error.value.input) == (None, None)
+
+
+def test_reads_back_decode_options() -> None:
+    options = DecodeOptions(formats=["png"], max_pixels=5, png=PngDecodeOptions(check_crc=False))
+    assert (options.formats, options.max_pixels, options.orientation) == (["png"], 5, "apply")
+    assert options.png.check_crc is False
+    assert repr(options) == (
+        "DecodeOptions(formats=['png'], max_pixels=5, orientation='apply', "
+        "pixel_format='rgba8', png=PngDecodeOptions(check_crc=False))"
+    )
+    assert repr(PngEncodeOptions(filter="up")) == (
+        "PngEncodeOptions(color_type='rgba', compression='balanced', filter='up', background=None)"
+    )

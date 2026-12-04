@@ -35,11 +35,18 @@ class ImageLimitError(ValueError):
 class InvalidImageError(ValueError):
     """The dimensions or the pixel data of a raw image are not valid."""
 
+    format: ImageFormat | None
+    input: Literal["a", "b"] | None
+
 class ImageSizeMismatchError(ValueError):
     """The two images have different dimensions."""
 
+    format: ImageFormat | None
+    input: Literal["a", "b"] | None
     expected: tuple[int, int]
+    """The size of the first image `a`."""
     actual: tuple[int, int]
+    """The size of the second image `b`."""
 
 @final
 class DetectedFormat:
@@ -203,11 +210,30 @@ class DecodeOptions:
         self,
         *,
         formats: Sequence[ImageFormat] | None = None,
-        max_pixels: int = 268435456,
+        max_pixels: int | None = 268435456,
         orientation: Literal["apply", "ignore"] = "apply",
         pixel_format: Literal["rgba8"] = "rgba8",
         png: PngDecodeOptions | None = None,
     ) -> None: ...
+    @property
+    def formats(self) -> list[ImageFormat] | None:
+        """The formats to accept, or None for every format that has a decoder."""
+
+    @property
+    def max_pixels(self) -> int:
+        """The maximum value of `width * height`."""
+
+    @property
+    def orientation(self) -> Literal["apply", "ignore"]:
+        """"apply" or "ignore"."""
+
+    @property
+    def pixel_format(self) -> Literal["rgba8"]:
+        """The pixel format of the result."""
+
+    @property
+    def png(self) -> PngDecodeOptions:
+        """The options for PNG files."""
 
 @final
 class PngEncodeOptions:
@@ -301,7 +327,7 @@ def decode(
     data: Buffer,
     *,
     formats: Sequence[ImageFormat] | None = None,
-    max_pixels: int = 268435456,
+    max_pixels: int | None = 268435456,
     orientation: Literal["apply", "ignore"] = "apply",
     pixel_format: Literal["rgba8"] = "rgba8",
     png: PngDecodeOptions | None = None,
@@ -319,8 +345,8 @@ def compare_images(
     threshold: float = 0.1,
     include_aa: bool = False,
     alpha: float = 0.1,
-    aa_color: Sequence[int] = (255, 255, 0),
-    diff_color: Sequence[int] = (255, 0, 0),
+    aa_color: Sequence[int] | None = (255, 255, 0),
+    diff_color: Sequence[int] | None = (255, 0, 0),
     diff_color_alt: Sequence[int] | None = None,
     diff_mask: bool = False,
     checkerboard: bool = True,
