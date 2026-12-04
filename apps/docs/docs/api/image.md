@@ -70,9 +70,11 @@ functions replace pngjs and pixelmatch. See
   The functions read the options by name, so an options object can be a
   class instance or have a prototype. The functions ignore unknown option
   names, so check the spelling of each option.
-- In Python, the options are keyword-only arguments. An option whose default
-  is `None` accepts `None`. `max_pixels`, `aa_color`, and `diff_color` also
-  accept `None` for their default value.
+- In Python, the options are keyword-only arguments. An option that is
+  `None` has its default value.
+- In TypeScript, an options object in a variable can lose its literal types,
+  for example `format: string` instead of `format: 'png'`. Write
+  `satisfies EncodeOptions` (or `as const`) after the object.
 
 ### Types
 
@@ -233,7 +235,7 @@ class RawImage:
         width: int,
         height: int,
         data: Buffer,
-        pixel_format: Literal["rgba8"] = "rgba8",
+        pixel_format: Literal["rgba8"] | None = "rgba8",
     ) -> None: ...
     width: int
     height: int
@@ -249,11 +251,20 @@ of an array. A NumPy array must be `uint8` with the shape
 `(height, width, 4)`.
 
 To convert a Pillow image, use
-`RawImage(img.width, img.height, img.convert("RGBA").tobytes())`. Do not use
-Pillow for 16-bit PNG files. Pillow converts them in other ways than
-`decode` (see [Conversion to `rgba8`](#conversion-to-rgba8)): it clips 16-bit
-gray samples to 255 and keeps the high byte of 16-bit color samples. Decode
-these files with `decode`.
+`RawImage(img.width, img.height, img.convert("RGBA").tobytes())`. Pillow
+converts some PNG files in other ways than `decode` (see
+[Conversion to `rgba8`](#conversion-to-rgba8)):
+
+- Pillow does not apply the EXIF orientation. Call
+  `ImageOps.exif_transpose(img)` first, or decode with
+  `orientation="ignore"`.
+- Pillow clips 16-bit gray samples to 255 and keeps the high byte of 16-bit
+  color samples.
+- Pillow does not make the transparent color of a gray file with a `tRNS`
+  chunk `0, 0, 0, 0`.
+
+To compare PNG files, give the files to `compare_images` or decode them with
+`decode`.
 
 ## `readImageInfo`
 
@@ -274,7 +285,7 @@ function readImageInfoSync(
 ): ImageInfo
 
 interface ReadImageInfoOptions {
-  /** Accept only these formats. Default: every format. */
+  /** Accept only these formats. Default: every format that readImageInfo can read. */
   formats?: readonly ImageFormat[] | null
 }
 ```
@@ -374,9 +385,9 @@ def decode(
     data: Buffer,
     *,
     formats: Sequence[ImageFormat] | None = None,
-    max_pixels: int = 268435456,
-    orientation: Literal["apply", "ignore"] = "apply",
-    pixel_format: Literal["rgba8"] = "rgba8",
+    max_pixels: int | None = 268435456,
+    orientation: Literal["apply", "ignore"] | None = "apply",
+    pixel_format: Literal["rgba8"] | None = "rgba8",
     png: PngDecodeOptions | None = None,
 ) -> DecodedImage
 ```
@@ -384,6 +395,10 @@ def decode(
 `DecodedImage` is a subclass of `RawImage` with the property `info`.
 
 ```python
+from pathlib import Path
+
+import anyformat_image
+
 image = anyformat_image.decode(Path("screenshot.png").read_bytes())
 len(image.data) == image.width * image.height * 4
 # => True
@@ -391,13 +406,13 @@ len(image.data) == image.width * image.height * 4
 
 ### Decode options
 
-| Node.js        | Python                                | Default                         | Description                                                                                                                                  |
-| -------------- | ------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `formats`      | `formats`                             | Every format that has a decoder | Accept only these formats. A file of another format fails with `ERR_UNSUPPORTED_FORMAT`.                                                     |
-| `maxPixels`    | `max_pixels`                          | `268435456` (16384 × 16384)     | The maximum value of `width * height`. A larger image fails with `ERR_IMAGE_LIMIT`.                                                          |
-| `orientation`  | `orientation`                         | `'apply'`                       | `'apply'` rotates and flips the pixels as the EXIF orientation tells, as browsers do. `'ignore'` returns the pixels as the file stores them. |
-| `pixelFormat`  | `pixel_format`                        | `'rgba8'`                       | The pixel format of the result. Only `'rgba8'` is available.                                                                                 |
-| `png.checkCrc` | `png=PngDecodeOptions(check_crc=...)` | `true`                          | Verify the CRC of the critical chunks: `IHDR`, `PLTE`, and `IDAT`. The decoder does not verify the CRC of the other chunks.                  |
+| Node.js        | Python                                | Default                         | Description                                                                                                                                        |
+| -------------- | ------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `formats`      | `formats`                             | Every format that has a decoder | Accept only these formats. A file of another format fails with `ERR_UNSUPPORTED_FORMAT`.                                                           |
+| `maxPixels`    | `max_pixels`                          | `268435456` (16384 × 16384)     | The maximum value of `width * height`. A larger image fails with `ERR_IMAGE_LIMIT`.                                                                |
+| `orientation`  | `orientation`                         | `'apply'`                       | `'apply'` rotates and flips the pixels as the EXIF orientation tells, as browsers do. `'ignore'` returns the pixels as the file stores them.       |
+| `pixelFormat`  | `pixel_format`                        | `'rgba8'`                       | The pixel format of the result. Only `'rgba8'` is available.                                                                                       |
+| `png.checkCrc` | `png=PngDecodeOptions(check_crc=...)` | `true`                          | `true`: reject a bad CRC in `IHDR`, `PLTE`, or `IDAT`, and ignore an ancillary chunk with a bad CRC. `false`: use every chunk without a CRC check. |
 
 In Python, `decode` takes these options as keyword arguments. The `decode`
 argument of `compare_images` takes a `DecodeOptions` object with the same
@@ -411,6 +426,8 @@ Use `formats` and `maxPixels` for untrusted input. `formats` limits the code
 that parses the input, and `maxPixels` stops a large image before the decoder
 allocates the pixel buffer. In Python, `anyformat_image.DEFAULT_MAX_PIXELS`
 is the default value.
+
+### Memory
 
 The memory that a call needs grows with the number of pixels. These are
 typical peak values for an 8-bit RGBA file:
@@ -428,6 +445,8 @@ decode of a 16-bit file or of a file without alpha needs up to 12 bytes for
 each pixel. The asynchronous Node.js functions also copy raw inputs. At
 the default `maxPixels`, a small file can make a decode use about 3 GB. For
 a server, set `maxPixels` to the largest image that you expect.
+
+### Orientation and chunk order
 
 When the orientation is from 5 to 8 and `orientation` is `'apply'`, the
 `width` and `height` of the result are the `height` and `width` of `info`.
@@ -458,10 +477,11 @@ Some files that are not valid decode without an error, and pngjs rejects
 them:
 
 - A chunk with a bad CRC, other than `IHDR`, `PLTE`, and `IDAT`, for example
-  `gAMA`, `tRNS`, `eXIf`, or `IEND`. The decoder ignores an ancillary chunk
-  with a bad CRC.
+  `gAMA`, `tRNS`, `eXIf`, or `IEND`. With the default `checkCrc`, the decoder
+  ignores an ancillary chunk with a bad CRC.
 - A palette index past the end of the `PLTE` chunk. The pixel becomes
   `0, 0, 0, 255`.
+- Data after the `IEND` chunk.
 
 Neither the decoder nor pngjs verifies the zlib checksum (Adler-32) at the
 end of the image data.
@@ -499,6 +519,10 @@ In Python, the class of the options selects the format. `PngEncodeOptions`
 encodes PNG.
 
 ```python
+from pathlib import Path
+
+import anyformat_image
+
 image = anyformat_image.decode(Path("screenshot.png").read_bytes())
 options = anyformat_image.PngEncodeOptions(compression="fast")
 Path("copy.png").write_bytes(anyformat_image.encode(image, options))
@@ -608,15 +632,15 @@ def compare_images(
     a: RawImage | Buffer,
     b: RawImage | Buffer,
     *,
-    algorithm: Literal["pixelmatch8", "pixelmatch7", "pixelmatch6"] = "pixelmatch8",
-    threshold: float = 0.1,
-    include_aa: bool = False,
-    alpha: float = 0.1,
-    aa_color: Sequence[int] = (255, 255, 0),
-    diff_color: Sequence[int] = (255, 0, 0),
+    algorithm: Literal["pixelmatch8", "pixelmatch7", "pixelmatch6"] | None = "pixelmatch8",
+    threshold: float | None = 0.1,
+    include_aa: bool | None = False,
+    alpha: float | None = 0.1,
+    aa_color: Sequence[int] | None = (255, 255, 0),
+    diff_color: Sequence[int] | None = (255, 0, 0),
     diff_color_alt: Sequence[int] | None = None,
-    diff_mask: bool = False,
-    checkerboard: bool = True,
+    diff_mask: bool | None = False,
+    checkerboard: bool | None = True,
     window_size: int | None = None,
     ignore_mask: Buffer | None = None,
     decode: DecodeOptions | None = None,
@@ -625,6 +649,10 @@ def compare_images(
 ```
 
 ```python
+from pathlib import Path
+
+import anyformat_image
+
 result = anyformat_image.compare_images(
     Path("expected.png").read_bytes(),
     Path("actual.png").read_bytes(),
@@ -670,22 +698,37 @@ checks the values more strictly than pixelmatch:
 - In Node.js, `windowSize` works as in pixelmatch 8: a value that is not
   finite means no window, and another value is rounded down to an integer of
   1 or more. In Python, `window_size` must be an integer from 1 to 4294967295.
+- An option that is `null` has its default value. pixelmatch uses `null` as
+  the value, so for example `threshold: null` means 0 in pixelmatch and 0.1
+  here.
 
-| Node.js        | Python           | Default         | Description                                                                                                                        |
-| -------------- | ---------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `algorithm`    | `algorithm`      | `'pixelmatch8'` | The pixelmatch version whose results to reproduce.                                                                                 |
-| `threshold`    | `threshold`      | `0.1`           | The color difference that makes a pixel different, from 0 to 1.                                                                    |
-| `includeAA`    | `include_aa`     | `false`         | Count anti-aliased pixels as differences.                                                                                          |
-| `alpha`        | `alpha`          | `0.1`           | The opacity of unchanged pixels in the diff image, from 0 to 1.                                                                    |
-| `aaColor`      | `aa_color`       | `[255, 255, 0]` | The color of anti-aliased pixels in the diff image.                                                                                |
-| `diffColor`    | `diff_color`     | `[255, 0, 0]`   | The color of different pixels in the diff image.                                                                                   |
-| `diffColorAlt` | `diff_color_alt` | `diffColor`     | The color of pixels that are darker in the second image.                                                                           |
-| `diffMask`     | `diff_mask`      | `false`         | Draw the diff on a transparent background.                                                                                         |
-| `checkerboard` | `checkerboard`   | `true`          | Blend semi-transparent pixels with a checkerboard. `'pixelmatch6'` ignores it.                                                     |
-| `windowSize`   | `window_size`    | `null`          | Also calculate the largest number of different pixels in any N × N window.                                                         |
-| `ignoreMask`   | `ignore_mask`    | `null`          | One byte for each pixel. The comparison skips pixels with a non-zero value.                                                        |
-| `decode`       | `decode`         | `null`          | The [decode options](#decode-options) for inputs that are encoded files. In Python, a `DecodeOptions`.                             |
-| `diff`         | `diff`           | `null`          | `'raw'` returns the diff image in `diffImage`. Encode options return an encoded file in `diffEncoded`. `null` makes no diff image. |
+| Node.js        | Python           | Default         | Description                                                                                                                                |
+| -------------- | ---------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `algorithm`    | `algorithm`      | `'pixelmatch8'` | The pixelmatch version whose results to reproduce.                                                                                         |
+| `threshold`    | `threshold`      | `0.1`           | The color difference that makes a pixel different, from 0 to 1.                                                                            |
+| `includeAA`    | `include_aa`     | `false`         | Count anti-aliased pixels as differences.                                                                                                  |
+| `alpha`        | `alpha`          | `0.1`           | The opacity of unchanged pixels in the diff image, from 0 to 1.                                                                            |
+| `aaColor`      | `aa_color`       | `[255, 255, 0]` | The color of anti-aliased pixels in the diff image.                                                                                        |
+| `diffColor`    | `diff_color`     | `[255, 0, 0]`   | The color of different pixels in the diff image.                                                                                           |
+| `diffColorAlt` | `diff_color_alt` | `diffColor`     | The color of pixels that are darker in the second image.                                                                                   |
+| `diffMask`     | `diff_mask`      | `false`         | Draw the diff on a transparent background.                                                                                                 |
+| `checkerboard` | `checkerboard`   | `true`          | Blend semi-transparent pixels with a checkerboard. `'pixelmatch6'` ignores it.                                                             |
+| `windowSize`   | `window_size`    | `null`          | Also calculate the largest number of different pixels in any N × N window.                                                                 |
+| `ignoreMask`   | `ignore_mask`    | `null`          | One byte for each pixel, row by row (`y * width + x`). The comparison skips pixels with a non-zero value. See [Ignore mask](#ignore-mask). |
+| `decode`       | `decode`         | `null`          | The [decode options](#decode-options) for inputs that are encoded files. In Python, a `DecodeOptions`.                                     |
+| `diff`         | `diff`           | `null`          | `'raw'` returns the diff image in `diffImage`. Encode options return an encoded file in `diffEncoded`. `null` makes no diff image.         |
+
+### Ignore mask
+
+The mask has one byte for each pixel of the compared images, row by row: the
+byte of the pixel at `x`, `y` has the index `y * width + x`. `width` and
+`height` are the size after the orientation is applied, which is also the
+size in the result.
+
+For an encoded input with EXIF orientation 5 to 8, `readImageInfo` gives the
+stored size, so swap the width and the height, or decode the file first. A
+mask in the wrong orientation can have the right length, so the function
+cannot detect the mistake.
 
 ### Result
 
@@ -758,9 +801,9 @@ size of the first image `a`, and `actual`, the size of the second image `b`.
 Each has `width` and `height`. In Python, `expected` and `actual` are
 `(width, height)` tuples.
 
-A PNG file with rows that are too large for the decoder, for example an
-RGBA image of 33554432 × 1 pixels, fails with `ERR_IMAGE_DECODE`, also in
-`readImageInfo`. `encode` can write such a file.
+The decoder rejects a PNG file with a row of more than 64 MiB, for example
+an 8-bit RGBA image wider than 16777216 pixels. It fails with
+`ERR_IMAGE_DECODE`, also in `readImageInfo`. `encode` can write such a file.
 
 The asynchronous Node.js functions report every error as a rejected promise,
 also an argument error.

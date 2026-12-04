@@ -19,7 +19,7 @@ starts with format detection from the leading bytes of a file. Decoding,
 encoding, and conversion are added per family.
 
 The image family also decodes and encodes PNG, and compares images pixel by
-pixel with the same results as pixelmatch 8, 7, or 6. It replaces pngjs and
+pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0. It replaces pngjs and
 pixelmatch. See the [image API reference](https://anyformat.swc.rs/api/image)
 and [Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/migrate-from-pngjs-and-pixelmatch).
 The Rust crates are not published to crates.io yet.

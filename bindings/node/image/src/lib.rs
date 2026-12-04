@@ -215,7 +215,9 @@ impl ReadImageInfoOptions {
 /// Decode options for PNG files.
 #[napi(object, object_to_js = false)]
 pub struct PngDecodeOptionsInput {
-    /// Verify the CRC of each chunk. Default: true.
+    /// true: reject a bad CRC in IHDR, PLTE, or IDAT, and ignore an ancillary
+    /// chunk with a bad CRC. false: use every chunk without a CRC check.
+    /// Default: true.
     pub check_crc: Option<bool>,
 }
 

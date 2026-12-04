@@ -540,16 +540,20 @@ impl DecodedImage {
 /// Decode options for PNG files.
 #[pyclass(frozen, get_all, module = "anyformat_image")]
 struct PngDecodeOptions {
-    /// Verify the CRC of the critical chunks: IHDR, PLTE, and IDAT.
+    /// True: reject a bad CRC in IHDR, PLTE, or IDAT, and ignore an ancillary
+    /// chunk with a bad CRC. False: use every chunk without a CRC check.
     check_crc: bool,
 }
 
 #[pymethods]
 impl PngDecodeOptions {
     #[new]
-    #[pyo3(signature = (*, check_crc = true))]
-    fn new(check_crc: bool) -> Self {
-        Self { check_crc }
+    #[pyo3(text_signature = "(*, check_crc=True)")]
+    #[pyo3(signature = (*, check_crc = None))]
+    fn new(check_crc: Option<bool>) -> Self {
+        Self {
+            check_crc: check_crc.unwrap_or(true),
+        }
     }
 
     fn __repr__(&self) -> String {

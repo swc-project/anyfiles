@@ -197,10 +197,11 @@ class DecodedImage(RawImage):
 class PngDecodeOptions:
     """Decode options for PNG files."""
 
-    def __init__(self, *, check_crc: bool = True) -> None: ...
+    def __init__(self, *, check_crc: bool | None = True) -> None: ...
     @property
     def check_crc(self) -> bool:
-        """Verify the CRC of the critical chunks: IHDR, PLTE, and IDAT."""
+        """True: reject a bad CRC in IHDR, PLTE, or IDAT, and ignore an ancillary
+        chunk with a bad CRC. False: use every chunk without a CRC check."""
 
 @final
 class DecodeOptions:

@@ -184,7 +184,11 @@ export declare function listFormatSupport(): Array<FormatSupport>
 
 /** Decode options for PNG files. */
 export interface PngDecodeOptionsInput {
-  /** Verify the CRC of each chunk. Default: true. */
+  /**
+   * true: reject a bad CRC in IHDR, PLTE, or IDAT, and ignore an ancillary
+   * chunk with a bad CRC. false: use every chunk without a CRC check.
+   * Default: true.
+   */
   checkCrc?: boolean
 }
 

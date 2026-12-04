@@ -18,7 +18,7 @@ hero:
 
 features:
   - title: Image
-    details: PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, and QOI.
+    details: Detects PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, and QOI. Decodes, encodes, and compares PNG.
     link: /api/image
   - title: Audio
     details: MP3, AAC (ADTS), M4A, FLAC, WAV, AIFF, Opus, Ogg, MIDI, and AMR.

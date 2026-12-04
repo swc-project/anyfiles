@@ -7,14 +7,18 @@ to compare the pixels. `@swc/anyformat-image` replaces both packages:
 - The decoded pixels are the same as the pixels from pngjs 7.0.0, except for
   the differences in [Decoding](#decoding).
 - The diff count and the diff image are the same as the results of
-  pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0.
+  pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0 with a `Uint8Array` output (see
+  [Differences from pixelmatch](../api/image#differences-from-pixelmatch)).
 - One call can decode two files, compare them, and encode the diff image.
 - Every function that decodes, encodes, or compares has an asynchronous form
   that does not block the event loop.
 
 See the [image API reference](../api/image) for the full API. The examples
 on this page use Node.js. In Python, use `decode`, `encode`, and
-`compare_images` with the same options in snake case.
+`compare_images`. The options have the same names in snake case. Give encode
+options as `PngEncodeOptions(...)`, PNG decode options as
+`PngDecodeOptions(...)`, and the `decode` option of `compare_images` as
+`DecodeOptions(...)`, not as dictionaries.
 
 ## Compare two PNG files
 
@@ -89,11 +93,18 @@ result.diffImage.data // the pixels that pixelmatch writes into the output
 | `pixelmatch(a.data, b.data, out.data, w, h, opts)`        | `(await compareImages(a, b, { ...opts, diff: 'raw' })).diffImage`              |
 | `pixelmatch(..., { windowSize: 16 })`                     | `result.windowDiffPixels`                                                      |
 | pixelmatch 6 or 7 pinned in `package.json`                | `algorithm: 'pixelmatch6'` or `'pixelmatch7'`                                  |
-| pngjs + pixelmatch + pngjs                                | `compareImages(bufA, bufB, { ...opts, diff: { format: 'png' } })`              |
+| `PNG.sync.read` twice, `pixelmatch`, `PNG.sync.write`     | `compareImages(bufA, bufB, { ...opts, diff: { format: 'png' } })`              |
 
 The comparison options have the same names and defaults as pixelmatch 8.
 The values are checked more strictly than in pixelmatch. See
-[Options](../api/image#compare-options).
+[Compare options](../api/image#compare-options). An option that is `null`
+has its default value here, but pixelmatch uses `null` as the value: for
+example, `threshold: null` means 0 in pixelmatch.
+
+pixelmatch draws only the pixels that differ when `diffMask` is set, and
+keeps the other bytes of the output buffer. `diffImage` is transparent at
+these pixels, so a program that fills the output first, for example with a
+copy of the first image, must draw the diff image over that copy itself.
 
 These features of pngjs have no replacement:
 
@@ -103,6 +114,14 @@ These features of pngjs have no replacement:
   `PNG.sync.write`.
 - Input that is not RGBA: `inputColorType` and `inputHasAlpha` of
   `PNG.sync.write`.
+- Metadata on write: pngjs writes the `gAMA` chunk of `png.gamma`. `encode`
+  writes no metadata.
+- `deflateChunkSize`, `deflateFactory`, the `fill` option of `new PNG()`,
+  and `png.palette`.
+- The `pixelmatch` command-line tool.
+
+`png.depth` maps to `info.bitDepth`, and `png.colorType` (a number) maps to
+`info.colorType` (a name, for example `'rgba'`).
 
 ## Decoding
 
@@ -139,10 +158,11 @@ finds only matches at distance 1, and the level has almost no effect: levels
 - Do not map the pngjs default to `'high'`. `'high'` is zlib level 9 with
   the default strategy. In the [measurement below](#performance), it was
   about twice as slow as the pngjs default and made a file that was about 6
-  times smaller. The ratios depend on the image. On some images, `'high'`
-  makes a file that is not smaller than with `'balanced'`.
-- `'fastest'` is about as fast as the pngjs default or faster, but its file
-  can be larger than the file of pngjs, for example for line art.
+  times smaller. The ratios depend on the image: on other images, `'high'`
+  was faster than the pngjs default, or not smaller than `'balanced'`.
+- `'fastest'` is much faster than the pngjs default (3.9 ms against 68.4 ms
+  below), but its file can be larger than the file of pngjs, for example for
+  line art.
   `'balanced'` is usually smaller than the pngjs default. On images with
   large flat areas, the pngjs default can be smaller. Measure with your own
   images if the file size matters.
@@ -190,6 +210,6 @@ runs in JavaScript, so even the fastest setting takes 55 ms.
 | `deflateLevel: 9`, `deflateStrategy: 0`           | 165 KiB  | 311.1 ms |
 
 At the same zlib level and with the adaptive filter, `@swc/anyformat-image`
-is faster than pngjs, and its files are larger: level 6 took 22 ms against
-84 ms (208 KiB against 183 KiB), and level 9 took 133 ms against 311 ms
-(175 KiB against 165 KiB).
+was faster than pngjs: level 6 took 22 ms against 84 ms, and level 9 took
+133 ms against 311 ms. On this image, its files were larger (208 KiB against
+183 KiB, and 175 KiB against 165 KiB). On other images, they were smaller.

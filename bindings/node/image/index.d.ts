@@ -151,7 +151,7 @@ export interface OtherImageInfo extends ImageInfoBase {
 export type ImageInfo = PngInfo | OtherImageInfo
 
 export interface ReadImageInfoOptions {
-  /** Accept only these formats. Default: every format. */
+  /** Accept only these formats. Default: every format that readImageInfo can read. */
   formats?: readonly ImageFormat[] | null | undefined
 }
 
@@ -184,7 +184,11 @@ export interface DecodeOptions {
   pixelFormat?: PixelFormat | null | undefined
   /** Options for PNG files. */
   png?: {
-    /** Verify the CRC of the critical chunks: IHDR, PLTE, and IDAT. Default: true. */
+    /**
+     * true: reject a bad CRC in IHDR, PLTE, or IDAT, and ignore an ancillary
+     * chunk with a bad CRC. false: use every chunk without a CRC check.
+     * Default: true.
+     */
     checkCrc?: boolean | null | undefined
   } | null | undefined
 }
