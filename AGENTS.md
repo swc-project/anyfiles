@@ -71,6 +71,20 @@ Copy the structure of an existing family, for example image. Then:
 The pnpm workspace (`pnpm-workspace.yaml`) and the uv workspace
 (`pyproject.toml`) use globs, so they need no change.
 
+## Binary files
+
+Git LFS stores binary sample files, for example test fixtures.
+`.gitattributes` lists the file extensions of each format family.
+
+- Before you add a binary file, make sure that `.gitattributes` has its
+  extension. If it does not, add the extension to the section of its family.
+  Run `git lfs ls-files` to check that Git LFS stores the file.
+- Use lowercase file extensions. The patterns are case-sensitive on Linux.
+- Do not add `*.ts`, `*.mts`, or `*.cts`: these are TypeScript files. Name an
+  MPEG-TS sample `*.m2ts`.
+- If a test reads a sample file and gets a small text file that starts with
+  `version https://git-lfs.github.com/spec/v1`, run `git lfs pull`.
+
 ## Style
 
 - Formatting follows `.editorconfig`: 4 spaces for Rust, Python, and TOML,

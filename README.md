@@ -66,6 +66,11 @@ Requirements:
 - A stable Rust toolchain (see `rust-toolchain.toml`)
 - Node.js 18 or later and pnpm
 - uv, for the Python bindings
+- [Git LFS](https://git-lfs.com), for the binary sample files
+
+Run `git lfs install` once before you clone. If you cloned without Git LFS,
+run `git lfs pull` to replace the pointer files with the sample files.
+`.gitattributes` lists the file extensions that Git LFS stores.
 
 ```sh
 pnpm install
