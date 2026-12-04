@@ -259,3 +259,25 @@ def test_exports_the_image_format_type() -> None:
     from typing import get_args
 
     assert set(get_args(anyformat_image.ImageFormat)) == set(anyformat_image.supported_formats())
+
+
+def test_names_the_input_of_a_comparison_that_failed() -> None:
+    png = encode(solid(2, 2, (0, 0, 0, 255)), PngEncodeOptions())
+    with pytest.raises(anyformat_image.ImageDecodeError) as error:
+        compare_images(png, png[:-20])
+    assert (error.value.input, error.value.format) == ("b", "png")
+    with pytest.raises(anyformat_image.UnsupportedFormatError) as unsupported:
+        compare_images(b"<html>", png)
+    assert unsupported.value.input == "a"
+    created = anyformat_image.ImageDecodeError("made in a test")
+    assert (created.format, created.input) == (None, None)
+
+
+def test_shows_the_default_values_in_the_signatures() -> None:
+    import inspect
+
+    decode_signature = inspect.signature(decode)
+    assert decode_signature.parameters["max_pixels"].default == 268435456
+    assert decode_signature.parameters["orientation"].default == "apply"
+    compare_signature = inspect.signature(compare_images)
+    assert compare_signature.parameters["aa_color"].default == (255, 255, 0)

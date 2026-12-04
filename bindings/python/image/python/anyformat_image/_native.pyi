@@ -46,7 +46,7 @@ class DetectedFormat:
     """A format identified by `detect`."""
 
     @property
-    def format(self) -> str:
+    def format(self) -> ImageFormat:
         """The stable lowercase identifier of the format, for example `"png"`."""
 
     @property
@@ -67,7 +67,7 @@ class FormatSupport:
     """The operations that are available for a format."""
 
     @property
-    def format(self) -> str:
+    def format(self) -> ImageFormat:
         """The format."""
 
     @property
@@ -127,7 +127,7 @@ class ImageInfo:
     """The header and the metadata of an encoded image."""
 
     @property
-    def format(self) -> str:
+    def format(self) -> ImageFormat:
         """The format of the file."""
 
     @property
@@ -226,15 +226,15 @@ class PngEncodeOptions:
         """The output format, "png"."""
 
     @property
-    def color_type(self) -> str:
+    def color_type(self) -> Literal["rgba", "rgb", "gray", "gray-alpha", "auto"]:
         """The color type of the file."""
 
     @property
-    def compression(self) -> str:
+    def compression(self) -> Literal["none", "fastest", "fast", "balanced", "high"]:
         """The compression level."""
 
     @property
-    def filter(self) -> str | None:
+    def filter(self) -> Literal["adaptive", "none", "sub", "up", "average", "paeth"] | None:
         """The scanline filter, or None for the filter that suits the compression level."""
 
     @property

@@ -505,6 +505,9 @@ struct DecodeOptions {
 #[pymethods]
 impl DecodeOptions {
     #[new]
+    #[pyo3(
+        text_signature = "(*, formats=None, max_pixels=268435456, orientation='apply', pixel_format='rgba8', png=None)"
+    )]
     #[pyo3(signature = (
         *,
         formats = None,
@@ -709,6 +712,9 @@ fn read_image_info(
 
 /// Decodes an encoded image. Detects the format with `detect`.
 #[pyfunction]
+#[pyo3(
+    text_signature = "(data, *, formats=None, max_pixels=268435456, orientation='apply', pixel_format='rgba8', png=None)"
+)]
 #[pyo3(signature = (
     data,
     *,
@@ -789,6 +795,9 @@ impl<'py> Input<'py> {
 ///
 /// Each input is a `RawImage` or an encoded file.
 #[pyfunction]
+#[pyo3(
+    text_signature = "(a, b, *, algorithm='pixelmatch8', threshold=0.1, include_aa=False, alpha=0.1, aa_color=(255, 255, 0), diff_color=(255, 0, 0), diff_color_alt=None, diff_mask=False, checkerboard=True, window_size=None, ignore_mask=None, decode=None, diff=None)"
+)]
 #[pyo3(signature = (
     a,
     b,
