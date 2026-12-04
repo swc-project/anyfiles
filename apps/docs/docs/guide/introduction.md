@@ -23,7 +23,11 @@ Each family starts with format detection. The `detect` function reads the
 leading bytes of a file and returns the format and its MIME type. It does not
 use the file name or the file extension.
 
-Decoding, encoding, and conversion will be added per family.
+The image family also decodes and encodes PNG files, and compares two images
+pixel by pixel with the same results as pixelmatch. It replaces pngjs and
+pixelmatch. See [Migrate from pngjs and pixelmatch](./migrate-from-pngjs-and-pixelmatch).
+
+Decoding, encoding, and conversion will be added to the other families.
 
 ## One API for Node.js and Python
 

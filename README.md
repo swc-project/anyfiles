@@ -20,9 +20,9 @@ encoding, and conversion are added per family.
 
 The image family also decodes and encodes PNG, and compares images pixel by
 pixel with the same results as pixelmatch 8, 7, or 6. It replaces pngjs and
-pixelmatch. See the design in
-[`docs/design/image-codec-and-compare.md`](docs/design/image-codec-and-compare.md). The Rust crates are not
-published to crates.io yet.
+pixelmatch. See the [image API reference](https://anyformat.swc.rs/api/image)
+and [Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/migrate-from-pngjs-and-pixelmatch).
+The Rust crates are not published to crates.io yet.
 
 ## Repository layout
 

@@ -1,6 +1,10 @@
 # Image
 
 The image family identifies image formats from the leading bytes of a file.
+For PNG, it also reads the metadata, decodes, and encodes. It compares two
+images pixel by pixel with the same results as pixelmatch. Together, these
+functions replace pngjs and pixelmatch. See
+[Migrate from pngjs and pixelmatch](../guide/migrate-from-pngjs-and-pixelmatch).
 
 | Language | Package                | Module                 |
 | -------- | ---------------------- | ---------------------- |
@@ -9,26 +13,50 @@ The image family identifies image formats from the leading bytes of a file.
 
 ## Supported formats
 
-| Identifier | MIME type                  | Format                                                    |
-| ---------- | -------------------------- | --------------------------------------------------------- |
-| `png`      | `image/png`                | Portable Network Graphics                                 |
-| `jpeg`     | `image/jpeg`               | JPEG (JFIF or Exif)                                       |
-| `gif`      | `image/gif`                | Graphics Interchange Format                               |
-| `webp`     | `image/webp`               | WebP                                                      |
-| `avif`     | `image/avif`               | AV1 Image File Format                                     |
-| `heic`     | `image/heic`               | High Efficiency Image File Format with HEVC coding        |
-| `jxl`      | `image/jxl`                | JPEG XL, as a bare codestream or in an ISO BMFF container |
-| `tiff`     | `image/tiff`               | Tagged Image File Format, including BigTIFF               |
-| `bmp`      | `image/bmp`                | Windows bitmap                                            |
-| `ico`      | `image/vnd.microsoft.icon` | Windows icon                                              |
-| `qoi`      | `image/qoi`                | Quite OK Image Format                                     |
+| Identifier | MIME type                  | Format                                                    | Read info, decode, encode |
+| ---------- | -------------------------- | --------------------------------------------------------- | ------------------------- |
+| `png`      | `image/png`                | Portable Network Graphics                                 | Yes                       |
+| `jpeg`     | `image/jpeg`               | JPEG (JFIF or Exif)                                       | No                        |
+| `gif`      | `image/gif`                | Graphics Interchange Format                               | No                        |
+| `webp`     | `image/webp`               | WebP                                                      | No                        |
+| `avif`     | `image/avif`               | AV1 Image File Format                                     | No                        |
+| `heic`     | `image/heic`               | High Efficiency Image File Format with HEVC coding        | No                        |
+| `jxl`      | `image/jxl`                | JPEG XL, as a bare codestream or in an ISO BMFF container | No                        |
+| `tiff`     | `image/tiff`               | Tagged Image File Format, including BigTIFF               | No                        |
+| `bmp`      | `image/bmp`                | Windows bitmap                                            | No                        |
+| `ico`      | `image/vnd.microsoft.icon` | Windows icon                                              | No                        |
+| `qoi`      | `image/qoi`                | Quite OK Image Format                                     | No                        |
+
+`detect` identifies every format in the table. Use
+[`formatSupport`](#formatsupport) to find the other operations at run time.
+
+## Functions
+
+| Purpose                           | Node.js (asynchronous / synchronous)  | Python              |
+| --------------------------------- | ------------------------------------- | ------------------- |
+| Identify the format               | `detect`                              | `detect`            |
+| List the formats                  | `supportedFormats`                    | `supported_formats` |
+| List the operations of the format | `formatSupport` (constant)            | `FORMAT_SUPPORT`    |
+| Read the header and metadata      | `readImageInfo` / `readImageInfoSync` | `read_image_info`   |
+| Decode a file to pixels           | `decode` / `decodeSync`               | `decode`            |
+| Encode pixels to a file           | `encode` / `encodeSync`               | `encode`            |
+| Compare two images or files       | `compareImages` / `compareImagesSync` | `compare_images`    |
+
+- A Node.js function without the `Sync` suffix returns a `Promise` and runs
+  on the libuv thread pool, so it does not block the event loop. The `Sync`
+  form returns the value directly.
+- A Python function releases the GIL while it works. `asyncio.to_thread` and
+  thread pools can run several calls in parallel.
+- One call uses one thread.
 
 ## `detect`
 
 Identifies the image format of `data` from its leading bytes. Returns `null` in
 Node.js and `None` in Python when the format is not recognized.
 
-The first 64 bytes of a file are enough for every image format.
+The first 64 bytes of a file are enough for every image format. `detect` does
+not validate the rest of the file. Use [`readImageInfo`](#readimageinfo) to
+parse and validate the header.
 
 ### Node.js
 
@@ -100,3 +128,487 @@ import anyformat_image
 anyformat_image.supported_formats()
 # => ['png', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'jxl', 'tiff', 'bmp', 'ico', 'qoi']
 ```
+
+## `formatSupport`
+
+Tells which operations are available for each format that `detect`
+identifies. Node.js has the constant `formatSupport`, and Python has the
+constant `FORMAT_SUPPORT`.
+
+| Node.js    | Python      | Type      | Description                                   |
+| ---------- | ----------- | --------- | --------------------------------------------- |
+| `format`   | `format`    | `string`  | The format identifier.                        |
+| `mimeType` | `mime_type` | `string`  | The MIME type of the format.                  |
+| `readInfo` | `read_info` | `boolean` | `readImageInfo` can read files of the format. |
+| `decode`   | `decode`    | `boolean` | `decode` can decode files of the format.      |
+| `encode`   | `encode`    | `boolean` | `encode` can encode files of the format.      |
+
+```js
+import { formatSupport } from '@swc/anyformat-image'
+
+formatSupport.filter((entry) => entry.decode).map((entry) => entry.format)
+// => ['png']
+```
+
+```python
+import anyformat_image
+
+[entry.format for entry in anyformat_image.FORMAT_SUPPORT if entry.decode]
+# => ['png']
+```
+
+## Raw images
+
+A raw image is a decoded image: pixels in memory, not an encoded file. The
+only pixel format is `'rgba8'`: 8-bit RGBA, non-premultiplied, sRGB,
+row-major, with no padding between rows. The data has `width * height * 4`
+bytes.
+
+### Node.js
+
+A raw image is a plain object with this shape. A pngjs `PNG` object and an
+`ImageData` object match it, and a `Buffer` is valid `data`.
+
+```ts
+interface RawImage {
+  /** An integer from 1 to 2^31 - 1. */
+  width: number
+  /** An integer from 1 to 2^31 - 1. */
+  height: number
+  /** Default: 'rgba8'. */
+  pixelFormat?: 'rgba8'
+  /** width * height * 4 bytes. */
+  data: Uint8Array | Uint8ClampedArray
+}
+```
+
+The functions of this package return raw images with `pixelFormat` set and
+`data` as a `Buffer`.
+
+### Python
+
+`RawImage` is a class. The constructor checks that `data` has
+`width * height * 4` bytes.
+
+```python
+class RawImage:
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        data: Buffer,
+        pixel_format: Literal["rgba8"] = "rgba8",
+    ) -> None: ...
+    width: int
+    height: int
+    pixel_format: Literal["rgba8"]
+    data: bytes
+```
+
+`Buffer` is any object that supports the buffer protocol: `bytes`,
+`bytearray`, `memoryview`, or a C-contiguous array. The functions use `bytes`
+without a copy and copy other objects once. To convert a Pillow image, use
+`RawImage(img.width, img.height, img.convert("RGBA").tobytes())`.
+
+## `readImageInfo`
+
+Parses the header and the metadata of an encoded image. It does not
+decompress the pixel data. Use it to check the format and the dimensions
+before a full decode. Only PNG files are supported now.
+
+### Node.js
+
+```ts
+function readImageInfo(
+  data: Uint8Array,
+  options?: ReadImageInfoOptions,
+): Promise<ImageInfo>
+function readImageInfoSync(
+  data: Uint8Array,
+  options?: ReadImageInfoOptions,
+): ImageInfo
+
+interface ReadImageInfoOptions {
+  /** Accept only these formats. Default: every format. */
+  formats?: ImageFormat[] | null
+}
+```
+
+```js
+import { readFile } from 'node:fs/promises'
+import { readImageInfo } from '@swc/anyformat-image'
+
+const info = await readImageInfo(await readFile('screenshot.png'))
+// => { format: 'png', width: 1920, height: 1080, colorType: 'rgba', ... }
+```
+
+### Python
+
+```python
+def read_image_info(data: Buffer, *, formats: Sequence[ImageFormat] | None = None) -> ImageInfo
+```
+
+```python
+info = anyformat_image.read_image_info(Path("screenshot.png").read_bytes())
+info.width, info.height
+# => (1920, 1080)
+```
+
+## `ImageInfo`
+
+The header and the metadata of an encoded image.
+
+| Node.js         | Python            | Type      | Description                                                         |
+| --------------- | ----------------- | --------- | ------------------------------------------------------------------- |
+| `format`        | `format`          | `string`  | The format of the file.                                             |
+| `mimeType`      | `mime_type`       | `string`  | The MIME type of the format.                                        |
+| `width`         | `width`           | `number`  | The width that the file stores, before the orientation is applied.  |
+| `height`        | `height`          | `number`  | The height that the file stores, before the orientation is applied. |
+| `hasAlpha`      | `has_alpha`       | `boolean` | The image has an alpha channel or transparent pixels.               |
+| `frameCount`    | `frame_count`     | `number`  | The number of frames, pages, or sub-images. 1 for a still image.    |
+| `orientation`   | `orientation`     | `number`  | The EXIF orientation from 1 to 8. 1 when the file has none.         |
+| `hasIccProfile` | `has_icc_profile` | `boolean` | The file contains an ICC profile.                                   |
+
+A PNG file also has these fields. In Node.js, the object has
+`format: 'png'`. In Python, the object is a `PngInfo`, a subclass of
+`ImageInfo`.
+
+| Node.js      | Python       | Type             | Description                                                  |
+| ------------ | ------------ | ---------------- | ------------------------------------------------------------ |
+| `bitDepth`   | `bit_depth`  | `number`         | The bit depth of each sample: 1, 2, 4, 8, or 16.             |
+| `colorType`  | `color_type` | `string`         | `'gray'`, `'gray-alpha'`, `'rgb'`, `'rgba'`, or `'indexed'`. |
+| `interlaced` | `interlaced` | `boolean`        | The file uses Adam7 interlacing.                             |
+| `gamma`      | `gamma`      | `number \| null` | The value of the `gAMA` chunk, or `null` when there is none. |
+
+## `decode`
+
+Decodes an encoded image to a raw image. `detect` selects the decoder. Only
+PNG files are supported now.
+
+### Node.js
+
+```ts
+function decode(
+  data: Uint8Array,
+  options?: DecodeOptions,
+): Promise<DecodedImage>
+function decodeSync(data: Uint8Array, options?: DecodeOptions): DecodedImage
+
+interface DecodedImage {
+  width: number
+  height: number
+  pixelFormat: 'rgba8'
+  data: Buffer
+  /** The metadata of the file. */
+  info: ImageInfo
+}
+```
+
+```js
+import { readFile } from 'node:fs/promises'
+import { decode } from '@swc/anyformat-image'
+
+const image = await decode(await readFile('screenshot.png'))
+image.data.length === image.width * image.height * 4
+// => true
+```
+
+### Python
+
+```python
+def decode(
+    data: Buffer,
+    *,
+    formats: Sequence[ImageFormat] | None = None,
+    max_pixels: int = 268435456,
+    orientation: Literal["apply", "ignore"] = "apply",
+    pixel_format: Literal["rgba8"] = "rgba8",
+    png: PngDecodeOptions | None = None,
+) -> DecodedImage
+```
+
+`DecodedImage` is a subclass of `RawImage` with the property `info`.
+
+```python
+image = anyformat_image.decode(Path("screenshot.png").read_bytes())
+len(image.data) == image.width * image.height * 4
+# => True
+```
+
+### Options
+
+| Node.js        | Python                                | Default                         | Description                                                                                                                                  |
+| -------------- | ------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `formats`      | `formats`                             | Every format that has a decoder | Accept only these formats. A file of another format fails with `ERR_UNSUPPORTED_FORMAT`.                                                     |
+| `maxPixels`    | `max_pixels`                          | `268435456` (16384 × 16384)     | The maximum value of `width * height`. A larger image fails with `ERR_IMAGE_LIMIT`.                                                          |
+| `orientation`  | `orientation`                         | `'apply'`                       | `'apply'` rotates and flips the pixels as the EXIF orientation tells, as browsers do. `'ignore'` returns the pixels as the file stores them. |
+| `pixelFormat`  | `pixel_format`                        | `'rgba8'`                       | The pixel format of the result. Only `'rgba8'` is available.                                                                                 |
+| `png.checkCrc` | `png=PngDecodeOptions(check_crc=...)` | `true`                          | Verify the CRC of each PNG chunk.                                                                                                            |
+
+Use `formats` and `maxPixels` for untrusted input. `formats` limits the code
+that parses the input, and `maxPixels` stops a large image before the decoder
+allocates the pixel buffer.
+
+When the orientation is from 5 to 8 and `orientation` is `'apply'`, the
+`width` and `height` of the result are the `height` and `width` of `info`.
+
+### Conversion to `rgba8`
+
+The decoder converts every PNG file to `rgba8` with the same rules as
+`PNG.sync.read` of pngjs:
+
+- Gray, gray-alpha, RGB, and indexed pixels expand to RGBA. The `tRNS` chunk
+  sets the alpha. In a gray or RGB image, a pixel that `tRNS` makes
+  transparent becomes `0, 0, 0, 0`.
+- A sample with N bits scales to 8 bits with
+  `floor(v * 255 / (2^N - 1) + 0.5)`. For 16-bit samples, this rounds; it
+  does not take the high byte.
+- The decoder does not apply gamma or ICC profiles. The `gAMA` value is in
+  `info.gamma`, and `info.hasIccProfile` tells if a profile exists.
+
+For each of the 162 valid files of PngSuite, the decoded pixels are
+byte-identical to the pixels from pngjs 7.0.0.
+
+## `encode`
+
+Encodes a raw image. The `format` of the options selects the output format.
+Only PNG is supported now.
+
+### Node.js
+
+```ts
+function encode(image: RawImage, options: EncodeOptions): Promise<Buffer>
+function encodeSync(image: RawImage, options: EncodeOptions): Buffer
+```
+
+```js
+import { readFile, writeFile } from 'node:fs/promises'
+import { decode, encode } from '@swc/anyformat-image'
+
+const image = await decode(await readFile('screenshot.png'))
+await writeFile(
+  'copy.png',
+  await encode(image, { format: 'png', compression: 'fast' }),
+)
+```
+
+### Python
+
+```python
+def encode(image: RawImage, options: EncodeOptions) -> bytes
+```
+
+In Python, the class of the options selects the format. `PngEncodeOptions`
+encodes PNG.
+
+```python
+image = anyformat_image.decode(Path("screenshot.png").read_bytes())
+options = anyformat_image.PngEncodeOptions(compression="fast")
+Path("copy.png").write_bytes(anyformat_image.encode(image, options))
+```
+
+### PNG options
+
+| Node.js       | Python        | Default                     | Description                                                                       |
+| ------------- | ------------- | --------------------------- | --------------------------------------------------------------------------------- |
+| `format`      | (the class)   | Required                    | `'png'`.                                                                          |
+| `colorType`   | `color_type`  | `'rgba'`                    | `'rgba'`, `'rgb'`, `'gray'`, `'gray-alpha'`, or `'auto'`.                         |
+| `compression` | `compression` | `'balanced'`                | `'none'`, `'fastest'`, `'fast'`, `'balanced'`, or `'high'`.                       |
+| `filter`      | `filter`      | Selected from `compression` | `'adaptive'`, `'none'`, `'sub'`, `'up'`, `'average'`, or `'paeth'`.               |
+| `background`  | `background`  | `[255, 255, 255]`           | The color that the encoder blends each pixel with for a color type without alpha. |
+
+Color types:
+
+- `'rgb'`, `'gray'`, and `'gray-alpha'` can lose data. They use the same
+  formulas as pngjs: alpha removal is
+  `round((1 - a) * background + a * color)`, and gray is
+  `trunc((r + g + b) / 3)`. A file that pngjs and this encoder make from the
+  same pixels decodes to the same pixels.
+- `'auto'` never loses data. It selects `'indexed'` when the image has 256
+  colors or fewer, `'gray'` or `'gray-alpha'` when `r == g == b` for every
+  pixel, and `'rgb'` when every alpha is 255. Otherwise it selects `'rgba'`.
+
+Compression levels. Each value is a zlib level with the default strategy.
+When `filter` is not set, the encoder selects the filter in the table.
+`'adaptive'` selects the filter of each row with the smallest sum of
+absolute values, as libpng does.
+
+| `compression` | zlib level | Default filter |
+| ------------- | ---------- | -------------- |
+| `'none'`      | 0          | `'none'`       |
+| `'fastest'`   | 1          | `'up'`         |
+| `'fast'`      | 3          | `'adaptive'`   |
+| `'balanced'`  | 6          | `'adaptive'`   |
+| `'high'`      | 9          | `'adaptive'`   |
+
+The encoded bytes are not identical to the bytes of pngjs. The decoded pixels
+are identical. The default of pngjs does not correspond to a zlib level. See
+[PNG compression](../guide/migrate-from-pngjs-and-pixelmatch#png-compression).
+
+## `compareImages`
+
+Compares two images pixel by pixel with the algorithm of pixelmatch. Each
+input is a raw image or an encoded file. The function can decode the inputs,
+compare them, and encode the diff image in one call.
+
+### Node.js
+
+```ts
+function compareImages(
+  a: ImageInput,
+  b: ImageInput,
+  options?: CompareOptions,
+): Promise<CompareResult>
+function compareImagesSync(
+  a: ImageInput,
+  b: ImageInput,
+  options?: CompareOptions,
+): CompareResult
+
+type ImageInput = RawImage | Uint8Array
+```
+
+```js
+import { readFile, writeFile } from 'node:fs/promises'
+import { compareImages } from '@swc/anyformat-image'
+
+const result = await compareImages(
+  await readFile('expected.png'),
+  await readFile('actual.png'),
+  { threshold: 0.1, diff: { format: 'png' } },
+)
+if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
+```
+
+A typed array, for example a `Buffer`, is an encoded file. Another object is
+a raw image. Do not change an input buffer before the promise settles.
+
+### Python
+
+```python
+def compare_images(
+    a: RawImage | Buffer,
+    b: RawImage | Buffer,
+    *,
+    algorithm: Literal["pixelmatch8", "pixelmatch7", "pixelmatch6"] = "pixelmatch8",
+    threshold: float = 0.1,
+    include_aa: bool = False,
+    alpha: float = 0.1,
+    aa_color: tuple[int, int, int] = (255, 255, 0),
+    diff_color: tuple[int, int, int] = (255, 0, 0),
+    diff_color_alt: tuple[int, int, int] | None = None,
+    diff_mask: bool = False,
+    checkerboard: bool = True,
+    window_size: int | None = None,
+    ignore_mask: Buffer | None = None,
+    decode: DecodeOptions | None = None,
+    diff: Literal["raw"] | EncodeOptions | None = None,
+) -> CompareResult
+```
+
+```python
+result = anyformat_image.compare_images(
+    Path("expected.png").read_bytes(),
+    Path("actual.png").read_bytes(),
+    threshold=0.1,
+    diff=anyformat_image.PngEncodeOptions(),
+)
+if result.diff_pixels > 0:
+    Path("diff.png").write_bytes(result.diff_encoded)
+```
+
+A `RawImage` is a raw image. Another object must support the buffer protocol
+and is an encoded file.
+
+### Algorithms
+
+pixelmatch changed its color metric in version 8, so a threshold that a
+project tuned for one version does not give the same results with another
+version. `algorithm` selects the behavior of one pixelmatch version, so a
+project can change packages without new baselines.
+
+| `algorithm`     | Same results as  | Color metric | Background of semi-transparent pixels |
+| --------------- | ---------------- | ------------ | ------------------------------------- |
+| `'pixelmatch8'` | pixelmatch 8.0.0 | OKLab HyAB   | Checkerboard (hash), or white         |
+| `'pixelmatch7'` | pixelmatch 7.2.0 | YIQ          | Checkerboard (pattern), or white      |
+| `'pixelmatch6'` | pixelmatch 6.0.0 | YIQ          | White                                 |
+
+### Options
+
+The option names and defaults are the names and defaults of pixelmatch 8, so
+Node.js code can pass an existing pixelmatch options object.
+
+| Node.js        | Python           | Default         | Description                                                                                                                        |
+| -------------- | ---------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `algorithm`    | `algorithm`      | `'pixelmatch8'` | The pixelmatch version whose results to reproduce.                                                                                 |
+| `threshold`    | `threshold`      | `0.1`           | The color difference that makes a pixel different, from 0 to 1.                                                                    |
+| `includeAA`    | `include_aa`     | `false`         | Count anti-aliased pixels as differences.                                                                                          |
+| `alpha`        | `alpha`          | `0.1`           | The opacity of unchanged pixels in the diff image, from 0 to 1.                                                                    |
+| `aaColor`      | `aa_color`       | `[255, 255, 0]` | The color of anti-aliased pixels in the diff image.                                                                                |
+| `diffColor`    | `diff_color`     | `[255, 0, 0]`   | The color of different pixels in the diff image.                                                                                   |
+| `diffColorAlt` | `diff_color_alt` | `diffColor`     | The color of pixels that are darker in the second image.                                                                           |
+| `diffMask`     | `diff_mask`      | `false`         | Draw the diff on a transparent background.                                                                                         |
+| `checkerboard` | `checkerboard`   | `true`          | Blend semi-transparent pixels with a checkerboard. `'pixelmatch6'` ignores it.                                                     |
+| `windowSize`   | `window_size`    | `null`          | Also calculate the largest number of different pixels in any N × N window.                                                         |
+| `ignoreMask`   | `ignore_mask`    | `null`          | One byte for each pixel. The comparison skips pixels with a non-zero value.                                                        |
+| `decode`       | `decode`         | `null`          | The [decode options](#options) for inputs that are encoded files. In Python, a `DecodeOptions`.                                    |
+| `diff`         | `diff`           | `null`          | `'raw'` returns the diff image in `diffImage`. Encode options return an encoded file in `diffEncoded`. `null` makes no diff image. |
+
+### Result
+
+| Node.js             | Python               | Type                           | Description                                                                                                                                  |
+| ------------------- | -------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `width`             | `width`              | `number`                       | The width of the images.                                                                                                                     |
+| `height`            | `height`             | `number`                       | The height of the images.                                                                                                                    |
+| `diffPixels`        | `diff_pixels`        | `number`                       | The number of different pixels. The return value of pixelmatch without `windowSize`.                                                         |
+| `antialiasedPixels` | `antialiased_pixels` | `number`                       | The number of different pixels that the comparison ignored as anti-aliasing.                                                                 |
+| `windowDiffPixels`  | `window_diff_pixels` | `number \| null`               | The largest number of different pixels in any window. The return value of pixelmatch with `windowSize`. `null` when `windowSize` is not set. |
+| `diffBounds`        | `diff_bounds`        | `Rect \| null`                 | The smallest rectangle (`x`, `y`, `width`, `height`) that contains all different pixels. `null` when there is none.                          |
+| `diffImage`         | `diff_image`         | Raw image or `null`            | The diff image when `diff` is `'raw'`.                                                                                                       |
+| `diffEncoded`       | `diff_encoded`       | `Buffer` or `bytes`, or `null` | The encoded diff image when `diff` is encode options.                                                                                        |
+
+### Differences from pixelmatch
+
+- The function takes images or encoded files, not pixel buffers with a
+  separate width and height. It checks that the data has
+  `width * height * 4` bytes, and that the two images have the same size.
+- The function returns an object, not a number. `diffPixels` is always the
+  total count, and `windowDiffPixels` is the windowed count, so one call
+  gives both values.
+- The function makes the diff image. It does not write into a buffer of the
+  caller.
+- `antialiasedPixels` and `diffBounds` are new.
+- `diffPixels`, `windowDiffPixels`, and the bytes of the diff image are
+  identical to the selected pixelmatch version when pixelmatch writes into a
+  `Uint8Array` or a `Buffer`. pixelmatch can write different values into a
+  `Uint8ClampedArray`, because JavaScript rounds and clamps for that type.
+  The diff image of this function follows the `Uint8Array` behavior.
+
+When both inputs are byte-identical encoded files and `diff` is `null`, the
+function reads only the header of one file and returns `diffPixels: 0`. In
+this case, it does not find errors in the image data.
+
+## Errors
+
+Node.js errors have a `code` property. In Python, an argument of a type
+that is not valid raises `TypeError`, and the other errors are subclasses of
+`ValueError`. Decode, encode, limit, and unsupported-format errors also have
+a `format` property in Node.js and a `format` attribute in Python.
+
+| Condition                                                                | Node.js `code`                         | Python exception         |
+| ------------------------------------------------------------------------ | -------------------------------------- | ------------------------ |
+| The format is unknown, has no decoder or encoder, or is not in `formats` | `ERR_UNSUPPORTED_FORMAT`               | `UnsupportedFormatError` |
+| The data is not a valid file of its format, or a check fails             | `ERR_IMAGE_DECODE`                     | `ImageDecodeError`       |
+| The encoder cannot encode the image with the options                     | `ERR_IMAGE_ENCODE`                     | `ImageEncodeError`       |
+| The image has more pixels than `maxPixels`                               | `ERR_IMAGE_LIMIT`                      | `ImageLimitError`        |
+| The data length does not match the size, or the size is not valid        | `ERR_INVALID_IMAGE`                    | `InvalidImageError`      |
+| The two images have different dimensions                                 | `ERR_IMAGE_SIZE_MISMATCH`              | `ImageSizeMismatchError` |
+| An option has a value that is not valid                                  | `ERR_INVALID_ARG_VALUE`                | `ValueError`             |
+| An argument has a type that is not valid                                 | `ERR_INVALID_ARG_TYPE` (a `TypeError`) | `TypeError`              |
+
+An `ERR_IMAGE_SIZE_MISMATCH` error also has the properties `expected` and
+`actual`, each with `width` and `height`. In Python, `expected` and `actual`
+are `(width, height)` tuples.
+
+The asynchronous Node.js functions report every error as a rejected promise,
+also an argument error.

@@ -23,6 +23,10 @@ export default defineConfig({
           items: [
             { text: 'Introduction', link: '/guide/introduction' },
             { text: 'Getting started', link: '/guide/getting-started' },
+            {
+              text: 'Migrate from pngjs and pixelmatch',
+              link: '/guide/migrate-from-pngjs-and-pixelmatch',
+            },
             { text: 'Development', link: '/guide/development' },
           ],
         },
