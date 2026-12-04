@@ -296,3 +296,30 @@ test('checks the header of identical encoded inputs', () => {
     code: 'ERR_IMAGE_LIMIT',
   })
 })
+
+test('reads options from a prototype and from getters', () => {
+  const a = solid(2, 1, [255, 255, 255, 255])
+  const b = solid(2, 1, [255, 255, 255, 255])
+  b.data.set([250, 250, 250, 255], 0)
+  assert.equal(compareImagesSync(a, b, { threshold: 0 }).diffPixels, 1)
+  assert.equal(compareImagesSync(a, b, Object.create({ threshold: 0 })).diffPixels, 1)
+  class Options {
+    get threshold() {
+      return 0
+    }
+  }
+  assert.equal(compareImagesSync(a, b, new Options()).diffPixels, 1)
+  const png = encodeSync(a, Object.create({ format: 'png' }))
+  assert.ok(compareImagesSync(a, b, { threshold: 0, diff: Object.create({ format: 'png' }) }).diffEncoded)
+  assert.equal(decodeSync(png).width, 2)
+})
+
+test('rejects options that are not objects', async () => {
+  const image = solid(1, 1, [0, 0, 0, 255])
+  const wrongType = { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' }
+  assert.throws(() => compareImagesSync(image, image, 0.5), wrongType)
+  assert.throws(() => compareImagesSync(image, image, 'raw'), wrongType)
+  assert.throws(() => decodeSync(encodeSync(image, { format: 'png' }), 'png'), wrongType)
+  assert.throws(() => encodeSync(image, null), wrongType)
+  await assert.rejects(compareImages(image, image, { decode: 1 }), wrongType)
+})

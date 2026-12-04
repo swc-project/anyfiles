@@ -38,28 +38,69 @@ function normalizeError(error) {
   return error
 }
 
-// Returns a copy of an options object without the properties that are null,
-// also in nested options objects. null means the default, as undefined does.
-function withoutNulls(options) {
-  if (options === null || typeof options !== 'object' || Array.isArray(options) || ArrayBuffer.isView(options)) {
-    return options
+function invalidOptions(name, value) {
+  const error = new TypeError(`The ${name} must be an object, not ${value === null ? 'null' : typeof value}`)
+  error.code = 'ERR_INVALID_ARG_TYPE'
+  return error
+}
+
+// The option names of each options object, and the nested options objects.
+// Reading the known names, and not the own keys, also reads values from a
+// prototype and from getters, as pixelmatch does.
+const PNG_DECODE_OPTIONS = { keys: ['checkCrc'] }
+const DECODE_OPTIONS = {
+  keys: ['formats', 'maxPixels', 'orientation', 'pixelFormat', 'png'],
+  nested: { png: PNG_DECODE_OPTIONS },
+}
+const READ_INFO_OPTIONS = { keys: ['formats'] }
+const ENCODE_OPTIONS = { keys: ['format', 'colorType', 'compression', 'filter', 'background'] }
+const COMPARE_OPTIONS = {
+  keys: [
+    'algorithm',
+    'threshold',
+    'includeAA',
+    'alpha',
+    'aaColor',
+    'diffColor',
+    'diffColorAlt',
+    'diffMask',
+    'checkerboard',
+    'windowSize',
+    'ignoreMask',
+    'decode',
+    'diff',
+  ],
+  nested: { decode: DECODE_OPTIONS, diff: ENCODE_OPTIONS },
+}
+
+// Returns a plain copy of an options object for the native function. A
+// property that is null or undefined is left out, so that it has its default
+// value. A string `diff` ('raw') stays a string.
+function normalizeOptions(options, schema, name) {
+  if (options === undefined || options === null) return undefined
+  if (typeof options !== 'object' || Array.isArray(options) || ArrayBuffer.isView(options)) {
+    throw invalidOptions(name, options)
   }
   const copy = {}
-  for (const key of Object.keys(options)) {
-    const value = options[key]
-    if (value !== null) copy[key] = withoutNulls(value)
+  for (const key of schema.keys) {
+    let value = options[key]
+    if (value === undefined || value === null) continue
+    const nested = schema.nested && schema.nested[key]
+    if (nested && typeof value !== 'string') value = normalizeOptions(value, nested, `${key} option`)
+    copy[key] = value
   }
   return copy
 }
 
 // Wraps a native function. `optionsIndex` is the position of the options
-// argument, or -1 when the function has none.
-function wrap(fn, optionsIndex, isAsync) {
+// argument, and `schema` describes it. The options of `encode` are required.
+function wrap(fn, isAsync, optionsIndex = -1, schema = null, required = false) {
   return function (...args) {
     try {
-      if (optionsIndex >= 0 && args.length > optionsIndex) {
+      if (optionsIndex >= 0) {
         const options = args[optionsIndex]
-        args[optionsIndex] = options === null ? undefined : withoutNulls(options)
+        if (required && (options === undefined || options === null)) throw invalidOptions('options', options)
+        args[optionsIndex] = normalizeOptions(options, schema, 'options')
       }
       return fn(...args)
     } catch (error) {
@@ -71,17 +112,17 @@ function wrap(fn, optionsIndex, isAsync) {
   }
 }
 
-module.exports.detect = wrap(binding.detect, -1, false)
-module.exports.supportedFormats = wrap(binding.supportedFormats, -1, false)
+module.exports.detect = wrap(binding.detect, false)
+module.exports.supportedFormats = wrap(binding.supportedFormats, false)
 module.exports.formatSupport = Object.freeze(
   binding.listFormatSupport().map((support) => Object.freeze(support)),
 )
 
-module.exports.readImageInfo = wrap(binding.readImageInfo, 1, true)
-module.exports.readImageInfoSync = wrap(binding.readImageInfoSync, 1, false)
-module.exports.decode = wrap(binding.decode, 1, true)
-module.exports.decodeSync = wrap(binding.decodeSync, 1, false)
-module.exports.encode = wrap(binding.encode, 1, true)
-module.exports.encodeSync = wrap(binding.encodeSync, 1, false)
-module.exports.compareImages = wrap(binding.compareImages, 2, true)
-module.exports.compareImagesSync = wrap(binding.compareImagesSync, 2, false)
+module.exports.readImageInfo = wrap(binding.readImageInfo, true, 1, READ_INFO_OPTIONS)
+module.exports.readImageInfoSync = wrap(binding.readImageInfoSync, false, 1, READ_INFO_OPTIONS)
+module.exports.decode = wrap(binding.decode, true, 1, DECODE_OPTIONS)
+module.exports.decodeSync = wrap(binding.decodeSync, false, 1, DECODE_OPTIONS)
+module.exports.encode = wrap(binding.encode, true, 1, ENCODE_OPTIONS, true)
+module.exports.encodeSync = wrap(binding.encodeSync, false, 1, ENCODE_OPTIONS, true)
+module.exports.compareImages = wrap(binding.compareImages, true, 2, COMPARE_OPTIONS)
+module.exports.compareImagesSync = wrap(binding.compareImagesSync, false, 2, COMPARE_OPTIONS)
