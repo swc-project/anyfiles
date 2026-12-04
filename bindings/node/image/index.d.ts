@@ -2,6 +2,16 @@
 
 /// <reference types="node" />
 
+// Only the declarations with `export` are part of the API.
+export {}
+
+/**
+ * A Buffer that this package returns. It is backed by an ArrayBuffer, never a
+ * SharedArrayBuffer, so web APIs such as Blob accept it. With older
+ * @types/node versions, this is Buffer.
+ */
+type OwnedBuffer = ReturnType<typeof Buffer.alloc>
+
 /** The identifier of an image format, as `detect` returns it. */
 export type ImageFormat =
   | 'png'
@@ -71,7 +81,7 @@ export interface RawImage<D extends Uint8Array | Uint8ClampedArray = Uint8Array 
 }
 
 /** A raw image that a function of this package returns. */
-export interface RawImageBuffer extends RawImage<Buffer> {
+export interface RawImageBuffer extends RawImage<OwnedBuffer> {
   pixelFormat: PixelFormat
 }
 
@@ -147,7 +157,7 @@ export interface DecodeOptions {
   pixelFormat?: PixelFormat | null | undefined
   /** Options for PNG files. */
   png?: {
-    /** Verify the CRC of the chunks that the decoder reads. Default: true. */
+    /** Verify the CRC of the critical chunks: IHDR, PLTE, and IDAT. Default: true. */
     checkCrc?: boolean | null | undefined
   } | null | undefined
 }
@@ -188,9 +198,9 @@ export interface PngEncodeOptions extends EncodeOptionsBase {
 export type EncodeOptions = PngEncodeOptions
 
 /** Encodes a raw image in the format that `options.format` selects. */
-export declare function encode(image: RawImage, options: EncodeOptions): Promise<Buffer>
+export declare function encode(image: RawImage, options: EncodeOptions): Promise<OwnedBuffer>
 /** The synchronous form of `encode`. */
-export declare function encodeSync(image: RawImage, options: EncodeOptions): Buffer
+export declare function encodeSync(image: RawImage, options: EncodeOptions): OwnedBuffer
 
 /** A raw image or an encoded file. */
 export type ImageInput = RawImage | Uint8Array
@@ -252,14 +262,46 @@ export interface CompareResult {
   /** The diff image when `diff` is 'raw'. Otherwise null. */
   diffImage: RawImageBuffer | null
   /** The encoded diff image when `diff` is encode options. Otherwise null. */
-  diffEncoded: Buffer | null
+  diffEncoded: OwnedBuffer | null
+}
+
+/** The result of a comparison with `diff: 'raw'`. */
+export interface CompareResultWithImage extends CompareResult {
+  diffImage: RawImageBuffer
+  diffEncoded: null
+}
+
+/** The result of a comparison with encode options in `diff`. */
+export interface CompareResultWithEncoded extends CompareResult {
+  diffImage: null
+  diffEncoded: OwnedBuffer
 }
 
 /**
  * Compares two images pixel by pixel with the algorithm of pixelmatch. Each
- * input is a raw image or an encoded file. The caller must not change an input
- * buffer before the promise settles.
+ * input is a raw image or an encoded file. The function copies the input
+ * buffers before it starts, so the caller can change them after the call.
  */
+export declare function compareImages(
+  a: ImageInput,
+  b: ImageInput,
+  options: CompareOptions & { diff: 'raw' },
+): Promise<CompareResultWithImage>
+export declare function compareImages(
+  a: ImageInput,
+  b: ImageInput,
+  options: CompareOptions & { diff: EncodeOptions },
+): Promise<CompareResultWithEncoded>
 export declare function compareImages(a: ImageInput, b: ImageInput, options?: CompareOptions | null): Promise<CompareResult>
 /** The synchronous form of `compareImages`. */
+export declare function compareImagesSync(
+  a: ImageInput,
+  b: ImageInput,
+  options: CompareOptions & { diff: 'raw' },
+): CompareResultWithImage
+export declare function compareImagesSync(
+  a: ImageInput,
+  b: ImageInput,
+  options: CompareOptions & { diff: EncodeOptions },
+): CompareResultWithEncoded
 export declare function compareImagesSync(a: ImageInput, b: ImageInput, options?: CompareOptions | null): CompareResult
