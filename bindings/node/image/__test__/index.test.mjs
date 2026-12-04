@@ -346,3 +346,20 @@ test('returns buffers that can be transferred', async () => {
     assert.equal(copy.length, length)
   }
 })
+
+test('describes arguments of a wrong type clearly', async () => {
+  const png = encodeSync(solid(1, 1, [0, 0, 0, 255]), { format: 'png' })
+  assert.throws(() => decodeSync(new Uint8ClampedArray(png)), {
+    code: 'ERR_INVALID_ARG_TYPE',
+    message: 'The "data" argument must be a Uint8Array, for example a Buffer. Received an instance of Uint8ClampedArray',
+  })
+  assert.throws(() => compareImagesSync(new Uint16Array(4), png), { code: 'ERR_INVALID_ARG_TYPE', message: /"a" argument/ })
+  assert.throws(() => encodeSync({ width: 1, height: 1, data: 'x' }, { format: 'png' }), {
+    code: 'ERR_INVALID_ARG_TYPE',
+    message: /"image\.data" property/,
+  })
+  await assert.rejects(readImageInfo(new ArrayBuffer(4)), { code: 'ERR_INVALID_ARG_TYPE' })
+  const broken = Buffer.from(png)
+  broken[broken.length - 13] ^= 1
+  assert.throws(() => decodeSync(broken), (error) => error.code === 'ERR_IMAGE_DECODE' && !error.message.includes('ChunkType'))
+})

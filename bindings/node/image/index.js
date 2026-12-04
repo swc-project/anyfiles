@@ -38,10 +38,55 @@ function normalizeError(error) {
   return error
 }
 
-function invalidOptions(name, value) {
-  const error = new TypeError(`The ${name} must be an object, not ${value === null ? 'null' : typeof value}`)
+// Describes a value for an error message, as Node.js does.
+function describe(value) {
+  if (value === null) return 'null'
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+    return `an instance of ${Object.prototype.toString.call(value).slice(8, -1)}`
+  }
+  if (typeof value === 'object') return 'an object'
+  return `type ${typeof value}`
+}
+
+function invalidType(name, expected, value) {
+  const error = new TypeError(`The ${name} must be ${expected}. Received ${describe(value)}`)
   error.code = 'ERR_INVALID_ARG_TYPE'
   return error
+}
+
+function invalidOptions(name, value) {
+  return invalidType(name, 'an object', value)
+}
+
+function isUint8Array(value) {
+  return ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]'
+}
+
+function isPixelData(value) {
+  const tag = Object.prototype.toString.call(value)
+  return ArrayBuffer.isView(value) && (tag === '[object Uint8Array]' || tag === '[object Uint8ClampedArray]')
+}
+
+// Checks the arguments that napi-rs reports with unclear messages.
+function checkFile(name, value) {
+  if (!isUint8Array(value)) throw invalidType(`"${name}" argument`, 'a Uint8Array, for example a Buffer', value)
+}
+
+function checkRawImage(name, value) {
+  if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) {
+    throw invalidType(`"${name}" argument`, 'a raw image object', value)
+  }
+  if (!isPixelData(value.data)) {
+    throw invalidType(`"${name}.data" property`, 'a Uint8Array or a Uint8ClampedArray', value.data)
+  }
+}
+
+function checkImageInput(name, value) {
+  if (isUint8Array(value)) return
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value === null || typeof value !== 'object') {
+    throw invalidType(`"${name}" argument`, 'a Uint8Array (an encoded file) or a raw image object', value)
+  }
+  checkRawImage(name, value)
 }
 
 // The option names of each options object, and the nested options objects.
@@ -92,11 +137,13 @@ function normalizeOptions(options, schema, name) {
   return copy
 }
 
-// Wraps a native function. `optionsIndex` is the position of the options
-// argument, and `schema` describes it. The options of `encode` are required.
-function wrap(fn, isAsync, optionsIndex = -1, schema = null, required = false) {
+// Wraps a native function. `check` checks the arguments before the options.
+// `optionsIndex` is the position of the options argument, and `schema`
+// describes it. The options of `encode` are required.
+function wrap(fn, isAsync, check, optionsIndex = -1, schema = null, required = false) {
   return function (...args) {
     try {
+      if (check) check(args)
       if (optionsIndex >= 0) {
         const options = args[optionsIndex]
         if (required && (options === undefined || options === null)) throw invalidOptions('options', options)
@@ -112,17 +159,24 @@ function wrap(fn, isAsync, optionsIndex = -1, schema = null, required = false) {
   }
 }
 
-module.exports.detect = wrap(binding.detect, false)
+const checkData = (args) => checkFile('data', args[0])
+const checkImage = (args) => checkRawImage('image', args[0])
+const checkInputs = (args) => {
+  checkImageInput('a', args[0])
+  checkImageInput('b', args[1])
+}
+
+module.exports.detect = wrap(binding.detect, false, checkData)
 module.exports.supportedFormats = wrap(binding.supportedFormats, false)
 module.exports.formatSupport = Object.freeze(
   binding.listFormatSupport().map((support) => Object.freeze(support)),
 )
 
-module.exports.readImageInfo = wrap(binding.readImageInfo, true, 1, READ_INFO_OPTIONS)
-module.exports.readImageInfoSync = wrap(binding.readImageInfoSync, false, 1, READ_INFO_OPTIONS)
-module.exports.decode = wrap(binding.decode, true, 1, DECODE_OPTIONS)
-module.exports.decodeSync = wrap(binding.decodeSync, false, 1, DECODE_OPTIONS)
-module.exports.encode = wrap(binding.encode, true, 1, ENCODE_OPTIONS, true)
-module.exports.encodeSync = wrap(binding.encodeSync, false, 1, ENCODE_OPTIONS, true)
-module.exports.compareImages = wrap(binding.compareImages, true, 2, COMPARE_OPTIONS)
-module.exports.compareImagesSync = wrap(binding.compareImagesSync, false, 2, COMPARE_OPTIONS)
+module.exports.readImageInfo = wrap(binding.readImageInfo, true, checkData, 1, READ_INFO_OPTIONS)
+module.exports.readImageInfoSync = wrap(binding.readImageInfoSync, false, checkData, 1, READ_INFO_OPTIONS)
+module.exports.decode = wrap(binding.decode, true, checkData, 1, DECODE_OPTIONS)
+module.exports.decodeSync = wrap(binding.decodeSync, false, checkData, 1, DECODE_OPTIONS)
+module.exports.encode = wrap(binding.encode, true, checkImage, 1, ENCODE_OPTIONS, true)
+module.exports.encodeSync = wrap(binding.encodeSync, false, checkImage, 1, ENCODE_OPTIONS, true)
+module.exports.compareImages = wrap(binding.compareImages, true, checkInputs, 2, COMPARE_OPTIONS)
+module.exports.compareImagesSync = wrap(binding.compareImagesSync, false, checkInputs, 2, COMPARE_OPTIONS)
