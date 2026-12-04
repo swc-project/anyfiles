@@ -52,6 +52,8 @@ jobs:
             target: x86_64-pc-windows-msvc
           - host: windows-latest
             target: aarch64-pc-windows-msvc
+          - host: windows-latest
+            target: i686-pc-windows-msvc
           # The napi-rs cross toolchain links against glibc 2.17.
           - host: ubuntu-latest
             target: x86_64-unknown-linux-gnu
@@ -59,12 +61,25 @@ jobs:
           - host: ubuntu-latest
             target: aarch64-unknown-linux-gnu
             flags: --use-napi-cross
+          - host: ubuntu-latest
+            target: armv7-unknown-linux-gnueabihf
+            flags: --use-napi-cross
           # `-x` builds with cargo-zigbuild.
           - host: ubuntu-latest
             target: x86_64-unknown-linux-musl
             flags: -x
           - host: ubuntu-latest
             target: aarch64-unknown-linux-musl
+            flags: -x
+          # napi-rs links Android targets with the NDK of the runner
+          # (ANDROID_NDK_LATEST_HOME).
+          - host: ubuntu-latest
+            target: aarch64-linux-android
+          - host: ubuntu-latest
+            target: armv7-linux-androideabi
+          # Zig links against the libc of FreeBSD 14 and later.
+          - host: ubuntu-latest
+            target: x86_64-unknown-freebsd
             flags: -x
     runs-on: ${{ matrix.host }}
     steps:
@@ -77,11 +92,11 @@ jobs:
         with:
           key: node-${{ matrix.target }}
       - uses: mlugg/setup-zig@v2
-        if: contains(matrix.target, 'musl')
+        if: matrix.flags == '-x'
         with:
           version: 0.15.2
       - uses: taiki-e/install-action@v2
-        if: contains(matrix.target, 'musl')
+        if: matrix.flags == '-x'
         with:
           tool: cargo-zigbuild
       - uses: pnpm/action-setup@v6
