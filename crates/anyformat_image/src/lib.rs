@@ -1,16 +1,19 @@
 //! High-performance image format processing.
 //!
 //! The crate detects image formats, reads their metadata, decodes and
-//! encodes them, and compares images pixel by pixel.
+//! encodes them, compares images pixel by pixel, and resizes and crops
+//! images.
 
 #![deny(unsafe_code)]
 
 mod codec;
 pub mod compare;
 mod error;
+mod io;
 mod orientation;
 pub mod png;
 mod raw;
+mod transform;
 mod zlib;
 
 use anyformat_core::{isobmff::FileType, read_u16_le, read_u32_le, riff};
@@ -20,7 +23,11 @@ pub use codec::{
     ImageInfo, Orientation, ReadInfoOptions, decode, encode, format_support, read_info,
 };
 pub use error::{CompareInput, Dimensions, ImageError, Operation};
-pub use raw::{MAX_DIMENSION, PixelFormat, RawImage, RawImageRef};
+pub use io::{ImageInput, ImageOutput, LoadedImage, OutputImage};
+pub use raw::{MAX_DIMENSION, PixelFormat, RawImage, RawImageRef, Rect};
+pub use transform::{
+    ResizeFilter, ResizeFit, ResizeOptions, alpha_bounds, crop, resize, resize_dimensions,
+};
 
 anyformat_core::define_formats! {
     /// An image format that [`detect`] can identify.

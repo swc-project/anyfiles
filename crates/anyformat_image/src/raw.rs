@@ -43,6 +43,19 @@ impl PixelFormat {
     }
 }
 
+/// A rectangle in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Rect {
+    /// The left edge.
+    pub x: u32,
+    /// The top edge.
+    pub y: u32,
+    /// The width.
+    pub width: u32,
+    /// The height.
+    pub height: u32,
+}
+
 /// Returns the length in bytes of the pixel data of an image.
 pub(crate) fn data_len(
     width: u32,
@@ -60,6 +73,23 @@ pub(crate) fn data_len(
         .ok_or_else(|| {
             ImageError::invalid_image(format!("the image {width}x{height} is too large"))
         })
+}
+
+/// Makes an empty vector with space for the pixel data of an image. Returns
+/// an error, and does not abort, when the memory is not available.
+pub(crate) fn alloc_data(
+    width: u32,
+    height: u32,
+    pixel_format: PixelFormat,
+) -> Result<Vec<u8>, ImageError> {
+    let len = data_len(width, height, pixel_format)?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(len).map_err(|_| {
+        ImageError::invalid_image(format!(
+            "cannot allocate {len} bytes for a {width}x{height} image"
+        ))
+    })?;
+    Ok(data)
 }
 
 fn check_data(

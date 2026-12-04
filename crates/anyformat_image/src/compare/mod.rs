@@ -29,7 +29,10 @@ mod pixelmatch6;
 mod pixelmatch7;
 mod pixelmatch8;
 
-use crate::codec::{DecodeOptions, EncodeOptions, decode, encode, read_decode_header};
+pub use crate::io::ImageInput;
+pub use crate::raw::Rect;
+
+use crate::codec::{DecodeOptions, EncodeOptions, encode, read_decode_header};
 use crate::error::{CompareInput, ImageError};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 
@@ -120,19 +123,6 @@ impl Default for CompareOptions<'_> {
             ignore_mask: None,
         }
     }
-}
-
-/// A rectangle in pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Rect {
-    /// The left edge.
-    pub x: u32,
-    /// The top edge.
-    pub y: u32,
-    /// The width.
-    pub width: u32,
-    /// The height.
-    pub height: u32,
 }
 
 /// The result of [`compare`].
@@ -538,15 +528,6 @@ fn has_many_siblings(img: &[[u8; 4]], x1: usize, y1: usize, width: usize, height
     false
 }
 
-/// An input of [`compare_images`]: a raw image or an encoded file.
-#[derive(Clone, Copy, Debug)]
-pub enum ImageInput<'a> {
-    /// A raw image.
-    Raw(RawImageRef<'a>),
-    /// An encoded file in any format that [`decode`] supports.
-    Encoded(&'a [u8]),
-}
-
 /// The diff output of [`compare_images`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -582,27 +563,6 @@ pub struct CompareImagesResult {
     pub diff_image: Option<RawImage>,
     /// The encoded diff image, when `diff` is [`DiffOutput::Encoded`].
     pub diff_encoded: Option<Vec<u8>>,
-}
-
-enum Loaded<'a> {
-    Borrowed(RawImageRef<'a>),
-    Owned(RawImage),
-}
-
-impl Loaded<'_> {
-    fn image(&self) -> RawImageRef<'_> {
-        match self {
-            Self::Borrowed(image) => *image,
-            Self::Owned(image) => image.as_ref(),
-        }
-    }
-}
-
-fn load<'a>(input: ImageInput<'a>, options: &DecodeOptions) -> Result<Loaded<'a>, ImageError> {
-    match input {
-        ImageInput::Raw(image) => Ok(Loaded::Borrowed(image)),
-        ImageInput::Encoded(data) => Ok(Loaded::Owned(decode(data, options)?.image)),
-    }
 }
 
 /// Compares two images that are raw images or encoded files. Decodes the
@@ -645,8 +605,12 @@ pub fn compare_images(
         });
     }
 
-    let a = load(a, &options.decode).map_err(|error| error.in_input(CompareInput::A))?;
-    let b = load(b, &options.decode).map_err(|error| error.in_input(CompareInput::B))?;
+    let a = a
+        .load(&options.decode)
+        .map_err(|error| error.in_input(CompareInput::A))?;
+    let b = b
+        .load(&options.decode)
+        .map_err(|error| error.in_input(CompareInput::B))?;
     let (a, b) = (a.image(), b.image());
     let mut diff = match options.diff {
         DiffOutput::None => None,
@@ -677,6 +641,7 @@ pub fn compare_images(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::decode;
 
     fn image(width: u32, height: u32, pixels: &[[u8; 4]]) -> RawImage {
         RawImage::new(
