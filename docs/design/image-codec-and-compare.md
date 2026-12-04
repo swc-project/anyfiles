@@ -423,11 +423,17 @@ PNG notes:
 - The encoded bytes are not identical to the bytes of pngjs, because the
   deflate implementation is different. The decoded pixels are identical.
 - `compression` selects a zlib level: `'none'` 0, `'fastest'` 1, `'fast'` 3,
-  `'balanced'` 6, and `'high'` 9.
+  `'balanced'` 6, and `'high'` 9. Every level uses the default zlib strategy.
+- The default of pngjs is not comparable to a zlib level. pngjs uses
+  `deflateLevel: 9` with `deflateStrategy: 3` (`Z_RLE`). With `Z_RLE`, zlib
+  finds only matches at distance 1, and the level has almost no effect:
+  levels 1 and 9 give the same file. So the pngjs default makes large files
+  quickly. Every `compression` value except `'none'` makes a smaller file
+  than the pngjs default, and every value except `'high'` is faster. See
+  "Benchmarks".
 - The option names are not the pngjs names (`deflateLevel`,
-  `deflateStrategy`, `filterType`). The zlib parameters of pngjs do not map
-  directly to the Rust deflate implementation. The migration table below maps
-  the common values.
+  `deflateStrategy`, `filterType`). There is no strategy option. The
+  migration table below maps the common values.
 
 ## Comparison API
 
@@ -837,20 +843,37 @@ packages is not part of this document.
 | `PNG.sync.read(buf, { checkCRC: false })`               | `decodeSync(buf, { png: { checkCrc: false } })`                |
 | `png.gamma`, `png.interlace`, `png.alpha`               | `decoded.info.gamma`, `.interlaced`, `.hasAlpha`               |
 | `new PNG({ width, height })`                            | `{ width, height, data: Buffer.alloc(width * height * 4) }`    |
-| `PNG.sync.write(png)`                                   | `encodeSync(png, { format: 'png' })`                           |
+| `PNG.sync.write(png)`                                   | `encodeSync(png, { format: 'png' })` (see the notes below)     |
 | `PNG.sync.write(png, { colorType: 2 })`                 | `encodeSync(png, { format: 'png', colorType: 'rgb' })`         |
 | `PNG.sync.write(png, { colorType: 0 })`                 | `encodeSync(png, { format: 'png', colorType: 'gray' })`        |
 | `PNG.sync.write(png, { colorType: 4 })`                 | `encodeSync(png, { format: 'png', colorType: 'gray-alpha' })`  |
 | `bgColor: { red, green, blue }`                         | `background: [red, green, blue]`                               |
 | `deflateLevel: 0`                                       | `compression: 'none'`                                          |
-| `deflateLevel: 1` to `3`                                | `compression: 'fastest'` or `'fast'`                           |
-| `deflateLevel: 9` (pngjs default)                       | `compression: 'high'`                                          |
+| `deflateLevel` 1 to 9 with `deflateStrategy: 3` (default) | `compression: 'fastest'` or the default `'balanced'`         |
+| `deflateLevel: 1` with `deflateStrategy: 0`             | `compression: 'fastest'`                                       |
+| `deflateLevel: 3` with `deflateStrategy: 0`             | `compression: 'fast'`                                          |
+| `deflateLevel: 6` with `deflateStrategy: 0`             | `compression: 'balanced'`                                      |
+| `deflateLevel: 9` with `deflateStrategy: 0`             | `compression: 'high'`                                          |
 | `filterType: 4`                                         | `filter: 'paeth'`                                              |
 | `pixelmatch(a.data, b.data, null, w, h, opts)`          | `(await compareImages(a, b, opts)).diffPixels`                 |
 | `pixelmatch(a.data, b.data, out.data, w, h, opts)`      | `compareImages(a, b, { ...opts, diff: 'raw' })`                |
 | `pixelmatch(..., { windowSize: 16 })`                   | `result.windowDiffPixels`                                      |
 | pixelmatch 6 or 7 pinned in `package.json`              | `algorithm: 'pixelmatch6'` or `'pixelmatch7'`                  |
 | pngjs + pixelmatch + pngjs                              | `compareImages(bufA, bufB, { ...opts, diff: { format: 'png' } })` |
+
+Notes on the encoder:
+
+- The default of pngjs (`deflateLevel: 9`, `deflateStrategy: 3`) is not
+  zlib level 9. The level has almost no effect with the RLE strategy, so do
+  not map it to `'high'`. `'high'` is much slower than the pngjs default and
+  makes a file that is about 6 times smaller.
+- A migration that keeps the speed of the pngjs default uses `'fastest'`. A
+  migration that only needs a valid file uses the default `'balanced'`.
+- With `deflateStrategy: 0`, the zlib levels of the table are the same
+  levels. The files are not identical, because zlib-rs and the zlib of
+  Node.js are different implementations. Also, `'fastest'` uses the `Up`
+  filter by default, and pngjs selects the filter for each row. Add
+  `filter: 'adaptive'` to select the filter for each row.
 
 ## Tests
 
@@ -911,7 +934,23 @@ from this encoder decodes in 2.6 ms (pngjs: 17 ms).
 | `'fast'`      | 254 KiB  | 8.0 ms   |
 | `'balanced'`  | 208 KiB  | 21.9 ms  |
 | `'high'`      | 175 KiB  | 132.7 ms |
-| pngjs         | 1118 KiB | 70.3 ms  |
+
+The same image with pngjs. The time also includes the filters, which pngjs
+runs in JavaScript, so even the fastest setting takes 55 ms.
+
+| pngjs options                                     | Size     | Time     |
+| ------------------------------------------------- | -------- | -------- |
+| Default (`deflateLevel: 9`, `deflateStrategy: 3`) | 1118 KiB | 68.4 ms  |
+| `deflateLevel: 1`, `deflateStrategy: 3`           | 1118 KiB | 68.8 ms  |
+| `deflateLevel: 1`, `deflateStrategy: 0`           | 290 KiB  | 55.0 ms  |
+| `deflateLevel: 6`, `deflateStrategy: 0`           | 183 KiB  | 83.8 ms  |
+| `deflateLevel: 9`, `deflateStrategy: 0`           | 165 KiB  | 311.1 ms |
+
+At the same zlib level and with the adaptive filter, this encoder is faster
+than pngjs, and its files are larger: level 6 took 22 ms against 84 ms
+(208 KiB against 183 KiB), and level 9 took 133 ms against 311 ms (175 KiB
+against 165 KiB). `'fastest'` is not comparable to level 1 of pngjs,
+because it uses the `Up` filter.
 
 ## Implementation order
 
@@ -948,11 +987,12 @@ are done.
    `@swc/anyformat-image/pngjs` with `PNG.sync.read` and `PNG.sync.write`,
    and `@swc/anyformat-image/pixelmatch` with the pixelmatch signature? Only
    the synchronous forms can have the original signatures.
-3. Is the default PNG compression `'balanced'` or `'high'`? pngjs uses
-   level 9. Smaller diff files are less important than speed in a test run.
-   In the measurement above, `'balanced'` made a file of 208 KiB in 22 ms,
-   and `'high'` made 175 KiB in 133 ms, which is slower than pngjs. zlib
-   level 4 made 224 KiB in 8 ms. The implementation uses `'balanced'`.
+3. Is the default PNG compression `'balanced'` or `'high'`? The pngjs
+   default is level 9 with the RLE strategy, which is not comparable (see
+   "PNG notes"). Smaller diff files are less important than speed in a test
+   run. In the measurement above, `'balanced'` made a file of 208 KiB in
+   22 ms, and `'high'` made 175 KiB in 133 ms. zlib level 4 made 224 KiB in
+   8 ms. The implementation uses `'balanced'`.
 4. Does one call use several threads? A prototype with the rayon thread
    pool compared in bands of rows, filtered in bands, and compressed 256 KiB
    chunks in parallel as pigz does. On 18 cores it made the encode about 9
