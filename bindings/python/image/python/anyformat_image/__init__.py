@@ -1,4 +1,4 @@
-"""Detect image formats, decode and encode PNG, and compare images.
+"""Detect image formats, decode and encode PNG, compare, resize, and crop images.
 
 The comparison gives the same results as pixelmatch. See
 https://anyformat.swc.rs/api/image for the API reference.
@@ -29,11 +29,14 @@ from ._native import (
     RawImage,
     Rect,
     UnsupportedFormatError,
+    alpha_bounds,
     compare_images,
+    crop,
     decode,
     detect,
     encode,
     read_image_info,
+    resize,
     supported_formats,
 )
 
@@ -43,6 +46,12 @@ ImageFormat = Literal["png", "jpeg", "gif", "webp", "avif", "heic", "jxl", "tiff
 # The encode options. A union of the option classes when there is more than
 # one output format.
 EncodeOptions = PngEncodeOptions
+
+# The `fit` of `resize`.
+ResizeFit = Literal["fill", "inside", "outside"]
+
+# The `filter` of `resize`.
+ResizeFilter = Literal["box", "nearest"]
 
 __all__ = [
     "DEFAULT_MAX_PIXELS",
@@ -65,11 +74,16 @@ __all__ = [
     "PngInfo",
     "RawImage",
     "Rect",
+    "ResizeFilter",
+    "ResizeFit",
     "UnsupportedFormatError",
+    "alpha_bounds",
     "compare_images",
+    "crop",
     "decode",
     "detect",
     "encode",
     "read_image_info",
+    "resize",
     "supported_formats",
 ]

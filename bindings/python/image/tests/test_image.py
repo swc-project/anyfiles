@@ -1,3 +1,5 @@
+import math
+import random
 from pathlib import Path
 
 import pytest
@@ -8,10 +10,14 @@ from anyformat_image import (
     PngDecodeOptions,
     PngEncodeOptions,
     RawImage,
+    Rect,
+    alpha_bounds,
     compare_images,
+    crop,
     decode,
     encode,
     read_image_info,
+    resize,
 )
 
 SAMPLE = b"\x89PNG\r\n\x1a\n"
@@ -342,3 +348,175 @@ def test_rects_are_hashable() -> None:
     bounds = compare_images(a, b).diff_bounds
     assert bounds is not None
     assert {bounds} == {compare_images(a, b).diff_bounds}
+
+
+def noise(rng: random.Random, width: int, height: int) -> RawImage:
+    return RawImage(width, height, bytes(rng.randrange(256) for _ in range(width * height * 4)))
+
+
+def reference_resize(image: RawImage, width: int, height: int) -> bytes:
+    """The box filter of issue #17, with the floating-point boundaries of JavaScript."""
+    source, sw, sh = image.data, image.width, image.height
+    x_ratio, y_ratio = sw / width, sh / height
+    target = bytearray(width * height * 4)
+    for ty in range(height):
+        y0 = math.floor(ty * y_ratio)
+        y1 = min(sh, max(y0 + 1, math.floor((ty + 1) * y_ratio)))
+        for tx in range(width):
+            x0 = math.floor(tx * x_ratio)
+            x1 = min(sw, max(x0 + 1, math.floor((tx + 1) * x_ratio)))
+            sums = [0, 0, 0, 0]
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    for c in range(4):
+                        sums[c] += source[(y * sw + x) * 4 + c]
+            count = (y1 - y0) * (x1 - x0)
+            for c in range(4):
+                # Math.round: half up.
+                target[(ty * width + tx) * 4 + c] = (2 * sums[c] + count) // (2 * count)
+    return bytes(target)
+
+
+def reference_alpha_bounds(image: RawImage, min_alpha: int = 255) -> Rect | None:
+    found = [
+        (x, y)
+        for y in range(image.height)
+        for x in range(image.width)
+        if image.data[(y * image.width + x) * 4 + 3] >= min_alpha
+    ]
+    if not found:
+        return None
+    xs, ys = [x for x, _ in found], [y for _, y in found]
+    return Rect(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+
+
+def test_resizes_with_the_box_filter_as_the_reference_does() -> None:
+    rng = random.Random(17)
+    sizes = [((8, 6), (4, 3)), ((17, 13), (5, 4)), ((9, 9), (9, 9)), ((3, 2), (8, 7)), ((16, 3), (6, 9))]
+    sizes += [
+        ((rng.randrange(1, 30), rng.randrange(1, 30)), (rng.randrange(1, 30), rng.randrange(1, 30)))
+        for _ in range(30)
+    ]
+    for (sw, sh), (tw, th) in sizes:
+        image = noise(rng, sw, sh)
+        result = resize(image, width=tw, height=th, filter="box")
+        assert isinstance(result, RawImage)
+        assert (result.width, result.height, result.pixel_format) == (tw, th, "rgba8")
+        assert result.data == reference_resize(image, tw, th), f"{sw}x{sh} -> {tw}x{th}"
+
+
+def test_resizes_an_encoded_file_to_an_encoded_file() -> None:
+    image = noise(random.Random(3), 40, 30)
+    png = encode(image, PngEncodeOptions())
+    output = resize(png, width=20, output=PngEncodeOptions(compression="fastest"))
+    assert isinstance(output, bytes)
+    decoded = decode(output)
+    assert (decoded.width, decoded.height) == (20, 15)
+    assert decoded.data == reference_resize(image, 20, 15)
+    raw = resize(png, width=20, height=15, output="raw", decode=DecodeOptions(formats=["png"]))
+    assert raw.data == decoded.data
+
+
+def test_resize_copies_an_image_of_the_requested_size() -> None:
+    image = noise(random.Random(4), 6, 5)
+    for resize_filter in ("box", "nearest"):
+        assert resize(image, width=6, height=5, filter=resize_filter).data == image.data
+
+
+def test_resize_keeps_the_aspect_ratio() -> None:
+    image = solid(2880, 1800, (1, 2, 3, 4))
+
+    def size(**options: object) -> tuple[int, int]:
+        result = resize(image, filter="nearest", **options)  # type: ignore[call-overload]
+        return (result.width, result.height)
+
+    assert size(width=768) == (768, 480)
+    assert size(height=480) == (768, 480)
+    assert size(width=768, height=768, fit="inside") == (768, 480)
+    assert size(width=768, height=768, fit="outside") == (1229, 768)
+    assert size(width=100, height=100) == (100, 100)
+
+
+def test_resizes_with_the_nearest_filter() -> None:
+    image = RawImage(4, 1, bytes(range(16)))
+    assert resize(image, width=2, height=1, filter="nearest").data == bytes([4, 5, 6, 7, 12, 13, 14, 15])
+
+
+def test_validates_resize_options() -> None:
+    image = solid(4, 4, (0, 0, 0, 255))
+    for options in (
+        {},
+        {"width": 0},
+        {"width": 2**31},
+        {"width": 2**100},
+        {"width": 2, "filter": "lanczos"},
+        {"width": 2, "fit": "cover"},
+        {"width": 2, "output": "png"},
+    ):
+        with pytest.raises(ValueError):
+            resize(image, **options)  # type: ignore[call-overload]
+    with pytest.raises(TypeError):
+        resize(image, width=1.5)  # type: ignore[call-overload]
+    with pytest.raises(TypeError):
+        resize(image, width=True)  # type: ignore[call-overload]
+    with pytest.raises(anyformat_image.UnsupportedFormatError) as error:
+        resize(b"plain text", width=2)
+    assert error.value.input is None
+
+
+def test_crops_an_image() -> None:
+    image = noise(random.Random(5), 7, 6)
+    rect = Rect(2, 1, 4, 3)
+    expected = b"".join(image.data[((y + 1) * 7 + 2) * 4 : ((y + 1) * 7 + 6) * 4] for y in range(3))
+    result = crop(image, rect)
+    assert (result.width, result.height) == (4, 3)
+    assert result.data == expected
+    png = encode(image, PngEncodeOptions())
+    assert decode(crop(png, rect, output=PngEncodeOptions())).data == expected
+    for bad in (Rect(4, 1, 4, 3), Rect(2, 1, 0, 3), Rect(2, 4, 4, 3)):
+        with pytest.raises(ValueError, match="is not inside"):
+            crop(image, bad)
+    with pytest.raises(ValueError):
+        Rect(-1, 0, 1, 1)
+    with pytest.raises(TypeError):
+        crop(image, (2, 1, 4, 3))  # type: ignore[arg-type]
+    assert Rect(1, 2, 3, 4) == Rect(1, 2, 3, 4)
+    assert repr(Rect(1, 2, 3, 4)) == "Rect(x=1, y=2, width=3, height=4)"
+
+
+def test_finds_the_bounds_of_pixels_with_a_minimum_alpha_as_the_reference_does() -> None:
+    rng = random.Random(18)
+    for _ in range(100):
+        width, height = rng.randrange(1, 12), rng.randrange(1, 12)
+        data = bytearray(noise(rng, width, height).data)
+        density = rng.randrange(64)
+        for p in range(3, len(data), 4):
+            if rng.randrange(64) >= density:
+                data[p] = rng.randrange(200)
+        image = RawImage(width, height, data)
+        for min_alpha in (0, 1, 128, 200, 255):
+            assert alpha_bounds(image, min_alpha=min_alpha) == reference_alpha_bounds(image, min_alpha)
+        assert alpha_bounds(image) == reference_alpha_bounds(image)
+
+
+def test_finds_the_bounds_of_transparent_and_opaque_images() -> None:
+    transparent = solid(5, 4, (10, 20, 30, 254))
+    assert alpha_bounds(transparent) is None
+    assert alpha_bounds(transparent, min_alpha=254) == Rect(0, 0, 5, 4)
+    assert alpha_bounds(solid(5, 4, (10, 20, 30, 255))) == Rect(0, 0, 5, 4)
+
+    # A window with a shadow, as an encoded file, then a crop to its bounds.
+    data = bytearray(bytes((0, 0, 0, 60)) * (9 * 8))
+    for y in range(2, 6):
+        for x in range(3, 8):
+            data[(y * 9 + x) * 4 : (y * 9 + x + 1) * 4] = bytes((200, 100, 50, 255))
+    png = encode(RawImage(9, 8, data), PngEncodeOptions())
+    bounds = alpha_bounds(png)
+    assert bounds == Rect(3, 2, 5, 4)
+    assert crop(png, bounds).data == bytes((200, 100, 50, 255)) * 20
+
+    with pytest.raises(ValueError, match="min_alpha must be an integer from 0 to 255"):
+        alpha_bounds(transparent, min_alpha=256)
+    with pytest.raises(anyformat_image.UnsupportedFormatError):
+        alpha_bounds(b"plain text")
+

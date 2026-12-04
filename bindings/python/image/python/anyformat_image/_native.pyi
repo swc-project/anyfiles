@@ -1,4 +1,4 @@
-from typing import Final, Literal, Sequence, final
+from typing import Final, Literal, Sequence, final, overload
 
 # Any object that supports the buffer protocol: bytes, bytearray, memoryview,
 # or an array, for example a NumPy array.
@@ -274,6 +274,7 @@ EncodeOptions = PngEncodeOptions
 class Rect:
     """A rectangle in pixels."""
 
+    def __init__(self, x: int, y: int, width: int, height: int) -> None: ...
     @property
     def x(self) -> int: ...
     @property
@@ -359,4 +360,73 @@ def compare_images(
     """Compares two images pixel by pixel with the algorithm of pixelmatch.
 
     Each input is a `RawImage` or an encoded file.
+    """
+
+ResizeFit = Literal["fill", "inside", "outside"]
+ResizeFilter = Literal["box", "nearest"]
+
+@overload
+def resize(
+    image: RawImage | Buffer,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+    fit: ResizeFit | None = "fill",
+    filter: ResizeFilter | None = "box",
+    decode: DecodeOptions | None = None,
+    output: Literal["raw"] | None = "raw",
+) -> RawImage: ...
+@overload
+def resize(
+    image: RawImage | Buffer,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+    fit: ResizeFit | None = "fill",
+    filter: ResizeFilter | None = "box",
+    decode: DecodeOptions | None = None,
+    output: EncodeOptions,
+) -> bytes:
+    """Resizes an image that is a `RawImage` or an encoded file.
+
+    Set `width`, `height`, or both. When only one is set, the other keeps the
+    aspect ratio. An image that already has the target size gives a copy of
+    its pixels. Returns a `RawImage`, or `bytes` when `output` is encode
+    options.
+    """
+
+@overload
+def crop(
+    image: RawImage | Buffer,
+    rect: Rect,
+    *,
+    decode: DecodeOptions | None = None,
+    output: Literal["raw"] | None = "raw",
+) -> RawImage: ...
+@overload
+def crop(
+    image: RawImage | Buffer,
+    rect: Rect,
+    *,
+    decode: DecodeOptions | None = None,
+    output: EncodeOptions,
+) -> bytes:
+    """Copies the pixels in `rect` to a new image. The input is a `RawImage` or
+    an encoded file.
+
+    `rect` must be inside the image, and its width and height must be 1 or
+    more. The result of `alpha_bounds` is a valid `rect`. Returns a
+    `RawImage`, or `bytes` when `output` is encode options.
+    """
+
+def alpha_bounds(
+    image: RawImage | Buffer,
+    *,
+    min_alpha: int | None = 255,
+    decode: DecodeOptions | None = None,
+) -> Rect | None:
+    """Returns the smallest rectangle that contains every pixel whose alpha is
+    `min_alpha` or more. Returns `None` when there is no such pixel.
+
+    The input is a `RawImage` or an encoded file.
     """

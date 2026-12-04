@@ -8,7 +8,8 @@ use anyformat_image::png::{
     PngEncodeOptions as CorePngEncodeOptions, PngFilter,
 };
 use anyformat_image::{
-    CompareInput, FormatDetails, ImageError, ImageFormat, Orientation, PixelFormat,
+    CompareInput, FormatDetails, ImageError, ImageFormat, ImageOutput, Orientation, OutputImage,
+    PixelFormat, ResizeFilter, ResizeFit,
 };
 use pyo3::create_exception;
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
@@ -233,6 +234,26 @@ fn positive_int(option: &str, value: &Bound<'_, PyAny>, max: u64) -> PyResult<u6
     match value.extract::<u64>() {
         Ok(value) if (1..=max).contains(&value) => Ok(value),
         Ok(_) => Err(range_error()),
+        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => Err(range_error()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Extracts an integer from `min` to `max`. A value of the wrong type raises
+/// `TypeError`, and a value out of the range raises `ValueError`.
+fn int_in_range(option: &str, value: &Bound<'_, PyAny>, min: u32, max: u32) -> PyResult<u32> {
+    if value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(format!(
+            "{option} must be an integer, not bool"
+        )));
+    }
+    let range_error =
+        || PyValueError::new_err(format!("{option} must be an integer from {min} to {max}"));
+    match value.extract::<i64>() {
+        Ok(value) => u32::try_from(value)
+            .ok()
+            .filter(|value| (min..=max).contains(value))
+            .ok_or_else(range_error),
         Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => Err(range_error()),
         Err(error) => Err(error),
     }
@@ -795,8 +816,47 @@ struct Rect {
     height: u32,
 }
 
+impl From<anyformat_image::Rect> for Rect {
+    fn from(rect: anyformat_image::Rect) -> Self {
+        Self {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        }
+    }
+}
+
+impl Rect {
+    fn to_core(&self) -> anyformat_image::Rect {
+        anyformat_image::Rect {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
 #[pymethods]
 impl Rect {
+    #[new]
+    #[pyo3(text_signature = "(x, y, width, height)")]
+    fn new(
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        width: &Bound<'_, PyAny>,
+        height: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let max = anyformat_image::MAX_DIMENSION;
+        Ok(Self {
+            x: int_in_range("x", x, 0, max)?,
+            y: int_in_range("y", y, 0, max)?,
+            width: int_in_range("width", width, 0, max)?,
+            height: int_in_range("height", height, 0, max)?,
+        })
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Rect(x={}, y={}, width={}, height={})",
@@ -847,17 +907,7 @@ impl CompareResult {
             window_diff_pixels: result.window_diff_pixels,
             diff_bounds: result
                 .diff_bounds
-                .map(|rect| {
-                    Py::new(
-                        py,
-                        Rect {
-                            x: rect.x,
-                            y: rect.y,
-                            width: rect.width,
-                            height: rect.height,
-                        },
-                    )
-                })
+                .map(|rect| Py::new(py, Rect::from(rect)))
                 .transpose()?,
             diff_image: output
                 .diff_image
@@ -1083,6 +1133,161 @@ fn compare_images(
     CompareResult::from_core(py, output)
 }
 
+/// Extracts `output`: "raw", encode options, or None for "raw".
+fn image_output(value: Option<&Bound<'_, PyAny>>) -> PyResult<ImageOutput> {
+    match value {
+        None => Ok(ImageOutput::Raw),
+        Some(value) if value.is_instance_of::<PyString>() => {
+            let name: String = value.extract()?;
+            if name != "raw" {
+                return Err(PyValueError::new_err(format!(
+                    "output must be 'raw', encode options, or None, not '{name}'"
+                )));
+            }
+            Ok(ImageOutput::Raw)
+        }
+        Some(value) => Ok(ImageOutput::Encoded(encode_options(value)?)),
+    }
+}
+
+fn output_to_py(py: Python<'_>, output: OutputImage) -> PyResult<Py<PyAny>> {
+    Ok(match output {
+        OutputImage::Raw(image) => Py::new(py, RawImage::from_core(py, image))?.into_any(),
+        OutputImage::Encoded(data) => PyBytes::new(py, &data).into_any().unbind(),
+    })
+}
+
+/// Loads the input, applies `transform` without the GIL, and makes the output.
+fn transform_image(
+    py: Python<'_>,
+    image: &Bound<'_, PyAny>,
+    decode: Option<PyRef<'_, DecodeOptions>>,
+    output: ImageOutput,
+    transform: impl FnOnce(
+        anyformat_image::RawImageRef<'_>,
+    ) -> Result<anyformat_image::RawImage, ImageError>
+    + Send,
+) -> PyResult<Py<PyAny>> {
+    let input = Input::new(image)?;
+    let decode = decode
+        .map(|decode| decode.options.clone())
+        .unwrap_or_default();
+    let input = input.core();
+    let result = py
+        .detach(|| {
+            let loaded = input.load(&decode)?;
+            output.write(transform(loaded.image())?)
+        })
+        .map_err(|error| to_py_err(py, error))?;
+    output_to_py(py, result)
+}
+
+/// Resizes an image that is a `RawImage` or an encoded file.
+///
+/// Set `width`, `height`, or both. When only one is set, the other keeps the
+/// aspect ratio. An image that already has the target size gives a copy of
+/// its pixels. Returns a `RawImage`, or `bytes` when `output` is encode
+/// options.
+#[pyfunction]
+#[pyo3(
+    text_signature = "(image, *, width=None, height=None, fit='fill', filter='box', decode=None, output='raw')"
+)]
+#[pyo3(signature = (
+    image,
+    *,
+    width = None,
+    height = None,
+    fit = None,
+    filter = None,
+    decode = None,
+    output = None,
+))]
+#[allow(clippy::too_many_arguments)]
+fn resize(
+    py: Python<'_>,
+    image: &Bound<'_, PyAny>,
+    width: Option<&Bound<'_, PyAny>>,
+    height: Option<&Bound<'_, PyAny>>,
+    fit: Option<&str>,
+    filter: Option<&str>,
+    decode: Option<PyRef<'_, DecodeOptions>>,
+    output: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Py<PyAny>> {
+    let max = anyformat_image::MAX_DIMENSION;
+    let mut options = anyformat_image::ResizeOptions::new(
+        width
+            .map(|value| int_in_range("width", value, 1, max))
+            .transpose()?,
+        height
+            .map(|value| int_in_range("height", value, 1, max))
+            .transpose()?,
+    );
+    if let Some(fit) = fit {
+        options.fit = parse_name("fit", fit, ResizeFit::ALL, ResizeFit::as_str)?;
+    }
+    if let Some(filter) = filter {
+        options.filter = parse_name("filter", filter, ResizeFilter::ALL, ResizeFilter::as_str)?;
+    }
+    let output = image_output(output)?;
+    transform_image(py, image, decode, output, |image| {
+        anyformat_image::resize(image, &options)
+    })
+}
+
+/// Copies the pixels in `rect` to a new image. The input is a `RawImage` or
+/// an encoded file.
+///
+/// `rect` must be inside the image, and its width and height must be 1 or
+/// more. The result of `alpha_bounds` is a valid `rect`. Returns a
+/// `RawImage`, or `bytes` when `output` is encode options.
+#[pyfunction]
+#[pyo3(text_signature = "(image, rect, *, decode=None, output='raw')")]
+#[pyo3(signature = (image, rect, *, decode = None, output = None))]
+fn crop(
+    py: Python<'_>,
+    image: &Bound<'_, PyAny>,
+    rect: PyRef<'_, Rect>,
+    decode: Option<PyRef<'_, DecodeOptions>>,
+    output: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Py<PyAny>> {
+    let rect = rect.to_core();
+    let output = image_output(output)?;
+    transform_image(py, image, decode, output, |image| {
+        anyformat_image::crop(image, rect)
+    })
+}
+
+/// Returns the smallest rectangle that contains every pixel whose alpha is
+/// `min_alpha` or more. Returns `None` when there is no such pixel.
+///
+/// The input is a `RawImage` or an encoded file.
+#[pyfunction]
+#[pyo3(text_signature = "(image, *, min_alpha=255, decode=None)")]
+#[pyo3(signature = (image, *, min_alpha = None, decode = None))]
+fn alpha_bounds(
+    py: Python<'_>,
+    image: &Bound<'_, PyAny>,
+    min_alpha: Option<&Bound<'_, PyAny>>,
+    decode: Option<PyRef<'_, DecodeOptions>>,
+) -> PyResult<Option<Rect>> {
+    let min_alpha = min_alpha
+        .map(|value| int_in_range("min_alpha", value, 0, 255))
+        .transpose()?
+        .unwrap_or(255) as u8;
+    let input = Input::new(image)?;
+    let decode = decode
+        .map(|decode| decode.options.clone())
+        .unwrap_or_default();
+    let input = input.core();
+    let rect = py
+        .detach(|| {
+            let loaded = input.load(&decode)?;
+            Ok(anyformat_image::alpha_bounds(loaded.image(), min_alpha))
+        })
+        .map_err(|error| to_py_err(py, error))?;
+    Ok(rect.map(Rect::from))
+}
+
 #[pymodule(name = "_native")]
 fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
@@ -1148,5 +1353,8 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode, m)?)?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
     m.add_function(wrap_pyfunction!(compare_images, m)?)?;
+    m.add_function(wrap_pyfunction!(resize, m)?)?;
+    m.add_function(wrap_pyfunction!(crop, m)?)?;
+    m.add_function(wrap_pyfunction!(alpha_bounds, m)?)?;
     Ok(())
 }
