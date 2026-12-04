@@ -288,7 +288,9 @@ struct Tables {
     toe_k3: f64,
 }
 
-static TABLES: LazyLock<Tables> = LazyLock::new(|| {
+/// The tables are on the heap. A `LazyLock<Tables>` would store all 20 KiB of
+/// them in the static, and the static would add 20 KiB to the binary file.
+static TABLES: LazyLock<Box<Tables>> = LazyLock::new(|| {
     let mut lin = [0.0; 257];
     for (value, bits) in lin.iter_mut().zip(LIN_BITS) {
         *value = f64::from_bits(bits);
@@ -314,12 +316,12 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
     let cbrt = (0..CBRT_N + 2)
         .map(|i| js_cbrt(i as f64 / CBRT_N as f64))
         .collect();
-    Tables {
+    Box::new(Tables {
         lin,
         lms,
         cbrt,
         toe_k3: (1.0 + TOE_K1) / (1.0 + TOE_K2),
-    }
+    })
 });
 
 /// `Math.cbrt` of V8, which is the `cbrt` of FreeBSD msun. A port gives the
