@@ -29,7 +29,7 @@ mod pixelmatch6;
 mod pixelmatch7;
 mod pixelmatch8;
 
-use crate::codec::{DecodeOptions, EncodeOptions, ReadInfoOptions, decode, encode, read_info};
+use crate::codec::{DecodeOptions, EncodeOptions, decode, encode, read_decode_header};
 use crate::error::ImageError;
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 
@@ -206,7 +206,7 @@ fn check_ignore_mask(options: &CompareOptions<'_>, pixels: u64) -> Result<(), Im
         && mask.len() as u64 != pixels
     {
         return Err(ImageError::invalid_argument(format!(
-            "ignoreMask must have {pixels} bytes (one for each pixel), not {}",
+            "the ignore mask must have {pixels} bytes (one for each pixel), not {}",
             mask.len()
         )));
     }
@@ -227,7 +227,9 @@ fn validate_options(options: &CompareOptions<'_>) -> Result<(), ImageError> {
         )));
     }
     if options.window_size == Some(0) {
-        return Err(ImageError::invalid_argument("windowSize must be 1 or more"));
+        return Err(ImageError::invalid_argument(
+            "the window size must be 1 or more",
+        ));
     }
     Ok(())
 }
@@ -617,10 +619,7 @@ pub fn compare_images(
         (a, b, &options.diff)
         && a == b
     {
-        let info_options = ReadInfoOptions {
-            formats: options.decode.formats.clone(),
-        };
-        let info = read_info(a, &info_options)?;
+        let info = read_decode_header(a, &options.decode)?;
         let (width, height) = crate::orientation::oriented_dimensions(
             match options.decode.orientation {
                 crate::Orientation::Apply => info.orientation,
@@ -811,6 +810,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!((same.result.width, same.result.diff_pixels), (3, 0));
+
+        // Identical files skip the decode, but not the checks of the header.
+        let mut limited = CompareImagesOptions::default();
+        limited.decode.max_pixels = 8;
+        let error = compare_images(
+            ImageInput::Encoded(&a_png),
+            ImageInput::Encoded(&a_png),
+            &limited,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "ERR_IMAGE_LIMIT");
+        let mut other_format = CompareImagesOptions::default();
+        other_format.decode.formats = Some(vec![crate::ImageFormat::Jpeg]);
+        let error = compare_images(
+            ImageInput::Encoded(&a_png),
+            ImageInput::Encoded(&a_png),
+            &other_format,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "ERR_UNSUPPORTED_FORMAT");
 
         let options = CompareImagesOptions {
             diff: DiffOutput::Encoded(EncodeOptions::Png(Default::default())),

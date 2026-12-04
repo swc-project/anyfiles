@@ -202,6 +202,30 @@ pub fn read_info(data: &[u8], options: &ReadInfoOptions) -> Result<ImageInfo, Im
     }
 }
 
+/// Reads the header of an encoded image and makes the checks of [`decode`]
+/// that need only the header: the allowed formats, a decoder for the
+/// format, and the pixel limit.
+pub(crate) fn read_decode_header(
+    data: &[u8],
+    options: &DecodeOptions,
+) -> Result<ImageInfo, ImageError> {
+    select_format(data, options.formats.as_deref(), Operation::Decode)?;
+    let info = read_info(
+        data,
+        &ReadInfoOptions {
+            formats: options.formats.clone(),
+        },
+    )?;
+    if u64::from(info.width) * u64::from(info.height) > options.max_pixels {
+        return Err(ImageError::Limit {
+            format: info.format,
+            dimensions: info.dimensions(),
+            max_pixels: options.max_pixels,
+        });
+    }
+    Ok(info)
+}
+
 /// Decodes an encoded image. Detects the format with [`detect`].
 pub fn decode(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, ImageError> {
     match select_format(data, options.formats.as_deref(), Operation::Decode)? {
