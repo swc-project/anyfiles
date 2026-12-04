@@ -8,10 +8,29 @@
 
 const binding = require('./binding.js')
 
-// napi-rs reports an argument of a wrong type with the code 'InvalidArg'.
-// Report it as Node.js does: a TypeError with the code ERR_INVALID_ARG_TYPE.
+// The codes that napi-rs gives to an argument of a wrong type.
+const TYPE_ERROR_CODES = new Set([
+  'InvalidArg',
+  'ObjectExpected',
+  'StringExpected',
+  'NameExpected',
+  'FunctionExpected',
+  'NumberExpected',
+  'BooleanExpected',
+  'ArrayExpected',
+  'BigintExpected',
+  'DateExpected',
+  'ArrayBufferExpected',
+])
+
+// Reports an argument of a wrong type as Node.js does: a TypeError with the
+// code ERR_INVALID_ARG_TYPE.
 function normalizeError(error) {
-  if (error instanceof Error && error.code === 'InvalidArg') {
+  if (error instanceof TypeError && error.code === undefined) {
+    error.code = 'ERR_INVALID_ARG_TYPE'
+    return error
+  }
+  if (error instanceof Error && TYPE_ERROR_CODES.has(error.code)) {
     const typeError = new TypeError(error.message)
     typeError.code = 'ERR_INVALID_ARG_TYPE'
     return typeError
@@ -19,40 +38,50 @@ function normalizeError(error) {
   return error
 }
 
-function syncFunction(fn) {
+// Returns a copy of an options object without the properties that are null,
+// also in nested options objects. null means the default, as undefined does.
+function withoutNulls(options) {
+  if (options === null || typeof options !== 'object' || Array.isArray(options) || ArrayBuffer.isView(options)) {
+    return options
+  }
+  const copy = {}
+  for (const key of Object.keys(options)) {
+    const value = options[key]
+    if (value !== null) copy[key] = withoutNulls(value)
+  }
+  return copy
+}
+
+// Wraps a native function. `optionsIndex` is the position of the options
+// argument, or -1 when the function has none.
+function wrap(fn, optionsIndex, isAsync) {
   return function (...args) {
     try {
+      if (optionsIndex >= 0 && args.length > optionsIndex) {
+        const options = args[optionsIndex]
+        args[optionsIndex] = options === null ? undefined : withoutNulls(options)
+      }
       return fn(...args)
     } catch (error) {
+      // An asynchronous function always returns a promise. The native
+      // functions check their arguments before they start the work.
+      if (isAsync) return Promise.reject(normalizeError(error))
       throw normalizeError(error)
     }
   }
 }
 
-// Returns a function that reports a synchronous error as a rejected promise,
-// so that an asynchronous function always returns a promise. The native
-// functions check their arguments before they start the work.
-function asyncFunction(fn) {
-  return function (...args) {
-    try {
-      return fn(...args)
-    } catch (error) {
-      return Promise.reject(normalizeError(error))
-    }
-  }
-}
-
-module.exports.detect = binding.detect
-module.exports.supportedFormats = binding.supportedFormats
+module.exports.detect = wrap(binding.detect, -1, false)
+module.exports.supportedFormats = wrap(binding.supportedFormats, -1, false)
 module.exports.formatSupport = Object.freeze(
   binding.listFormatSupport().map((support) => Object.freeze(support)),
 )
 
-module.exports.readImageInfo = asyncFunction(binding.readImageInfo)
-module.exports.readImageInfoSync = syncFunction(binding.readImageInfoSync)
-module.exports.decode = asyncFunction(binding.decode)
-module.exports.decodeSync = syncFunction(binding.decodeSync)
-module.exports.encode = asyncFunction(binding.encode)
-module.exports.encodeSync = syncFunction(binding.encodeSync)
-module.exports.compareImages = asyncFunction(binding.compareImages)
-module.exports.compareImagesSync = syncFunction(binding.compareImagesSync)
+module.exports.readImageInfo = wrap(binding.readImageInfo, 1, true)
+module.exports.readImageInfoSync = wrap(binding.readImageInfoSync, 1, false)
+module.exports.decode = wrap(binding.decode, 1, true)
+module.exports.decodeSync = wrap(binding.decodeSync, 1, false)
+module.exports.encode = wrap(binding.encode, 1, true)
+module.exports.encodeSync = wrap(binding.encodeSync, 1, false)
+module.exports.compareImages = wrap(binding.compareImages, 2, true)
+module.exports.compareImagesSync = wrap(binding.compareImagesSync, 2, false)

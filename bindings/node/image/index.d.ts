@@ -1,7 +1,6 @@
 // The public type definitions of @swc/anyformat-image. See index.js.
 
-export { detect, supportedFormats } from './binding.js'
-export type { DetectedFormat } from './binding.js'
+/// <reference types="node" />
 
 /** The identifier of an image format, as `detect` returns it. */
 export type ImageFormat =
@@ -16,6 +15,24 @@ export type ImageFormat =
   | 'bmp'
   | 'ico'
   | 'qoi'
+
+/** A format identified by `detect`. */
+export interface DetectedFormat {
+  /** The stable lowercase identifier of the format, for example `"png"`. */
+  format: ImageFormat
+  /** The most common MIME type of the format. */
+  mimeType: string
+}
+
+/**
+ * Identifies the image format of `data` from its leading bytes.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detect(data: Uint8Array): DetectedFormat | null
+
+/** Returns the identifiers of every format that `detect` can return. */
+export declare function supportedFormats(): ImageFormat[]
 
 /** The operations that are available for a format. */
 export interface FormatSupport {
@@ -48,7 +65,7 @@ export interface RawImage<D extends Uint8Array | Uint8ClampedArray = Uint8Array 
   /** An integer from 1 to 2^31 - 1. */
   height: number
   /** Default: 'rgba8'. */
-  pixelFormat?: PixelFormat
+  pixelFormat?: PixelFormat | undefined
   /** `width * height * 4` bytes for 'rgba8'. */
   data: D
 }
@@ -98,7 +115,7 @@ export type ImageInfo = PngInfo | OtherImageInfo
 
 export interface ReadImageInfoOptions {
   /** Accept only these formats. Default: every format. */
-  formats?: ImageFormat[] | null
+  formats?: readonly ImageFormat[] | null | undefined
 }
 
 /**
@@ -114,25 +131,25 @@ export interface DecodeOptions {
    * Accept only these formats. A file of another format fails with
    * ERR_UNSUPPORTED_FORMAT. Default: every format that has a decoder.
    */
-  formats?: ImageFormat[] | null
+  formats?: readonly ImageFormat[] | null | undefined
   /**
    * The maximum value of width * height. A larger image fails with
    * ERR_IMAGE_LIMIT. Default: 268435456 (16384 * 16384).
    */
-  maxPixels?: number | null
+  maxPixels?: number | null | undefined
   /**
    * 'apply' rotates and flips the pixels as the EXIF orientation tells, as
    * browsers do. 'ignore' returns the pixels as the file stores them.
    * Default: 'apply'.
    */
-  orientation?: 'apply' | 'ignore' | null
+  orientation?: 'apply' | 'ignore' | null | undefined
   /** Default: 'rgba8'. */
-  pixelFormat?: PixelFormat | null
+  pixelFormat?: PixelFormat | null | undefined
   /** Options for PNG files. */
   png?: {
-    /** Verify the CRC of each chunk. Default: true. */
-    checkCrc?: boolean | null
-  } | null
+    /** Verify the CRC of the chunks that the decoder reads. Default: true. */
+    checkCrc?: boolean | null | undefined
+  } | null | undefined
 }
 
 export interface DecodedImage extends RawImageBuffer {
@@ -150,20 +167,21 @@ interface EncodeOptionsBase {
    * The background color for an output without alpha. The encoder blends each
    * pixel with this color. Default: [255, 255, 255].
    */
-  background?: [number, number, number] | null
+  background?: readonly [number, number, number] | null | undefined
 }
 
 export interface PngEncodeOptions extends EncodeOptionsBase {
   format: 'png'
   /**
-   * Default: 'rgba'. 'auto' selects the smallest color type that keeps every
-   * pixel unchanged. 'rgb', 'gray', and 'gray-alpha' can lose data.
+   * Default: 'rgba'. 'auto' reduces the color type and keeps every pixel
+   * unchanged; the file is not always smaller. 'rgb', 'gray', and
+   * 'gray-alpha' can lose data.
    */
-  colorType?: 'rgba' | 'rgb' | 'gray' | 'gray-alpha' | 'auto' | null
+  colorType?: 'rgba' | 'rgb' | 'gray' | 'gray-alpha' | 'auto' | null | undefined
   /** Default: 'balanced'. */
-  compression?: 'none' | 'fastest' | 'fast' | 'balanced' | 'high' | null
+  compression?: 'none' | 'fastest' | 'fast' | 'balanced' | 'high' | null | undefined
   /** The scanline filter. Default: the filter that suits the compression level. */
-  filter?: 'adaptive' | 'none' | 'sub' | 'up' | 'average' | 'paeth' | null
+  filter?: 'adaptive' | 'none' | 'sub' | 'up' | 'average' | 'paeth' | null | undefined
 }
 
 /** Encode options. `format` selects the output format. */
@@ -179,34 +197,34 @@ export type ImageInput = RawImage | Uint8Array
 
 export interface CompareOptions {
   /** The pixelmatch version whose results to reproduce. Default: 'pixelmatch8'. */
-  algorithm?: 'pixelmatch8' | 'pixelmatch7' | 'pixelmatch6' | null
+  algorithm?: 'pixelmatch8' | 'pixelmatch7' | 'pixelmatch6' | null | undefined
   /** From 0 to 1. Default: 0.1. */
-  threshold?: number | null
+  threshold?: number | null | undefined
   /** Count anti-aliased pixels as differences. Default: false. */
-  includeAA?: boolean | null
+  includeAA?: boolean | null | undefined
   /** The opacity of unchanged pixels in the diff image, from 0 to 1. Default: 0.1. */
-  alpha?: number | null
+  alpha?: number | null | undefined
   /** Default: [255, 255, 0]. */
-  aaColor?: [number, number, number] | null
+  aaColor?: readonly [number, number, number] | null | undefined
   /** Default: [255, 0, 0]. */
-  diffColor?: [number, number, number] | null
+  diffColor?: readonly [number, number, number] | null | undefined
   /** The color of pixels that are darker in the second image. Default: diffColor. */
-  diffColorAlt?: [number, number, number] | null
+  diffColorAlt?: readonly [number, number, number] | null | undefined
   /** Draw the diff on a transparent background. Default: false. */
-  diffMask?: boolean | null
+  diffMask?: boolean | null | undefined
   /** Ignored by 'pixelmatch6'. Default: true. */
-  checkerboard?: boolean | null
+  checkerboard?: boolean | null | undefined
   /** Also calculate the largest diff count in any N x N window. Default: null. */
-  windowSize?: number | null
+  windowSize?: number | null | undefined
   /** One byte for each pixel. The comparison skips pixels with a non-zero value. */
-  ignoreMask?: Uint8Array | Uint8ClampedArray | null
+  ignoreMask?: Uint8Array | Uint8ClampedArray | null | undefined
   /** The decode options for inputs that are encoded files. */
-  decode?: DecodeOptions | null
+  decode?: DecodeOptions | null | undefined
   /**
    * The diff output. 'raw' returns the diff image in `diffImage`. Encode
    * options return an encoded file in `diffEncoded`. Default: null.
    */
-  diff?: 'raw' | EncodeOptions | null
+  diff?: 'raw' | EncodeOptions | null | undefined
 }
 
 export interface Rect {
