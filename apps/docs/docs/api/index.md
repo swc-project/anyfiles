@@ -14,11 +14,14 @@ two packages of a family have the same API.
 
 ## Input
 
-Each function takes the bytes of a file: a `Uint8Array` in Node.js, for example
-a `Buffer`, and `bytes` in Python. The detection functions read only the
-leading bytes, so you can give them the start of a file and not the whole file.
-The page of each family tells how many bytes it needs. The functions that
-decode a file, for example `decode` of the image family, need the whole file.
+The functions take the bytes of a file: a `Uint8Array` in Node.js, for
+example a `Buffer`, and `bytes` in Python. Some families also accept other
+inputs; the image family, for example, accepts any object with the buffer
+protocol in Python, and raw images in `encode` and `compareImages`. The
+detection functions read only the leading bytes, so you can give them the
+start of a file and not the whole file. The page of each family tells how
+many bytes it needs. The functions that decode a file, for example `decode`
+of the image family, need the whole file.
 
 ## Names in each language
 

@@ -79,7 +79,7 @@ result = anyformat_image.compare_images(
     threshold=0.1,
     diff=anyformat_image.PngEncodeOptions(),
 )
-if result.diff_pixels > 0:
+if result.diff_pixels > 0 and result.diff_encoded is not None:
     Path("diff.png").write_bytes(result.diff_encoded)
 ```
 

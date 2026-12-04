@@ -42,13 +42,21 @@ functions replace pngjs and pixelmatch. See
 | Encode pixels to a file           | `encode` / `encodeSync`               | `encode`            |
 | Compare two images or files       | `compareImages` / `compareImagesSync` | `compare_images`    |
 
-- A Node.js function without the `Sync` suffix returns a `Promise` and runs
-  on the libuv thread pool, so it does not block the event loop. The `Sync`
-  form returns the value directly.
+- `readImageInfo`, `decode`, `encode`, and `compareImages` return a
+  `Promise` in Node.js and run on the libuv thread pool, so they do not block
+  the event loop. Their `Sync` forms return the value directly. `detect` and
+  `supportedFormats` are fast and synchronous.
+- The libuv thread pool has 4 threads by default, and `fs`, `zlib`, and
+  `crypto` use the same pool. To run more comparisons at the same time, set
+  the `UV_THREADPOOL_SIZE` environment variable before the process starts.
+  In a worker thread, use the `Sync` forms: the worker is already off the
+  main thread.
 - A Python function releases the GIL while it works. `asyncio.to_thread` and
   thread pools can run several calls in parallel.
 - The asynchronous Node.js functions copy their input buffers before they
   start. You can change or reuse a buffer after the call returns.
+- The Node.js functions return normal `Buffer` objects that JavaScript owns.
+  You can transfer them to a worker with `postMessage`.
 - One call uses one thread.
 - In Node.js, an option that is `null` or `undefined` has its default value.
   The functions read the options by name, so an options object can be a
@@ -65,8 +73,9 @@ functions replace pngjs and pixelmatch. See
 Identifies the image format of `data` from its leading bytes. Returns `null` in
 Node.js and `None` in Python when the format is not recognized.
 
-The first 64 bytes of a file are enough for every image format. `detect` does
-not validate the rest of the file. Use [`readImageInfo`](#readimageinfo) to
+The first 64 bytes of a file are enough for most files. An AVIF or HEIC file
+with a long list of brands in its `ftyp` box needs more. `detect` does not
+validate the rest of the file. Use [`readImageInfo`](#readimageinfo) to
 parse and validate the header.
 
 ### Node.js
@@ -171,9 +180,10 @@ import anyformat_image
 ## Raw images
 
 A raw image is a decoded image: pixels in memory, not an encoded file. The
-only pixel format is `'rgba8'`: 8-bit RGBA, non-premultiplied, sRGB,
-row-major, with no padding between rows. The data has `width * height * 4`
-bytes.
+only pixel format is `'rgba8'`: 8-bit RGBA, non-premultiplied, row-major,
+with no padding between rows. The data has `width * height * 4` bytes. The
+package does not convert color spaces: the values are the values that the
+file stores, and the encoder writes them unchanged.
 
 ### Node.js
 
@@ -282,27 +292,27 @@ info.width, info.height
 
 The header and the metadata of an encoded image.
 
-| Node.js         | Python            | Type          | Description                                                         |
-| --------------- | ----------------- | ------------- | ------------------------------------------------------------------- |
-| `format`        | `format`          | `ImageFormat` | The format of the file.                                             |
-| `mimeType`      | `mime_type`       | `string`      | The MIME type of the format.                                        |
-| `width`         | `width`           | `number`      | The width that the file stores, before the orientation is applied.  |
-| `height`        | `height`          | `number`      | The height that the file stores, before the orientation is applied. |
-| `hasAlpha`      | `has_alpha`       | `boolean`     | The image has an alpha channel or transparent pixels.               |
-| `frameCount`    | `frame_count`     | `number`      | The number of frames, pages, or sub-images. 1 for a still image.    |
-| `orientation`   | `orientation`     | `number`      | The EXIF orientation from 1 to 8. 1 when the file has none.         |
-| `hasIccProfile` | `has_icc_profile` | `boolean`     | The file contains an ICC profile.                                   |
+| Node.js         | Python            | Type          | Description                                                                                                |
+| --------------- | ----------------- | ------------- | ---------------------------------------------------------------------------------------------------------- |
+| `format`        | `format`          | `ImageFormat` | The format of the file.                                                                                    |
+| `mimeType`      | `mime_type`       | `string`      | The MIME type of the format.                                                                               |
+| `width`         | `width`           | `number`      | The width that the file stores, before the orientation is applied.                                         |
+| `height`        | `height`          | `number`      | The height that the file stores, before the orientation is applied.                                        |
+| `hasAlpha`      | `has_alpha`       | `boolean`     | The image has an alpha channel or a `tRNS` chunk. A `tRNS` chunk does not always make a pixel transparent. |
+| `frameCount`    | `frame_count`     | `number`      | The number of frames, pages, or sub-images. 1 for a still image.                                           |
+| `orientation`   | `orientation`     | `number`      | The EXIF orientation from 1 to 8. 1 when the file has none.                                                |
+| `hasIccProfile` | `has_icc_profile` | `boolean`     | The file contains an ICC profile.                                                                          |
 
 A PNG file also has these fields. In Node.js, the object has
 `format: 'png'`. In Python, the object is a `PngInfo`, a subclass of
 `ImageInfo`.
 
-| Node.js      | Python       | Type             | Description                                                  |
-| ------------ | ------------ | ---------------- | ------------------------------------------------------------ |
-| `bitDepth`   | `bit_depth`  | `number`         | The bit depth of each sample: 1, 2, 4, 8, or 16.             |
-| `colorType`  | `color_type` | `string`         | `'gray'`, `'gray-alpha'`, `'rgb'`, `'rgba'`, or `'indexed'`. |
-| `interlaced` | `interlaced` | `boolean`        | The file uses Adam7 interlacing.                             |
-| `gamma`      | `gamma`      | `number \| null` | The value of the `gAMA` chunk, or `null` when there is none. |
+| Node.js      | Python       | Type             | Description                                                                    |
+| ------------ | ------------ | ---------------- | ------------------------------------------------------------------------------ |
+| `bitDepth`   | `bit_depth`  | `number`         | The bit depth of each sample: 1, 2, 4, 8, or 16.                               |
+| `colorType`  | `color_type` | `string`         | `'gray'`, `'gray-alpha'`, `'rgb'`, `'rgba'`, or `'indexed'`.                   |
+| `interlaced` | `interlaced` | `boolean`        | The file uses Adam7 interlacing.                                               |
+| `gamma`      | `gamma`      | `number \| null` | The value of the `gAMA` chunk, or `null` when there is none or its value is 0. |
 
 ## `decode`
 
@@ -372,22 +382,40 @@ len(image.data) == image.width * image.height * 4
 | `pixelFormat`  | `pixel_format`                        | `'rgba8'`                       | The pixel format of the result. Only `'rgba8'` is available.                                                                                 |
 | `png.checkCrc` | `png=PngDecodeOptions(check_crc=...)` | `true`                          | Verify the CRC of the critical chunks: `IHDR`, `PLTE`, and `IDAT`. The decoder does not verify the CRC of the other chunks.                  |
 
+In Python, `decode` takes these options as keyword arguments. The `decode`
+argument of `compare_images` takes a `DecodeOptions` object with the same
+keyword arguments:
+
+```python
+anyformat_image.DecodeOptions(max_pixels=4096 * 4096, orientation="ignore")
+```
+
 Use `formats` and `maxPixels` for untrusted input. `formats` limits the code
 that parses the input, and `maxPixels` stops a large image before the decoder
 allocates the pixel buffer. In Python, `anyformat_image.DEFAULT_MAX_PIXELS`
 is the default value.
 
-The memory that a decode needs grows with the number of pixels: about 4 to
-12 bytes for each pixel, by the bit depth and the color type of the file.
-`compareImages` with two encoded inputs and a diff image needs about twice
-as much. At the default `maxPixels`, a small file can make a decode use about
-3 GB. For a server, set `maxPixels` to the largest image that you expect.
+The memory that a call needs grows with the number of pixels. These are
+typical values for an 8-bit RGBA file:
+
+| Call                                              | Bytes for each pixel |
+| ------------------------------------------------- | -------------------- |
+| `decode`                                          | 4                    |
+| `compareImages` with two encoded inputs, no diff  | 8                    |
+| `compareImages` with two encoded inputs, `'raw'`  | 12                   |
+| `compareImages` with two encoded inputs, PNG diff | 16                   |
+
+A decode of a 16-bit file or of a file without alpha needs up to 12 bytes
+for each pixel. The asynchronous Node.js functions also copy raw inputs. At
+the default `maxPixels`, a small file can make a decode use about 3 GB. For
+a server, set `maxPixels` to the largest image that you expect.
 
 When the orientation is from 5 to 8 and `orientation` is `'apply'`, the
 `width` and `height` of the result are the `height` and `width` of `info`.
-The decoder reads the orientation from an `eXIf` chunk before the image data,
-as the PNG specification requires. It ignores an `eXIf` chunk after the image
-data.
+The decoder reads the `eXIf`, `gAMA`, and `tRNS` chunks before the image
+data, as the PNG specification requires. It ignores these chunks after the
+image data. The pixels of a `tRNS` chunk after the image data are the same
+as in pngjs, but `hasAlpha` is `false`.
 
 ### Conversion to `rgba8`
 
@@ -409,11 +437,14 @@ byte-identical to the pixels from pngjs 7.0.0.
 Some files that are not valid decode without an error, and pngjs rejects
 them:
 
-- An ancillary chunk with a bad CRC, for example `gAMA`, `tRNS`, or `eXIf`.
-  The decoder ignores the chunk. `checkCrc` covers only the critical chunks.
+- A chunk with a bad CRC, other than `IHDR`, `PLTE`, and `IDAT`, for example
+  `gAMA`, `tRNS`, `eXIf`, or `IEND`. The decoder ignores an ancillary chunk
+  with a bad CRC.
 - A palette index past the end of the `PLTE` chunk. The pixel becomes
   `0, 0, 0, 255`.
-- A bad zlib checksum (Adler-32) at the end of the image data.
+
+Neither the decoder nor pngjs verifies the zlib checksum (Adler-32) at the
+end of the image data.
 
 ## `encode`
 
@@ -461,7 +492,12 @@ Path("copy.png").write_bytes(anyformat_image.encode(image, options))
 | `colorType`   | `color_type`  | `'rgba'`                    | `'rgba'`, `'rgb'`, `'gray'`, `'gray-alpha'`, or `'auto'`.                         |
 | `compression` | `compression` | `'balanced'`                | `'none'`, `'fastest'`, `'fast'`, `'balanced'`, or `'high'`.                       |
 | `filter`      | `filter`      | Selected from `compression` | `'adaptive'`, `'none'`, `'sub'`, `'up'`, `'average'`, or `'paeth'`.               |
-| `background`  | `background`  | `[255, 255, 255]`           | The color that the encoder blends each pixel with for a color type without alpha. |
+| `background`  | `background`  | `null` (white)              | The color that the encoder blends each pixel with for a color type without alpha. |
+
+The encoder writes only the `IHDR`, `PLTE`, `tRNS`, `IDAT`, and `IEND`
+chunks. It does not write gamma, a color profile, EXIF data, or text. When
+you decode a file and encode it again, this metadata is lost. With
+`orientation: 'ignore'`, the new file also loses its orientation.
 
 Color types:
 
@@ -484,9 +520,10 @@ Color types:
   1 KiB, and indexed data can compress worse.
 
 Compression levels. Each value is a zlib level with the default strategy.
-When `filter` is not set, the encoder selects the filter in the table.
-`'adaptive'` selects the filter of each row with the smallest sum of
-absolute values, as libpng does.
+When `filter` is not set, the encoder selects the filter in the table, but
+it uses `'none'` for indexed data and for samples of fewer than 8 bits, as
+libpng does. `'adaptive'` tries every filter on each row and selects the
+filter with the smallest sum of absolute values, as libpng does.
 
 | `compression` | zlib level | Default filter |
 | ------------- | ---------- | -------------- |
@@ -540,8 +577,8 @@ const result = await compareImages(
 if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
 ```
 
-A typed array, for example a `Buffer`, is an encoded file. Another object is
-a raw image.
+A `Uint8Array`, for example a `Buffer`, is an encoded file. Another object is
+a raw image. Other typed arrays are not accepted as encoded files.
 
 ### Python
 
@@ -573,12 +610,15 @@ result = anyformat_image.compare_images(
     threshold=0.1,
     diff=anyformat_image.PngEncodeOptions(),
 )
-if result.diff_pixels > 0:
+if result.diff_pixels > 0 and result.diff_encoded is not None:
     Path("diff.png").write_bytes(result.diff_encoded)
 ```
 
 A `RawImage` is a raw image. Another object must support the buffer protocol
-and is an encoded file.
+and is an encoded file. Wrap a NumPy array of pixels in a `RawImage`.
+
+In Python, `diff_image` and `diff_encoded` have the type `... | None`. Check
+for `None` before you use them.
 
 ### Algorithms
 
@@ -670,6 +710,11 @@ that is not valid raises `TypeError`, and the other errors are subclasses of
 a `format` property in Node.js and a `format` attribute in Python when the
 format is known. In Python, `format` is `None` when the format is unknown.
 
+When an encoded input of `compareImages` causes the error, the error also has
+an `input` property (Python: attribute) with the value `'a'` or `'b'`, and the
+message starts with `input a:` or `input b:`. In Python, `input` is `None`
+for other errors.
+
 | Condition                                                                | Node.js `code`                         | Python exception         |
 | ------------------------------------------------------------------------ | -------------------------------------- | ------------------------ |
 | The format is unknown, has no decoder or encoder, or is not in `formats` | `ERR_UNSUPPORTED_FORMAT`               | `UnsupportedFormatError` |
@@ -688,7 +733,7 @@ Each has `width` and `height`. In Python, `expected` and `actual` are
 
 A PNG file with rows that are too large for the decoder, for example an
 RGBA image of 33554432 × 1 pixels, fails with `ERR_IMAGE_DECODE`, also in
-`readImageInfo`.
+`readImageInfo`. `encode` can write such a file.
 
 The asynchronous Node.js functions report every error as a rejected promise,
 also an argument error.

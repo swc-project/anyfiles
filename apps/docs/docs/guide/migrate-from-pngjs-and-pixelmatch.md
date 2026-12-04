@@ -9,8 +9,8 @@ to compare the pixels. `@swc/anyformat-image` replaces both packages:
 - The diff count and the diff image are the same as the results of
   pixelmatch 8.0.0, 7.2.0, or 6.0.0.
 - One call can decode two files, compare them, and encode the diff image.
-- Every function has an asynchronous form that does not block the event
-  loop.
+- Every function that decodes, encodes, or compares has an asynchronous form
+  that does not block the event loop.
 
 See the [image API reference](../api/image) for the full API.
 
@@ -108,9 +108,12 @@ These features of pngjs have no replacement:
   by default, as browsers do, so the width and the height can change. pngjs
   ignores it. Pass `orientation: 'ignore'` to get the pixels of pngjs, also
   in the `decode` option of `compareImages`.
+- **Gamma.** pngjs sets `png.gamma` to `0` when the file has no `gAMA` chunk.
+  `info.gamma` is `null` in this case.
 - **Files that are not valid.** pngjs rejects a bad CRC in the chunks that it
   reads, for example `gAMA`, `tRNS`, and `IEND`. `decode` checks the CRC of
-  the critical chunks only, and ignores an ancillary chunk with a bad CRC. See
+  `IHDR`, `PLTE`, and `IDAT` only, and ignores an ancillary chunk with a bad
+  CRC. See
   [Conversion to `rgba8`](../api/image#conversion-to-rgba8) for the other
   cases.
 
