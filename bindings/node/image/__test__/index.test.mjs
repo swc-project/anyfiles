@@ -323,3 +323,26 @@ test('rejects options that are not objects', async () => {
   assert.throws(() => encodeSync(image, null), wrongType)
   await assert.rejects(compareImages(image, image, { decode: 1 }), wrongType)
 })
+
+test('names the input of a comparison that failed', async () => {
+  const png = encodeSync(solid(2, 2, [0, 0, 0, 255]), { format: 'png' })
+  const broken = png.subarray(0, png.length - 20)
+  await assert.rejects(compareImages(png, broken), { code: 'ERR_IMAGE_DECODE', format: 'png', input: 'b' })
+  assert.throws(() => compareImagesSync(broken, png), { code: 'ERR_IMAGE_DECODE', input: 'a' })
+  assert.throws(() => compareImagesSync(encoder.encode('<html>'), png), {
+    code: 'ERR_UNSUPPORTED_FORMAT',
+    input: 'a',
+  })
+})
+
+test('returns buffers that can be transferred', async () => {
+  const image = solid(4, 4, [1, 2, 3, 255])
+  const png = await encode(image, { format: 'png' })
+  const decoded = decodeSync(png)
+  const diff = compareImagesSync(image, image, { diff: 'raw' })
+  for (const buffer of [png, decoded.data, diff.diffImage.data]) {
+    const length = buffer.length
+    const copy = structuredClone(buffer, { transfer: [buffer.buffer] })
+    assert.equal(copy.length, length)
+  }
+})

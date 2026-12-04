@@ -387,14 +387,22 @@ pub struct RawImage {
     pub data: Buffer,
 }
 
-impl From<anyformat_image::RawImage> for RawImage {
-    fn from(image: anyformat_image::RawImage) -> Self {
-        Self {
+/// Copies bytes into a Buffer that JavaScript owns. A Buffer that wraps the
+/// Rust memory (an external buffer) cannot be transferred to a worker, and V8
+/// does not count its memory, so a loop of synchronous calls kept the memory
+/// until the event loop ran.
+fn js_buffer(env: &Env, data: &[u8]) -> Result<Buffer> {
+    BufferSlice::copy_from(env, data)?.into_buffer(env)
+}
+
+impl RawImage {
+    fn from_core(env: &Env, image: &anyformat_image::RawImage) -> Result<Self> {
+        Ok(Self {
             width: image.width(),
             height: image.height(),
             pixel_format: image.pixel_format().as_str().to_owned(),
-            data: image.into_data().into(),
-        }
+            data: js_buffer(env, image.data())?,
+        })
     }
 }
 
@@ -468,16 +476,16 @@ pub struct DecodedImage {
     pub info: ImageInfo,
 }
 
-impl From<anyformat_image::DecodedImage> for DecodedImage {
-    fn from(decoded: anyformat_image::DecodedImage) -> Self {
-        let image = RawImage::from(decoded.image);
-        Self {
+impl DecodedImage {
+    fn from_core(env: &Env, decoded: anyformat_image::DecodedImage) -> Result<Self> {
+        let image = RawImage::from_core(env, &decoded.image)?;
+        Ok(Self {
             width: image.width,
             height: image.height,
             pixel_format: image.pixel_format,
             data: image.data,
             info: decoded.info.into(),
-        }
+        })
     }
 }
 
@@ -575,8 +583,8 @@ pub fn read_image_info(
 #[napi]
 pub fn decode_sync(env: Env, data: &[u8], options: Option<DecodeOptions>) -> Result<DecodedImage> {
     let result = DecodeOptions::to_core(options)
-        .and_then(|options| Ok(anyformat_image::decode(data, &options)?.into()));
-    sync_result(&env, result)
+        .and_then(|options| Ok(anyformat_image::decode(data, &options)?));
+    DecodedImage::from_core(&env, sync_result(&env, result)?)
 }
 
 pub struct DecodeTask {
@@ -593,9 +601,8 @@ impl Task for DecodeTask {
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
-        output
-            .map(DecodedImage::from)
-            .map_err(|error| to_js_error(&env, error.into()))
+        let decoded = output.map_err(|error| to_js_error(&env, error.into()))?;
+        DecodedImage::from_core(&env, decoded)
     }
 }
 
@@ -619,9 +626,9 @@ pub fn encode_sync(env: Env, image: RawImageInput, options: EncodeOptions) -> Re
     let result = (|| {
         let image = RawImageHandle::new(image)?;
         let options = options.into_core()?;
-        Ok(anyformat_image::encode(image.image()?, &options)?.into())
+        Ok(anyformat_image::encode(image.image()?, &options)?)
     })();
-    sync_result(&env, result)
+    js_buffer(&env, &sync_result(&env, result)?)
 }
 
 pub struct EncodeTask {
@@ -641,9 +648,8 @@ impl Task for EncodeTask {
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
-        output
-            .map(Buffer::from)
-            .map_err(|error| to_js_error(&env, error))
+        let encoded = output.map_err(|error| to_js_error(&env, error))?;
+        js_buffer(&env, &encoded)
     }
 }
 
@@ -847,10 +853,10 @@ pub struct CompareResult {
     pub diff_encoded: Option<Buffer>,
 }
 
-impl From<anyformat_image::compare::CompareImagesResult> for CompareResult {
-    fn from(output: anyformat_image::compare::CompareImagesResult) -> Self {
+impl CompareResult {
+    fn from_core(env: &Env, output: anyformat_image::compare::CompareImagesResult) -> Result<Self> {
         let result = output.result;
-        Self {
+        Ok(Self {
             width: result.width,
             height: result.height,
             diff_pixels: result.diff_pixels as f64,
@@ -862,9 +868,15 @@ impl From<anyformat_image::compare::CompareImagesResult> for CompareResult {
                 width: rect.width,
                 height: rect.height,
             }),
-            diff_image: output.diff_image.map(RawImage::from),
-            diff_encoded: output.diff_encoded.map(Buffer::from),
-        }
+            diff_image: output
+                .diff_image
+                .map(|image| RawImage::from_core(env, &image))
+                .transpose()?,
+            diff_encoded: output
+                .diff_encoded
+                .map(|data| js_buffer(env, &data))
+                .transpose()?,
+        })
     }
 }
 
@@ -914,10 +926,8 @@ pub fn compare_images_sync(
     b: ImageInput,
     options: Option<CompareOptions>,
 ) -> Result<CompareResult> {
-    let result = CompareJob::new(a, b, options)
-        .and_then(|job| job.run())
-        .map(CompareResult::from);
-    sync_result(&env, result)
+    let result = CompareJob::new(a, b, options).and_then(|job| job.run());
+    CompareResult::from_core(&env, sync_result(&env, result)?)
 }
 
 pub struct CompareTask {
@@ -933,9 +943,8 @@ impl Task for CompareTask {
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
-        output
-            .map(CompareResult::from)
-            .map_err(|error| to_js_error(&env, error))
+        let output = output.map_err(|error| to_js_error(&env, error))?;
+        CompareResult::from_core(&env, output)
     }
 }
 
