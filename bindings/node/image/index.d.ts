@@ -26,6 +26,33 @@ export type ImageFormat =
   | 'ico'
   | 'qoi'
 
+/** The `code` of an error of this package. */
+export type ImageErrorCode =
+  | 'ERR_UNSUPPORTED_FORMAT'
+  | 'ERR_IMAGE_DECODE'
+  | 'ERR_IMAGE_ENCODE'
+  | 'ERR_IMAGE_LIMIT'
+  | 'ERR_INVALID_IMAGE'
+  | 'ERR_IMAGE_SIZE_MISMATCH'
+  | 'ERR_INVALID_ARG_VALUE'
+  | 'ERR_INVALID_ARG_TYPE'
+
+/**
+ * An error of this package. The functions do not export a class: check
+ * `code` to find the kind of error.
+ */
+export interface ImageError extends Error {
+  code: ImageErrorCode
+  /** The format that the error is about, when it is known. */
+  format?: ImageFormat
+  /** The input of `compareImages` that caused the error. */
+  input?: 'a' | 'b'
+  /** ERR_IMAGE_SIZE_MISMATCH: the size of `a`. */
+  expected?: { width: number; height: number }
+  /** ERR_IMAGE_SIZE_MISMATCH: the size of `b`. */
+  actual?: { width: number; height: number }
+}
+
 /** A format identified by `detect`. */
 export interface DetectedFormat {
   /** The stable lowercase identifier of the format, for example `"png"`. */

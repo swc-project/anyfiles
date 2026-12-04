@@ -8,7 +8,9 @@ use anyformat_image::compare::{
 use anyformat_image::png::{
     PngCompression, PngDecodeOptions, PngEncodeColorType, PngEncodeOptions, PngFilter,
 };
-use anyformat_image::{FormatDetails, ImageError, ImageFormat, Orientation, PixelFormat};
+use anyformat_image::{
+    CompareInput, FormatDetails, ImageError, ImageFormat, Orientation, PixelFormat,
+};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -127,14 +129,38 @@ fn parse_formats(names: Option<Vec<String>>) -> BindingResult<Option<Vec<ImageFo
         .transpose()
 }
 
-fn parse_name<T>(
+/// Lists the names of the values for an error message, for example
+/// `'apply' or 'ignore'`.
+fn one_of<T: Copy>(all: &[T], as_str: fn(T) -> &'static str) -> String {
+    let names: Vec<String> = all
+        .iter()
+        .map(|value| format!("'{}'", as_str(*value)))
+        .collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} or {second}"),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    }
+}
+
+fn parse_name<T: Copy>(
     option: &str,
     value: Option<String>,
-    parse: impl Fn(&str) -> Option<T>,
+    all: &[T],
+    as_str: fn(T) -> &'static str,
 ) -> BindingResult<Option<T>> {
     value
         .map(|value| {
-            parse(&value).ok_or_else(|| argument(format!("{option} has a bad value \"{value}\"")))
+            all.iter()
+                .copied()
+                .find(|candidate| as_str(*candidate) == value)
+                .ok_or_else(|| {
+                    argument(format!(
+                        "{option} must be {}, not \"{value}\"",
+                        one_of(all, as_str)
+                    ))
+                })
         })
         .transpose()
 }
@@ -223,14 +249,20 @@ impl DecodeOptions {
             }
             core.max_pixels = max_pixels as u64;
         }
-        if let Some(orientation) =
-            parse_name("orientation", options.orientation, Orientation::from_name)?
-        {
+        if let Some(orientation) = parse_name(
+            "orientation",
+            options.orientation,
+            Orientation::ALL,
+            Orientation::as_str,
+        )? {
             core.orientation = orientation;
         }
-        if let Some(pixel_format) =
-            parse_name("pixelFormat", options.pixel_format, PixelFormat::from_name)?
-        {
+        if let Some(pixel_format) = parse_name(
+            "pixelFormat",
+            options.pixel_format,
+            PixelFormat::ALL,
+            PixelFormat::as_str,
+        )? {
             core.pixel_format = pixel_format;
         }
         if let Some(png) = options.png {
@@ -265,17 +297,23 @@ impl EncodeOptions {
             ImageFormat::Png => {
                 let mut png = PngEncodeOptions::default();
                 png.background = parse_color("background", self.background)?;
-                if let Some(color_type) =
-                    parse_name("colorType", self.color_type, PngEncodeColorType::from_name)?
-                {
+                if let Some(color_type) = parse_name(
+                    "colorType",
+                    self.color_type,
+                    PngEncodeColorType::ALL,
+                    PngEncodeColorType::as_str,
+                )? {
                     png.color_type = color_type;
                 }
-                if let Some(compression) =
-                    parse_name("compression", self.compression, PngCompression::from_name)?
-                {
+                if let Some(compression) = parse_name(
+                    "compression",
+                    self.compression,
+                    PngCompression::ALL,
+                    PngCompression::as_str,
+                )? {
                     png.compression = compression;
                 }
-                png.filter = parse_name("filter", self.filter, PngFilter::from_name)?;
+                png.filter = parse_name("filter", self.filter, PngFilter::ALL, PngFilter::as_str)?;
                 Ok(anyformat_image::EncodeOptions::Png(png))
             }
             format => Err(BindingError::Image(ImageError::UnsupportedFormat {
@@ -345,8 +383,13 @@ impl RawImageHandle {
     fn new(input: RawImageInput) -> BindingResult<Self> {
         let width = parse_dimension("width", input.width)?;
         let height = parse_dimension("height", input.height)?;
-        let pixel_format = parse_name("pixelFormat", input.pixel_format, PixelFormat::from_name)?
-            .unwrap_or_default();
+        let pixel_format = parse_name(
+            "pixelFormat",
+            input.pixel_format,
+            PixelFormat::ALL,
+            PixelFormat::as_str,
+        )?
+        .unwrap_or_default();
         let handle = Self {
             width,
             height,
@@ -728,7 +771,12 @@ impl ParsedCompareOptions {
                 diff: DiffOutput::None,
             });
         };
-        if let Some(algorithm) = parse_name("algorithm", options.algorithm, Algorithm::from_name)? {
+        if let Some(algorithm) = parse_name(
+            "algorithm",
+            options.algorithm,
+            Algorithm::ALL,
+            Algorithm::as_str,
+        )? {
             compare.algorithm = algorithm;
         }
         if let Some(threshold) = options.threshold {
@@ -888,9 +936,21 @@ struct CompareJob {
 
 impl CompareJob {
     fn new(a: ImageInput, b: ImageInput, options: Option<CompareOptions>) -> BindingResult<Self> {
+        // An error in a raw image names its input, as a decode error does.
+        let in_input = |input| {
+            move |error: BindingError| match error {
+                BindingError::Image(error) => BindingError::Image(ImageError::Input {
+                    input,
+                    error: Box::new(error),
+                }),
+                BindingError::Argument(message) => {
+                    BindingError::Argument(format!("input {}: {message}", input.as_str()))
+                }
+            }
+        };
         Ok(Self {
-            a: InputHandle::new(a)?,
-            b: InputHandle::new(b)?,
+            a: InputHandle::new(a).map_err(in_input(CompareInput::A))?,
+            b: InputHandle::new(b).map_err(in_input(CompareInput::B))?,
             options: ParsedCompareOptions::new(options)?,
         })
     }

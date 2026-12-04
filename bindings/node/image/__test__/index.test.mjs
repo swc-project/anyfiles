@@ -363,3 +363,35 @@ test('describes arguments of a wrong type clearly', async () => {
   broken[broken.length - 13] ^= 1
   assert.throws(() => decodeSync(broken), (error) => error.code === 'ERR_IMAGE_DECODE' && !error.message.includes('ChunkType'))
 })
+
+test('names the option of a wrong type', () => {
+  const image = solid(2, 2, [0, 0, 0, 255])
+  assert.throws(() => compareImagesSync(image, image, { diff: { format: 'png', compression: 9 } }), {
+    code: 'ERR_INVALID_ARG_TYPE',
+    message: 'The "options.diff.compression" property must be a string. Received type number',
+  })
+  assert.throws(() => compareImagesSync(image, image, { diff: {} }), { message: /"options\.diff\.format"/ })
+  assert.throws(() => decodeSync(encodeSync(image, { format: 'png' }), { png: { checkCrc: 'no' } }), {
+    message: /"options\.png\.checkCrc" property must be a boolean/,
+  })
+  assert.throws(() => compareImagesSync(image, image, { algorithm: 'pixelmatch5' }), {
+    code: 'ERR_INVALID_ARG_VALUE',
+    message: `algorithm must be 'pixelmatch8', 'pixelmatch7', or 'pixelmatch6', not "pixelmatch5"`,
+  })
+})
+
+test('names the raw input of a comparison that is not valid', () => {
+  const image = solid(2, 2, [0, 0, 0, 255])
+  assert.throws(() => compareImagesSync(image, { width: 2, height: 2, data: new Uint8Array(3) }), {
+    code: 'ERR_INVALID_IMAGE',
+    input: 'b',
+  })
+})
+
+test('records the stack of the call in asynchronous errors', async () => {
+  const png = encodeSync(solid(2, 2, [0, 0, 0, 255]), { format: 'png' })
+  async function callerOfDecode() {
+    return decode(png.subarray(0, 20))
+  }
+  await assert.rejects(callerOfDecode(), (error) => error.stack.includes('callerOfDecode'))
+})

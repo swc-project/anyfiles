@@ -89,6 +89,9 @@ pub enum Orientation {
 }
 
 impl Orientation {
+    /// Every value.
+    pub const ALL: &'static [Self] = &[Self::Apply, Self::Ignore];
+
     /// Returns the identifier of the value, for example `"apply"`.
     pub const fn as_str(self) -> &'static str {
         match self {
