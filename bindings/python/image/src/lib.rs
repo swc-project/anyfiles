@@ -238,6 +238,18 @@ fn positive_int(option: &str, value: &Bound<'_, PyAny>, max: u64) -> PyResult<u6
     }
 }
 
+/// Extracts a number from 0 to 1. An integer too large for a float raises
+/// `ValueError`, not `OverflowError`.
+fn fraction(option: &str, value: &Bound<'_, PyAny>) -> PyResult<f64> {
+    match value.extract::<f64>() {
+        Ok(value) => Ok(value),
+        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => Err(
+            PyValueError::new_err(format!("{option} must be from 0 to 1")),
+        ),
+        Err(error) => Err(error),
+    }
+}
+
 /// Extracts a color: a sequence of three integers from 0 to 255, for
 /// example a tuple or a list.
 fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<[u8; 3]>> {
@@ -267,7 +279,20 @@ fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Optio
     Ok(Some(color))
 }
 
-fn dimension(name: &str, value: i64) -> PyResult<u32> {
+/// Extracts a width or a height. A value of the wrong type raises
+/// `TypeError`, and a value out of the range raises `InvalidImageError`, also
+/// when it does not fit a Rust integer.
+fn dimension(name: &str, value: &Bound<'_, PyAny>) -> PyResult<u32> {
+    if value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(format!(
+            "{name} must be an integer, not bool"
+        )));
+    }
+    let value = match value.extract::<i64>() {
+        Ok(value) => value,
+        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => i64::MAX,
+        Err(error) => return Err(error),
+    };
     u32::try_from(value)
         .ok()
         .filter(|value| (1..=anyformat_image::MAX_DIMENSION).contains(value))
@@ -317,6 +342,10 @@ fn py_bool(value: bool) -> &'static str {
 }
 
 /// A decoded image: pixels in memory, not an encoded file.
+///
+/// "rgba8" is 8-bit RGBA, non-premultiplied, row-major, with no padding
+/// between rows. The constructor copies `data` unless it is `bytes`, and
+/// checks that it has `width * height * 4` bytes.
 #[pyclass(frozen, subclass, module = "anyformat_image")]
 struct RawImage {
     width: u32,
@@ -344,17 +373,21 @@ impl RawImage {
 #[pymethods]
 impl RawImage {
     #[new]
-    #[pyo3(signature = (width, height, data, pixel_format = "rgba8"))]
-    fn new(width: i64, height: i64, data: &Bound<'_, PyAny>, pixel_format: &str) -> PyResult<Self> {
+    #[pyo3(text_signature = "(width, height, data, pixel_format='rgba8')")]
+    #[pyo3(signature = (width, height, data, pixel_format = None))]
+    fn new(
+        width: &Bound<'_, PyAny>,
+        height: &Bound<'_, PyAny>,
+        data: &Bound<'_, PyAny>,
+        pixel_format: Option<&str>,
+    ) -> PyResult<Self> {
         let py = data.py();
         let width = dimension("width", width)?;
         let height = dimension("height", height)?;
-        let pixel_format = parse_name(
-            "pixel_format",
-            pixel_format,
-            PixelFormat::ALL,
-            PixelFormat::as_str,
-        )?;
+        let pixel_format = pixel_format
+            .map(|name| parse_name("pixel_format", name, PixelFormat::ALL, PixelFormat::as_str))
+            .transpose()?
+            .unwrap_or_default();
         let data = bytes_of(data)?;
         anyformat_image::RawImageRef::new(width, height, pixel_format, data.as_bytes())
             .map_err(|error| to_py_err(py, error))?;
@@ -525,14 +558,11 @@ impl PngDecodeOptions {
     }
 }
 
-const DEFAULT_ORIENTATION: &str = "apply";
-const DEFAULT_PIXEL_FORMAT: &str = "rgba8";
-
 fn decode_options(
     formats: Option<&Bound<'_, PyAny>>,
     max_pixels: Option<&Bound<'_, PyAny>>,
-    orientation: &str,
-    pixel_format: &str,
+    orientation: Option<&str>,
+    pixel_format: Option<&str>,
     png: Option<&PngDecodeOptions>,
 ) -> PyResult<anyformat_image::DecodeOptions> {
     let mut options = anyformat_image::DecodeOptions::default();
@@ -540,18 +570,22 @@ fn decode_options(
     if let Some(max_pixels) = max_pixels {
         options.max_pixels = positive_int("max_pixels", max_pixels, u64::MAX)?;
     }
-    options.orientation = parse_name(
-        "orientation",
-        orientation,
-        Orientation::ALL,
-        Orientation::as_str,
-    )?;
-    options.pixel_format = parse_name(
-        "pixel_format",
-        pixel_format,
-        PixelFormat::ALL,
-        PixelFormat::as_str,
-    )?;
+    if let Some(orientation) = orientation {
+        options.orientation = parse_name(
+            "orientation",
+            orientation,
+            Orientation::ALL,
+            Orientation::as_str,
+        )?;
+    }
+    if let Some(pixel_format) = pixel_format {
+        options.pixel_format = parse_name(
+            "pixel_format",
+            pixel_format,
+            PixelFormat::ALL,
+            PixelFormat::as_str,
+        )?;
+    }
     if let Some(png) = png {
         let mut png_options = CorePngDecodeOptions::default();
         png_options.check_crc = png.check_crc;
@@ -576,15 +610,15 @@ impl DecodeOptions {
         *,
         formats = None,
         max_pixels = None,
-        orientation = DEFAULT_ORIENTATION,
-        pixel_format = DEFAULT_PIXEL_FORMAT,
+        orientation = None,
+        pixel_format = None,
         png = None,
     ))]
     fn new(
         formats: Option<&Bound<'_, PyAny>>,
         max_pixels: Option<&Bound<'_, PyAny>>,
-        orientation: &str,
-        pixel_format: &str,
+        orientation: Option<&str>,
+        pixel_format: Option<&str>,
         png: Option<PyRef<'_, PngDecodeOptions>>,
     ) -> PyResult<Self> {
         let options = decode_options(
@@ -656,26 +690,33 @@ struct PngEncodeOptions {
 #[pymethods]
 impl PngEncodeOptions {
     #[new]
-    #[pyo3(signature = (*, color_type = "rgba", compression = "balanced", filter = None, background = None))]
+    #[pyo3(
+        text_signature = "(*, color_type='rgba', compression='balanced', filter=None, background=None)"
+    )]
+    #[pyo3(signature = (*, color_type = None, compression = None, filter = None, background = None))]
     fn new(
-        color_type: &str,
-        compression: &str,
+        color_type: Option<&str>,
+        compression: Option<&str>,
         filter: Option<&str>,
         background: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let mut options = CorePngEncodeOptions::default();
-        options.color_type = parse_name(
-            "color_type",
-            color_type,
-            PngEncodeColorType::ALL,
-            PngEncodeColorType::as_str,
-        )?;
-        options.compression = parse_name(
-            "compression",
-            compression,
-            PngCompression::ALL,
-            PngCompression::as_str,
-        )?;
+        if let Some(color_type) = color_type {
+            options.color_type = parse_name(
+                "color_type",
+                color_type,
+                PngEncodeColorType::ALL,
+                PngEncodeColorType::as_str,
+            )?;
+        }
+        if let Some(compression) = compression {
+            options.compression = parse_name(
+                "compression",
+                compression,
+                PngCompression::ALL,
+                PngCompression::as_str,
+            )?;
+        }
         options.filter = filter
             .map(|filter| parse_name("filter", filter, PngFilter::ALL, PngFilter::as_str))
             .transpose()?;
@@ -741,8 +782,8 @@ fn encode_options(options: &Bound<'_, PyAny>) -> PyResult<anyformat_image::Encod
 }
 
 /// A rectangle in pixels.
-#[pyclass(frozen, eq, get_all, module = "anyformat_image")]
-#[derive(PartialEq, Eq)]
+#[pyclass(frozen, eq, hash, get_all, module = "anyformat_image")]
+#[derive(PartialEq, Eq, Hash)]
 struct Rect {
     x: u32,
     y: u32,
@@ -858,8 +899,8 @@ fn read_image_info(
     *,
     formats = None,
     max_pixels = None,
-    orientation = DEFAULT_ORIENTATION,
-    pixel_format = DEFAULT_PIXEL_FORMAT,
+    orientation = None,
+    pixel_format = None,
     png = None,
 ))]
 fn decode(
@@ -867,8 +908,8 @@ fn decode(
     data: &Bound<'_, PyAny>,
     formats: Option<&Bound<'_, PyAny>>,
     max_pixels: Option<&Bound<'_, PyAny>>,
-    orientation: &str,
-    pixel_format: &str,
+    orientation: Option<&str>,
+    pixel_format: Option<&str>,
     png: Option<PyRef<'_, PngDecodeOptions>>,
 ) -> PyResult<Py<DecodedImage>> {
     let options = decode_options(
@@ -940,15 +981,15 @@ impl<'py> Input<'py> {
     a,
     b,
     *,
-    algorithm = "pixelmatch8",
-    threshold = 0.1,
-    include_aa = false,
-    alpha = 0.1,
+    algorithm = None,
+    threshold = None,
+    include_aa = None,
+    alpha = None,
     aa_color = None,
     diff_color = None,
     diff_color_alt = None,
-    diff_mask = false,
-    checkerboard = true,
+    diff_mask = None,
+    checkerboard = None,
     window_size = None,
     ignore_mask = None,
     decode = None,
@@ -959,15 +1000,15 @@ fn compare_images(
     py: Python<'_>,
     a: &Bound<'_, PyAny>,
     b: &Bound<'_, PyAny>,
-    algorithm: &str,
-    threshold: f64,
-    include_aa: bool,
-    alpha: f64,
+    algorithm: Option<&str>,
+    threshold: Option<&Bound<'_, PyAny>>,
+    include_aa: Option<bool>,
+    alpha: Option<&Bound<'_, PyAny>>,
     aa_color: Option<&Bound<'_, PyAny>>,
     diff_color: Option<&Bound<'_, PyAny>>,
     diff_color_alt: Option<&Bound<'_, PyAny>>,
-    diff_mask: bool,
-    checkerboard: bool,
+    diff_mask: Option<bool>,
+    checkerboard: Option<bool>,
     window_size: Option<&Bound<'_, PyAny>>,
     ignore_mask: Option<&Bound<'_, PyAny>>,
     decode: Option<PyRef<'_, DecodeOptions>>,
@@ -997,10 +1038,18 @@ fn compare_images(
     let b = Input::new(b)?;
 
     let mut compare = anyformat_image::compare::CompareOptions::default();
-    compare.algorithm = parse_name("algorithm", algorithm, Algorithm::ALL, Algorithm::as_str)?;
-    compare.threshold = threshold;
-    compare.include_aa = include_aa;
-    compare.alpha = alpha;
+    if let Some(algorithm) = algorithm {
+        compare.algorithm = parse_name("algorithm", algorithm, Algorithm::ALL, Algorithm::as_str)?;
+    }
+    if let Some(threshold) = threshold {
+        compare.threshold = fraction("threshold", threshold)?;
+    }
+    if let Some(include_aa) = include_aa {
+        compare.include_aa = include_aa;
+    }
+    if let Some(alpha) = alpha {
+        compare.alpha = fraction("alpha", alpha)?;
+    }
     if let Some(color) = parse_color("aa_color", aa_color)? {
         compare.aa_color = color;
     }
@@ -1008,8 +1057,12 @@ fn compare_images(
         compare.diff_color = color;
     }
     compare.diff_color_alt = parse_color("diff_color_alt", diff_color_alt)?;
-    compare.diff_mask = diff_mask;
-    compare.checkerboard = checkerboard;
+    if let Some(diff_mask) = diff_mask {
+        compare.diff_mask = diff_mask;
+    }
+    if let Some(checkerboard) = checkerboard {
+        compare.checkerboard = checkerboard;
+    }
     compare.window_size = window_size;
     compare.ignore_mask = ignore_mask.as_ref().map(|mask| mask.as_bytes());
     let mut options = CompareImagesOptions::default();

@@ -112,7 +112,7 @@ class RawImage:
         width: int,
         height: int,
         data: Buffer,
-        pixel_format: Literal["rgba8"] = "rgba8",
+        pixel_format: Literal["rgba8"] | None = "rgba8",
     ) -> None: ...
     @property
     def width(self) -> int:
@@ -211,8 +211,8 @@ class DecodeOptions:
         *,
         formats: Sequence[ImageFormat] | None = None,
         max_pixels: int | None = 268435456,
-        orientation: Literal["apply", "ignore"] = "apply",
-        pixel_format: Literal["rgba8"] = "rgba8",
+        orientation: Literal["apply", "ignore"] | None = "apply",
+        pixel_format: Literal["rgba8"] | None = "rgba8",
         png: PngDecodeOptions | None = None,
     ) -> None: ...
     @property
@@ -242,8 +242,8 @@ class PngEncodeOptions:
     def __init__(
         self,
         *,
-        color_type: Literal["rgba", "rgb", "gray", "gray-alpha", "auto"] = "rgba",
-        compression: Literal["none", "fastest", "fast", "balanced", "high"] = "balanced",
+        color_type: Literal["rgba", "rgb", "gray", "gray-alpha", "auto"] | None = "rgba",
+        compression: Literal["none", "fastest", "fast", "balanced", "high"] | None = "balanced",
         filter: Literal["adaptive", "none", "sub", "up", "average", "paeth"] | None = None,
         background: Sequence[int] | None = None,
     ) -> None: ...
@@ -328,8 +328,8 @@ def decode(
     *,
     formats: Sequence[ImageFormat] | None = None,
     max_pixels: int | None = 268435456,
-    orientation: Literal["apply", "ignore"] = "apply",
-    pixel_format: Literal["rgba8"] = "rgba8",
+    orientation: Literal["apply", "ignore"] | None = "apply",
+    pixel_format: Literal["rgba8"] | None = "rgba8",
     png: PngDecodeOptions | None = None,
 ) -> DecodedImage:
     """Decodes an encoded image. Detects the format with `detect`."""
@@ -341,15 +341,15 @@ def compare_images(
     a: RawImage | Buffer,
     b: RawImage | Buffer,
     *,
-    algorithm: Literal["pixelmatch8", "pixelmatch7", "pixelmatch6"] = "pixelmatch8",
-    threshold: float = 0.1,
-    include_aa: bool = False,
-    alpha: float = 0.1,
+    algorithm: Literal["pixelmatch8", "pixelmatch7", "pixelmatch6"] | None = "pixelmatch8",
+    threshold: float | None = 0.1,
+    include_aa: bool | None = False,
+    alpha: float | None = 0.1,
     aa_color: Sequence[int] | None = (255, 255, 0),
     diff_color: Sequence[int] | None = (255, 0, 0),
     diff_color_alt: Sequence[int] | None = None,
-    diff_mask: bool = False,
-    checkerboard: bool = True,
+    diff_mask: bool | None = False,
+    checkerboard: bool | None = True,
     window_size: int | None = None,
     ignore_mask: Buffer | None = None,
     decode: DecodeOptions | None = None,

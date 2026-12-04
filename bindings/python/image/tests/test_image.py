@@ -307,3 +307,38 @@ def test_reads_back_decode_options() -> None:
     assert repr(PngEncodeOptions(filter="up")) == (
         "PngEncodeOptions(color_type='rgba', compression='balanced', filter='up', background=None)"
     )
+
+
+def test_uses_the_default_for_none() -> None:
+    image = solid(2, 2, (0, 0, 0, 255))
+    result = compare_images(
+        image,
+        image,
+        algorithm=None,
+        threshold=None,
+        include_aa=None,
+        alpha=None,
+        diff_mask=None,
+        checkerboard=None,
+        diff="raw",
+    )
+    assert result.diff_pixels == 0
+    png = encode(image, PngEncodeOptions(color_type=None, compression=None))
+    assert decode(png, orientation=None, pixel_format=None, png=PngDecodeOptions(check_crc=None)).width == 2
+    assert RawImage(2, 2, bytes(16), pixel_format=None).pixel_format == "rgba8"
+
+
+def test_reports_huge_numbers_without_overflow_error() -> None:
+    with pytest.raises(anyformat_image.InvalidImageError):
+        RawImage(2**63, 1, b"")
+    image = solid(1, 1, (0, 0, 0, 255))
+    with pytest.raises(ValueError, match="threshold must be from 0 to 1"):
+        compare_images(image, image, threshold=2**1100)
+
+
+def test_rects_are_hashable() -> None:
+    a = solid(2, 2, (0, 0, 0, 255))
+    b = solid(2, 2, (255, 255, 255, 255))
+    bounds = compare_images(a, b).diff_bounds
+    assert bounds is not None
+    assert {bounds} == {compare_images(a, b).diff_bounds}

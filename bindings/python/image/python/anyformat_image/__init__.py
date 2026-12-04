@@ -1,9 +1,11 @@
-"""High-performance image processing.
+"""Detect image formats, decode and encode PNG, and compare images.
 
-This module is the public API of the anyformat-image package. The native
-extension module `anyformat_image._native` implements it. Optional feature
-packages will connect to the public API here.
+The comparison gives the same results as pixelmatch. See
+https://anyformat.swc.rs/api/image for the API reference.
 """
+
+# The native extension module `anyformat_image._native` implements the API.
+# Optional feature packages will connect to the public API here.
 
 from typing import Literal
 
