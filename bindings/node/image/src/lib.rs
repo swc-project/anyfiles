@@ -9,7 +9,8 @@ use anyformat_image::png::{
     PngCompression, PngDecodeOptions, PngEncodeColorType, PngEncodeOptions, PngFilter,
 };
 use anyformat_image::{
-    CompareInput, FormatDetails, ImageError, ImageFormat, Orientation, PixelFormat,
+    CompareInput, FormatDetails, ImageError, ImageFormat, ImageOutput, Orientation, OutputImage,
+    PixelFormat, ResizeFilter, ResizeFit,
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -912,12 +913,7 @@ impl CompareResult {
             diff_pixels: result.diff_pixels as f64,
             antialiased_pixels: result.antialiased_pixels as f64,
             window_diff_pixels: result.window_diff_pixels.map(|count| count as f64),
-            diff_bounds: result.diff_bounds.map(|rect| Rect {
-                x: rect.x,
-                y: rect.y,
-                width: rect.width,
-                height: rect.height,
-            }),
+            diff_bounds: result.diff_bounds.map(Rect::from),
             diff_image: output
                 .diff_image
                 .map(|image| RawImage::from_core(env, &image))
@@ -1023,4 +1019,363 @@ pub fn compare_images(
 ) -> Result<AsyncTask<CompareTask>> {
     let job = sync_result(&env, CompareJob::new(a, b, options))?.into_owned();
     Ok(AsyncTask::new(CompareTask { job }))
+}
+
+// ---------------------------------------------------------------------------
+// Resize, crop, and alpha bounds
+// ---------------------------------------------------------------------------
+
+impl From<anyformat_image::Rect> for Rect {
+    fn from(rect: anyformat_image::Rect) -> Self {
+        Self {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        }
+    }
+}
+
+/// Parses `output`: 'raw', encode options, or null for 'raw'.
+fn parse_output(value: Option<Either<String, EncodeOptions>>) -> BindingResult<ImageOutput> {
+    match value {
+        None => Ok(ImageOutput::Raw),
+        Some(Either::A(name)) if name == "raw" => Ok(ImageOutput::Raw),
+        Some(Either::A(name)) => Err(argument(format!(
+            "output must be 'raw', encode options, or null, not \"{name}\""
+        ))),
+        Some(Either::B(options)) => Ok(ImageOutput::Encoded(options.into_core()?)),
+    }
+}
+
+/// Parses an integer option from `min` to `max`.
+fn parse_integer(option: &str, value: f64, min: u32, max: u32) -> BindingResult<u32> {
+    if value.fract() != 0.0 || !(f64::from(min)..=f64::from(max)).contains(&value) {
+        return Err(argument(format!(
+            "{option} must be an integer from {min} to {max}, not {value}"
+        )));
+    }
+    Ok(value as u32)
+}
+
+/// An image that `resize` or `crop` returns: a raw image, or an encoded file
+/// when `output` is encode options.
+type ImageResult = Either<RawImage, Buffer>;
+
+fn image_result(env: &Env, output: OutputImage) -> Result<ImageResult> {
+    Ok(match output {
+        OutputImage::Raw(image) => Either::A(RawImage::from_core(env, &image)?),
+        OutputImage::Encoded(data) => Either::B(js_buffer(env, &data)?),
+    })
+}
+
+/// Options of `resize`.
+#[napi(object, object_to_js = false)]
+pub struct ResizeOptions {
+    /// The target width.
+    pub width: Option<f64>,
+    /// The target height.
+    pub height: Option<f64>,
+    /// 'fill', 'inside', or 'outside'.
+    pub fit: Option<String>,
+    /// 'box' or 'nearest'.
+    pub filter: Option<String>,
+    /// The decode options for an input that is an encoded file.
+    pub decode: Option<DecodeOptions>,
+    /// 'raw' or encode options.
+    #[napi(ts_type = "'raw' | EncodeOptions | null")]
+    pub output: Option<Either<String, EncodeOptions>>,
+}
+
+/// Options of `crop`.
+#[napi(object, object_to_js = false)]
+pub struct CropOptions {
+    /// The decode options for an input that is an encoded file.
+    pub decode: Option<DecodeOptions>,
+    /// 'raw' or encode options.
+    #[napi(ts_type = "'raw' | EncodeOptions | null")]
+    pub output: Option<Either<String, EncodeOptions>>,
+}
+
+/// A rectangle from JavaScript.
+#[napi(object, object_to_js = false)]
+pub struct RectInput {
+    /// The left edge.
+    pub x: f64,
+    /// The top edge.
+    pub y: f64,
+    /// The width.
+    pub width: f64,
+    /// The height.
+    pub height: f64,
+}
+
+impl RectInput {
+    fn to_core(&self) -> BindingResult<anyformat_image::Rect> {
+        let max = anyformat_image::MAX_DIMENSION;
+        Ok(anyformat_image::Rect {
+            x: parse_integer("rect.x", self.x, 0, max)?,
+            y: parse_integer("rect.y", self.y, 0, max)?,
+            width: parse_integer("rect.width", self.width, 1, max)?,
+            height: parse_integer("rect.height", self.height, 1, max)?,
+        })
+    }
+}
+
+/// Options of `alphaBounds`.
+#[napi(object, object_to_js = false)]
+pub struct AlphaBoundsOptions {
+    /// From 0 to 255.
+    pub min_alpha: Option<f64>,
+    /// The decode options for an input that is an encoded file.
+    pub decode: Option<DecodeOptions>,
+}
+
+enum Transform {
+    Resize(anyformat_image::ResizeOptions),
+    Crop(anyformat_image::Rect),
+}
+
+/// A job of `resize` or `crop`: one input image and one output image.
+struct TransformJob {
+    input: InputHandle,
+    decode: anyformat_image::DecodeOptions,
+    output: ImageOutput,
+    transform: Transform,
+}
+
+impl TransformJob {
+    fn resize(image: ImageInput, options: ResizeOptions) -> BindingResult<Self> {
+        let max = anyformat_image::MAX_DIMENSION;
+        let mut resize = anyformat_image::ResizeOptions::new(
+            options
+                .width
+                .map(|value| parse_integer("width", value, 1, max))
+                .transpose()?,
+            options
+                .height
+                .map(|value| parse_integer("height", value, 1, max))
+                .transpose()?,
+        );
+        if let Some(fit) = parse_name("fit", options.fit, ResizeFit::ALL, ResizeFit::as_str)? {
+            resize.fit = fit;
+        }
+        if let Some(filter) = parse_name(
+            "filter",
+            options.filter,
+            ResizeFilter::ALL,
+            ResizeFilter::as_str,
+        )? {
+            resize.filter = filter;
+        }
+        Ok(Self {
+            input: InputHandle::new(image)?,
+            decode: DecodeOptions::to_core(options.decode)?,
+            output: parse_output(options.output)?,
+            transform: Transform::Resize(resize),
+        })
+    }
+
+    fn crop(
+        image: ImageInput,
+        rect: RectInput,
+        options: Option<CropOptions>,
+    ) -> BindingResult<Self> {
+        let rect = rect.to_core()?;
+        let (decode, output) = match options {
+            Some(options) => (options.decode, options.output),
+            None => (None, None),
+        };
+        Ok(Self {
+            input: InputHandle::new(image)?,
+            decode: DecodeOptions::to_core(decode)?,
+            output: parse_output(output)?,
+            transform: Transform::Crop(rect),
+        })
+    }
+
+    /// Copies the JavaScript buffers for an asynchronous task.
+    fn into_owned(self) -> Self {
+        Self {
+            input: self.input.into_owned(),
+            ..self
+        }
+    }
+
+    fn run(&self) -> BindingResult<OutputImage> {
+        let loaded = self.input.core()?.load(&self.decode)?;
+        let image = match &self.transform {
+            Transform::Resize(options) => anyformat_image::resize(loaded.image(), options)?,
+            Transform::Crop(rect) => anyformat_image::crop(loaded.image(), *rect)?,
+        };
+        Ok(self.output.write(image)?)
+    }
+}
+
+pub struct TransformTask {
+    job: TransformJob,
+}
+
+impl Task for TransformTask {
+    type Output = std::result::Result<OutputImage, BindingError>;
+    type JsValue = ImageResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(self.job.run())
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        let output = output.map_err(|error| to_js_error(&env, error))?;
+        image_result(&env, output)
+    }
+}
+
+fn run_transform_sync(env: &Env, job: BindingResult<TransformJob>) -> Result<ImageResult> {
+    let output = sync_result(env, job.and_then(|job| job.run()))?;
+    image_result(env, output)
+}
+
+fn start_transform(
+    env: &Env,
+    job: BindingResult<TransformJob>,
+) -> Result<AsyncTask<TransformTask>> {
+    let job = sync_result(env, job)?.into_owned();
+    Ok(AsyncTask::new(TransformTask { job }))
+}
+
+/// Resizes an image that is a raw image or an encoded file.
+#[napi(
+    ts_args_type = "image: Uint8Array | RawImageInput, options: ResizeOptions",
+    ts_return_type = "RawImage | Buffer"
+)]
+pub fn resize_sync(env: Env, image: ImageInput, options: ResizeOptions) -> Result<ImageResult> {
+    run_transform_sync(&env, TransformJob::resize(image, options))
+}
+
+/// Resizes an image on the thread pool.
+#[napi(
+    ts_args_type = "image: Uint8Array | RawImageInput, options: ResizeOptions",
+    ts_return_type = "Promise<RawImage | Buffer>"
+)]
+pub fn resize(
+    env: Env,
+    image: ImageInput,
+    options: ResizeOptions,
+) -> Result<AsyncTask<TransformTask>> {
+    start_transform(&env, TransformJob::resize(image, options))
+}
+
+/// Copies a rectangle of an image that is a raw image or an encoded file.
+#[napi(
+    ts_args_type = "image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null",
+    ts_return_type = "RawImage | Buffer"
+)]
+pub fn crop_sync(
+    env: Env,
+    image: ImageInput,
+    rect: RectInput,
+    options: Option<CropOptions>,
+) -> Result<ImageResult> {
+    run_transform_sync(&env, TransformJob::crop(image, rect, options))
+}
+
+/// Copies a rectangle of an image on the thread pool.
+#[napi(
+    ts_args_type = "image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null",
+    ts_return_type = "Promise<RawImage | Buffer>"
+)]
+pub fn crop(
+    env: Env,
+    image: ImageInput,
+    rect: RectInput,
+    options: Option<CropOptions>,
+) -> Result<AsyncTask<TransformTask>> {
+    start_transform(&env, TransformJob::crop(image, rect, options))
+}
+
+/// A job of `alphaBounds`.
+struct AlphaBoundsJob {
+    input: InputHandle,
+    decode: anyformat_image::DecodeOptions,
+    min_alpha: u8,
+}
+
+impl AlphaBoundsJob {
+    fn new(image: ImageInput, options: Option<AlphaBoundsOptions>) -> BindingResult<Self> {
+        let (min_alpha, decode) = match options {
+            Some(options) => (options.min_alpha, options.decode),
+            None => (None, None),
+        };
+        let min_alpha = min_alpha
+            .map(|value| parse_integer("minAlpha", value, 0, 255))
+            .transpose()?
+            .unwrap_or(255) as u8;
+        Ok(Self {
+            input: InputHandle::new(image)?,
+            decode: DecodeOptions::to_core(decode)?,
+            min_alpha,
+        })
+    }
+
+    fn run(&self) -> BindingResult<Option<anyformat_image::Rect>> {
+        let loaded = self.input.core()?.load(&self.decode)?;
+        Ok(anyformat_image::alpha_bounds(
+            loaded.image(),
+            self.min_alpha,
+        ))
+    }
+}
+
+pub struct AlphaBoundsTask {
+    job: AlphaBoundsJob,
+}
+
+impl Task for AlphaBoundsTask {
+    type Output = std::result::Result<Option<anyformat_image::Rect>, BindingError>;
+    type JsValue = Option<Rect>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(self.job.run())
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        let rect = output.map_err(|error| to_js_error(&env, error))?;
+        Ok(rect.map(Rect::from))
+    }
+}
+
+/// Returns the smallest rectangle that contains every pixel whose alpha is
+/// `minAlpha` or more. Returns `null` when there is no such pixel.
+#[napi(
+    ts_args_type = "image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null"
+)]
+pub fn alpha_bounds_sync(
+    env: Env,
+    image: ImageInput,
+    options: Option<AlphaBoundsOptions>,
+) -> Result<Option<Rect>> {
+    let rect = sync_result(
+        &env,
+        AlphaBoundsJob::new(image, options).and_then(|job| job.run()),
+    )?;
+    Ok(rect.map(Rect::from))
+}
+
+/// Returns the bounds of the pixels with a minimum alpha on the thread pool.
+#[napi(
+    ts_args_type = "image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null",
+    ts_return_type = "Promise<Rect | null>"
+)]
+pub fn alpha_bounds(
+    env: Env,
+    image: ImageInput,
+    options: Option<AlphaBoundsOptions>,
+) -> Result<AsyncTask<AlphaBoundsTask>> {
+    let job = sync_result(&env, AlphaBoundsJob::new(image, options))?;
+    Ok(AsyncTask::new(AlphaBoundsTask {
+        job: AlphaBoundsJob {
+            input: job.input.into_owned(),
+            ..job
+        },
+    }))
 }

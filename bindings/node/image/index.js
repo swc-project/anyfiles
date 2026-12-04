@@ -102,16 +102,33 @@ function normalizeRawImage(name, value) {
 
 function normalizeImageInput(name, value) {
   if (isUint8Array(value)) return value
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value === null || typeof value !== 'object') {
+    throw invalidType(`"${name}" argument`, 'a Uint8Array (an encoded file) or a raw image object', value)
+  }
+  return normalizeRawImage(name, value)
+}
+
+// Normalizes an input of `compareImages`, and names the input in an error, as
+// the errors of the native code do.
+function normalizeCompareInput(name, value) {
   try {
-    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value === null || typeof value !== 'object') {
-      throw invalidType(`"${name}" argument`, 'a Uint8Array (an encoded file) or a raw image object', value)
-    }
-    return normalizeRawImage(name, value)
+    return normalizeImageInput(name, value)
   } catch (error) {
-    // Name the input, as the errors of the native code do.
     if (error.code === 'ERR_INVALID_ARG_TYPE') error.input = name
     throw error
   }
+}
+
+// Returns a plain copy of a rectangle. Throws for a property of a wrong type.
+function normalizeRect(name, value) {
+  if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) {
+    throw invalidType(`"${name}" argument`, 'an object with x, y, width, and height', value)
+  }
+  const { x, y, width, height } = value
+  for (const [key, item] of [['x', x], ['y', y], ['width', width], ['height', height]]) {
+    if (typeof item !== 'number') throw invalidType(`"${name}.${key}" property`, 'a number', item)
+  }
+  return { x, y, width, height }
 }
 
 // The type of each option. The native code checks the values, and these
@@ -163,6 +180,17 @@ const COMPARE_OPTIONS = {
   decode: DECODE_OPTIONS,
   diff: { or: STRING, options: ENCODE_OPTIONS },
 }
+const OUTPUT = { or: STRING, options: ENCODE_OPTIONS }
+const RESIZE_OPTIONS = {
+  width: NUMBER,
+  height: NUMBER,
+  fit: STRING,
+  filter: STRING,
+  decode: DECODE_OPTIONS,
+  output: OUTPUT,
+}
+const CROP_OPTIONS = { decode: DECODE_OPTIONS, output: OUTPUT }
+const ALPHA_BOUNDS_OPTIONS = { minAlpha: NUMBER, decode: DECODE_OPTIONS }
 
 // Returns a plain copy of an options object for the native function. A
 // property that is null or undefined is left out, so that it has its default
@@ -184,7 +212,7 @@ function normalizeOptions(options, schema, name) {
 
 function normalizeOption(value, type, name) {
   if (type.or) {
-    // `diff`: a string ('raw') or encode options.
+    // `diff` and `output`: a string ('raw') or encode options.
     if (type.or.test(value)) return value
     if (typeof value !== 'object') throw invalidType(`"${name}" property`, `${type.or.name} or an object`, value)
     const options = normalizeOptions(value, type.options, name)
@@ -200,7 +228,8 @@ function normalizeOption(value, type, name) {
 
 // Wraps a native function. `prepare` checks and copies the arguments before
 // the options. `optionsIndex` is the position of the options argument, and
-// `schema` describes it. The options of `encode` are required.
+// `schema` describes it. `required` makes the options argument required, as
+// for `encode` and `resize`.
 function wrap(fn, isAsync, prepare, optionsIndex = -1, schema = null, required = false) {
   return function wrapped(...args) {
     // The native code rejects the promise from the event loop, so the error
@@ -216,7 +245,7 @@ function wrap(fn, isAsync, prepare, optionsIndex = -1, schema = null, required =
           throw invalidOptions('"options" argument', options)
         }
         args[optionsIndex] = normalizeOptions(options, schema, 'options')
-        if (required && args[optionsIndex].format === undefined) {
+        if (schema === ENCODE_OPTIONS && args[optionsIndex].format === undefined) {
           throw invalidType('"options.format" property', "a string, for example 'png'", undefined)
         }
       }
@@ -246,8 +275,15 @@ const checkImage = (args) => {
   args[0] = normalizeRawImage('image', args[0])
 }
 const checkInputs = (args) => {
-  args[0] = normalizeImageInput('a', args[0])
-  args[1] = normalizeImageInput('b', args[1])
+  args[0] = normalizeCompareInput('a', args[0])
+  args[1] = normalizeCompareInput('b', args[1])
+}
+const checkInput = (args) => {
+  args[0] = normalizeImageInput('image', args[0])
+}
+const checkInputAndRect = (args) => {
+  args[0] = normalizeImageInput('image', args[0])
+  args[1] = normalizeRect('rect', args[1])
 }
 
 module.exports.detect = wrap(binding.detect, false, checkData)
@@ -264,3 +300,9 @@ module.exports.encode = wrap(binding.encode, true, checkImage, 1, ENCODE_OPTIONS
 module.exports.encodeSync = wrap(binding.encodeSync, false, checkImage, 1, ENCODE_OPTIONS, true)
 module.exports.compareImages = wrap(binding.compareImages, true, checkInputs, 2, COMPARE_OPTIONS)
 module.exports.compareImagesSync = wrap(binding.compareImagesSync, false, checkInputs, 2, COMPARE_OPTIONS)
+module.exports.resize = wrap(binding.resize, true, checkInput, 1, RESIZE_OPTIONS, true)
+module.exports.resizeSync = wrap(binding.resizeSync, false, checkInput, 1, RESIZE_OPTIONS, true)
+module.exports.crop = wrap(binding.crop, true, checkInputAndRect, 2, CROP_OPTIONS)
+module.exports.cropSync = wrap(binding.cropSync, false, checkInputAndRect, 2, CROP_OPTIONS)
+module.exports.alphaBounds = wrap(binding.alphaBounds, true, checkInput, 1, ALPHA_BOUNDS_OPTIONS)
+module.exports.alphaBoundsSync = wrap(binding.alphaBoundsSync, false, checkInput, 1, ALPHA_BOUNDS_OPTIONS)

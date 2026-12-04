@@ -9,6 +9,23 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+/** Returns the bounds of the pixels with a minimum alpha on the thread pool. */
+export declare function alphaBounds(image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null): Promise<Rect | null>
+
+/** Options of `alphaBounds`. */
+export interface AlphaBoundsOptions {
+  /** From 0 to 255. */
+  minAlpha?: number
+  /** The decode options for an input that is an encoded file. */
+  decode?: DecodeOptions
+}
+
+/**
+ * Returns the smallest rectangle that contains every pixel whose alpha is
+ * `minAlpha` or more. Returns `null` when there is no such pixel.
+ */
+export declare function alphaBoundsSync(image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null): Rect | null
+
 /** Compares two images on the thread pool. */
 export declare function compareImages(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: CompareOptions | undefined | null): Promise<CompareResult>
 
@@ -64,6 +81,20 @@ export interface CompareResult {
   /** The encoded diff image when `diff` is encode options. */
   diffEncoded: Buffer | null
 }
+
+/** Copies a rectangle of an image on the thread pool. */
+export declare function crop(image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null): Promise<RawImage | Buffer>
+
+/** Options of `crop`. */
+export interface CropOptions {
+  /** The decode options for an input that is an encoded file. */
+  decode?: DecodeOptions
+  /** 'raw' or encode options. */
+  output?: 'raw' | EncodeOptions | null
+}
+
+/** Copies a rectangle of an image that is a raw image or an encoded file. */
+export declare function cropSync(image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null): RawImage | Buffer
 
 /** Decodes an encoded image on the thread pool. */
 export declare function decode(data: Uint8Array, options?: DecodeOptions | undefined | null): Promise<DecodedImage>
@@ -239,6 +270,40 @@ export interface Rect {
   /** The height. */
   height: number
 }
+
+/** A rectangle from JavaScript. */
+export interface RectInput {
+  /** The left edge. */
+  x: number
+  /** The top edge. */
+  y: number
+  /** The width. */
+  width: number
+  /** The height. */
+  height: number
+}
+
+/** Resizes an image on the thread pool. */
+export declare function resize(image: Uint8Array | RawImageInput, options: ResizeOptions): Promise<RawImage | Buffer>
+
+/** Options of `resize`. */
+export interface ResizeOptions {
+  /** The target width. */
+  width?: number
+  /** The target height. */
+  height?: number
+  /** 'fill', 'inside', or 'outside'. */
+  fit?: string
+  /** 'box' or 'nearest'. */
+  filter?: string
+  /** The decode options for an input that is an encoded file. */
+  decode?: DecodeOptions
+  /** 'raw' or encode options. */
+  output?: 'raw' | EncodeOptions | null
+}
+
+/** Resizes an image that is a raw image or an encoded file. */
+export declare function resizeSync(image: Uint8Array | RawImageInput, options: ResizeOptions): RawImage | Buffer
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>

@@ -2,8 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  alphaBounds,
+  alphaBoundsSync,
   compareImages,
   compareImagesSync,
+  crop,
+  cropSync,
   decode,
   decodeSync,
   detect,
@@ -12,6 +16,8 @@ import {
   formatSupport,
   readImageInfo,
   readImageInfoSync,
+  resize,
+  resizeSync,
   supportedFormats,
 } from '../index.js'
 
@@ -417,3 +423,226 @@ test('checks the properties of raw images and keeps errors of the caller', () =>
     message: 'the images have different dimensions: a is 2x2, b is 2x3',
   })
 })
+
+// A small pseudo-random generator, so that the failures can be repeated.
+function random(seed) {
+  let state = seed
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state >>> 8
+  }
+}
+
+function noise(next, width, height) {
+  const data = new Uint8Array(width * height * 4)
+  for (let i = 0; i < data.length; i++) data[i] = next() & 255
+  return { width, height, data }
+}
+
+// The reference of the box filter (issue #17).
+function boxResample(source, sourceWidth, sourceHeight, target, targetWidth, targetHeight) {
+  const xRatio = sourceWidth / targetWidth
+  const yRatio = sourceHeight / targetHeight
+  for (let ty = 0; ty < targetHeight; ty += 1) {
+    const y0 = Math.floor(ty * yRatio)
+    const y1 = Math.min(sourceHeight, Math.max(y0 + 1, Math.floor((ty + 1) * yRatio)))
+    for (let tx = 0; tx < targetWidth; tx += 1) {
+      const x0 = Math.floor(tx * xRatio)
+      const x1 = Math.min(sourceWidth, Math.max(x0 + 1, Math.floor((tx + 1) * xRatio)))
+      let r = 0, g = 0, b = 0, a = 0, count = 0
+      for (let y = y0; y < y1; y += 1) {
+        let offset = (y * sourceWidth + x0) * 4
+        for (let x = x0; x < x1; x += 1) {
+          r += source[offset]; g += source[offset + 1]; b += source[offset + 2]; a += source[offset + 3]
+          offset += 4
+          count += 1
+        }
+      }
+      const at = (ty * targetWidth + tx) * 4
+      target[at] = Math.round(r / count)
+      target[at + 1] = Math.round(g / count)
+      target[at + 2] = Math.round(b / count)
+      target[at + 3] = Math.round(a / count)
+    }
+  }
+}
+
+function referenceResize(image, width, height) {
+  const target = new Uint8Array(width * height * 4)
+  boxResample(image.data, image.width, image.height, target, width, height)
+  return target
+}
+
+// The reference of alphaBounds (issue #18).
+function referenceAlphaBounds({ width, height, data }, minAlpha = 255) {
+  let left = width, top = height, right = -1, bottom = -1
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (data[(y * width + x) * 4 + 3] < minAlpha) continue
+      if (x < left) left = x
+      if (x > right) right = x
+      if (y < top) top = y
+      if (y > bottom) bottom = y
+    }
+  }
+  return right < 0 ? null : { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }
+}
+
+test('resizes with the box filter as the reference does', async () => {
+  const next = random(17)
+  const sizes = [
+    // Integer ratios, non-integer ratios, a ratio of 1, upscaling, and mixed.
+    [[8, 6], [4, 3]],
+    [[30, 18], [15, 9]],
+    [[30, 18], [8, 5]],
+    [[17, 13], [5, 4]],
+    [[9, 9], [9, 9]],
+    [[3, 2], [8, 7]],
+    [[16, 3], [6, 9]],
+    [[128, 1947], [5, 77]],
+  ]
+  for (let i = 0; i < 60; i++) {
+    sizes.push([[1 + (next() % 50), 1 + (next() % 50)], [1 + (next() % 50), 1 + (next() % 50)]])
+  }
+  for (const [[sw, sh], [tw, th]] of sizes) {
+    const image = noise(next, sw, sh)
+    const expected = referenceResize(image, tw, th)
+    const result = resizeSync(image, { width: tw, height: th, filter: 'box' })
+    assert.equal(result.width, tw)
+    assert.equal(result.height, th)
+    assert.equal(result.pixelFormat, 'rgba8')
+    assert.ok(Buffer.isBuffer(result.data))
+    assert.deepEqual(new Uint8Array(result.data), expected, `${sw}x${sh} -> ${tw}x${th}`)
+    const asyncResult = await resize(image, { width: tw, height: th })
+    assert.deepEqual(new Uint8Array(asyncResult.data), expected)
+  }
+})
+
+test('resizes an encoded file to an encoded file', async () => {
+  const image = noise(random(3), 40, 30)
+  const png = encodeSync(image, { format: 'png' })
+  const output = await resize(png, { width: 20, output: { format: 'png', compression: 'fastest' } })
+  assert.ok(Buffer.isBuffer(output))
+  const decoded = decodeSync(output)
+  assert.equal(decoded.width, 20)
+  assert.equal(decoded.height, 15)
+  assert.deepEqual(new Uint8Array(decoded.data), referenceResize(image, 20, 15))
+  const raw = resizeSync(png, { width: 20, height: 15, output: 'raw' })
+  assert.deepEqual(raw.data, decoded.data)
+})
+
+test('copies an image of the requested size', () => {
+  const image = noise(random(4), 6, 5)
+  for (const filter of ['box', 'nearest']) {
+    const result = resizeSync(image, { width: 6, height: 5, filter })
+    assert.deepEqual(new Uint8Array(result.data), image.data)
+    assert.notEqual(result.data.buffer, image.data.buffer)
+  }
+})
+
+test('keeps the aspect ratio', () => {
+  const image = solid(2880, 1800, [1, 2, 3, 4])
+  const size = (options) => {
+    const { width, height } = resizeSync(image, { ...options, filter: 'nearest' })
+    return [width, height]
+  }
+  assert.deepEqual(size({ width: 768 }), [768, 480])
+  assert.deepEqual(size({ height: 480 }), [768, 480])
+  assert.deepEqual(size({ width: 768, height: 768, fit: 'inside' }), [768, 480])
+  assert.deepEqual(size({ width: 768, height: 768, fit: 'outside' }), [1229, 768])
+  assert.deepEqual(size({ width: 100, height: 100 }), [100, 100])
+})
+
+test('resizes with the nearest filter', () => {
+  const image = { width: 4, height: 1, data: Uint8Array.from({ length: 16 }, (_, i) => i) }
+  const result = resizeSync(image, { width: 2, height: 1, filter: 'nearest' })
+  assert.deepEqual([...result.data], [4, 5, 6, 7, 12, 13, 14, 15])
+})
+
+test('validates resize options', async () => {
+  const image = solid(4, 4, [0, 0, 0, 255])
+  const invalid = { code: 'ERR_INVALID_ARG_VALUE' }
+  assert.throws(() => resizeSync(image, {}), invalid)
+  assert.throws(() => resizeSync(image, { width: 0 }), invalid)
+  assert.throws(() => resizeSync(image, { width: 1.5 }), invalid)
+  assert.throws(() => resizeSync(image, { width: 2 ** 31 }), invalid)
+  assert.throws(() => resizeSync(image, { width: 2, filter: 'lanczos' }), invalid)
+  assert.throws(() => resizeSync(image, { width: 2, fit: 'cover' }), invalid)
+  assert.throws(() => resizeSync(image, { width: 2, output: 'png' }), invalid)
+  assert.throws(() => resizeSync(image, null), { code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(() => resizeSync(image, { width: '2' }), { code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(() => resizeSync(new Float32Array(4), { width: 2 }), { code: 'ERR_INVALID_ARG_TYPE' })
+  await assert.rejects(resize(image, {}), invalid)
+  await assert.rejects(resize(encoder.encode('plain text'), { width: 2 }), (error) => {
+    assert.equal(error.code, 'ERR_UNSUPPORTED_FORMAT')
+    assert.equal(error.input, undefined)
+    return true
+  })
+})
+
+test('crops an image', async () => {
+  const image = noise(random(5), 7, 6)
+  const rect = { x: 2, y: 1, width: 4, height: 3 }
+  const expected = new Uint8Array(4 * 3 * 4)
+  for (let y = 0; y < 3; y++) {
+    expected.set(image.data.subarray(((y + 1) * 7 + 2) * 4, ((y + 1) * 7 + 6) * 4), y * 16)
+  }
+  const result = cropSync(image, rect)
+  assert.deepEqual([result.width, result.height, result.pixelFormat], [4, 3, 'rgba8'])
+  assert.deepEqual(new Uint8Array(result.data), expected)
+  assert.deepEqual(new Uint8Array((await crop(image, rect)).data), expected)
+
+  const png = encodeSync(image, { format: 'png' })
+  const encoded = await crop(png, rect, { output: { format: 'png' } })
+  assert.deepEqual(new Uint8Array(decodeSync(encoded).data), expected)
+
+  const invalid = { code: 'ERR_INVALID_ARG_VALUE' }
+  assert.throws(() => cropSync(image, { ...rect, x: 4 }), invalid)
+  assert.throws(() => cropSync(image, { ...rect, width: 0 }), invalid)
+  assert.throws(() => cropSync(image, { ...rect, x: -1 }), invalid)
+  assert.throws(() => cropSync(image, { ...rect, y: 0.5 }), invalid)
+  assert.throws(() => cropSync(image, null), { code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(() => cropSync(image, { ...rect, x: '1' }), { code: 'ERR_INVALID_ARG_TYPE' })
+  await assert.rejects(crop(image, { ...rect, height: 10 }), invalid)
+})
+
+test('finds the bounds of pixels with a minimum alpha as the reference does', async () => {
+  const next = random(18)
+  for (let i = 0; i < 200; i++) {
+    const image = noise(next, 1 + (next() % 16), 1 + (next() % 16))
+    const density = next() % 64
+    for (let p = 3; p < image.data.length; p += 4) {
+      if (next() % 64 >= density) image.data[p] = next() % 200
+    }
+    for (const minAlpha of [undefined, 0, 1, 128, 200, 255]) {
+      const expected = referenceAlphaBounds(image, minAlpha)
+      assert.deepEqual(alphaBoundsSync(image, { minAlpha }), expected)
+      assert.deepEqual(await alphaBounds(image, { minAlpha }), expected)
+    }
+  }
+})
+
+test('finds the bounds of transparent and opaque images', async () => {
+  const transparent = solid(5, 4, [10, 20, 30, 254])
+  assert.equal(alphaBoundsSync(transparent), null)
+  assert.equal(await alphaBounds(transparent), null)
+  assert.deepEqual(alphaBoundsSync(transparent, { minAlpha: 254 }), { x: 0, y: 0, width: 5, height: 4 })
+  const opaque = solid(5, 4, [10, 20, 30, 255])
+  assert.deepEqual(alphaBoundsSync(opaque), { x: 0, y: 0, width: 5, height: 4 })
+
+  // A window with a shadow, as an encoded file, then a crop to its bounds.
+  const capture = solid(9, 8, [0, 0, 0, 60])
+  for (let y = 2; y < 6; y++) {
+    for (let x = 3; x < 8; x++) capture.data.set([200, 100, 50, 255], (y * 9 + x) * 4)
+  }
+  const png = encodeSync(capture, { format: 'png' })
+  const bounds = await alphaBounds(png)
+  assert.deepEqual(bounds, { x: 3, y: 2, width: 5, height: 4 })
+  const window = cropSync(png, bounds)
+  assert.ok(window.data.every((value, i) => value === [200, 100, 50, 255][i % 4]))
+
+  assert.throws(() => alphaBoundsSync(opaque, { minAlpha: 256 }), { code: 'ERR_INVALID_ARG_VALUE' })
+  assert.throws(() => alphaBoundsSync(opaque, { minAlpha: -1 }), { code: 'ERR_INVALID_ARG_VALUE' })
+  await assert.rejects(alphaBounds(encoder.encode('plain text')), { code: 'ERR_UNSUPPORTED_FORMAT' })
+})
+

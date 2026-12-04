@@ -268,6 +268,7 @@ export interface CompareOptions {
   diff?: 'raw' | EncodeOptions | null | undefined
 }
 
+/** A rectangle in pixels. */
 export interface Rect {
   x: number
   y: number
@@ -336,3 +337,99 @@ export declare function compareImagesSync(
   options: CompareOptions & { diff: EncodeOptions },
 ): CompareResultWithEncoded
 export declare function compareImagesSync(a: ImageInput, b: ImageInput, options?: CompareOptions | null): CompareResult
+
+/**
+ * The output of a function that makes an image. 'raw' returns a raw image.
+ * Encode options return an encoded file.
+ */
+export type ImageOutput = 'raw' | EncodeOptions
+
+/**
+ * The resampling filter of `resize`.
+ *
+ * - 'box': area average. Each channel of a target pixel, alpha too, is the
+ *   mean of the source pixels that the target pixel covers, rounded half up.
+ *   The channels are not premultiplied. When the target is larger than the
+ *   source, each target pixel takes one source pixel.
+ * - 'nearest': each target pixel takes the source pixel nearest to its
+ *   center.
+ */
+export type ResizeFilter = 'box' | 'nearest'
+
+/**
+ * How `resize` uses `width` and `height` when both are set.
+ *
+ * - 'fill': use both. The aspect ratio can change.
+ * - 'inside': keep the aspect ratio. The result is as large as possible, but
+ *   not wider than `width` or higher than `height`.
+ * - 'outside': keep the aspect ratio. The result is as small as possible, but
+ *   not narrower than `width` or lower than `height`.
+ */
+export type ResizeFit = 'fill' | 'inside' | 'outside'
+
+export interface ResizeOptions {
+  /**
+   * The target width, an integer from 1 to 2^31 - 1. Set `width`, `height`,
+   * or both. When only one is set, the other keeps the aspect ratio.
+   */
+  width?: number | null | undefined
+  /** The target height, an integer from 1 to 2^31 - 1. */
+  height?: number | null | undefined
+  /** Default: 'fill'. */
+  fit?: ResizeFit | null | undefined
+  /** Default: 'box'. */
+  filter?: ResizeFilter | null | undefined
+  /** The decode options for an input that is an encoded file. */
+  decode?: DecodeOptions | null | undefined
+  /** Default: 'raw'. */
+  output?: ImageOutput | null | undefined
+}
+
+/**
+ * Resizes an image. The input is a raw image or an encoded file. The result
+ * is a raw image, or an encoded file when `output` is encode options. An
+ * image that already has the target size gives a copy of its pixels.
+ */
+export declare function resize(image: ImageInput, options: ResizeOptions & { output: EncodeOptions }): Promise<OwnedBuffer>
+export declare function resize(image: ImageInput, options: ResizeOptions): Promise<RawImageBuffer>
+/** The synchronous form of `resize`. */
+export declare function resizeSync(image: ImageInput, options: ResizeOptions & { output: EncodeOptions }): OwnedBuffer
+export declare function resizeSync(image: ImageInput, options: ResizeOptions): RawImageBuffer
+
+export interface CropOptions {
+  /** The decode options for an input that is an encoded file. */
+  decode?: DecodeOptions | null | undefined
+  /** Default: 'raw'. */
+  output?: ImageOutput | null | undefined
+}
+
+/**
+ * Copies the pixels in `rect` to a new image. The input is a raw image or an
+ * encoded file. `rect` must be inside the image, and its width and height
+ * must be 1 or more. The result of `alphaBounds` is a valid `rect`.
+ */
+export declare function crop(
+  image: ImageInput,
+  rect: Rect,
+  options: CropOptions & { output: EncodeOptions },
+): Promise<OwnedBuffer>
+export declare function crop(image: ImageInput, rect: Rect, options?: CropOptions | null): Promise<RawImageBuffer>
+/** The synchronous form of `crop`. */
+export declare function cropSync(image: ImageInput, rect: Rect, options: CropOptions & { output: EncodeOptions }): OwnedBuffer
+export declare function cropSync(image: ImageInput, rect: Rect, options?: CropOptions | null): RawImageBuffer
+
+export interface AlphaBoundsOptions {
+  /** An integer from 0 to 255. Default: 255. */
+  minAlpha?: number | null | undefined
+  /** The decode options for an input that is an encoded file. */
+  decode?: DecodeOptions | null | undefined
+}
+
+/**
+ * Returns the smallest rectangle that contains every pixel whose alpha is
+ * `minAlpha` or more. Returns `null` when there is no such pixel. The input
+ * is a raw image or an encoded file.
+ */
+export declare function alphaBounds(image: ImageInput, options?: AlphaBoundsOptions | null): Promise<Rect | null>
+/** The synchronous form of `alphaBounds`. */
+export declare function alphaBoundsSync(image: ImageInput, options?: AlphaBoundsOptions | null): Rect | null
