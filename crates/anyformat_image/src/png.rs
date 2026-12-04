@@ -136,9 +136,6 @@ impl PngEncodeColorType {
 }
 
 /// The compression level of an encoded PNG file.
-///
-/// The encoder compresses chunks of the data on several threads. The output
-/// does not depend on the number of threads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PngCompression {

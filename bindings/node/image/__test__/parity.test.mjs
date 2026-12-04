@@ -146,9 +146,9 @@ test('compares images with the same results as pixelmatch', () => {
   assert.equal(compared, 27 * 3 * 4)
 })
 
-// The comparison splits a large image into bands of rows and runs them on
-// several threads. These images have many bands, and differences and
-// anti-aliased edges cross the band boundaries.
+// The comparison skips identical rows and draws the gray background one
+// row at a time. These large images have many rows with differences and
+// anti-aliased edges, and many identical rows.
 test('compares large images with the same results as pixelmatch', () => {
   const rnd = random(5)
   const width = 640

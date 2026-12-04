@@ -1,10 +1,5 @@
 //! The scanline filters of the PNG encoder.
 
-use rayon::prelude::*;
-
-/// The number of bytes of filtered rows in one task of the thread pool.
-const BAND_BYTES: usize = 1 << 16;
-
 /// A filter type of the PNG specification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowFilter {
@@ -32,30 +27,19 @@ pub(super) enum FilterMode {
 pub(super) fn filter_image(data: &[u8], stride: usize, bpp: usize, mode: FilterMode) -> Vec<u8> {
     let height = data.len() / stride;
     let mut out = vec![0; height * (stride + 1)];
-    let band_rows = (BAND_BYTES / (stride + 1)).max(1);
-    let filter_band = |(band, out): (usize, &mut [u8])| {
-        let mut rows = Rows::new(stride);
-        for (row, out) in out.chunks_exact_mut(stride + 1).enumerate() {
-            let y = band * band_rows + row;
-            let previous = y
-                .checked_sub(1)
-                .map(|y| &data[y * stride..(y + 1) * stride]);
-            let current = &data[y * stride..(y + 1) * stride];
-            match bpp {
-                1 => rows.filter::<1>(previous, current, mode, out),
-                2 => rows.filter::<2>(previous, current, mode, out),
-                3 => rows.filter::<3>(previous, current, mode, out),
-                4 => rows.filter::<4>(previous, current, mode, out),
-                _ => unreachable!("8-bit samples have 1 to 4 bytes in a pixel"),
-            }
+    let mut rows = Rows::new(stride);
+    for (y, out) in out.chunks_exact_mut(stride + 1).enumerate() {
+        let previous = y
+            .checked_sub(1)
+            .map(|y| &data[y * stride..(y + 1) * stride]);
+        let current = &data[y * stride..(y + 1) * stride];
+        match bpp {
+            1 => rows.filter::<1>(previous, current, mode, out),
+            2 => rows.filter::<2>(previous, current, mode, out),
+            3 => rows.filter::<3>(previous, current, mode, out),
+            4 => rows.filter::<4>(previous, current, mode, out),
+            _ => unreachable!("8-bit samples have 1 to 4 bytes in a pixel"),
         }
-    };
-    if height > band_rows {
-        out.par_chunks_mut(band_rows * (stride + 1))
-            .enumerate()
-            .for_each(filter_band);
-    } else {
-        filter_band((0, &mut out));
     }
     out
 }

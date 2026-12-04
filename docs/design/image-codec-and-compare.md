@@ -423,9 +423,7 @@ PNG notes:
 - The encoded bytes are not identical to the bytes of pngjs, because the
   deflate implementation is different. The decoded pixels are identical.
 - `compression` selects a zlib level: `'none'` 0, `'fastest'` 1, `'fast'` 3,
-  `'balanced'` 6, and `'high'` 9. The encoder compresses chunks of the data
-  on several threads (see "Implementation notes"). The output does not
-  depend on the number of threads.
+  `'balanced'` 6, and `'high'` 9.
 - The option names are not the pngjs names (`deflateLevel`,
   `deflateStrategy`, `filterType`). The zlib parameters of pngjs do not map
   directly to the Rust deflate implementation. The migration table below maps
@@ -759,14 +757,12 @@ pub mod compare {
   Compare `zune-png` in the benchmarks before the final decision. The
   decoder spends most of its time in `fdeflate`, which was as fast as
   libdeflate on the measured files.
-- **PNG encoder.** The encoder writes the chunks itself, because the encoder
-  of the `png` crate runs on one thread. The scanline filters run in bands of
-  rows on the thread pool. The adaptive filter selects, for each row, the
-  filter with the smallest sum of absolute values, as libpng and the `png`
-  crate do. The zlib stream is made in 256 KiB chunks on the thread pool with
-  [`zlib-rs`](https://crates.io/crates/zlib-rs) through `flate2`, with the
-  method of pigz: each chunk uses the last 32 KiB of the previous chunk as
-  its dictionary and ends with a sync flush.
+- **PNG encoder.** The encoder writes the chunks itself. The adaptive
+  filter selects, for each row, the filter with the smallest sum of absolute
+  values, as libpng and the `png` crate do, and its loops vectorize.
+  [`zlib-rs`](https://crates.io/crates/zlib-rs) (through `flate2`)
+  compresses the filtered rows. It was faster than `miniz_oxide`, which the
+  encoder of the `png` crate uses.
 - **Comparison.** Port pixelmatch (ISC license) to Rust. Keep the license
   notice in the source file. Each algorithm is a separate module, because the
   three versions differ in the color metric, the background, and the
@@ -787,19 +783,8 @@ pub mod compare {
   or the YIQ metric. The OKLab metric uses a cache and lookup tables, so it
   stays scalar.
 - **Threads.** The Node.js asynchronous functions use napi-rs `AsyncTask` on
-  the libuv thread pool. Inside one call, the Rust code uses the global
-  rayon thread pool, which has one thread for each CPU core:
-  - `compare` splits the image into bands of 16384 pixels. The
-    anti-aliasing detector only reads the inputs, so the bands are
-    independent. Each thread has its own metric cache, and the counts and
-    the bounds are merged at the end. Images with one band run on the
-    calling thread.
-  - The PNG encoder filters and compresses in parallel (see above).
-  - `compareImages` decodes two encoded inputs on two threads.
-  - Inflate is sequential, so one decode uses one thread.
-
-  The `RAYON_NUM_THREADS` environment variable limits the pool. See "Open
-  questions".
+  the libuv thread pool. One call runs on one thread. See "Open questions"
+  for parallel work inside one call.
 - **Input buffers of asynchronous calls.** The asynchronous functions do not
   copy the input buffers. The caller must not change an input buffer before
   the `Promise` settles. `fs.write` of Node.js has the same rule.
@@ -907,21 +892,26 @@ For each new format, compare with `sharp` in Node.js and Pillow in Python.
 
 A measurement on one Apple Silicon Mac (18 cores) with Node.js 24 and a
 release build, with one synthetic 1920 x 1080 screenshot and a changed copy.
-The PNG input files were written by pngjs. The last column limits the
-thread pool with `RAYON_NUM_THREADS=1`.
+The PNG input files were written by pngjs. Both packages use one thread.
 
-| Operation                                  | pngjs / pixelmatch 8 | This package | One thread |
-| ------------------------------------------ | -------------------- | ------------ | ---------- |
-| Decode PNG                                 | 34.8 ms              | 9.1 ms       | 8.8 ms     |
-| Encode PNG (`'balanced'`)                  | 72.3 ms              | 2.5 ms       | 22.4 ms    |
-| Compare raw images with a diff image       | 14.3 ms              | 1.0 ms       | 3.9 ms     |
-| Decode two files, compare, encode the diff | 135.0 ms             | 11.8 ms      | 42.4 ms    |
+| Operation                                  | pngjs / pixelmatch 8 | This package |
+| ------------------------------------------ | -------------------- | ------------ |
+| Decode PNG                                 | 33.0 ms              | 8.3 ms       |
+| Encode PNG (`'balanced'`)                  | 70.3 ms              | 21.1 ms      |
+| Compare raw images with a diff image       | 14.2 ms              | 3.6 ms       |
+| Decode two files, compare, encode the diff | 132.0 ms             | 41.1 ms      |
 
 The diff counts were identical. pngjs writes with zlib level 9 and the RLE
 strategy, which gives many short matches and makes the inflate slow. A file
-from this encoder decodes in 2.5 ms (pngjs: 16 ms). The encoder made a file
-of 208 KiB at `'balanced'` and 175 KiB in 11 ms at `'high'`; pngjs made
-1118 KiB.
+from this encoder decodes in 2.6 ms (pngjs: 17 ms).
+
+| `compression` | Size     | Time     |
+| ------------- | -------- | -------- |
+| `'fastest'`   | 468 KiB  | 3.9 ms   |
+| `'fast'`      | 254 KiB  | 8.0 ms   |
+| `'balanced'`  | 208 KiB  | 21.9 ms  |
+| `'high'`      | 175 KiB  | 132.7 ms |
+| pngjs         | 1118 KiB | 70.3 ms  |
 
 ## Implementation order
 
@@ -934,7 +924,7 @@ are done.
 4. `compareImages` with `'pixelmatch8'`, raw and encoded inputs, and diff
    output.
 5. `'pixelmatch7'` and `'pixelmatch6'`.
-6. Benchmarks and parallel encoding and comparison.
+6. Benchmarks, the PNG encoder with zlib-rs, and a faster comparison loop.
 7. `readImageInfo` for the other formats that `detect` identifies.
 8. One pull request for each new format: the decoder first, then the encoder.
 
@@ -960,13 +950,16 @@ are done.
    the synchronous forms can have the original signatures.
 3. Is the default PNG compression `'balanced'` or `'high'`? pngjs uses
    level 9. Smaller diff files are less important than speed in a test run.
-   In the measurement above, `'balanced'` made a file of 208 KiB in 2.5 ms
-   and `'high'` 175 KiB in 11 ms. pngjs made 1118 KiB. The implementation
-   uses `'balanced'`.
-4. One call uses the whole rayon thread pool. This makes one call several
-   times faster, but many concurrent calls (for example, test workers in
-   separate processes) compete for the cores. Is `RAYON_NUM_THREADS` enough,
-   or does the API need a `threads` option?
+   In the measurement above, `'balanced'` made a file of 208 KiB in 22 ms,
+   and `'high'` made 175 KiB in 133 ms, which is slower than pngjs. zlib
+   level 4 made 224 KiB in 8 ms. The implementation uses `'balanced'`.
+4. Does one call use several threads? A prototype with the rayon thread
+   pool compared in bands of rows, filtered in bands, and compressed 256 KiB
+   chunks in parallel as pigz does. On 18 cores it made the encode about 9
+   times faster and the comparison about 4 times faster. Inflate is
+   sequential, so decode did not change. But concurrent calls (for example,
+   test workers in separate processes) compete for the cores. The first
+   version uses one thread for each call.
 5. Is `maxPixels` = 16384 * 16384 a good default? It allows a 1 GiB pixel
    buffer.
 6. Is the default `orientation` `'apply'`? Browsers apply the EXIF
