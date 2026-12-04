@@ -62,10 +62,23 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: pnpm turbo run test --filter='./bindings/python/*'
 
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@swc/anyformat-docs
+
   done:
     name: CI Done
     if: always()
-    needs: [rust, node, python]
+    needs: [rust, node, python, docs]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a required job did not succeed
