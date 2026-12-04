@@ -220,9 +220,9 @@ impl fmt::Display for ImageError {
             Self::InvalidImage { message } => write!(f, "invalid image: {message}"),
             Self::SizeMismatch { expected, actual } => write!(
                 f,
-                "the images have different dimensions: {expected} and {actual}"
+                "the images have different dimensions: a is {expected}, b is {actual}"
             ),
-            Self::InvalidArgument { message } => write!(f, "invalid argument: {message}"),
+            Self::InvalidArgument { message } => f.write_str(message),
             Self::Input { input, error } => write!(f, "input {}: {error}", input.as_str()),
         }
     }
