@@ -25,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          lfs: true
       - uses: ./.github/actions/setup
       - run: pnpm turbo run fmt:check lint:rust test:rust
 
@@ -37,6 +39,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          lfs: true
       - uses: ./.github/actions/setup
       - run: pnpm turbo run test --filter='./bindings/node/*'
       - name: Check that the generated bindings are committed
@@ -52,6 +56,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          lfs: true
       - uses: ./.github/actions/setup
       - uses: astral-sh/setup-uv@v10.4.2
       - run: pnpm turbo run test --filter='./bindings/python/*'
