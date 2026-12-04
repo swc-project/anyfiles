@@ -1,5 +1,5 @@
 // Checks that the results are identical to the npm packages that the API
-// replaces: pngjs 7.0.0, and pixelmatch 8.0.0, 7.2.0, and 6.0.0.
+// replaces: pngjs 7.0.0, and pixelmatch 8.0.0, 7.2.0, 6.0.0, and 5.3.0.
 
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 
 import pixelmatch8 from 'pixelmatch'
+import pixelmatch5 from 'pixelmatch-5'
 import pixelmatch6 from 'pixelmatch-6'
 import pixelmatch7 from 'pixelmatch-7'
 
@@ -116,6 +117,8 @@ const VERSIONS = [
   ['pixelmatch8', pixelmatch8],
   ['pixelmatch7', pixelmatch7],
   ['pixelmatch6', pixelmatch6],
+  // pixelmatch 5.3.0 has the same results as 6.0.0.
+  ['pixelmatch6', pixelmatch5],
 ]
 
 const OPTION_SETS = [
@@ -143,7 +146,7 @@ test('compares images with the same results as pixelmatch', () => {
       }
     }
   }
-  assert.equal(compared, 27 * 3 * 4)
+  assert.equal(compared, 27 * VERSIONS.length * 4)
 })
 
 // The comparison skips identical rows and draws the gray background one
