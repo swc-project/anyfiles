@@ -82,21 +82,36 @@ function checkFile(name, value) {
   if (!isUint8Array(value)) throw invalidType(`"${name}" argument`, 'a Uint8Array, for example a Buffer', value)
 }
 
-function checkRawImage(name, value) {
+// Returns a plain copy of a raw image, so that the native code reads each
+// property once. Throws for a property of a wrong type.
+function normalizeRawImage(name, value) {
   if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) {
     throw invalidType(`"${name}" argument`, 'a raw image object', value)
   }
-  if (!isPixelData(value.data)) {
-    throw invalidType(`"${name}.data" property`, 'a Uint8Array or a Uint8ClampedArray', value.data)
+  const { width, height, pixelFormat, data } = value
+  if (typeof width !== 'number') throw invalidType(`"${name}.width" property`, 'a number', width)
+  if (typeof height !== 'number') throw invalidType(`"${name}.height" property`, 'a number', height)
+  if (pixelFormat !== undefined && pixelFormat !== null && typeof pixelFormat !== 'string') {
+    throw invalidType(`"${name}.pixelFormat" property`, 'a string', pixelFormat)
   }
+  if (!isPixelData(data)) {
+    throw invalidType(`"${name}.data" property`, 'a Uint8Array or a Uint8ClampedArray', data)
+  }
+  return pixelFormat === undefined || pixelFormat === null ? { width, height, data } : { width, height, pixelFormat, data }
 }
 
-function checkImageInput(name, value) {
-  if (isUint8Array(value)) return
-  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value === null || typeof value !== 'object') {
-    throw invalidType(`"${name}" argument`, 'a Uint8Array (an encoded file) or a raw image object', value)
+function normalizeImageInput(name, value) {
+  if (isUint8Array(value)) return value
+  try {
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value === null || typeof value !== 'object') {
+      throw invalidType(`"${name}" argument`, 'a Uint8Array (an encoded file) or a raw image object', value)
+    }
+    return normalizeRawImage(name, value)
+  } catch (error) {
+    // Name the input, as the errors of the native code do.
+    if (error.code === 'ERR_INVALID_ARG_TYPE') error.input = name
+    throw error
   }
-  checkRawImage(name, value)
 }
 
 // The type of each option. The native code checks the values, and these
@@ -110,7 +125,7 @@ const STRINGS = {
 }
 const COLOR = {
   name: 'an array of three numbers',
-  test: (value) => Array.isArray(value) && value.every((item) => typeof item === 'number'),
+  test: (value) => Array.isArray(value) && Array.from(value).every((item) => typeof item === 'number'),
 }
 const PIXEL_MASK = { name: 'a Uint8Array or a Uint8ClampedArray', test: isPixelData }
 
@@ -183,17 +198,18 @@ function normalizeOption(value, type, name) {
   return value
 }
 
-// Wraps a native function. `check` checks the arguments before the options.
-// `optionsIndex` is the position of the options argument, and `schema`
-// describes it. The options of `encode` are required.
-function wrap(fn, isAsync, check, optionsIndex = -1, schema = null, required = false) {
+// Wraps a native function. `prepare` checks and copies the arguments before
+// the options. `optionsIndex` is the position of the options argument, and
+// `schema` describes it. The options of `encode` are required.
+function wrap(fn, isAsync, prepare, optionsIndex = -1, schema = null, required = false) {
   return function wrapped(...args) {
     // The native code rejects the promise from the event loop, so the error
     // has no stack frames. Record the frames of the call.
     const site = {}
     if (isAsync) Error.captureStackTrace(site, wrapped)
+    let result
     try {
-      if (check) check(args)
+      if (prepare) prepare(args)
       if (optionsIndex >= 0) {
         const options = args[optionsIndex]
         if (required && (options === undefined || options === null)) {
@@ -204,25 +220,34 @@ function wrap(fn, isAsync, check, optionsIndex = -1, schema = null, required = f
           throw invalidType('"options.format" property', "a string, for example 'png'", undefined)
         }
       }
-      const result = fn(...args)
-      if (!isAsync) return result
-      return result.catch((error) => {
-        throw withStack(normalizeError(error), site.stack)
-      })
+    } catch (error) {
+      // An error of the checks, or an error that a getter of the caller
+      // threw. Keep it as it is.
+      if (isAsync) return Promise.reject(error)
+      throw error
+    }
+    try {
+      result = fn(...args)
     } catch (error) {
       // An asynchronous function always returns a promise. The native
       // functions check their arguments before they start the work.
       if (isAsync) return Promise.reject(normalizeError(error))
       throw normalizeError(error)
     }
+    if (!isAsync) return result
+    return result.catch((error) => {
+      throw withStack(normalizeError(error), site.stack)
+    })
   }
 }
 
 const checkData = (args) => checkFile('data', args[0])
-const checkImage = (args) => checkRawImage('image', args[0])
+const checkImage = (args) => {
+  args[0] = normalizeRawImage('image', args[0])
+}
 const checkInputs = (args) => {
-  checkImageInput('a', args[0])
-  checkImageInput('b', args[1])
+  args[0] = normalizeImageInput('a', args[0])
+  args[1] = normalizeImageInput('b', args[1])
 }
 
 module.exports.detect = wrap(binding.detect, false, checkData)

@@ -395,3 +395,25 @@ test('records the stack of the call in asynchronous errors', async () => {
   }
   await assert.rejects(callerOfDecode(), (error) => error.stack.includes('callerOfDecode'))
 })
+
+test('checks the properties of raw images and keeps errors of the caller', () => {
+  const image = solid(2, 2, [0, 0, 0, 255])
+  assert.throws(() => encodeSync({ width: '2', height: 2, data: image.data }, { format: 'png' }), {
+    code: 'ERR_INVALID_ARG_TYPE',
+    message: 'The "image.width" property must be a number. Received type string',
+  })
+  assert.throws(() => compareImagesSync(image, { width: 2, height: 2 }), { code: 'ERR_INVALID_ARG_TYPE', input: 'b' })
+  const own = new TypeError('thrown by a getter')
+  const throwing = {
+    get width() {
+      throw own
+    },
+  }
+  assert.throws(
+    () => encodeSync(throwing, { format: 'png' }),
+    (error) => error === own && error.code === undefined,
+  )
+  assert.throws(() => compareImagesSync(image, solid(2, 3, [0, 0, 0, 255])), {
+    message: 'the images have different dimensions: a is 2x2, b is 2x3',
+  })
+})
