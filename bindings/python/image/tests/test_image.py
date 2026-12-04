@@ -247,3 +247,15 @@ def test_checks_the_header_of_identical_encoded_inputs() -> None:
     png = encode(solid(4, 4, (0, 0, 0, 255)), PngEncodeOptions())
     with pytest.raises(anyformat_image.ImageLimitError):
         compare_images(png, bytes(png), decode=DecodeOptions(max_pixels=8))
+
+
+def test_detects_bytes_like_objects() -> None:
+    for data in (bytearray(SAMPLE), memoryview(SAMPLE)):
+        result = anyformat_image.detect(data)
+        assert result is not None and result.format == "png"
+
+
+def test_exports_the_image_format_type() -> None:
+    from typing import get_args
+
+    assert set(get_args(anyformat_image.ImageFormat)) == set(anyformat_image.supported_formats())

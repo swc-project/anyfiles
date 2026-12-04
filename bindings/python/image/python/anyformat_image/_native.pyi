@@ -49,13 +49,13 @@ class DetectedFormat:
     def mime_type(self) -> str:
         """The most common MIME type of the format."""
 
-def detect(data: bytes) -> DetectedFormat | None:
+def detect(data: Buffer) -> DetectedFormat | None:
     """Identifies the image format of `data` from its leading bytes.
 
     Returns `None` when the format is not recognized.
     """
 
-def supported_formats() -> list[str]:
+def supported_formats() -> list[ImageFormat]:
     """Returns the identifiers of every format that `detect` can return."""
 
 @final
@@ -189,7 +189,7 @@ class PngDecodeOptions:
     def __init__(self, *, check_crc: bool = True) -> None: ...
     @property
     def check_crc(self) -> bool:
-        """Verify the CRC of each chunk."""
+        """Verify the CRC of the critical chunks: IHDR, PLTE, and IDAT."""
 
 @final
 class DecodeOptions:

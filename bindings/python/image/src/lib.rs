@@ -110,11 +110,14 @@ impl DetectedFormat {
 ///
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
-fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_image::detect(data).map(|format| DetectedFormat {
-        format: format.as_str(),
-        mime_type: format.mime_type(),
-    })
+fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
+    let data = bytes_of(data)?;
+    Ok(
+        anyformat_image::detect(data.as_bytes()).map(|format| DetectedFormat {
+            format: format.as_str(),
+            mime_type: format.mime_type(),
+        }),
+    )
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -452,7 +455,7 @@ impl DecodedImage {
 /// Decode options for PNG files.
 #[pyclass(frozen, get_all, module = "anyformat_image")]
 struct PngDecodeOptions {
-    /// Verify the CRC of each chunk.
+    /// Verify the CRC of the critical chunks: IHDR, PLTE, and IDAT.
     check_crc: bool,
 }
 

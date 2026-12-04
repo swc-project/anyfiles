@@ -5,6 +5,8 @@ extension module `anyformat_image._native` implements it. Optional feature
 packages will connect to the public API here.
 """
 
+from typing import Literal
+
 from ._native import (
     DEFAULT_MAX_PIXELS,
     FORMAT_SUPPORT,
@@ -33,6 +35,9 @@ from ._native import (
     supported_formats,
 )
 
+# The identifier of an image format, as `detect` returns it.
+ImageFormat = Literal["png", "jpeg", "gif", "webp", "avif", "heic", "jxl", "tiff", "bmp", "ico", "qoi"]
+
 # The encode options. A union of the option classes when there is more than
 # one output format.
 EncodeOptions = PngEncodeOptions
@@ -46,6 +51,7 @@ __all__ = [
     "DetectedFormat",
     "EncodeOptions",
     "FormatSupport",
+    "ImageFormat",
     "ImageDecodeError",
     "ImageEncodeError",
     "ImageInfo",
