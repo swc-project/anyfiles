@@ -326,7 +326,23 @@ fn encode_error(message: String) -> ImageError {
     }
 }
 
-fn image_info(info: &::png::Info<'_>) -> ImageInfo {
+/// Tells if the file has an `iCCP` chunk before the image data. The decoder
+/// skips the chunk, because a small chunk can expand to a large profile.
+fn has_iccp_chunk(data: &[u8]) -> bool {
+    let mut offset = 8;
+    while let Some(header) = data.get(offset..offset + 8) {
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        match &header[4..8] {
+            b"iCCP" => return true,
+            b"IDAT" | b"IEND" => return false,
+            _ => {}
+        }
+        offset = offset.saturating_add(length).saturating_add(12);
+    }
+    false
+}
+
+fn image_info(info: &::png::Info<'_>, data: &[u8]) -> ImageInfo {
     let has_alpha =
         info.color_type.samples() == 2 || info.color_type.samples() == 4 || info.trns.is_some();
     ImageInfo {
@@ -342,7 +358,7 @@ fn image_info(info: &::png::Info<'_>) -> ImageInfo {
             .as_deref()
             .and_then(parse_exif_orientation)
             .unwrap_or(1),
-        has_icc_profile: info.icc_profile.is_some(),
+        has_icc_profile: has_iccp_chunk(data),
         details: FormatDetails::Png(PngDetails {
             bit_depth: info.bit_depth as u8,
             color_type: PngColorType::from_png(info.color_type),
@@ -358,6 +374,7 @@ fn png_decoder(data: &[u8], check_crc: bool) -> ::png::Decoder<Cursor<&[u8]>> {
     let mut options = ::png::DecodeOptions::default();
     options.set_ignore_crc(!check_crc);
     options.set_ignore_text_chunk(true);
+    options.set_ignore_iccp_chunk(true);
     ::png::Decoder::new_with_options(Cursor::new(data), options)
 }
 
@@ -397,7 +414,7 @@ pub(crate) fn read_info(data: &[u8]) -> Result<ImageInfo, ImageError> {
         decoder.set_transformations(Transformations::EXPAND);
         let reader = decoder.read_info().map_err(decode_error)?;
         check_palette(reader.info())?;
-        Ok(image_info(reader.info()))
+        Ok(image_info(reader.info(), data))
     })
 }
 
@@ -481,7 +498,7 @@ fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage
     decoder.set_transformations(Transformations::EXPAND);
     let mut reader = decoder.read_info().map_err(decode_error)?;
     check_palette(reader.info())?;
-    let info = image_info(reader.info());
+    let info = image_info(reader.info(), data);
 
     let pixels = u64::from(info.width) * u64::from(info.height);
     if pixels > options.max_pixels {
@@ -985,6 +1002,24 @@ mod tests {
             decode_any(&data, &options),
             Err(ImageError::Limit { max_pixels: 35, .. })
         ));
+    }
+
+    #[test]
+    fn finds_an_iccp_chunk_without_decoding_it() {
+        let image = RawImage::new(1, 1, PixelFormat::Rgba8, vec![1, 2, 3, 255]).unwrap();
+        let png = encode_png(&image, PngEncodeOptions::default());
+        // An iCCP chunk with a name and data that is not valid zlib.
+        let body = b"iCCPname\0\0not zlib".to_vec();
+        let mut chunk = ((body.len() - 4) as u32).to_be_bytes().to_vec();
+        chunk.extend_from_slice(&body);
+        chunk.extend_from_slice(&crc32(&body).to_be_bytes());
+        let mut data = png[..33].to_vec();
+        data.extend_from_slice(&chunk);
+        data.extend_from_slice(&png[33..]);
+
+        assert!(read_info(&data).unwrap().has_icc_profile);
+        assert!(!read_info(&png).unwrap().has_icc_profile);
+        assert_eq!(decode_png(&data).image.data(), &[1, 2, 3, 255]);
     }
 
     #[test]
