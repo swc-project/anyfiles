@@ -220,3 +220,30 @@ def test_decodes_pngsuite() -> None:
         assert len(decoded.data) == decoded.width * decoded.height * 4
         count += 1
     assert count == 162
+
+
+@pytest.mark.parametrize("max_pixels", [0, -1, 2**70])
+def test_reports_a_bad_max_pixels_as_value_error(max_pixels: int) -> None:
+    png = encode(solid(2, 2, (0, 0, 0, 255)), PngEncodeOptions())
+    with pytest.raises(ValueError, match="max_pixels"):
+        decode(png, max_pixels=max_pixels)
+
+
+def test_accepts_colors_as_sequences() -> None:
+    image = solid(2, 2, (0, 0, 0, 128))
+    png = encode(image, anyformat_image.EncodeOptions(color_type="rgb", background=[255, 0, 0]))
+    assert decode(png).data[:4] == bytes((127, 0, 0, 255))
+    other = solid(2, 2, (255, 255, 255, 255))
+    result = compare_images(image, other, diff="raw", diff_color=[1, 2, 3], diff_color_alt=[1, 2, 3])
+    assert result.diff_image is not None
+    assert result.diff_image.data[:4] == bytes((1, 2, 3, 255))
+    with pytest.raises(TypeError, match="aa_color"):
+        compare_images(image, image, aa_color="red")
+    with pytest.raises(ValueError, match="window_size"):
+        compare_images(image, image, window_size=2**40)
+
+
+def test_checks_the_header_of_identical_encoded_inputs() -> None:
+    png = encode(solid(4, 4, (0, 0, 0, 255)), PngEncodeOptions())
+    with pytest.raises(anyformat_image.ImageLimitError):
+        compare_images(png, bytes(png), decode=DecodeOptions(max_pixels=8))

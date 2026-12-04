@@ -33,6 +33,10 @@ from ._native import (
     supported_formats,
 )
 
+# The encode options. A union of the option classes when there is more than
+# one output format.
+EncodeOptions = PngEncodeOptions
+
 __all__ = [
     "DEFAULT_MAX_PIXELS",
     "FORMAT_SUPPORT",
@@ -40,6 +44,7 @@ __all__ = [
     "DecodedImage",
     "DecodeOptions",
     "DetectedFormat",
+    "EncodeOptions",
     "FormatSupport",
     "ImageDecodeError",
     "ImageEncodeError",

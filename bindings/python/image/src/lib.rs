@@ -9,7 +9,7 @@ use anyformat_image::png::{
 };
 use anyformat_image::{FormatDetails, ImageError, ImageFormat, Orientation, PixelFormat};
 use pyo3::create_exception;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString, PyTuple};
 
@@ -175,17 +175,46 @@ fn parse_name<T>(option: &str, value: &str, parse: impl Fn(&str) -> Option<T>) -
     parse(value).ok_or_else(|| PyValueError::new_err(format!("{option} has a bad value '{value}'")))
 }
 
-fn parse_color(option: &str, value: Option<(i64, i64, i64)>) -> PyResult<Option<[u8; 3]>> {
-    value
-        .map(
-            |(r, g, b)| match (u8::try_from(r), u8::try_from(g), u8::try_from(b)) {
-                (Ok(r), Ok(g), Ok(b)) => Ok([r, g, b]),
-                _ => Err(PyValueError::new_err(format!(
-                    "{option} must have three integers from 0 to 255"
-                ))),
-            },
-        )
-        .transpose()
+/// Extracts an integer from 1 to `max`. A Python integer out of the range
+/// of the Rust type raises `ValueError`, not `OverflowError`.
+fn positive_int(option: &str, value: &Bound<'_, PyAny>, max: u64) -> PyResult<u64> {
+    let range_error =
+        || PyValueError::new_err(format!("{option} must be an integer from 1 to {max}"));
+    match value.extract::<u64>() {
+        Ok(value) if (1..=max).contains(&value) => Ok(value),
+        Ok(_) => Err(range_error()),
+        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => Err(range_error()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Extracts a color: a sequence of three integers from 0 to 255, for
+/// example a tuple or a list.
+fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<[u8; 3]>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let message = || format!("{option} must be a sequence of three integers from 0 to 255");
+    if value.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(message()));
+    }
+    let items: Vec<Bound<'_, PyAny>> = value
+        .extract()
+        .map_err(|_| PyTypeError::new_err(message()))?;
+    let mut color = [0u8; 3];
+    if items.len() != 3 {
+        return Err(PyValueError::new_err(message()));
+    }
+    for (channel, item) in color.iter_mut().zip(&items) {
+        *channel = match item.extract::<i64>() {
+            Ok(value) => u8::try_from(value).map_err(|_| PyValueError::new_err(message()))?,
+            Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
+                return Err(PyValueError::new_err(message()));
+            }
+            Err(_) => return Err(PyTypeError::new_err(message())),
+        };
+    }
+    Ok(Some(color))
 }
 
 fn dimension(name: &str, value: i64) -> PyResult<u32> {
@@ -441,17 +470,16 @@ const DEFAULT_PIXEL_FORMAT: &str = "rgba8";
 
 fn decode_options(
     formats: Option<Vec<String>>,
-    max_pixels: u64,
+    max_pixels: Option<&Bound<'_, PyAny>>,
     orientation: &str,
     pixel_format: &str,
     png: Option<&PngDecodeOptions>,
 ) -> PyResult<anyformat_image::DecodeOptions> {
-    if max_pixels == 0 {
-        return Err(PyValueError::new_err("max_pixels must be 1 or more"));
-    }
     let mut options = anyformat_image::DecodeOptions::default();
     options.formats = parse_formats(formats)?;
-    options.max_pixels = max_pixels;
+    if let Some(max_pixels) = max_pixels {
+        options.max_pixels = positive_int("max_pixels", max_pixels, u64::MAX)?;
+    }
     options.orientation = parse_name("orientation", orientation, Orientation::from_name)?;
     options.pixel_format = parse_name("pixel_format", pixel_format, PixelFormat::from_name)?;
     if let Some(png) = png {
@@ -474,14 +502,14 @@ impl DecodeOptions {
     #[pyo3(signature = (
         *,
         formats = None,
-        max_pixels = anyformat_image::DEFAULT_MAX_PIXELS,
+        max_pixels = None,
         orientation = DEFAULT_ORIENTATION,
         pixel_format = DEFAULT_PIXEL_FORMAT,
         png = None,
     ))]
     fn new(
         formats: Option<Vec<String>>,
-        max_pixels: u64,
+        max_pixels: Option<&Bound<'_, PyAny>>,
         orientation: &str,
         pixel_format: &str,
         png: Option<PyRef<'_, PngDecodeOptions>>,
@@ -511,7 +539,7 @@ impl PngEncodeOptions {
         color_type: &str,
         compression: &str,
         filter: Option<&str>,
-        background: Option<(i64, i64, i64)>,
+        background: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let mut options = CorePngEncodeOptions::default();
         options.color_type = parse_name("color_type", color_type, PngEncodeColorType::from_name)?;
@@ -679,7 +707,7 @@ fn read_image_info(
     data,
     *,
     formats = None,
-    max_pixels = anyformat_image::DEFAULT_MAX_PIXELS,
+    max_pixels = None,
     orientation = DEFAULT_ORIENTATION,
     pixel_format = DEFAULT_PIXEL_FORMAT,
     png = None,
@@ -688,7 +716,7 @@ fn decode(
     py: Python<'_>,
     data: &Bound<'_, PyAny>,
     formats: Option<Vec<String>>,
-    max_pixels: u64,
+    max_pixels: Option<&Bound<'_, PyAny>>,
     orientation: &str,
     pixel_format: &str,
     png: Option<PyRef<'_, PngDecodeOptions>>,
@@ -763,8 +791,8 @@ impl<'py> Input<'py> {
     threshold = 0.1,
     include_aa = false,
     alpha = 0.1,
-    aa_color = (255, 255, 0),
-    diff_color = (255, 0, 0),
+    aa_color = None,
+    diff_color = None,
     diff_color_alt = None,
     diff_mask = false,
     checkerboard = true,
@@ -782,22 +810,20 @@ fn compare_images(
     threshold: f64,
     include_aa: bool,
     alpha: f64,
-    aa_color: (i64, i64, i64),
-    diff_color: (i64, i64, i64),
-    diff_color_alt: Option<(i64, i64, i64)>,
+    aa_color: Option<&Bound<'_, PyAny>>,
+    diff_color: Option<&Bound<'_, PyAny>>,
+    diff_color_alt: Option<&Bound<'_, PyAny>>,
     diff_mask: bool,
     checkerboard: bool,
-    window_size: Option<i64>,
+    window_size: Option<&Bound<'_, PyAny>>,
     ignore_mask: Option<&Bound<'_, PyAny>>,
     decode: Option<PyRef<'_, DecodeOptions>>,
     diff: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<CompareResult> {
     let window_size = window_size
         .map(|size| {
-            u32::try_from(size)
-                .ok()
-                .filter(|size| *size >= 1)
-                .ok_or_else(|| PyValueError::new_err("window_size must be 1 or more"))
+            positive_int("window_size", size, u64::from(u32::MAX))
+                .map(|size| u32::try_from(size).expect("a u32"))
         })
         .transpose()?;
     let ignore_mask = ignore_mask.map(bytes_of).transpose()?;
@@ -822,8 +848,12 @@ fn compare_images(
     compare.threshold = threshold;
     compare.include_aa = include_aa;
     compare.alpha = alpha;
-    compare.aa_color = parse_color("aa_color", Some(aa_color))?.expect("a color");
-    compare.diff_color = parse_color("diff_color", Some(diff_color))?.expect("a color");
+    if let Some(color) = parse_color("aa_color", aa_color)? {
+        compare.aa_color = color;
+    }
+    if let Some(color) = parse_color("diff_color", diff_color)? {
+        compare.diff_color = color;
+    }
     compare.diff_color_alt = parse_color("diff_color_alt", diff_color_alt)?;
     compare.diff_mask = diff_mask;
     compare.checkerboard = checkerboard;

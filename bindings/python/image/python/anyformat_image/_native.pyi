@@ -1,8 +1,8 @@
-from typing import Final, Literal, Sequence, Union, final
+from typing import Final, Literal, Sequence, final
 
 # Any object that supports the buffer protocol: bytes, bytearray, memoryview,
-# or a C-contiguous array.
-Buffer = Union[bytes, bytearray, memoryview]
+# or an array, for example a NumPy array.
+from typing_extensions import Buffer
 
 ImageFormat = Literal[
     "png", "jpeg", "gif", "webp", "avif", "heic", "jxl", "tiff", "bmp", "ico", "qoi"
@@ -215,7 +215,7 @@ class PngEncodeOptions:
         color_type: Literal["rgba", "rgb", "gray", "gray-alpha", "auto"] = "rgba",
         compression: Literal["none", "fastest", "fast", "balanced", "high"] = "balanced",
         filter: Literal["adaptive", "none", "sub", "up", "average", "paeth"] | None = None,
-        background: tuple[int, int, int] | None = None,
+        background: Sequence[int] | None = None,
     ) -> None: ...
     @property
     def format(self) -> Literal["png"]:
@@ -315,9 +315,9 @@ def compare_images(
     threshold: float = 0.1,
     include_aa: bool = False,
     alpha: float = 0.1,
-    aa_color: tuple[int, int, int] = (255, 255, 0),
-    diff_color: tuple[int, int, int] = (255, 0, 0),
-    diff_color_alt: tuple[int, int, int] | None = None,
+    aa_color: Sequence[int] = (255, 255, 0),
+    diff_color: Sequence[int] = (255, 0, 0),
+    diff_color_alt: Sequence[int] | None = None,
     diff_mask: bool = False,
     checkerboard: bool = True,
     window_size: int | None = None,
