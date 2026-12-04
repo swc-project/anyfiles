@@ -7,6 +7,7 @@ const families = ['image', 'audio', 'video', 'font', 'pdf', 'office']
 export default defineConfig({
   root: 'docs',
   outDir: 'dist',
+  siteOrigin: 'https://anyformat.swc.rs',
   title: 'anyformat',
   description:
     'High-performance processing for the file formats of the web, written in Rust and published for Node.js and Python.',
