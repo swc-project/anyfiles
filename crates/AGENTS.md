@@ -6,8 +6,8 @@ Instructions for the crates in `crates/`. Also read the
 ## Crates
 
 - `anyformat_core` holds helpers that more than one family uses: the
-  `define_formats!` macro, the checked byte readers, ISO BMFF (`isobmff`), and
-  RIFF (`riff`).
+  `define_formats!` macro, the checked byte readers, ISO BMFF (`isobmff`),
+  RIFF (`riff`), and random-access inputs (`source`).
 - `anyformat_<family>` implements one format family. Today each family
   detects formats from the leading bytes of a file. The PDF family is
   different: it exposes `is_pdf` and `detect_version` instead of `detect`.
@@ -56,7 +56,8 @@ Each variant has a stable lowercase identifier and a MIME type.
 2. Add the detection logic to `detect`. The checks run in order, so put a
    specific signature before a general signature that can also match it. If
    the new format needs more leading bytes than the doc comment of `detect`
-   states, update that doc comment.
+   states, update that doc comment and `detect_prefix_len`. The file and
+   stream functions read only the bytes that `detect_prefix_len` asks for.
 3. Add a positive case to the `detects_formats` test. Add a negative case to
    `rejects_unknown_data` when other data can have the same signature.
 4. Update the "Formats detected today" column in the root `README.md`.

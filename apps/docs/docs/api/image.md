@@ -32,26 +32,32 @@ crops images. Together, these functions replace pngjs and pixelmatch. See
 
 ## Functions
 
-| Purpose                           | Node.js (asynchronous / synchronous)  | Python              |
-| --------------------------------- | ------------------------------------- | ------------------- |
-| Identify the format               | `detect`                              | `detect`            |
-| List the formats                  | `supportedFormats`                    | `supported_formats` |
-| List the operations of the format | `formatSupport` (constant)            | `FORMAT_SUPPORT`    |
-| Read the header and metadata      | `readImageInfo` / `readImageInfoSync` | `read_image_info`   |
-| Decode a file to pixels           | `decode` / `decodeSync`               | `decode`            |
-| Encode pixels to a file           | `encode` / `encodeSync`               | `encode`            |
-| Compare two images or files       | `compareImages` / `compareImagesSync` | `compare_images`    |
-| Resize an image                   | `resize` / `resizeSync`               | `resize`            |
-| Copy a rectangle of an image      | `crop` / `cropSync`                   | `crop`              |
-| Find the bounds of opaque pixels  | `alphaBounds` / `alphaBoundsSync`     | `alpha_bounds`      |
+| Purpose                                | Node.js (asynchronous / synchronous)          | Python                 |
+| -------------------------------------- | --------------------------------------------- | ---------------------- |
+| Identify the format                    | `detect`                                      | `detect`               |
+| Identify the format of a file          | `detectFile` / `detectFileSync`               | `detect_file`          |
+| Identify the format of a stream        | `detectStream`                                | `detect_stream`        |
+| Tell how many bytes `detect` needs     | `detectPrefixLen`                             | `detect_prefix_len`    |
+| List the formats                       | `supportedFormats`                            | `supported_formats`    |
+| List the operations of the format      | `formatSupport` (constant)                    | `FORMAT_SUPPORT`       |
+| Read the header and metadata           | `readImageInfo` / `readImageInfoSync`         | `read_image_info`      |
+| Read the header and metadata of a file | `readImageInfoFile` / `readImageInfoFileSync` | `read_image_info_file` |
+| Decode a file to pixels                | `decode` / `decodeSync`                       | `decode`               |
+| Encode pixels to a file                | `encode` / `encodeSync`                       | `encode`               |
+| Compare two images or files            | `compareImages` / `compareImagesSync`         | `compare_images`       |
+| Resize an image                        | `resize` / `resizeSync`                       | `resize`               |
+| Copy a rectangle of an image           | `crop` / `cropSync`                           | `crop`                 |
+| Find the bounds of opaque pixels       | `alphaBounds` / `alphaBoundsSync`             | `alpha_bounds`         |
 
 ### Asynchronous calls and threads
 
-- In Node.js, `readImageInfo`, `decode`, `encode`, `compareImages`, `resize`,
-  `crop`, and `alphaBounds` return a `Promise` and run on the libuv thread
-  pool, so they do not block the
-  event loop. Their `Sync` forms return the value directly. `detect` and
-  `supportedFormats` are fast and synchronous.
+- In Node.js, `detectFile`, `readImageInfo`, `readImageInfoFile`, `decode`,
+  `encode`, `compareImages`, `resize`, `crop`, and `alphaBounds` return a
+  `Promise` and run on the libuv thread pool, so they do not block the
+  event loop. Their `Sync` forms return the value directly. `detect`,
+  `detectPrefixLen`, and `supportedFormats` are fast and synchronous.
+  `detectStream` returns a `Promise` and reads the stream on the main
+  thread.
 - The libuv thread pool has 4 threads by default, and `fs`, `zlib`, and
   `crypto` use the same pool. To run more calls at the same time, set the
   `UV_THREADPOOL_SIZE` environment variable before the process starts.
@@ -104,7 +110,8 @@ Identifies the image format of `data` from its leading bytes. Returns `null` in
 Node.js and `None` in Python when the format is not recognized.
 
 The first 64 bytes of a file are enough for most files. An AVIF or HEIC file
-with a long list of brands in its `ftyp` box needs more. `detect` does not
+with a long list of brands in its `ftyp` box needs the whole box. See
+[`detectPrefixLen`](#detectprefixlen). `detect` does not
 validate the rest of the file. Use [`readImageInfo`](#readimageinfo) to
 parse and validate the header.
 
@@ -135,6 +142,139 @@ import anyformat_image
 
 anyformat_image.detect(Path("photo.avif").read_bytes())
 # => DetectedFormat(format='avif', mime_type='image/avif')
+```
+
+## `detectFile`
+
+Identifies the image format of the file at `path`. The function reads only the
+leading bytes that [`detectPrefixLen`](#detectprefixlen) asks for, not the whole
+file. The result is the same as the result of `detect` on the bytes of the
+file. Returns `null` in Node.js and `None` in Python when the format is not
+recognized.
+
+### Node.js
+
+```ts
+function detectFile(path: string | URL): Promise<DetectedFormat | null>
+function detectFileSync(path: string | URL): DetectedFormat | null
+```
+
+```js
+import { detectFile } from '@swc/anyformat-image'
+
+await detectFile('photo.avif')
+// => { format: 'avif', mimeType: 'image/avif' }
+```
+
+`detectFile` reads the file and detects the format on the libuv thread pool.
+`detectFileSync` blocks the event loop. A `URL` must use the `file:` scheme.
+
+When the file cannot be read, `detectFile` rejects, and `detectFileSync`
+throws, an `Error` with these properties:
+
+- `code`: the Node.js errno name, for example `ENOENT`, `EACCES`, or `EISDIR`,
+  or `ERR_IO` for an error that has no errno name.
+- `path`: the path of the file.
+
+### Python
+
+```python
+def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None
+```
+
+```python
+import anyformat_image
+
+anyformat_image.detect_file("photo.avif")
+# => DetectedFormat(format='avif', mime_type='image/avif')
+```
+
+The function releases the GIL while it reads the file. When the file cannot be
+read, it raises the `OSError` subclass of the error, as `open` does, for
+example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
+`filename` attribute of the exception is `path`.
+
+## `detectStream`
+
+Identifies the image format of a stream, for example an upload or an HTTP
+response. The function reads only the leading bytes that
+[`detectPrefixLen`](#detectprefixlen) asks for.
+
+### Node.js
+
+```ts
+function detectStream(
+  stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+): Promise<{ result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
+```
+
+```js
+import { createReadStream } from 'node:fs'
+import { detectStream } from '@swc/anyformat-image'
+
+const { result, stream } = await detectStream(createReadStream('photo.avif'))
+// result => { format: 'avif', mimeType: 'image/avif' }
+// stream gives all of the bytes of photo.avif.
+```
+
+The function reads chunks until it has the bytes that `detectPrefixLen` asks
+for, or until the input ends. Then it calls `detect`. The returned `stream`
+gives all of the bytes of the input, including the bytes that the function
+read, so use the returned stream and not the input stream. The input can be a
+web `ReadableStream` or an async iterable, for example a Node.js `Readable`.
+Each chunk must be a `Uint8Array`, for example a `Buffer`.
+
+### Python
+
+```python
+def detect_stream(f: BinaryIO) -> DetectedFormat | None
+```
+
+```python
+import anyformat_image
+
+with open("photo.avif", "rb") as f:
+    anyformat_image.detect_stream(f)
+    # => DetectedFormat(format='avif', mime_type='image/avif')
+    # f.tell() is the same as before the call.
+```
+
+`f` must be a seekable binary file object. The function records `f.tell()`,
+reads the bytes that `detect_prefix_len` asks for, and seeks back to the
+recorded position. When `f.seekable()` is false, the function raises
+`io.UnsupportedOperation`. For such an object, read a prefix with
+`detect_prefix_len` and call `detect`:
+
+```python
+data = b""
+while len(data) < anyformat_image.detect_prefix_len(data):
+    chunk = f.read(anyformat_image.detect_prefix_len(data) - len(data))
+    if not chunk:
+        break
+    data += chunk
+anyformat_image.detect(data)
+```
+
+## `detectPrefixLen`
+
+Returns the number of leading bytes that `detect` needs to give its final
+result for `data`, the bytes read so far. The value can grow when more bytes are
+available: it is 64 bytes, or the size of the `ftyp` box when `data` starts with
+a longer `ftyp` box (AVIF and HEIC). The maximum value is 16 MiB.
+
+`detectFile` and `detectStream` read the bytes that this function asks for.
+Use it to read a prefix yourself.
+
+### Node.js
+
+```ts
+function detectPrefixLen(data: Uint8Array): number
+```
+
+### Python
+
+```python
+def detect_prefix_len(data: Buffer) -> int
 ```
 
 ## `DetectedFormat`
@@ -326,6 +466,58 @@ info = anyformat_image.read_image_info(Path("screenshot.png").read_bytes())
 info.width, info.height
 # => (1920, 1080)
 ```
+
+## `readImageInfoFile`
+
+Reads the header and the metadata of the image in the file at `path`. The
+result is the same as the result of [`readImageInfo`](#readimageinfo) on the
+bytes of the file, but the function reads only the byte ranges that it needs.
+For a PNG file, it stops at the first `IDAT` chunk, so the size of the pixel
+data does not change the time or the memory of the call.
+
+### Node.js
+
+```ts
+function readImageInfoFile(
+  path: string | URL,
+  options?: ReadImageInfoOptions | null,
+): Promise<ImageInfo>
+function readImageInfoFileSync(
+  path: string | URL,
+  options?: ReadImageInfoOptions | null,
+): ImageInfo
+```
+
+```js
+import { readImageInfoFile } from '@swc/anyformat-image'
+
+const info = await readImageInfoFile('screenshot.png')
+// => { format: 'png', width: 1920, height: 1080, colorType: 'rgba', ... }
+```
+
+A format error is the same error as the error of `readImageInfo`. An I/O error
+is an `Error` whose `code` is the Node.js errno name, as for
+[`detectFile`](#detectfile).
+
+### Python
+
+```python
+def read_image_info_file(
+    path: str | os.PathLike[str], *, formats: Sequence[ImageFormat] | None = None
+) -> ImageInfo
+```
+
+```python
+import anyformat_image
+
+info = anyformat_image.read_image_info_file("screenshot.png")
+info.width, info.height
+# => (1920, 1080)
+```
+
+A format error raises the same exception as `read_image_info`. An I/O error
+raises the `OSError` subclass of the error, as for
+[`detect_file`](#detectfile).
 
 ## `ImageInfo`
 
@@ -1031,6 +1223,7 @@ for example `if (error instanceof Error && 'code' in error)`.
 | The two images have different dimensions                                 | `ERR_IMAGE_SIZE_MISMATCH`              | `ImageSizeMismatchError` |
 | An option has a value that is not valid                                  | `ERR_INVALID_ARG_VALUE`                | `ValueError`             |
 | An argument has a type that is not valid                                 | `ERR_INVALID_ARG_TYPE` (a `TypeError`) | `TypeError`              |
+| A file function cannot read the file                                     | The errno name, for example `ENOENT`   | A subclass of `OSError`  |
 
 An `ERR_IMAGE_SIZE_MISMATCH` error also has the properties `expected`, the
 size of the first image `a`, and `actual`, the size of the second image `b`.

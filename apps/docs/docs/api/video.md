@@ -26,8 +26,9 @@ The video family identifies video formats from the leading bytes of a file.
 Identifies the video format of `data` from its leading bytes. Returns `null` in
 Node.js and `None` in Python when the format is not recognized.
 
-The first 512 bytes of a file are enough for every video format. An MPEG
-transport stream needs at least two packets (377 bytes).
+The first 565 bytes of a file are enough for every video format. An MPEG
+transport stream needs at least two packets (377 bytes), and `detect` checks
+the sync byte of up to four packets.
 
 ### Node.js
 
@@ -56,6 +57,139 @@ import anyformat_video
 
 anyformat_video.detect(Path("clip.webm").read_bytes())
 # => DetectedFormat(format='webm', mime_type='video/webm')
+```
+
+## `detectFile`
+
+Identifies the video format of the file at `path`. The function reads only the
+leading bytes that [`detectPrefixLen`](#detectprefixlen) asks for, not the whole
+file. The result is the same as the result of `detect` on the bytes of the
+file. Returns `null` in Node.js and `None` in Python when the format is not
+recognized.
+
+### Node.js
+
+```ts
+function detectFile(path: string | URL): Promise<DetectedFormat | null>
+function detectFileSync(path: string | URL): DetectedFormat | null
+```
+
+```js
+import { detectFile } from '@swc/anyformat-video'
+
+await detectFile('clip.webm')
+// => { format: 'webm', mimeType: 'video/webm' }
+```
+
+`detectFile` reads the file and detects the format on the libuv thread pool.
+`detectFileSync` blocks the event loop. A `URL` must use the `file:` scheme.
+
+When the file cannot be read, `detectFile` rejects, and `detectFileSync`
+throws, an `Error` with these properties:
+
+- `code`: the Node.js errno name, for example `ENOENT`, `EACCES`, or `EISDIR`,
+  or `ERR_IO` for an error that has no errno name.
+- `path`: the path of the file.
+
+### Python
+
+```python
+def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None
+```
+
+```python
+import anyformat_video
+
+anyformat_video.detect_file("clip.webm")
+# => DetectedFormat(format='webm', mime_type='video/webm')
+```
+
+The function releases the GIL while it reads the file. When the file cannot be
+read, it raises the `OSError` subclass of the error, as `open` does, for
+example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
+`filename` attribute of the exception is `path`.
+
+## `detectStream`
+
+Identifies the video format of a stream, for example an upload or an HTTP
+response. The function reads only the leading bytes that
+[`detectPrefixLen`](#detectprefixlen) asks for.
+
+### Node.js
+
+```ts
+function detectStream(
+  stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+): Promise<{ result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
+```
+
+```js
+import { createReadStream } from 'node:fs'
+import { detectStream } from '@swc/anyformat-video'
+
+const { result, stream } = await detectStream(createReadStream('clip.webm'))
+// result => { format: 'webm', mimeType: 'video/webm' }
+// stream gives all of the bytes of clip.webm.
+```
+
+The function reads chunks until it has the bytes that `detectPrefixLen` asks
+for, or until the input ends. Then it calls `detect`. The returned `stream`
+gives all of the bytes of the input, including the bytes that the function
+read, so use the returned stream and not the input stream. The input can be a
+web `ReadableStream` or an async iterable, for example a Node.js `Readable`.
+Each chunk must be a `Uint8Array`, for example a `Buffer`.
+
+### Python
+
+```python
+def detect_stream(f: BinaryIO) -> DetectedFormat | None
+```
+
+```python
+import anyformat_video
+
+with open("clip.webm", "rb") as f:
+    anyformat_video.detect_stream(f)
+    # => DetectedFormat(format='webm', mime_type='video/webm')
+    # f.tell() is the same as before the call.
+```
+
+`f` must be a seekable binary file object. The function records `f.tell()`,
+reads the bytes that `detect_prefix_len` asks for, and seeks back to the
+recorded position. When `f.seekable()` is false, the function raises
+`io.UnsupportedOperation`. For such an object, read a prefix with
+`detect_prefix_len` and call `detect`:
+
+```python
+data = b""
+while len(data) < anyformat_video.detect_prefix_len(data):
+    chunk = f.read(anyformat_video.detect_prefix_len(data) - len(data))
+    if not chunk:
+        break
+    data += chunk
+anyformat_video.detect(data)
+```
+
+## `detectPrefixLen`
+
+Returns the number of leading bytes that `detect` needs to give its final
+result for `data`, the bytes read so far. The value is always 565 bytes. The
+other families have a function with the same name whose value can grow, so the
+stream and file functions of all families work the same way.
+
+`detectFile` and `detectStream` read the bytes that this function asks for.
+Use it to read a prefix yourself.
+
+### Node.js
+
+```ts
+function detectPrefixLen(data: Uint8Array): number
+```
+
+### Python
+
+```python
+def detect_prefix_len(data: bytes) -> int
 ```
 
 ## `DetectedFormat`

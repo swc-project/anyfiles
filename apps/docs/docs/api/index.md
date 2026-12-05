@@ -5,14 +5,14 @@ two packages of a family have the same functions and options. Some Node.js
 functions also have a synchronous form with the `Sync` suffix, and the image
 family also has the constant `formatSupport` (`FORMAT_SUPPORT` in Python).
 
-| Family             | Node.js functions                                                                                                   | Python functions                                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| [Image](./image)   | `detect`, `supportedFormats`, `readImageInfo`, `decode`, `encode`, `compareImages`, `resize`, `crop`, `alphaBounds` | `detect`, `supported_formats`, `read_image_info`, `decode`, `encode`, `compare_images`, `resize`, `crop`, `alpha_bounds` |
-| [Audio](./audio)   | `detect`, `supportedFormats`                                                                                        | `detect`, `supported_formats`                                                                                            |
-| [Video](./video)   | `detect`, `supportedFormats`                                                                                        | `detect`, `supported_formats`                                                                                            |
-| [Font](./font)     | `detect`, `supportedFormats`                                                                                        | `detect`, `supported_formats`                                                                                            |
-| [PDF](./pdf)       | `isPdf`, `detectVersion`                                                                                            | `is_pdf`, `detect_version`                                                                                               |
-| [Office](./office) | `detect`, `supportedFormats`                                                                                        | `detect`, `supported_formats`                                                                                            |
+| Family             | Node.js functions                                                                                                                                                                         | Python functions                                                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Image](./image)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLen`, `supportedFormats`, `readImageInfo`, `readImageInfoFile`, `decode`, `encode`, `compareImages`, `resize`, `crop`, `alphaBounds` | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_image_info`, `read_image_info_file`, `decode`, `encode`, `compare_images`, `resize`, `crop`, `alpha_bounds` |
+| [Audio](./audio)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLen`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
+| [Video](./video)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLen`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
+| [Font](./font)     | `detect`, `detectFile`, `detectStream`, `detectPrefixLen`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
+| [PDF](./pdf)       | `isPdf`, `detectVersion`, `isPdfFile`, `detectVersionFile`, `isPdfStream`                                                                                                                 | `is_pdf`, `detect_version`, `is_pdf_file`, `detect_version_file`, `is_pdf_stream`                                                                                                                     |
+| [Office](./office) | `detect`, `detectFile`, `detectStream`, `detectPrefixLen`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
 
 ## Input
 
@@ -25,6 +25,41 @@ detection functions read only the leading bytes, so you can give them the
 start of a file and not the whole file. The page of each family tells how
 many bytes it needs. The functions that decode a file, for example `decode`
 of the image family, need the whole file.
+
+### File paths
+
+The functions whose names end with `File` (Python: `_file`), for example
+`detectFile` and `readImageInfoFile`, take the path of a file and read only
+the byte ranges that they need. To get the format of a 2 GB video, they read
+less than 1 KB and not the whole file. The path is a `string` or a `file:`
+`URL` in Node.js, and a `str` or an `os.PathLike` object in Python.
+
+- In Node.js, each file function has an asynchronous form, which reads the
+  file on the libuv thread pool, and a form with the `Sync` suffix. An I/O
+  error is an `Error` whose `code` is the Node.js errno name, for example
+  `ENOENT`, `EACCES`, or `EISDIR`. Other I/O errors have the code `ERR_IO`.
+- In Python, the file functions release the GIL while they read the file. An
+  I/O error raises the `OSError` subclass of the error, for example
+  `FileNotFoundError`.
+- A format error is the same error as the error of the function that takes
+  bytes.
+
+### Streams
+
+The functions whose names end with `Stream` (Python: `_stream`), for example
+`detectStream`, read the leading bytes of a stream.
+
+- In Node.js, the input is a web `ReadableStream` or an async iterable, for
+  example a Node.js `Readable`. The function returns the result and a new
+  `ReadableStream` that gives all of the bytes of the input, including the
+  bytes that the function read.
+- In Python, the input is a seekable binary file object. The function seeks
+  back to the position before the call. For an object that cannot seek, read
+  the prefix that `detect_prefix_len` asks for and call `detect`.
+
+`detectPrefixLen` (Python: `detect_prefix_len`) tells how many leading bytes
+`detect` needs for an input. The value can grow when more bytes are
+available, for example for an audio file that starts with an ID3v2 tag.
 
 ## Names in each language
 
