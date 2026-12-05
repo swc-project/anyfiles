@@ -1,0 +1,103 @@
+name: Binary size
+
+# Measures the native module of each binding package and reports the packages
+# whose size a pull request changes.
+#
+# The job builds the release cdylib of each binding crate for
+# x86_64-unknown-linux-gnu two times in the same directory: first for the base
+# branch (the first parent of the merge commit), then for the merge commit of
+# the pull request. The report lists only the packages whose size changed. It
+# goes to the job summary and to a comment on the pull request.
+#
+# The token of a pull request from a fork cannot write comments, so these pull
+# requests get only the job summary.
+
+on:
+  pull_request:
+    paths:
+      - .cargo/**
+      - .github/scripts/binary-size.mjs
+      - .github/workflows/binary-size.yml
+      - Cargo.lock
+      - Cargo.toml
+      - bindings/**/*.rs
+      - bindings/*/*/Cargo.toml
+      - bindings/node/*/package.json
+      - bindings/python/*/pyproject.toml
+      - crates/**
+      - rust-toolchain.toml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  binary-size:
+    name: Binary size
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The merge commit and its parents.
+          fetch-depth: 2
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: binary-size
+      - name: Measure the base branch
+        run: |
+          # Use the script of the pull request for both measurements.
+          cp .github/scripts/binary-size.mjs "$RUNNER_TEMP/"
+          git checkout --detach HEAD^1
+          rustup toolchain install
+          node "$RUNNER_TEMP/binary-size.mjs" measure "$RUNNER_TEMP/base.json"
+      - name: Measure the pull request
+        run: |
+          git checkout --detach "$GITHUB_SHA"
+          node "$RUNNER_TEMP/binary-size.mjs" measure "$RUNNER_TEMP/head.json"
+      - name: Write the report
+        id: report
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          BASE_SHA=$(git rev-parse HEAD^1) node "$RUNNER_TEMP/binary-size.mjs" \
+            report "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json" "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Comment on the pull request
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ steps.report.outputs.changed }}
+        run: |
+          # Find the earlier comment of this workflow by the first line of the
+          # report.
+          marker=$(head -n 1 "$RUNNER_TEMP/report.md")
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+          id=${ids%%$'\n'*}
+          if [ -n "$id" ]; then
+            # Update the comment, also when no size changed, so that it does
+            # not show an old result.
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" \
+              -F body=@"$RUNNER_TEMP/report.md" > /dev/null
+          elif [ "$CHANGED" = true ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+              -F body=@"$RUNNER_TEMP/report.md" > /dev/null
+          else
+            echo "No package changed in size. No comment is necessary."
+          fi

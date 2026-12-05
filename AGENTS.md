@@ -129,3 +129,8 @@ Git LFS stores binary sample files, for example test fixtures.
 - CI (`.github/workflows/CI.yml`) runs the Rust checks on Linux and the Node.js
   and Python tests on Linux, macOS, and Windows. The `CI Done` job fails when
   any of these jobs does not succeed.
+- The `Binary size` workflow (`.github/workflows/binary-size.yml`) builds the
+  native module of each binding package for the base branch and for the pull
+  request. It comments on the pull request with the packages whose size
+  changed, and does not list the packages with no change. It runs only when
+  a pull request changes Rust code or package metadata.

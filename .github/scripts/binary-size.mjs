@@ -1,0 +1,166 @@
+// Measures and compares the size of the native modules of the binding
+// packages. The "Binary size" workflow (.github/workflows/binary-size.yml)
+// uses this script.
+//
+//   node binary-size.mjs measure <out.json>
+//     Builds the release cdylib of each binding crate in bindings/ with
+//     Cargo, and writes the size of each library to <out.json>.
+//
+//   node binary-size.mjs report <base.json> <head.json> <out.md>
+//     Compares two measurements and writes a Markdown report to <out.md>.
+//     The report lists only the packages whose size changed. When
+//     GITHUB_OUTPUT is set, the script also writes `changed=true` or
+//     `changed=false` to it. BASE_SHA and HEAD_SHA, when set, name the
+//     compared commits in the report.
+//
+// The script runs with the Node.js of the runner, so it uses only the
+// standard library.
+
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
+
+// The first line of the report. The workflow finds its earlier comment on a
+// pull request by this text.
+const MARKER = '<!-- anyformat-binary-size -->'
+
+const BINDINGS = [
+  { dir: 'node', label: 'Node.js' },
+  { dir: 'python', label: 'Python' },
+]
+
+function libraryFileName(crate) {
+  switch (process.platform) {
+    case 'win32':
+      return `${crate}.dll`
+    case 'darwin':
+      return `lib${crate}.dylib`
+    default:
+      return `lib${crate}.so`
+  }
+}
+
+// Returns the name under which the package is published: the npm name for
+// Node.js and the PyPI name for Python.
+function publishedName(binding, packageDir) {
+  if (binding.dir === 'node') {
+    return JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')).name
+  }
+  const pyproject = readFileSync(join(packageDir, 'pyproject.toml'), 'utf8')
+  const project = pyproject.split(/^\[project\]\s*$/m)[1]
+  const match = project && /^name\s*=\s*"([^"]+)"/m.exec(project)
+  if (!match) {
+    throw new Error(`No [project] name in ${join(packageDir, 'pyproject.toml')}`)
+  }
+  return match[1]
+}
+
+function measure(outFile) {
+  const metadata = JSON.parse(
+    execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    }),
+  )
+  const packages = []
+  for (const pkg of metadata.packages) {
+    const packageDir = join(pkg.manifest_path, '..')
+    const parts = relative(metadata.workspace_root, packageDir).split(sep)
+    const binding = BINDINGS.find((b) => parts.length === 3 && parts[0] === 'bindings' && parts[1] === b.dir)
+    if (!binding) continue
+    packages.push({ crate: pkg.name, binding, packageDir })
+  }
+  packages.sort((a, b) => a.crate.localeCompare(b.crate))
+
+  const results = []
+  for (const { crate, binding, packageDir } of packages) {
+    // Build each crate alone, as the release builds do, so that Cargo does
+    // not unify the features of other packages into it.
+    console.log(`::group::cargo build --release -p ${crate}`)
+    execFileSync('cargo', ['build', '--release', '--locked', '-p', crate], { stdio: 'inherit' })
+    console.log('::endgroup::')
+    const file = join(metadata.target_directory, 'release', libraryFileName(crate))
+    const size = statSync(file).size
+    console.log(`${crate}: ${size} bytes`)
+    results.push({ crate, binding: binding.label, package: publishedName(binding, packageDir), size })
+  }
+  writeFileSync(outFile, `${JSON.stringify(results, null, 2)}\n`)
+}
+
+function formatSize(bytes) {
+  const abs = Math.abs(bytes)
+  if (abs >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`
+  if (abs >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`
+  return `${bytes} B`
+}
+
+function formatChange(base, head) {
+  const diff = head - base
+  const sign = diff > 0 ? '+' : '-'
+  const percent = ((Math.abs(diff) / base) * 100).toFixed(2)
+  return `${sign}${formatSize(Math.abs(diff))} (${sign}${percent}%)`
+}
+
+function shortSha(name) {
+  const sha = process.env[name]
+  return sha ? `\`${sha.slice(0, 7)}\`` : undefined
+}
+
+function report(baseFile, headFile, outFile) {
+  const base = new Map(JSON.parse(readFileSync(baseFile, 'utf8')).map((r) => [r.crate, r]))
+  const head = new Map(JSON.parse(readFileSync(headFile, 'utf8')).map((r) => [r.crate, r]))
+
+  const rows = []
+  for (const crate of new Set([...base.keys(), ...head.keys()])) {
+    const b = base.get(crate)
+    const h = head.get(crate)
+    if (b && h && b.size === h.size) continue
+    const info = h ?? b
+    rows.push({
+      package: info.package,
+      binding: info.binding,
+      base: b ? formatSize(b.size) : '-',
+      head: h ? formatSize(h.size) : '-',
+      change: !b ? 'New' : !h ? 'Removed' : formatChange(b.size, h.size),
+    })
+  }
+  rows.sort((x, y) => x.package.localeCompare(y.package) || x.binding.localeCompare(y.binding))
+
+  const baseSha = shortSha('BASE_SHA')
+  const headSha = shortSha('HEAD_SHA')
+  const commits = baseSha && headSha ? ` Base: ${baseSha}. Head: ${headSha}.` : ''
+  const lines = [
+    MARKER,
+    '## Binary size',
+    '',
+    'Size of the native module of each package, built in release mode for ' +
+      `\`x86_64-unknown-linux-gnu\`.${commits}`,
+    '',
+  ]
+  if (rows.length === 0) {
+    lines.push('No package changed in size.')
+  } else {
+    lines.push('Only the packages that changed in size are listed.', '')
+    lines.push('| Package | Binding | Base | Head | Change |')
+    lines.push('| ------- | ------- | ---: | ---: | -----: |')
+    for (const r of rows) {
+      lines.push(`| \`${r.package}\` | ${r.binding} | ${r.base} | ${r.head} | ${r.change} |`)
+    }
+  }
+  writeFileSync(outFile, `${lines.join('\n')}\n`)
+
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `changed=${rows.length > 0}\n`)
+  }
+}
+
+const [command, ...args] = process.argv.slice(2)
+if (command === 'measure' && args.length === 1) {
+  measure(args[0])
+} else if (command === 'report' && args.length === 3) {
+  report(args[0], args[1], args[2])
+} else {
+  console.error('Usage: binary-size.mjs measure <out.json>')
+  console.error('       binary-size.mjs report <base.json> <head.json> <out.md>')
+  process.exit(2)
+}
