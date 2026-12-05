@@ -201,7 +201,9 @@ packages. npm and PyPI trust this workflow (trusted publishing with OIDC), so
 the repository stores no registry token.
 
 - npm: each family has a main package and one package for each platform, for
-  example `@swc/anyformat-image-linux-x64-gnu`. `napi create-npm-dirs` makes
+  example `@swc/anyformat-image-linux-x64-gnu`. The WebAssembly build is the
+  platform package with the `-wasm32-wasi` suffix, for example
+  `@swc/anyformat-image-wasm32-wasi`. `napi create-npm-dirs` makes
   the platform packages in the workflow, and the main package lists them in
   `optionalDependencies`. The plain JavaScript packages in `packages/`, for
   example `@swc/anyformat-utils`, are published before the bindings.

@@ -15,7 +15,8 @@ and each format family is published as a package for Node.js and for Python.
 | [Office](../api/office) | `@swc/anyformat-office` | `anyformat-office` |
 
 Install only the families that you use. Each package contains one native module
-and has no runtime dependencies.
+and has no runtime dependencies. Where no native module can load, the Node.js
+packages can use a [WebAssembly build](./webassembly).
 
 To identify a file that can be of any family, for example a file that a user
 uploads, install [`@swc/anyformat`](../api/anyformat) (`anyformat` on PyPI).

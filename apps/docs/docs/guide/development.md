@@ -47,6 +47,15 @@ pnpm turbo run test --filter=@swc/anyformat-image          # one Node.js package
 pnpm turbo run test --filter='./bindings/python/*'          # all Python packages
 ```
 
+To test the [WebAssembly build](./webassembly) of the Node.js packages, build
+it and run the tests with `NAPI_RS_FORCE_WASI=error`:
+
+```sh
+rustup target add wasm32-wasip1-threads
+pnpm --filter './bindings/node/*' --workspace-concurrency=1 run build:debug --target wasm32-wasip1-threads
+NAPI_RS_FORCE_WASI=error pnpm --filter './bindings/node/*' run test
+```
+
 ## Work on this site
 
 The site is the `@swc/anyformat-docs` package in `apps/docs`. It uses
