@@ -36,6 +36,7 @@ use rayon::prelude::*;
 
 use crate::codec::{DecodeOptions, EncodeOptions, encode, read_decode_header};
 use crate::error::{CompareInput, ImageError};
+use crate::io::LoadedImage;
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 
 /// The pixelmatch version whose results [`compare`] reproduces.
@@ -691,6 +692,10 @@ pub struct CompareImagesOptions<'a> {
     pub decode: DecodeOptions,
     /// The diff output.
     pub diff: DiffOutput,
+    /// Return the decoded pixels of the inputs that are encoded files, in
+    /// [`CompareImagesResult::decoded_a`] and
+    /// [`CompareImagesResult::decoded_b`].
+    pub decoded: bool,
 }
 
 /// The result of [`compare_images`].
@@ -703,13 +708,20 @@ pub struct CompareImagesResult {
     pub diff_image: Option<RawImage>,
     /// The encoded diff image, when `diff` is [`DiffOutput::Encoded`].
     pub diff_encoded: Option<Vec<u8>>,
+    /// The decoded pixels of input a, when `decoded` is `true` and input a
+    /// is an encoded file.
+    pub decoded_a: Option<RawImage>,
+    /// The decoded pixels of input b, when `decoded` is `true` and input b
+    /// is an encoded file.
+    pub decoded_b: Option<RawImage>,
 }
 
 /// Compares two images that are raw images or encoded files. Decodes the
 /// encoded files, compares the pixels, and makes the diff output.
 ///
-/// When both inputs are byte-identical encoded files and there is no diff
-/// output, the function reads only the header of one file.
+/// When both inputs are byte-identical encoded files, there is no diff
+/// output, and `decoded` is `false`, the function reads only the header of
+/// one file.
 pub fn compare_images(
     a: ImageInput<'_>,
     b: ImageInput<'_>,
@@ -718,6 +730,7 @@ pub fn compare_images(
     if let (ImageInput::Encoded(a), ImageInput::Encoded(b), DiffOutput::None) =
         (a, b, &options.diff)
         && a == b
+        && !options.decoded
     {
         let info = read_decode_header(a, &options.decode)
             .map_err(|error| error.in_input(CompareInput::A))?;
@@ -742,27 +755,32 @@ pub fn compare_images(
             },
             diff_image: None,
             diff_encoded: None,
+            decoded_a: None,
+            decoded_b: None,
         });
     }
 
-    // Decode the two inputs at the same time.
     // Decode the two inputs in parallel.
     let (a, b) = rayon::join(|| a.load(&options.decode), || b.load(&options.decode));
     let a = a.map_err(|error| error.in_input(CompareInput::A))?;
     let b = b.map_err(|error| error.in_input(CompareInput::B))?;
-    let (a, b) = (a.image(), b.image());
     let mut diff = match options.diff {
         DiffOutput::None => None,
         DiffOutput::Raw | DiffOutput::Encoded(_) => {
+            let a = a.image();
             Some(RawImage::zeroed(a.width(), a.height(), PixelFormat::Rgba8)?)
         }
     };
     let result = compare(
-        a,
-        b,
+        a.image(),
+        b.image(),
         diff.as_mut().map(RawImage::data_mut),
         &options.compare,
     )?;
+    let decoded = |image: LoadedImage<'_>| match image {
+        LoadedImage::Owned(image) if options.decoded => Some(image),
+        _ => None,
+    };
     let (diff_image, diff_encoded) = match (&options.diff, diff) {
         (DiffOutput::Raw, image) => (image, None),
         (DiffOutput::Encoded(encode_options), Some(image)) => {
@@ -774,6 +792,8 @@ pub fn compare_images(
         result,
         diff_image,
         diff_encoded,
+        decoded_a: decoded(a),
+        decoded_b: decoded(b),
     })
 }
 
@@ -955,6 +975,69 @@ mod tests {
         )
         .unwrap();
         assert!(diff.image.data().chunks(4).all(|p| p == [255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn returns_decoded_inputs() {
+        let a = solid(3, 2, [0, 0, 0, 255]);
+        let b = solid(3, 2, [255, 255, 255, 255]);
+        let png = |image: &RawImage| {
+            encode(
+                image.as_ref(),
+                &EncodeOptions::Png(crate::png::PngEncodeOptions::default()),
+            )
+            .unwrap()
+        };
+        let (a_png, b_png) = (png(&a), png(&b));
+        let decoded = CompareImagesOptions {
+            decoded: true,
+            diff: DiffOutput::Raw,
+            ..CompareImagesOptions::default()
+        };
+
+        let output = compare_images(
+            ImageInput::Encoded(&a_png),
+            ImageInput::Encoded(&b_png),
+            &decoded,
+        )
+        .unwrap();
+        assert_eq!(output.result.diff_pixels, 6);
+        assert!(output.diff_image.is_some());
+        assert_eq!(output.decoded_a.as_ref(), Some(&a));
+        assert_eq!(output.decoded_b.as_ref(), Some(&b));
+
+        // A raw input is not copied into the result.
+        let output = compare_images(
+            ImageInput::Raw(a.as_ref()),
+            ImageInput::Encoded(&b_png),
+            &decoded,
+        )
+        .unwrap();
+        assert_eq!(output.decoded_a, None);
+        assert_eq!(output.decoded_b.as_ref(), Some(&b));
+
+        // Byte-identical files are decoded when `decoded` is true.
+        let output = compare_images(
+            ImageInput::Encoded(&a_png),
+            ImageInput::Encoded(&a_png),
+            &CompareImagesOptions {
+                decoded: true,
+                ..CompareImagesOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(output.result.diff_pixels, 0);
+        assert_eq!(output.decoded_a.as_ref(), Some(&a));
+        assert_eq!(output.decoded_b.as_ref(), Some(&a));
+
+        // Without `decoded`, the result has no decoded inputs.
+        let output = compare_images(
+            ImageInput::Encoded(&a_png),
+            ImageInput::Encoded(&b_png),
+            &CompareImagesOptions::default(),
+        )
+        .unwrap();
+        assert_eq!((output.decoded_a, output.decoded_b), (None, None));
     }
 
     /// A deterministic pseudo-random number generator for the tests.
