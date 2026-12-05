@@ -14,7 +14,7 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat_image = { workspace = true, features = ["processing"] }
+anyformat_image = { workspace = true }
 napi = { workspace = true }
 napi-derive = { workspace = true }
 

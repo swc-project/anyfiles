@@ -30,7 +30,7 @@ anyformat = { path = "crates/anyformat" }
 anyformat_audio = { path = "crates/anyformat_audio" }
 anyformat_core = { path = "crates/anyformat_core" }
 anyformat_font = { path = "crates/anyformat_font" }
-anyformat_image = { path = "crates/anyformat_image", default-features = false }
+anyformat_image = { path = "crates/anyformat_image" }
 anyformat_office = { path = "crates/anyformat_office" }
 anyformat_pdf = { path = "crates/anyformat_pdf" }
 anyformat_video = { path = "crates/anyformat_video" }

@@ -9,7 +9,7 @@
     "test": "turbo run test test:rust",
     "lint": "turbo run lint:rust fmt:check",
     "fmt:check": "cargo fmt --all --check",
-    "lint:rust": "cargo clippy --workspace --all-targets --locked -- -D warnings && cargo clippy -p anyformat_image --no-default-features --all-targets --locked -- -D warnings",
+    "lint:rust": "cargo clippy --workspace --all-targets --locked -- -D warnings",
     "test:rust": "cargo test --workspace --locked"
   },
   "devDependencies": {
