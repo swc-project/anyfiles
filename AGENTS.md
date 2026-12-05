@@ -34,6 +34,10 @@ the same layers: the crate `crates/anyformat`, the Node.js binding
 `@swc/anyformat-python`). The bindings of each family also use the crate
 `anyformat` for `detect`.
 
+`packages/utils` is the plain JavaScript package `@swc/anyformat-utils`. It
+holds the helpers and types that every Node.js binding shares. It has no
+native code.
+
 The repository is a Turborepo monorepo on a pnpm workspace. The Rust crates
 are one Cargo workspace, and the Python packages are one uv workspace.
 

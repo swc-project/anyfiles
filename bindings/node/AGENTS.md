@@ -37,6 +37,15 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 - Use CommonJS (`'use strict'` and `require`) in `index.js`. Use single quotes
   and no semicolons in JavaScript files.
 
+## Shared helpers and types
+
+`packages/utils` (`@swc/anyformat-utils`) is the package for JavaScript
+helpers and types that every binding shares. It has no exports yet. When a
+binding uses it, add it to `dependencies` with the `workspace:` protocol.
+`pnpm pack` in the Publish workflow replaces that protocol with the version.
+Bump the version of `@swc/anyformat-utils` when you change it, because the
+Publish workflow skips a version that is already published.
+
 ## Synchronous and asynchronous functions
 
 - The default form of a Node.js function is asynchronous. A function name

@@ -47,6 +47,9 @@ bindings/
   node/anyformat/     napi-rs binding, published as @swc/anyformat
   python/<family>/    PyO3 binding, published as anyformat-<family>
   python/anyformat/   PyO3 binding, published as anyformat
+packages/
+  utils/              Shared JavaScript helpers and types of the Node.js
+                      bindings, published as @swc/anyformat-utils
 ```
 
 ## Usage

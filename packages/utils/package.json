@@ -1,0 +1,23 @@
+{
+  "name": "@swc/anyformat-utils",
+  "version": "0.0.0",
+  "description": "Shared helpers and types of the anyformat Node.js packages",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/swc-project/anyformat.git",
+    "directory": "packages/utils"
+  },
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts"
+  ],
+  "engines": {
+    "node": ">= 18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

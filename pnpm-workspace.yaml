@@ -2,6 +2,7 @@ packages:
   - apps/*
   - bindings/node/*
   - bindings/python/*
+  - packages/*
 
 catalog:
   '@napi-rs/cli': ^3.11.1
