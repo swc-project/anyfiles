@@ -121,6 +121,20 @@ impl Family {
         }
     }
 
+    /// The number of leading bytes that [`Family::detect`] needs to give its
+    /// final result for this input, from the `detect_prefix_len` function of
+    /// this family, for example [`image::detect_prefix_len`].
+    pub fn detect_prefix_len(self, data: &[u8]) -> usize {
+        match self {
+            Self::Image => image::detect_prefix_len(data),
+            Self::Video => video::detect_prefix_len(data),
+            Self::Audio => audio::detect_prefix_len(data),
+            Self::Font => font::detect_prefix_len(data),
+            Self::Pdf => pdf::detect_prefix_len(data),
+            Self::Office => office::detect_prefix_len(data),
+        }
+    }
+
     /// Returns every format of this family.
     pub fn formats(self) -> Vec<Format> {
         match self {
@@ -352,6 +366,13 @@ mod tests {
                 .collect();
             assert_eq!(matching, [family], "{family}/{expected}");
             assert_eq!(detect_in(data, &[family]), Some(*expected));
+            // The prefix that the family asks for gives the same result.
+            let len = family.detect_prefix_len(data).min(data.len());
+            assert_eq!(
+                family.detect(&data[..len]),
+                Some(*expected),
+                "{family}/{expected}"
+            );
         }
     }
 
