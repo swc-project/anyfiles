@@ -4,6 +4,7 @@ requires-python = ">=3.10"
 
 [manifest]
 members = [
+    "anyformat",
     "anyformat-audio",
     "anyformat-font",
     "anyformat-image",
@@ -17,6 +18,10 @@ dev = [
     { name = "maturin", specifier = ">=1.16,<2" },
     { name = "pytest", specifier = ">=9.2" },
 ]
+
+[[package]]
+name = "anyformat"
+source = { editable = "bindings/python/anyformat" }
 
 [[package]]
 name = "anyformat-audio"

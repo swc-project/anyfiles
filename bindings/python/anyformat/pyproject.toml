@@ -1,0 +1,36 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "anyformat"
+description = "Detects the format of any file that anyformat supports, for Python"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dynamic = ["version"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+]
+
+[project.urls]
+Repository = "https://github.com/swc-project/anyformat"
+
+[tool.maturin]
+# The native extension module is private. The public API of the package is
+# `python/anyformat/__init__.py`.
+python-source = "python"
+module-name = "anyformat._native"
+# Keep the bytecode of local test runs out of the wheels and sdists.
+exclude = ["python/**/__pycache__/**"]
+
+[tool.uv]
+# Rebuild the extension when Rust sources change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "src/**/*.rs" },
+    { file = "../../../Cargo.toml" },
+    { file = "../../../crates/**/*.rs" },
+]

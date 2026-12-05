@@ -8,6 +8,7 @@ members = [
     "bindings/node/office",
     "bindings/node/pdf",
     "bindings/node/video",
+    "bindings/python/anyformat",
     "bindings/python/audio",
     "bindings/python/font",
     "bindings/python/image",

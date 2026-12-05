@@ -169,6 +169,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyformat_python"
+version = "0.1.3"
+dependencies = [
+ "anyformat",
+ "pyo3",
+ "pyo3-build-config",
+]
+
+[[package]]
 name = "anyformat_video"
 version = "0.1.3"
 dependencies = [
