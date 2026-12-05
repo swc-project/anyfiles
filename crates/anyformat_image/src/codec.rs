@@ -214,8 +214,10 @@ pub fn read_info(data: &[u8], options: &ReadInfoOptions) -> Result<ImageInfo, Im
 /// [`read_info`] does on the bytes of the whole input.
 ///
 /// Reads only the ranges that [`read_info`] needs. For PNG, the function
-/// stops at the header of the first `IDAT` chunk. The outer result has the
-/// I/O errors, and the inner result has the errors of [`read_info`].
+/// stops at the header of the first `IDAT` chunk. It reads at most 16 MiB:
+/// when the chunks before the first `IDAT` chunk are longer, the result is a
+/// decode error. The outer result has the I/O errors, and the inner result
+/// has the errors of [`read_info`].
 pub fn read_info_source<S: ByteSource + ?Sized>(
     source: &mut S,
     options: &ReadInfoOptions,

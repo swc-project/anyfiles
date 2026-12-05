@@ -473,7 +473,10 @@ Reads the header and the metadata of the image in the file at `path`. The
 result is the same as the result of [`readImageInfo`](#readimageinfo) on the
 bytes of the file, but the function reads only the byte ranges that it needs.
 For a PNG file, it stops at the first `IDAT` chunk, so the size of the pixel
-data does not change the time or the memory of the call.
+data does not change the time or the memory of the call. The function reads
+at most 16 MiB of a PNG file. When the chunks before the first `IDAT` chunk
+are longer, the function gives a decode error, but `readImageInfo` can read
+the file.
 
 ### Node.js
 

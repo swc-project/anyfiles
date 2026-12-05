@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::io::{self, Cursor};
 
 use ::png::{BitDepth, ColorType, Transformations};
-use anyformat::source::{ByteSource, read_to};
+use anyformat::source::{ByteSource, MAX_PREFIX_LEN, read_to};
 
 use self::filter::{FilterMode, RowFilter, filter_image};
 
@@ -411,6 +411,11 @@ fn check_palette(info: &::png::Info<'_>) -> Result<(), ImageError> {
 /// Extends `data`, the leading bytes of `source`, to the end of the header of
 /// the first `IDAT` or `IEND` chunk, or to the end of the input. These are the
 /// bytes that [`read_info`] parses.
+///
+/// `data` does not grow past [`MAX_PREFIX_LEN`] (16 MiB). The length of a
+/// chunk comes from the input, so the limit stops a large or bad length from
+/// filling the memory. When the next chunk header is after the limit, `data`
+/// ends before that header, and [`read_info`] gives a decode error.
 pub(crate) fn read_to_image_data<S: ByteSource + ?Sized>(
     source: &mut S,
     data: &mut Vec<u8>,
@@ -419,7 +424,8 @@ pub(crate) fn read_to_image_data<S: ByteSource + ?Sized>(
     let mut offset = 8usize;
     loop {
         // The length and the type of the chunk.
-        if !read_to(source, data, offset.saturating_add(8))? {
+        let header_end = offset.saturating_add(8);
+        if header_end > MAX_PREFIX_LEN || !read_to(source, data, header_end)? {
             return Ok(());
         }
         let header = &data[offset..offset + 8];

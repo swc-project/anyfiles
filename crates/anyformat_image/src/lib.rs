@@ -33,9 +33,83 @@ pub use transform::{
 
 #[cfg(test)]
 mod tests {
-    use anyformat::source::CountingSource;
+    use std::io;
+
+    use anyformat::source::{ByteSource, CountingSource, MAX_PREFIX_LEN};
 
     use super::*;
+
+    /// A large input whose bytes after `prefix` are zeros.
+    struct ZeroPadded {
+        prefix: Vec<u8>,
+        len: u64,
+    }
+
+    impl ByteSource for ZeroPadded {
+        fn len(&self) -> u64 {
+            self.len
+        }
+
+        fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+            let n = usize::try_from(self.len.saturating_sub(offset))
+                .unwrap_or(usize::MAX)
+                .min(buf.len());
+            for (i, byte) in buf[..n].iter_mut().enumerate() {
+                *byte = usize::try_from(offset)
+                    .ok()
+                    .and_then(|offset| self.prefix.get(offset + i))
+                    .copied()
+                    .unwrap_or(0);
+            }
+            Ok(n)
+        }
+    }
+
+    /// The bytes of a small PNG file before its first `IDAT` chunk.
+    fn png_before_idat() -> Vec<u8> {
+        let image = RawImage::new(3, 2, PixelFormat::Rgba8, vec![7; 24]).unwrap();
+        let options = EncodeOptions::Png(png::PngEncodeOptions::default());
+        let mut data = encode(image.as_ref(), &options).unwrap();
+        let idat = data
+            .windows(4)
+            .position(|window| window == b"IDAT")
+            .unwrap();
+        data.truncate(idat - 4);
+        data
+    }
+
+    #[test]
+    fn limits_reads_of_png_chunks() {
+        // An ancillary chunk of 2 GiB before the image data, in a 4 GiB input.
+        let mut prefix = png_before_idat();
+        prefix.extend_from_slice(&0x8000_0000u32.to_be_bytes());
+        prefix.extend_from_slice(b"teSt");
+        let mut source = CountingSource::new(ZeroPadded {
+            prefix,
+            len: 4 << 30,
+        });
+        let result = read_info_source(&mut source, &ReadInfoOptions::default()).unwrap();
+        assert!(
+            matches!(result, Err(ImageError::Decode { .. })),
+            "{result:?}"
+        );
+        assert!(source.end() <= MAX_PREFIX_LEN as u64, "{}", source.end());
+
+        // A chunk that ends before the limit is read.
+        let mut prefix = png_before_idat();
+        let len = prefix.len();
+        prefix.extend_from_slice(&1000u32.to_be_bytes());
+        prefix.extend_from_slice(b"teSt");
+        let mut source = CountingSource::new(ZeroPadded {
+            prefix,
+            len: 4 << 30,
+        });
+        // The zeros after the chunk are a chunk with an invalid type, so the
+        // result is an error.
+        let result = read_info_source(&mut source, &ReadInfoOptions::default()).unwrap();
+        assert!(result.is_err());
+        assert_eq!(source.end(), (len + 8 + 1000 + 4 + 8) as u64);
+    }
 
     #[test]
     fn reads_info_until_invalid_chunk() {
