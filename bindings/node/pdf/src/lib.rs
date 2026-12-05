@@ -1,22 +1,22 @@
-//! Node.js binding for `anyformat_pdf`.
+//! Node.js binding for the pdf family of `anyformat`.
 
 #![deny(clippy::all)]
 
 use std::io;
 
-use anyformat_core::source::errno_name;
+use anyformat::source::errno_name;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 /// The number of leading bytes that `isPdf` and `detectVersion` read. The
 /// public API uses it for `isPdfStream` and does not export it.
 #[napi]
-pub const HEADER_PREFIX_LEN: u32 = anyformat_pdf::HEADER_PREFIX_LEN as u32;
+pub const HEADER_PREFIX_LEN: u32 = anyformat::pdf::HEADER_PREFIX_LEN as u32;
 
 /// Returns `true` when `data` starts with a PDF file header.
 #[napi]
 pub fn is_pdf(data: &[u8]) -> bool {
-    anyformat_pdf::is_pdf(data)
+    anyformat::pdf::detect(data).is_some()
 }
 
 /// Reads the version, for example `"1.7"`, from the PDF header of `data`.
@@ -25,7 +25,7 @@ pub fn is_pdf(data: &[u8]) -> bool {
 /// header.
 #[napi]
 pub fn detect_version(data: &[u8]) -> Option<String> {
-    anyformat_pdf::detect_version(data).map(|version| version.to_string())
+    anyformat::pdf::detect_version(data).map(|version| version.to_string())
 }
 
 /// Makes a JavaScript `Error` for an I/O error on the file at `path`. The
@@ -50,7 +50,9 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
 /// Reads only the first 1031 bytes.
 #[napi]
 pub fn is_pdf_file_sync(env: Env, path: String) -> Result<bool> {
-    anyformat_pdf::is_pdf_file(&path).map_err(|error| io_error(&env, error, &path))
+    anyformat::pdf::detect_file(&path)
+        .map(|format| format.is_some())
+        .map_err(|error| io_error(&env, error, &path))
 }
 
 pub struct IsPdfFileTask {
@@ -62,7 +64,7 @@ impl Task for IsPdfFileTask {
     type JsValue = bool;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat_pdf::is_pdf_file(&self.path))
+        Ok(anyformat::pdf::detect_file(&self.path).map(|format| format.is_some()))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -84,7 +86,7 @@ pub fn is_pdf_file(path: String) -> AsyncTask<IsPdfFileTask> {
 /// header.
 #[napi]
 pub fn detect_version_file_sync(env: Env, path: String) -> Result<Option<String>> {
-    anyformat_pdf::detect_version_file(&path)
+    anyformat::pdf::detect_version_file(&path)
         .map(|version| version.map(|version| version.to_string()))
         .map_err(|error| io_error(&env, error, &path))
 }
@@ -94,11 +96,11 @@ pub struct DetectVersionFileTask {
 }
 
 impl Task for DetectVersionFileTask {
-    type Output = io::Result<Option<anyformat_pdf::PdfVersion>>;
+    type Output = io::Result<Option<anyformat::pdf::PdfVersion>>;
     type JsValue = Option<String>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat_pdf::detect_version_file(&self.path))
+        Ok(anyformat::pdf::detect_version_file(&self.path))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {

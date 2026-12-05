@@ -1,6 +1,6 @@
 [package]
 name = "anyformat_audio_python"
-description = "Python binding for anyformat_audio"
+description = "Python binding for the audio family of anyformat"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat_audio = { workspace = true }
+anyformat = { workspace = true }
 pyo3 = { workspace = true }
 
 [build-dependencies]

@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// The largest prefix that a `detect_prefix_len` function of a family crate
+/// The largest prefix that a `detect_prefix_len` function of a family module
 /// returns: 16 MiB.
 pub const MAX_PREFIX_LEN: usize = 16 << 20;
 

@@ -1,9 +1,9 @@
-//! Python binding for `anyformat_font`.
+//! Python binding for the font family of `anyformat`.
 
 use std::io;
 use std::path::PathBuf;
 
-use anyformat_font::FontFormat;
+use anyformat::font::FontFormat;
 use pyo3::exceptions::PyBlockingIOError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -42,7 +42,7 @@ impl DetectedFormat {
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_font::detect(data).map(DetectedFormat::from)
+    anyformat::font::detect(data).map(DetectedFormat::from)
 }
 
 /// The number of leading bytes that `detect` needs to give its final result
@@ -50,7 +50,7 @@ fn detect(data: &[u8]) -> Option<DetectedFormat> {
 /// maximum value is 16 MiB.
 #[pyfunction]
 fn detect_prefix_len(data: &[u8]) -> usize {
-    anyformat_font::detect_prefix_len(data)
+    anyformat::font::detect_prefix_len(data)
 }
 
 /// Identifies the font format of the file at `path`. Reads only the leading
@@ -62,7 +62,7 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let file: PathBuf = path.extract()?;
     let format = path
         .py()
-        .detach(|| anyformat_font::detect_file(&file))
+        .detach(|| anyformat::font::detect_file(&file))
         .map_err(|error| io_error(error, path))?;
     Ok(format.map(DetectedFormat::from))
 }
@@ -76,10 +76,10 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = read_stream_prefix(
         f,
-        anyformat_font::detect_prefix_len,
+        anyformat::font::detect_prefix_len,
         "read a prefix of detect_prefix_len(data) bytes and call detect",
     )?;
-    Ok(anyformat_font::detect(&data).map(DetectedFormat::from))
+    Ok(anyformat::font::detect(&data).map(DetectedFormat::from))
 }
 
 /// Returns the identifiers of every format that `detect` can return.

@@ -4,7 +4,8 @@
 
 use std::io;
 
-use anyformat_core::source::errno_name;
+use anyformat::image::ImageFormat;
+use anyformat::source::errno_name;
 use anyformat_image::compare::{
     Algorithm, CompareImagesOptions, DiffOutput, ImageInput as CoreImageInput,
 };
@@ -12,8 +13,8 @@ use anyformat_image::png::{
     PngCompression, PngDecodeOptions, PngEncodeColorType, PngEncodeOptions, PngFilter,
 };
 use anyformat_image::{
-    CompareInput, FormatDetails, ImageError, ImageFormat, ImageOutput, Orientation, OutputImage,
-    PixelFormat, ResizeFilter, ResizeFit,
+    CompareInput, FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat,
+    ResizeFilter, ResizeFit,
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -41,7 +42,7 @@ impl From<ImageFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi]
 pub fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_image::detect(data).map(DetectedFormat::from)
+    anyformat::image::detect(data).map(DetectedFormat::from)
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -59,7 +60,7 @@ pub fn supported_formats() -> Vec<&'static str> {
 /// maximum value is 16 MiB.
 #[napi]
 pub fn detect_prefix_len(data: &[u8]) -> u32 {
-    u32::try_from(anyformat_image::detect_prefix_len(data)).unwrap_or(u32::MAX)
+    u32::try_from(anyformat::image::detect_prefix_len(data)).unwrap_or(u32::MAX)
 }
 
 /// Identifies the image format of the file at `path`. Reads only the leading
@@ -68,7 +69,7 @@ pub fn detect_prefix_len(data: &[u8]) -> u32 {
 /// Returns `null` when the format is not recognized.
 #[napi]
 pub fn detect_file_sync(env: Env, path: String) -> Result<Option<DetectedFormat>> {
-    anyformat_image::detect_file(&path)
+    anyformat::image::detect_file(&path)
         .map(|format| format.map(DetectedFormat::from))
         .map_err(|error| io_error(&env, error, &path))
 }
@@ -82,7 +83,7 @@ impl Task for DetectFileTask {
     type JsValue = Option<DetectedFormat>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat_image::detect_file(&self.path))
+        Ok(anyformat::image::detect_file(&self.path))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {

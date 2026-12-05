@@ -1,12 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
+    "bindings/node/anyformat",
     "bindings/node/audio",
     "bindings/node/font",
     "bindings/node/image",
     "bindings/node/office",
     "bindings/node/pdf",
     "bindings/node/video",
+    "bindings/python/anyformat",
     "bindings/python/audio",
     "bindings/python/font",
     "bindings/python/image",
@@ -24,13 +26,8 @@ rust-version = "1.88"
 version = "0.1.3"
 
 [workspace.dependencies]
-anyformat_audio = { path = "crates/anyformat_audio" }
-anyformat_core = { path = "crates/anyformat_core" }
-anyformat_font = { path = "crates/anyformat_font" }
+anyformat = { path = "crates/anyformat" }
 anyformat_image = { path = "crates/anyformat_image" }
-anyformat_office = { path = "crates/anyformat_office" }
-anyformat_pdf = { path = "crates/anyformat_pdf" }
-anyformat_video = { path = "crates/anyformat_video" }
 
 crc32fast = "1.4"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

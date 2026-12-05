@@ -3,7 +3,7 @@
 use std::io;
 use std::path::Path;
 
-use anyformat_core::source::{ByteSource, FileSource, read_prefix};
+use anyformat::source::{ByteSource, FileSource, read_prefix};
 
 use crate::error::{Dimensions, ImageError, Operation};
 use crate::png::{PngDecodeOptions, PngDetails, PngEncodeOptions};

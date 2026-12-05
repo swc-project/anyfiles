@@ -1,9 +1,9 @@
-//! Python binding for `anyformat_audio`.
+//! Python binding for the audio family of `anyformat`.
 
 use std::io;
 use std::path::PathBuf;
 
-use anyformat_audio::AudioFormat;
+use anyformat::audio::AudioFormat;
 use pyo3::exceptions::PyBlockingIOError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -42,7 +42,7 @@ impl DetectedFormat {
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_audio::detect(data).map(DetectedFormat::from)
+    anyformat::audio::detect(data).map(DetectedFormat::from)
 }
 
 /// The number of leading bytes that `detect` needs to give its final result
@@ -50,7 +50,7 @@ fn detect(data: &[u8]) -> Option<DetectedFormat> {
 /// maximum value is 16 MiB.
 #[pyfunction]
 fn detect_prefix_len(data: &[u8]) -> usize {
-    anyformat_audio::detect_prefix_len(data)
+    anyformat::audio::detect_prefix_len(data)
 }
 
 /// Identifies the audio format of the file at `path`. Reads only the leading
@@ -62,7 +62,7 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let file: PathBuf = path.extract()?;
     let format = path
         .py()
-        .detach(|| anyformat_audio::detect_file(&file))
+        .detach(|| anyformat::audio::detect_file(&file))
         .map_err(|error| io_error(error, path))?;
     Ok(format.map(DetectedFormat::from))
 }
@@ -76,10 +76,10 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = read_stream_prefix(
         f,
-        anyformat_audio::detect_prefix_len,
+        anyformat::audio::detect_prefix_len,
         "read a prefix of detect_prefix_len(data) bytes and call detect",
     )?;
-    Ok(anyformat_audio::detect(&data).map(DetectedFormat::from))
+    Ok(anyformat::audio::detect(&data).map(DetectedFormat::from))
 }
 
 /// Returns the identifiers of every format that `detect` can return.

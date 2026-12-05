@@ -1,6 +1,6 @@
 [package]
-name = "anyformat_core"
-description = "Shared building blocks for the anyformat crates"
+name = "anyformat"
+description = "Detects file formats from the leading bytes of a file"
 publish = false
 edition.workspace = true
 license.workspace = true

@@ -3,6 +3,7 @@
 use std::io;
 use std::path::PathBuf;
 
+use anyformat::image::ImageFormat;
 use anyformat_image::compare::{
     Algorithm, CompareImagesOptions, CompareImagesResult, DiffOutput, ImageInput,
 };
@@ -11,8 +12,8 @@ use anyformat_image::png::{
     PngEncodeOptions as CorePngEncodeOptions, PngFilter,
 };
 use anyformat_image::{
-    CompareInput, FormatDetails, ImageError, ImageFormat, ImageOutput, Orientation, OutputImage,
-    PixelFormat, ResizeFilter, ResizeFit,
+    CompareInput, FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat,
+    ResizeFilter, ResizeFit,
 };
 use pyo3::create_exception;
 use pyo3::exceptions::{PyBlockingIOError, PyOverflowError, PyTypeError, PyValueError};
@@ -119,7 +120,7 @@ impl DetectedFormat {
 #[pyfunction]
 fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = bytes_of(data)?;
-    Ok(anyformat_image::detect(data.as_bytes()).map(detected_format))
+    Ok(anyformat::image::detect(data.as_bytes()).map(detected_format))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -145,7 +146,7 @@ fn detected_format(format: ImageFormat) -> DetectedFormat {
 #[pyfunction]
 fn detect_prefix_len(data: &Bound<'_, PyAny>) -> PyResult<usize> {
     let data = bytes_of(data)?;
-    Ok(anyformat_image::detect_prefix_len(data.as_bytes()))
+    Ok(anyformat::image::detect_prefix_len(data.as_bytes()))
 }
 
 /// Identifies the image format of the file at `path`. Reads only the leading
@@ -157,7 +158,7 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let file: PathBuf = path.extract()?;
     let format = path
         .py()
-        .detach(|| anyformat_image::detect_file(&file))
+        .detach(|| anyformat::image::detect_file(&file))
         .map_err(|error| io_error(error, path))?;
     Ok(format.map(detected_format))
 }
@@ -171,10 +172,10 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = read_stream_prefix(
         f,
-        anyformat_image::detect_prefix_len,
+        anyformat::image::detect_prefix_len,
         "read a prefix of detect_prefix_len(data) bytes and call detect",
     )?;
-    Ok(anyformat_image::detect(&data).map(detected_format))
+    Ok(anyformat::image::detect(&data).map(detected_format))
 }
 
 // ---------------------------------------------------------------------------

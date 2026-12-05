@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::Path;
 
-use anyformat_core::source::CountingSource;
+use anyformat::source::CountingSource;
 use anyformat_image::{
     DecodeOptions, ImageError, ReadInfoOptions, decode, read_info, read_info_file, read_info_source,
 };

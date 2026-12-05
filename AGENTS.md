@@ -18,11 +18,21 @@ Read the file of each directory that you change:
 anyformat processes the file formats of the web. The core is Rust. Each format
 family (image, audio, video, font, pdf, office) has:
 
-- A Rust crate in `crates/anyformat_<family>`.
+- A Rust crate in `crates/anyformat_<family>` for processing, for example
+  decoding. Today only the image crate has code.
+- A module in the `anyformat` crate (`crates/anyformat/src/<family>.rs`) that
+  detects the formats of the family.
 - A Node.js binding (napi-rs) in `bindings/node/<family>`, published as
   `@swc/anyformat-<family>`.
 - A Python binding (PyO3 and maturin) in `bindings/python/<family>`, published
   as `anyformat-<family>`.
+
+The `anyformat` package detects the format of a file of any family. It has
+the same layers: the crate `crates/anyformat`, the Node.js binding
+`bindings/node/anyformat` (`@swc/anyformat`), and the Python binding
+`bindings/python/anyformat` (`anyformat`, private Turborepo package
+`@swc/anyformat-python`). The bindings of each family also use the crate
+`anyformat` for `detect`.
 
 The repository is a Turborepo monorepo on a pnpm workspace. The Rust crates
 are one Cargo workspace, and the Python packages are one uv workspace.
@@ -91,7 +101,10 @@ Copy the structure of an existing family, for example image. Then:
    `@swc/anyformat-<family>-python` (private Turborepo package), and
    `anyformat-<family>` (PyPI).
 3. Run `pnpm install` and `uv lock`, and commit the lock files.
-4. Add the family to the tables in `README.md`.
+4. Add the family to the tables in `README.md`. Add a detection module for
+   the family to `crates/anyformat`, and add a `Family` variant, a `Format`
+   variant, the detection order, and its samples to the cross-family test in
+   `crates/anyformat/src/lib.rs`.
 5. Add a page for the family in `apps/docs/docs/api`, and add the family to
    the sidebar in `apps/docs/rspress.config.ts`, the home page, and the
    tables in `apps/docs/docs/guide/introduction.md` and

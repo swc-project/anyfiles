@@ -17,6 +17,9 @@ hero:
       link: https://github.com/swc-project/anyformat
 
 features:
+  - title: Any format
+    details: Detects the format of a file of any family with one package. Returns the family, the MIME type, and the file extensions.
+    link: /api/anyformat
   - title: Image
     details: Detects PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, and QOI. Decodes, encodes, and compares PNG. Resizes and crops images.
     link: /api/image

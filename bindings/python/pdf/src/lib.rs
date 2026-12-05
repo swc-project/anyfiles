@@ -1,4 +1,4 @@
-//! Python binding for `anyformat_pdf`.
+//! Python binding for the pdf family of `anyformat`.
 
 use std::io;
 use std::path::PathBuf;
@@ -10,7 +10,7 @@ use pyo3::types::PyBytes;
 /// Returns `True` when `data` starts with a PDF file header.
 #[pyfunction]
 fn is_pdf(data: &[u8]) -> bool {
-    anyformat_pdf::is_pdf(data)
+    anyformat::pdf::detect(data).is_some()
 }
 
 /// Reads the version, for example `"1.7"`, from the PDF header of `data`.
@@ -19,7 +19,7 @@ fn is_pdf(data: &[u8]) -> bool {
 /// header.
 #[pyfunction]
 fn detect_version(data: &[u8]) -> Option<String> {
-    anyformat_pdf::detect_version(data).map(|version| version.to_string())
+    anyformat::pdf::detect_version(data).map(|version| version.to_string())
 }
 
 /// Returns `True` when the file at `path` starts with a PDF file header.
@@ -28,7 +28,7 @@ fn detect_version(data: &[u8]) -> Option<String> {
 fn is_pdf_file(path: &Bound<'_, PyAny>) -> PyResult<bool> {
     let file: PathBuf = path.extract()?;
     path.py()
-        .detach(|| anyformat_pdf::is_pdf_file(&file))
+        .detach(|| anyformat::pdf::detect_file(&file).map(|format| format.is_some()))
         .map_err(|error| io_error(error, path))
 }
 
@@ -42,7 +42,7 @@ fn detect_version_file(path: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
     let file: PathBuf = path.extract()?;
     let version = path
         .py()
-        .detach(|| anyformat_pdf::detect_version_file(&file))
+        .detach(|| anyformat::pdf::detect_version_file(&file))
         .map_err(|error| io_error(error, path))?;
     Ok(version.map(|version| version.to_string()))
 }
@@ -54,10 +54,10 @@ fn detect_version_file(path: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
 fn is_pdf_stream(f: &Bound<'_, PyAny>) -> PyResult<bool> {
     let data = read_stream_prefix(
         f,
-        |_| anyformat_pdf::HEADER_PREFIX_LEN,
+        |_| anyformat::pdf::HEADER_PREFIX_LEN,
         "read a prefix of 1031 bytes and call is_pdf",
     )?;
-    Ok(anyformat_pdf::is_pdf(&data))
+    Ok(anyformat::pdf::detect(&data).is_some())
 }
 
 pyo3::import_exception!(io, UnsupportedOperation);

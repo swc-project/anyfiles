@@ -10,8 +10,8 @@ workspace.
 apps/
   docs/               This documentation site (Rspress)
 crates/
-  anyformat_core/     Shared container helpers (ISO BMFF, RIFF) and macros
-  anyformat_<family>/ One crate per format family
+  anyformat/          Format detection of every family
+  anyformat_<family>/ One crate per format family, for processing
 bindings/
   node/<family>/      napi-rs binding, published as @swc/anyformat-<family>
   python/<family>/    PyO3 binding, published as anyformat-<family>

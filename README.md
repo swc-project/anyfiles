@@ -14,9 +14,19 @@ and published for Node.js and Python.
 | PDF    | `@swc/anyformat-pdf`    | `anyformat-pdf`    | PDF (header version)                                           |
 | Office | `@swc/anyformat-office` | `anyformat-office` | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
 
-Each family is implemented in a Rust crate (`crates/anyformat_<family>`) and
-starts with format detection from the leading bytes of a file. Decoding,
-encoding, and conversion are added per family.
+To identify a file of any family, for example an upload, use the `anyformat`
+package. Its `detect` tries every family in the order image, video, audio,
+font, PDF, office, and returns the family, the format, the MIME type, and the
+usual file extensions. See the [API reference](https://anyformat.swc.rs/api/anyformat).
+
+| Package    | npm package      | PyPI package | Rust crate         |
+| ---------- | ---------------- | ------------ | ------------------ |
+| Any format | `@swc/anyformat` | `anyformat`  | `crates/anyformat` |
+
+The `anyformat` crate (`crates/anyformat`) detects the formats of every family
+from the leading bytes of a file. The packages of each family use it for
+`detect`. Decoding, encoding, and conversion are added per family, in the
+crate of the family (`crates/anyformat_<family>`).
 
 The image family also decodes and encodes PNG, compares images pixel by
 pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0, and
@@ -30,11 +40,13 @@ The Rust crates are not published to crates.io yet.
 apps/
   docs/               Documentation site (Rspress), @swc/anyformat-docs
 crates/
-  anyformat_core/     Shared container helpers (ISO BMFF, RIFF) and macros
-  anyformat_<family>/ One crate per format family
+  anyformat/          Format detection of every family
+  anyformat_<family>/ One crate per format family, for processing
 bindings/
   node/<family>/      napi-rs binding, published as @swc/anyformat-<family>
+  node/anyformat/     napi-rs binding, published as @swc/anyformat
   python/<family>/    PyO3 binding, published as anyformat-<family>
+  python/anyformat/   PyO3 binding, published as anyformat
 ```
 
 ## Usage
@@ -47,6 +59,16 @@ import { detectFile } from '@swc/anyformat-image'
 // Reads only the leading bytes of the file.
 await detectFile('photo.avif')
 // => { format: 'avif', mimeType: 'image/avif' }
+```
+
+Detect a file of any family:
+
+```js
+import { readFile } from 'node:fs/promises'
+import { detect } from '@swc/anyformat'
+
+detect(await readFile('upload.bin'))
+// => { family: 'video', format: 'mp4', mimeType: 'video/mp4', extensions: ['mp4', 'm4v'] }
 ```
 
 Compare two screenshots and write a diff image, off the main thread:
@@ -68,11 +90,15 @@ if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
 ```python
 from pathlib import Path
 
+import anyformat
 import anyformat_image
 
 # Reads only the leading bytes of the file.
 anyformat_image.detect_file("photo.avif")
 # => DetectedFormat(format='avif', mime_type='image/avif')
+
+anyformat.detect(Path("upload.bin").read_bytes())
+# => DetectedFile(family='video', format='mp4', mime_type='video/mp4', extensions=('mp4', 'm4v'))
 
 result = anyformat_image.compare_images(
     Path("expected.png").read_bytes(),

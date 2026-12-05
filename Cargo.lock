@@ -9,18 +9,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "anyformat"
+version = "0.1.3"
+
+[[package]]
 name = "anyformat_audio"
 version = "0.1.3"
-dependencies = [
- "anyformat_core",
-]
 
 [[package]]
 name = "anyformat_audio_node"
 version = "0.1.3"
 dependencies = [
- "anyformat_audio",
- "anyformat_core",
+ "anyformat",
  "napi",
  "napi-build",
  "napi-derive",
@@ -30,28 +30,20 @@ dependencies = [
 name = "anyformat_audio_python"
 version = "0.1.3"
 dependencies = [
- "anyformat_audio",
+ "anyformat",
  "pyo3",
  "pyo3-build-config",
 ]
 
 [[package]]
-name = "anyformat_core"
-version = "0.1.3"
-
-[[package]]
 name = "anyformat_font"
 version = "0.1.3"
-dependencies = [
- "anyformat_core",
-]
 
 [[package]]
 name = "anyformat_font_node"
 version = "0.1.3"
 dependencies = [
- "anyformat_core",
- "anyformat_font",
+ "anyformat",
  "napi",
  "napi-build",
  "napi-derive",
@@ -61,7 +53,7 @@ dependencies = [
 name = "anyformat_font_python"
 version = "0.1.3"
 dependencies = [
- "anyformat_font",
+ "anyformat",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -70,7 +62,7 @@ dependencies = [
 name = "anyformat_image"
 version = "0.1.3"
 dependencies = [
- "anyformat_core",
+ "anyformat",
  "crc32fast",
  "flate2",
  "png",
@@ -81,7 +73,7 @@ dependencies = [
 name = "anyformat_image_node"
 version = "0.1.3"
 dependencies = [
- "anyformat_core",
+ "anyformat",
  "anyformat_image",
  "napi",
  "napi-build",
@@ -92,24 +84,31 @@ dependencies = [
 name = "anyformat_image_python"
 version = "0.1.3"
 dependencies = [
+ "anyformat",
  "anyformat_image",
  "pyo3",
  "pyo3-build-config",
 ]
 
 [[package]]
-name = "anyformat_office"
+name = "anyformat_node"
 version = "0.1.3"
 dependencies = [
- "anyformat_core",
+ "anyformat",
+ "napi",
+ "napi-build",
+ "napi-derive",
 ]
+
+[[package]]
+name = "anyformat_office"
+version = "0.1.3"
 
 [[package]]
 name = "anyformat_office_node"
 version = "0.1.3"
 dependencies = [
- "anyformat_core",
- "anyformat_office",
+ "anyformat",
  "napi",
  "napi-build",
  "napi-derive",
@@ -119,7 +118,7 @@ dependencies = [
 name = "anyformat_office_python"
 version = "0.1.3"
 dependencies = [
- "anyformat_office",
+ "anyformat",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -127,16 +126,12 @@ dependencies = [
 [[package]]
 name = "anyformat_pdf"
 version = "0.1.3"
-dependencies = [
- "anyformat_core",
-]
 
 [[package]]
 name = "anyformat_pdf_node"
 version = "0.1.3"
 dependencies = [
- "anyformat_core",
- "anyformat_pdf",
+ "anyformat",
  "napi",
  "napi-build",
  "napi-derive",
@@ -146,7 +141,16 @@ dependencies = [
 name = "anyformat_pdf_python"
 version = "0.1.3"
 dependencies = [
- "anyformat_pdf",
+ "anyformat",
+ "pyo3",
+ "pyo3-build-config",
+]
+
+[[package]]
+name = "anyformat_python"
+version = "0.1.3"
+dependencies = [
+ "anyformat",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -154,16 +158,12 @@ dependencies = [
 [[package]]
 name = "anyformat_video"
 version = "0.1.3"
-dependencies = [
- "anyformat_core",
-]
 
 [[package]]
 name = "anyformat_video_node"
 version = "0.1.3"
 dependencies = [
- "anyformat_core",
- "anyformat_video",
+ "anyformat",
  "napi",
  "napi-build",
  "napi-derive",
@@ -173,7 +173,7 @@ dependencies = [
 name = "anyformat_video_python"
 version = "0.1.3"
 dependencies = [
- "anyformat_video",
+ "anyformat",
  "pyo3",
  "pyo3-build-config",
 ]

@@ -9,8 +9,7 @@ use std::borrow::Cow;
 use std::io::{self, Cursor};
 
 use ::png::{BitDepth, ColorType, Transformations};
-use anyformat_core::read_u32_be;
-use anyformat_core::source::{ByteSource, read_to};
+use anyformat::source::{ByteSource, read_to};
 
 use self::filter::{FilterMode, RowFilter, filter_image};
 
@@ -423,8 +422,9 @@ pub(crate) fn read_to_image_data<S: ByteSource + ?Sized>(
         if !read_to(source, data, offset.saturating_add(8))? {
             return Ok(());
         }
-        let length = read_u32_be(data, offset).unwrap_or(0) as usize;
-        let chunk_type = data.get(offset + 4..offset + 8).unwrap_or_default();
+        let header = &data[offset..offset + 8];
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let chunk_type = &header[4..];
         // The decoder stops at an invalid chunk type, so the bytes after it
         // are not needed.
         if matches!(chunk_type, b"IDAT" | b"IEND")

@@ -1,6 +1,6 @@
 //! A minimal reader for the local file headers at the start of a ZIP archive.
 
-use anyformat_core::{read_u16_le, read_u32_le};
+use crate::{read_u16_le, read_u32_le};
 
 pub(crate) const LOCAL_FILE_HEADER_SIGNATURE: &[u8] = b"PK\x03\x04";
 

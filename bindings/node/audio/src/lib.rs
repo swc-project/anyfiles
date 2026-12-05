@@ -1,11 +1,11 @@
-//! Node.js binding for `anyformat_audio`.
+//! Node.js binding for the audio family of `anyformat`.
 
 #![deny(clippy::all)]
 
 use std::io;
 
-use anyformat_audio::AudioFormat;
-use anyformat_core::source::errno_name;
+use anyformat::audio::AudioFormat;
+use anyformat::source::errno_name;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -32,7 +32,7 @@ impl From<AudioFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi]
 pub fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_audio::detect(data).map(DetectedFormat::from)
+    anyformat::audio::detect(data).map(DetectedFormat::from)
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -50,7 +50,7 @@ pub fn supported_formats() -> Vec<&'static str> {
 /// maximum value is 16 MiB.
 #[napi]
 pub fn detect_prefix_len(data: &[u8]) -> u32 {
-    u32::try_from(anyformat_audio::detect_prefix_len(data)).unwrap_or(u32::MAX)
+    u32::try_from(anyformat::audio::detect_prefix_len(data)).unwrap_or(u32::MAX)
 }
 
 /// Makes a JavaScript `Error` for an I/O error on the file at `path`. The
@@ -77,7 +77,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
 /// Returns `null` when the format is not recognized.
 #[napi]
 pub fn detect_file_sync(env: Env, path: String) -> Result<Option<DetectedFormat>> {
-    anyformat_audio::detect_file(&path)
+    anyformat::audio::detect_file(&path)
         .map(|format| format.map(DetectedFormat::from))
         .map_err(|error| io_error(&env, error, &path))
 }
@@ -91,7 +91,7 @@ impl Task for DetectFileTask {
     type JsValue = Option<DetectedFormat>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat_audio::detect_file(&self.path))
+        Ok(anyformat::audio::detect_file(&self.path))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {

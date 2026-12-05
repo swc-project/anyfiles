@@ -36,6 +36,7 @@ export default defineConfig({
           text: 'API',
           items: [
             { text: 'Overview', link: '/api/' },
+            { text: 'Any format', link: '/api/anyformat' },
             ...families.map((family) => ({
               text:
                 family === 'pdf'
