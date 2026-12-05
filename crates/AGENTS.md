@@ -11,6 +11,12 @@ Instructions for the crates in `crates/`. Also read the
 - `anyformat_<family>` implements one format family. Today each family
   detects formats from the leading bytes of a file. The PDF family is
   different: it exposes `is_pdf` and `detect_version` instead of `detect`.
+- `anyformat_image` puts everything except `detect` and `ImageFormat` behind
+  the default `processing` feature. The workspace dependency turns off the
+  default features, so a crate that needs decoding, encoding, comparison, or
+  transforms enables `processing`. Code outside `detect` needs
+  `#[cfg(feature = "processing")]`. `pnpm lint` also runs clippy on the crate
+  without the feature.
 
 ## Rules
 

@@ -3,28 +3,46 @@
 //! The crate detects image formats, reads their metadata, decodes and
 //! encodes them, compares images pixel by pixel, and resizes and crops
 //! images.
+//!
+//! The default `processing` feature enables everything except [`detect`]
+//! and [`ImageFormat`]. Without it, the crate only detects formats and has no
+//! dependencies other than `anyformat_core`.
 
 #![deny(unsafe_code)]
 
+#[cfg(feature = "processing")]
 mod codec;
+#[cfg(feature = "processing")]
 pub mod compare;
+#[cfg(feature = "processing")]
 mod error;
+#[cfg(feature = "processing")]
 mod io;
+#[cfg(feature = "processing")]
 mod orientation;
+#[cfg(feature = "processing")]
 pub mod png;
+#[cfg(feature = "processing")]
 mod raw;
+#[cfg(feature = "processing")]
 mod transform;
+#[cfg(feature = "processing")]
 mod zlib;
 
 use anyformat_core::{isobmff::FileType, read_u16_le, read_u32_le, riff};
 
+#[cfg(feature = "processing")]
 pub use codec::{
     DEFAULT_MAX_PIXELS, DecodeOptions, DecodedImage, EncodeOptions, FormatDetails, FormatSupport,
     ImageInfo, Orientation, ReadInfoOptions, decode, encode, format_support, read_info,
 };
+#[cfg(feature = "processing")]
 pub use error::{CompareInput, Dimensions, ImageError, Operation};
+#[cfg(feature = "processing")]
 pub use io::{ImageInput, ImageOutput, LoadedImage, OutputImage};
+#[cfg(feature = "processing")]
 pub use raw::{MAX_DIMENSION, PixelFormat, RawImage, RawImageRef, Rect};
+#[cfg(feature = "processing")]
 pub use transform::{
     ResizeFilter, ResizeFit, ResizeOptions, alpha_bounds, crop, resize, resize_dimensions,
 };
