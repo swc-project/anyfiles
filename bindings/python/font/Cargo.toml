@@ -1,6 +1,6 @@
 [package]
 name = "anyformat_font_python"
-description = "Python binding for anyformat_font"
+description = "Python binding for the font family of anyformat"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat_font = { workspace = true }
+anyformat = { workspace = true }
 pyo3 = { workspace = true }
 
 [build-dependencies]

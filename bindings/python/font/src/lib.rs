@@ -1,6 +1,6 @@
-//! Python binding for `anyformat_font`.
+//! Python binding for the font family of `anyformat`.
 
-use anyformat_font::FontFormat;
+use anyformat::font::FontFormat;
 use pyo3::prelude::*;
 
 /// A format identified by `detect`.
@@ -28,7 +28,7 @@ impl DetectedFormat {
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_font::detect(data).map(|format| DetectedFormat {
+    anyformat::font::detect(data).map(|format| DetectedFormat {
         format: format.as_str(),
         mime_type: format.mime_type(),
     })

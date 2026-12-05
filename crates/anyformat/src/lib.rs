@@ -1,21 +1,70 @@
-//! Detects the format of a file of any family that anyformat supports.
+//! Detects file formats from the leading bytes of a file.
 //!
-//! [`detect`] tries the `detect` function of each family crate and returns
-//! the first match. Use it when a file can be of any family, for example the
-//! file of an upload. It uses only the detection code of the family crates.
+//! Each format family has a module with its format enum and its `detect`
+//! function, for example [`image::detect`]. The crate-level [`detect`] tries
+//! every family and returns the first match. Use it when a file can be of any
+//! family, for example the file of an upload.
+//!
+//! The family crates (`anyformat_<family>`) hold the processing code of each
+//! family, for example decoding. They do not detect formats.
 
 #![deny(unsafe_code)]
+
+mod isobmff;
+mod macros;
+mod riff;
+
+pub mod audio;
+pub mod font;
+pub mod image;
+pub mod office;
+pub mod pdf;
+pub mod video;
 
 use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-pub use anyformat_audio::AudioFormat;
-pub use anyformat_font::FontFormat;
-pub use anyformat_image::ImageFormat;
-pub use anyformat_office::OfficeFormat;
-pub use anyformat_pdf::PdfFormat;
-pub use anyformat_video::VideoFormat;
+pub use audio::AudioFormat;
+pub use font::FontFormat;
+pub use image::ImageFormat;
+pub use office::OfficeFormat;
+pub use pdf::{PdfFormat, PdfVersion};
+pub use video::VideoFormat;
+
+/// A four-character code, such as an ISO BMFF brand or a RIFF form type.
+type FourCc = [u8; 4];
+
+/// Reads a big-endian `u32` at `offset`, or returns `None` when `data` is too
+/// short.
+#[inline]
+fn read_u32_be(data: &[u8], offset: usize) -> Option<u32> {
+    let bytes = data.get(offset..offset.checked_add(4)?)?;
+    Some(u32::from_be_bytes(bytes.try_into().ok()?))
+}
+
+/// Reads a little-endian `u32` at `offset`, or returns `None` when `data` is
+/// too short.
+#[inline]
+fn read_u32_le(data: &[u8], offset: usize) -> Option<u32> {
+    let bytes = data.get(offset..offset.checked_add(4)?)?;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?))
+}
+
+/// Reads a little-endian `u16` at `offset`, or returns `None` when `data` is
+/// too short.
+#[inline]
+fn read_u16_le(data: &[u8], offset: usize) -> Option<u16> {
+    let bytes = data.get(offset..offset.checked_add(2)?)?;
+    Some(u16::from_le_bytes(bytes.try_into().ok()?))
+}
+
+/// Reads a four-character code at `offset`, or returns `None` when `data` is
+/// too short.
+#[inline]
+fn read_fourcc(data: &[u8], offset: usize) -> Option<FourCc> {
+    data.get(offset..offset.checked_add(4)?)?.try_into().ok()
+}
 
 /// A format family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,15 +108,15 @@ impl Family {
     }
 
     /// Identifies the format of `data` with the `detect` function of this
-    /// family only.
+    /// family only, for example [`image::detect`].
     pub fn detect(self, data: &[u8]) -> Option<Format> {
         match self {
-            Self::Image => anyformat_image::detect(data).map(Format::Image),
-            Self::Video => anyformat_video::detect(data).map(Format::Video),
-            Self::Audio => anyformat_audio::detect(data).map(Format::Audio),
-            Self::Font => anyformat_font::detect(data).map(Format::Font),
-            Self::Pdf => anyformat_pdf::detect(data).map(Format::Pdf),
-            Self::Office => anyformat_office::detect(data).map(Format::Office),
+            Self::Image => image::detect(data).map(Format::Image),
+            Self::Video => video::detect(data).map(Format::Video),
+            Self::Audio => audio::detect(data).map(Format::Audio),
+            Self::Font => font::detect(data).map(Format::Font),
+            Self::Pdf => pdf::detect(data).map(Format::Pdf),
+            Self::Office => office::detect(data).map(Format::Office),
         }
     }
 
@@ -215,7 +264,7 @@ impl fmt::Display for Format {
 ///
 /// Tries the families in the order of [`Family::ALL`] (image, video, audio,
 /// font, PDF, office) and returns the first match. Each family reads only
-/// the leading bytes; see the `detect` function of each family crate for the
+/// the leading bytes; see the `detect` function of each family module for the
 /// number of bytes that it needs.
 pub fn detect(data: &[u8]) -> Option<Format> {
     detect_in(data, Family::ALL)
@@ -244,6 +293,66 @@ pub fn supported_formats() -> Vec<Format> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Returns the detection samples of every family, with the format that
+    /// the `detect` function of the family returns for them.
+    fn samples() -> Vec<(Vec<u8>, Format)> {
+        let mut samples: Vec<(Vec<u8>, Format)> = Vec::new();
+        samples.extend(
+            image::detect_cases()
+                .into_iter()
+                .map(|(d, f)| (d, Format::Image(f))),
+        );
+        samples.extend(
+            video::detect_cases()
+                .into_iter()
+                .map(|(d, f)| (d, Format::Video(f))),
+        );
+        samples.extend(
+            audio::detect_cases()
+                .into_iter()
+                .map(|(d, f)| (d, Format::Audio(f))),
+        );
+        samples.extend(
+            font::detect_cases()
+                .into_iter()
+                .map(|(d, f)| (d, Format::Font(f))),
+        );
+        samples.extend(
+            pdf::detect_cases()
+                .into_iter()
+                .map(|(d, _)| (d, Format::Pdf(PdfFormat::Pdf))),
+        );
+        samples.extend(
+            office::detect_cases()
+                .into_iter()
+                .map(|(d, f)| (d, Format::Office(f))),
+        );
+        samples
+    }
+
+    #[test]
+    fn detects_the_samples_of_each_family() {
+        let samples = samples();
+        for &family in Family::ALL {
+            assert!(
+                samples.iter().any(|(_, format)| format.family() == family),
+                "no samples of {family}"
+            );
+        }
+        for (data, expected) in &samples {
+            let family = expected.family();
+            assert_eq!(detect(data), Some(*expected), "{family}/{expected}");
+            // No other family matches the sample.
+            let matching: Vec<Family> = Family::ALL
+                .iter()
+                .copied()
+                .filter(|family| family.detect(data).is_some())
+                .collect();
+            assert_eq!(matching, [family], "{family}/{expected}");
+            assert_eq!(detect_in(data, &[family]), Some(*expected));
+        }
+    }
 
     #[test]
     fn detects_formats_of_each_family() {

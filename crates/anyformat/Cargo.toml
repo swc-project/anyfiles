@@ -1,6 +1,6 @@
 [package]
 name = "anyformat"
-description = "Detects the format of a file of any anyformat family"
+description = "Detects file formats from the leading bytes of a file"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -9,9 +9,3 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
-anyformat_audio = { workspace = true }
-anyformat_font = { workspace = true }
-anyformat_image = { workspace = true }
-anyformat_office = { workspace = true }
-anyformat_pdf = { workspace = true }
-anyformat_video = { workspace = true }

@@ -1,6 +1,6 @@
 [package]
 name = "anyformat_font_node"
-description = "Node.js binding for anyformat_font"
+description = "Node.js binding for the font family of anyformat"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat_font = { workspace = true }
+anyformat = { workspace = true }
 napi = { workspace = true }
 napi-derive = { workspace = true }
 

@@ -1,8 +1,8 @@
-//! Node.js binding for `anyformat_office`.
+//! Node.js binding for the office family of `anyformat`.
 
 #![deny(clippy::all)]
 
-use anyformat_office::OfficeFormat;
+use anyformat::office::OfficeFormat;
 use napi_derive::napi;
 
 /// A format identified by `detect`.
@@ -28,7 +28,7 @@ impl From<OfficeFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi]
 pub fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_office::detect(data).map(DetectedFormat::from)
+    anyformat::office::detect(data).map(DetectedFormat::from)
 }
 
 /// Returns the identifiers of every format that `detect` can return.

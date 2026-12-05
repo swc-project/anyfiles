@@ -1,6 +1,6 @@
 [package]
 name = "anyformat_office_node"
-description = "Node.js binding for anyformat_office"
+description = "Node.js binding for the office family of anyformat"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat_office = { workspace = true }
+anyformat = { workspace = true }
 napi = { workspace = true }
 napi-derive = { workspace = true }
 

@@ -3,24 +3,6 @@
 ///
 /// The bindings expose the identifier (`as_str`) to JavaScript and Python, so
 /// do not change an identifier after it is published.
-///
-/// ```
-/// anyformat_core::define_formats! {
-///     /// A test format.
-///     pub enum TestFormat {
-///         /// Portable Network Graphics.
-///         Png => ("png", "image/png", ["png"]),
-///         /// JPEG.
-///         Jpeg => ("jpeg", "image/jpeg", ["jpg", "jpeg"]),
-///     }
-/// }
-///
-/// assert_eq!(TestFormat::Png.as_str(), "png");
-/// assert_eq!(TestFormat::Png.mime_type(), "image/png");
-/// assert_eq!(TestFormat::Jpeg.extensions(), &["jpg", "jpeg"]);
-/// assert_eq!(TestFormat::ALL, &[TestFormat::Png, TestFormat::Jpeg]);
-/// ```
-#[macro_export]
 macro_rules! define_formats {
     (
         $(#[$meta:meta])*
@@ -78,4 +60,28 @@ macro_rules! define_formats {
             }
         }
     };
+}
+
+pub(crate) use define_formats;
+
+#[cfg(test)]
+mod tests {
+    define_formats! {
+        /// A test format.
+        enum TestFormat {
+            /// Portable Network Graphics.
+            Png => ("png", "image/png", ["png"]),
+            /// JPEG.
+            Jpeg => ("jpeg", "image/jpeg", ["jpg", "jpeg"]),
+        }
+    }
+
+    #[test]
+    fn defines_formats() {
+        assert_eq!(TestFormat::Png.as_str(), "png");
+        assert_eq!(TestFormat::Png.mime_type(), "image/png");
+        assert_eq!(TestFormat::Jpeg.extensions(), &["jpg", "jpeg"]);
+        assert_eq!(TestFormat::Jpeg.to_string(), "jpeg");
+        assert_eq!(TestFormat::ALL, &[TestFormat::Png, TestFormat::Jpeg]);
+    }
 }

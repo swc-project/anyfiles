@@ -1,8 +1,8 @@
-//! Node.js binding for `anyformat_video`.
+//! Node.js binding for the video family of `anyformat`.
 
 #![deny(clippy::all)]
 
-use anyformat_video::VideoFormat;
+use anyformat::video::VideoFormat;
 use napi_derive::napi;
 
 /// A format identified by `detect`.
@@ -28,7 +28,7 @@ impl From<VideoFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi]
 pub fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_video::detect(data).map(DetectedFormat::from)
+    anyformat::video::detect(data).map(DetectedFormat::from)
 }
 
 /// Returns the identifiers of every format that `detect` can return.

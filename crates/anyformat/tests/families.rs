@@ -1,77 +1,9 @@
-//! Checks `detect` against the detection samples of each family and against
-//! the sample files of the repository.
+//! Checks `detect` against the sample files of the repository.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyformat::{Family, Format, detect, detect_in};
-
-mod image {
-    use anyformat::ImageFormat;
-    include!("../../anyformat_image/src/detect_cases.rs");
-}
-
-mod video {
-    use anyformat::VideoFormat;
-    include!("../../anyformat_video/src/detect_cases.rs");
-}
-
-mod audio {
-    use anyformat::AudioFormat;
-    include!("../../anyformat_audio/src/detect_cases.rs");
-}
-
-mod font {
-    use anyformat::FontFormat;
-    include!("../../anyformat_font/src/detect_cases.rs");
-}
-
-mod pdf {
-    use anyformat_pdf::PdfVersion;
-    include!("../../anyformat_pdf/src/detect_cases.rs");
-}
-
-mod office {
-    use anyformat::OfficeFormat;
-    include!("../../anyformat_office/src/detect_cases.rs");
-}
-
-/// Returns the detection samples of every family, with the format that the
-/// `detect` function of the family returns for them.
-fn samples() -> Vec<(Vec<u8>, Format)> {
-    let mut samples = Vec::new();
-    samples.extend(
-        image::detect_cases()
-            .into_iter()
-            .map(|(data, format)| (data, Format::Image(format))),
-    );
-    samples.extend(
-        video::detect_cases()
-            .into_iter()
-            .map(|(data, format)| (data, Format::Video(format))),
-    );
-    samples.extend(
-        audio::detect_cases()
-            .into_iter()
-            .map(|(data, format)| (data, Format::Audio(format))),
-    );
-    samples.extend(
-        font::detect_cases()
-            .into_iter()
-            .map(|(data, format)| (data, Format::Font(format))),
-    );
-    samples.extend(
-        pdf::detect_cases()
-            .into_iter()
-            .map(|(data, _)| (data, Format::Pdf(anyformat::PdfFormat::Pdf))),
-    );
-    samples.extend(
-        office::detect_cases()
-            .into_iter()
-            .map(|(data, format)| (data, Format::Office(format))),
-    );
-    samples
-}
+use anyformat::{Family, detect};
 
 /// Returns the families whose `detect` function identifies `data`.
 fn matching_families(data: &[u8]) -> Vec<Family> {
@@ -80,32 +12,6 @@ fn matching_families(data: &[u8]) -> Vec<Family> {
         .copied()
         .filter(|family| family.detect(data).is_some())
         .collect()
-}
-
-#[test]
-fn detects_the_samples_of_each_family() {
-    let samples = samples();
-    for &family in Family::ALL {
-        assert!(
-            samples.iter().any(|(_, format)| format.family() == family),
-            "no samples of {family}"
-        );
-    }
-    for (data, expected) in &samples {
-        let family = expected.family();
-        let detected = detect(data);
-        assert_eq!(detected, Some(*expected), "{family}/{expected}");
-        let detected = detected.unwrap();
-        assert_eq!(detected.mime_type(), expected.mime_type());
-        assert_eq!(matching_families(data), [family], "{family}/{expected}");
-        assert_eq!(detect_in(data, &[family]), Some(*expected));
-        let others: Vec<Family> = Family::ALL
-            .iter()
-            .copied()
-            .filter(|&other| other != family)
-            .collect();
-        assert_eq!(detect_in(data, &others), None, "{family}/{expected}");
-    }
 }
 
 /// Returns every file in a `fixtures` directory under `dir`.

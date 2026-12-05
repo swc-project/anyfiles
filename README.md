@@ -23,9 +23,10 @@ usual file extensions. See the [API reference](https://anyformat.swc.rs/api/anyf
 | ---------- | ---------------- | ------------ | ------------------ |
 | Any format | `@swc/anyformat` | `anyformat`  | `crates/anyformat` |
 
-Each family is implemented in a Rust crate (`crates/anyformat_<family>`) and
-starts with format detection from the leading bytes of a file. Decoding,
-encoding, and conversion are added per family.
+The `anyformat` crate (`crates/anyformat`) detects the formats of every family
+from the leading bytes of a file. The packages of each family use it for
+`detect`. Decoding, encoding, and conversion are added per family, in the
+crate of the family (`crates/anyformat_<family>`).
 
 The image family also decodes and encodes PNG, compares images pixel by
 pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0, and
@@ -39,9 +40,8 @@ The Rust crates are not published to crates.io yet.
 apps/
   docs/               Documentation site (Rspress), @swc/anyformat-docs
 crates/
-  anyformat_core/     Shared container helpers (ISO BMFF, RIFF) and macros
-  anyformat_<family>/ One crate per format family
-  anyformat/          Detection of every family (the anyformat package)
+  anyformat/          Format detection of every family
+  anyformat_<family>/ One crate per format family, for processing
 bindings/
   node/<family>/      napi-rs binding, published as @swc/anyformat-<family>
   node/anyformat/     napi-rs binding, published as @swc/anyformat

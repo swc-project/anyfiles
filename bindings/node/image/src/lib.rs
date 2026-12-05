@@ -2,6 +2,7 @@
 
 #![deny(clippy::all)]
 
+use anyformat::image::ImageFormat;
 use anyformat_image::compare::{
     Algorithm, CompareImagesOptions, DiffOutput, ImageInput as CoreImageInput,
 };
@@ -9,8 +10,8 @@ use anyformat_image::png::{
     PngCompression, PngDecodeOptions, PngEncodeColorType, PngEncodeOptions, PngFilter,
 };
 use anyformat_image::{
-    CompareInput, FormatDetails, ImageError, ImageFormat, ImageOutput, Orientation, OutputImage,
-    PixelFormat, ResizeFilter, ResizeFit,
+    CompareInput, FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat,
+    ResizeFilter, ResizeFit,
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -38,7 +39,7 @@ impl From<ImageFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi]
 pub fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_image::detect(data).map(DetectedFormat::from)
+    anyformat::image::detect(data).map(DetectedFormat::from)
 }
 
 /// Returns the identifiers of every format that `detect` can return.

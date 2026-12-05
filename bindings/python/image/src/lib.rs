@@ -1,5 +1,6 @@
 //! Python binding for `anyformat_image`.
 
+use anyformat::image::ImageFormat;
 use anyformat_image::compare::{
     Algorithm, CompareImagesOptions, CompareImagesResult, DiffOutput, ImageInput,
 };
@@ -8,8 +9,8 @@ use anyformat_image::png::{
     PngEncodeOptions as CorePngEncodeOptions, PngFilter,
 };
 use anyformat_image::{
-    CompareInput, FormatDetails, ImageError, ImageFormat, ImageOutput, Orientation, OutputImage,
-    PixelFormat, ResizeFilter, ResizeFit,
+    CompareInput, FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat,
+    ResizeFilter, ResizeFit,
 };
 use pyo3::create_exception;
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
@@ -117,7 +118,7 @@ impl DetectedFormat {
 fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = bytes_of(data)?;
     Ok(
-        anyformat_image::detect(data.as_bytes()).map(|format| DetectedFormat {
+        anyformat::image::detect(data.as_bytes()).map(|format| DetectedFormat {
             format: format.as_str(),
             mime_type: format.mime_type(),
         }),

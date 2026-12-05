@@ -1,6 +1,6 @@
 [package]
 name = "anyformat_video_python"
-description = "Python binding for anyformat_video"
+description = "Python binding for the video family of anyformat"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat_video = { workspace = true }
+anyformat = { workspace = true }
 pyo3 = { workspace = true }
 
 [build-dependencies]

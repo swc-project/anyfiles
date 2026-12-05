@@ -71,8 +71,9 @@ common one.
 
 `detect` tries the `detect` function of each family in this order and returns
 the first match: [image](./image), [video](./video), [audio](./audio),
-[font](./font), [PDF](./pdf), [office](./office). For PDF files, it uses
-`isPdf` of the PDF family.
+[font](./font), [PDF](./pdf), [office](./office). The family packages use
+the same detection code. For PDF files, `detect` uses the same check as `isPdf`
+of the PDF family.
 
 Some container formats belong to more than one family. For example, an ISO
 BMFF file is an image (AVIF, HEIC), a video (MP4, MOV, 3GP), or audio (M4A).

@@ -1,6 +1,6 @@
-//! Python binding for `anyformat_video`.
+//! Python binding for the video family of `anyformat`.
 
-use anyformat_video::VideoFormat;
+use anyformat::video::VideoFormat;
 use pyo3::prelude::*;
 
 /// A format identified by `detect`.
@@ -28,7 +28,7 @@ impl DetectedFormat {
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_video::detect(data).map(|format| DetectedFormat {
+    anyformat::video::detect(data).map(|format| DetectedFormat {
         format: format.as_str(),
         mime_type: format.mime_type(),
     })

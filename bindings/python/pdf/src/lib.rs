@@ -1,11 +1,11 @@
-//! Python binding for `anyformat_pdf`.
+//! Python binding for the pdf family of `anyformat`.
 
 use pyo3::prelude::*;
 
 /// Returns `True` when `data` starts with a PDF file header.
 #[pyfunction]
 fn is_pdf(data: &[u8]) -> bool {
-    anyformat_pdf::detect(data).is_some()
+    anyformat::pdf::detect(data).is_some()
 }
 
 /// Reads the version, for example `"1.7"`, from the PDF header of `data`.
@@ -14,7 +14,7 @@ fn is_pdf(data: &[u8]) -> bool {
 /// header.
 #[pyfunction]
 fn detect_version(data: &[u8]) -> Option<String> {
-    anyformat_pdf::detect_version(data).map(|version| version.to_string())
+    anyformat::pdf::detect_version(data).map(|version| version.to_string())
 }
 
 #[pymodule(name = "_native")]

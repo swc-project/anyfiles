@@ -1,8 +1,8 @@
-//! Node.js binding for `anyformat_audio`.
+//! Node.js binding for the audio family of `anyformat`.
 
 #![deny(clippy::all)]
 
-use anyformat_audio::AudioFormat;
+use anyformat::audio::AudioFormat;
 use napi_derive::napi;
 
 /// A format identified by `detect`.
@@ -28,7 +28,7 @@ impl From<AudioFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi]
 pub fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_audio::detect(data).map(DetectedFormat::from)
+    anyformat::audio::detect(data).map(DetectedFormat::from)
 }
 
 /// Returns the identifiers of every format that `detect` can return.

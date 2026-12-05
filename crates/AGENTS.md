@@ -5,17 +5,16 @@ Instructions for the crates in `crates/`. Also read the
 
 ## Crates
 
-- `anyformat_core` holds helpers that more than one family uses: the
-  `define_formats!` macro, the checked byte readers, ISO BMFF (`isobmff`), and
-  RIFF (`riff`).
-- `anyformat` detects the format of a file of any family. It calls the
-  detection code of each family crate and adds no format logic of its own.
-  Its tests include `src/detect_cases.rs` of each family and read every file
-  in a `fixtures` directory, and check that no sample matches more than one
-  family.
-- `anyformat_<family>` implements one format family. Today each family
-  detects formats from the leading bytes of a file with `detect`. The PDF
-  family also has `detect_version`, which reads the version in the header.
+- `anyformat` holds all format detection. Each family has a public module,
+  for example `anyformat::image`, with its format enum and its `detect`
+  function. The PDF module also has `detect_version`. The crate-level
+  `detect` tries every family. Private modules hold the shared helpers: the
+  `define_formats!` macro (`macros`), ISO BMFF (`isobmff`), RIFF (`riff`), and
+  the checked byte readers in `lib.rs`.
+- `anyformat_<family>` holds the processing code of one family, for example
+  decoding and encoding. It does not detect formats. Today only
+  `anyformat_image` has code; the other family crates are empty. A family
+  crate that needs the format enum depends on `anyformat`.
 
 ## Rules
 
@@ -29,8 +28,8 @@ Instructions for the crates in `crates/`. Also read the
   (1.88). `rust-toolchain.toml` selects the latest stable release, so a newer
   language feature can compile locally and still break the MSRV.
 - Parsing code must not panic on any input. Use the checked readers of
-  `anyformat_core` (`read_u32_be`, `read_u32_le`, `read_u16_le`,
-  `read_fourcc`) or `slice::get`. Do not index a slice with an offset that
+  `anyformat` (`read_u32_be`, `read_u32_le`, `read_u16_le`, `read_fourcc`) or
+  `slice::get`. Do not index a slice with an offset that
   comes from the input.
 - When code needs SIMD, use
   [`swc_next_simd`](https://crates.io/crates/swc_next_simd). Do not use
@@ -38,21 +37,23 @@ Instructions for the crates in `crates/`. Also read the
   `swc_next_simd` follows the `std::simd` API on stable Rust, so the code can
   change to `std::simd` when portable SIMD becomes stable. Add it to
   `[workspace.dependencies]` like other dependencies.
-- Put a helper in `anyformat_core` only when more than one family needs it.
-  Keep a family-specific helper in a private module of the family crate, for
-  example `anyformat_office/src/zip.rs`.
+- In `anyformat`, put a detection helper at the crate level only when more
+  than one family needs it. Keep a family-specific helper in a private
+  submodule of the family module, for example `anyformat/src/office/zip.rs`.
 - Write a doc comment for each public item.
 - Put unit tests in a `#[cfg(test)] mod tests` block at the end of the file.
-- Each family keeps its detection samples in `src/detect_cases.rs`. The
-  `detects_formats` test of the family and the tests of the `anyformat` crate
-  include this file with `include!`, so the file uses only the format type of
-  the family and no `use` declarations. `cargo fmt` does not format an included
-  file: run `rustfmt --edition 2024` on it.
+- Each family module of `anyformat` has a `#[cfg(test)]` function
+  `detect_cases` with a detection sample of each format. The `detects_formats`
+  test of the module and the cross-family test in `lib.rs` use it. The
+  cross-family test checks that the `detect` of only one family matches each
+  sample. `tests/families.rs` reads every file in a `fixtures` directory and
+  checks that no file matches more than one family.
 - Formatting follows `rustfmt.toml` (edition 2024). Run `cargo fmt --all`.
 
 ## Format enums
 
-Each family defines its format enum with `anyformat_core::define_formats!`.
+Each family module of `anyformat` defines its format enum with
+`define_formats!`.
 Each variant has a stable lowercase identifier, a MIME type, and a list of
 the usual file extensions without a dot. Put the most common extension first.
 
@@ -63,13 +64,14 @@ the usual file extensions without a dot. Put the most common extension first.
 
 ## Add a format to a family
 
-1. Add a variant to the `define_formats!` block of the family crate, with
-   its identifier, MIME type, and file extensions.
+1. Add a variant to the `define_formats!` block of the family module in
+   `crates/anyformat/src`, with its identifier, MIME type, and file
+   extensions.
 2. Add the detection logic to `detect`. The checks run in order, so put a
    specific signature before a general signature that can also match it. If
    the new format needs more leading bytes than the doc comment of `detect`
    states, update that doc comment.
-3. Add a positive case to `src/detect_cases.rs` of the family crate. Add a
+3. Add a positive case to `detect_cases` of the family module. Add a
    negative case to `rejects_unknown_data` when other data can have the same
    signature.
 4. Update the "Formats detected today" column in the root `README.md`.

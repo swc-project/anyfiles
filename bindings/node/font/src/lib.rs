@@ -1,8 +1,8 @@
-//! Node.js binding for `anyformat_font`.
+//! Node.js binding for the font family of `anyformat`.
 
 #![deny(clippy::all)]
 
-use anyformat_font::FontFormat;
+use anyformat::font::FontFormat;
 use napi_derive::napi;
 
 /// A format identified by `detect`.
@@ -28,7 +28,7 @@ impl From<FontFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi]
 pub fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_font::detect(data).map(DetectedFormat::from)
+    anyformat::font::detect(data).map(DetectedFormat::from)
 }
 
 /// Returns the identifiers of every format that `detect` can return.

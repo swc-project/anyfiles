@@ -1,6 +1,6 @@
-//! Python binding for `anyformat_audio`.
+//! Python binding for the audio family of `anyformat`.
 
-use anyformat_audio::AudioFormat;
+use anyformat::audio::AudioFormat;
 use pyo3::prelude::*;
 
 /// A format identified by `detect`.
@@ -28,7 +28,7 @@ impl DetectedFormat {
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat_audio::detect(data).map(|format| DetectedFormat {
+    anyformat::audio::detect(data).map(|format| DetectedFormat {
         format: format.as_str(),
         mime_type: format.mime_type(),
     })
