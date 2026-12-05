@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 /// Returns `True` when `data` starts with a PDF file header.
 #[pyfunction]
 fn is_pdf(data: &[u8]) -> bool {
-    anyformat_pdf::is_pdf(data)
+    anyformat_pdf::detect(data).is_some()
 }
 
 /// Reads the version, for example `"1.7"`, from the PDF header of `data`.

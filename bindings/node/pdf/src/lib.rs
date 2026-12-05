@@ -7,7 +7,7 @@ use napi_derive::napi;
 /// Returns `true` when `data` starts with a PDF file header.
 #[napi]
 pub fn is_pdf(data: &[u8]) -> bool {
-    anyformat_pdf::is_pdf(data)
+    anyformat_pdf::detect(data).is_some()
 }
 
 /// Reads the version, for example `"1.7"`, from the PDF header of `data`.

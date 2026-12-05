@@ -23,15 +23,20 @@ impl fmt::Display for PdfVersion {
     }
 }
 
-/// The MIME type of PDF files.
-pub const MIME_TYPE: &str = "application/pdf";
+anyformat_core::define_formats! {
+    /// A PDF format that [`detect`] can identify.
+    pub enum PdfFormat {
+        /// Portable Document Format.
+        Pdf => ("pdf", "application/pdf", ["pdf"]),
+    }
+}
 
-/// The usual file extensions of PDF files, without a dot.
-pub const EXTENSIONS: &[&str] = &["pdf"];
-
-/// Returns `true` when `data` starts with a PDF file header.
-pub fn is_pdf(data: &[u8]) -> bool {
-    detect_version(data).is_some()
+/// Identifies a PDF file from its leading bytes.
+///
+/// Returns `None` when the first 1024 bytes of `data` do not contain a PDF
+/// header. Use [`detect_version`] to read the version in the header.
+pub fn detect(data: &[u8]) -> Option<PdfFormat> {
+    detect_version(data).map(|_| PdfFormat::Pdf)
 }
 
 /// Reads the version from the `%PDF-M.m` header of `data`.
@@ -71,7 +76,7 @@ mod tests {
     fn reads_version() {
         for (data, version) in detect_cases() {
             assert_eq!(detect_version(&data), Some(version), "{version}");
-            assert!(is_pdf(&data));
+            assert_eq!(detect(&data), Some(PdfFormat::Pdf));
         }
         assert_eq!(PdfVersion { major: 1, minor: 7 }.to_string(), "1.7");
     }
@@ -80,7 +85,7 @@ mod tests {
     fn rejects_header_after_limit() {
         let mut data = Vec::from([b' '; HEADER_SEARCH_LIMIT]);
         data.extend_from_slice(b"%PDF-1.4\n");
-        assert!(!is_pdf(&data));
+        assert_eq!(detect(&data), None);
     }
 
     #[test]

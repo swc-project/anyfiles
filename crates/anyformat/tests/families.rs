@@ -63,7 +63,7 @@ fn samples() -> Vec<(Vec<u8>, Format)> {
     samples.extend(
         pdf::detect_cases()
             .into_iter()
-            .map(|(data, _)| (data, Format::Pdf)),
+            .map(|(data, _)| (data, Format::Pdf(anyformat::PdfFormat::Pdf))),
     );
     samples.extend(
         office::detect_cases()

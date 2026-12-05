@@ -14,6 +14,7 @@ pub use anyformat_audio::AudioFormat;
 pub use anyformat_font::FontFormat;
 pub use anyformat_image::ImageFormat;
 pub use anyformat_office::OfficeFormat;
+pub use anyformat_pdf::PdfFormat;
 pub use anyformat_video::VideoFormat;
 
 /// A format family.
@@ -65,7 +66,7 @@ impl Family {
             Self::Video => anyformat_video::detect(data).map(Format::Video),
             Self::Audio => anyformat_audio::detect(data).map(Format::Audio),
             Self::Font => anyformat_font::detect(data).map(Format::Font),
-            Self::Pdf => anyformat_pdf::is_pdf(data).then_some(Format::Pdf),
+            Self::Pdf => anyformat_pdf::detect(data).map(Format::Pdf),
             Self::Office => anyformat_office::detect(data).map(Format::Office),
         }
     }
@@ -89,7 +90,7 @@ impl Family {
                 .map(Format::Audio)
                 .collect(),
             Self::Font => FontFormat::ALL.iter().copied().map(Format::Font).collect(),
-            Self::Pdf => vec![Format::Pdf],
+            Self::Pdf => PdfFormat::ALL.iter().copied().map(Format::Pdf).collect(),
             Self::Office => OfficeFormat::ALL
                 .iter()
                 .copied()
@@ -146,8 +147,8 @@ pub enum Format {
     Audio(AudioFormat),
     /// A format of the font family.
     Font(FontFormat),
-    /// PDF.
-    Pdf,
+    /// A format of the PDF family.
+    Pdf(PdfFormat),
     /// A format of the office family.
     Office(OfficeFormat),
 }
@@ -160,20 +161,20 @@ impl Format {
             Self::Video(_) => Family::Video,
             Self::Audio(_) => Family::Audio,
             Self::Font(_) => Family::Font,
-            Self::Pdf => Family::Pdf,
+            Self::Pdf(_) => Family::Pdf,
             Self::Office(_) => Family::Office,
         }
     }
 
     /// Returns the stable lowercase identifier of the format in its family,
-    /// for example `"png"`. The identifier of PDF is `"pdf"`.
+    /// for example `"png"`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Image(format) => format.as_str(),
             Self::Video(format) => format.as_str(),
             Self::Audio(format) => format.as_str(),
             Self::Font(format) => format.as_str(),
-            Self::Pdf => "pdf",
+            Self::Pdf(format) => format.as_str(),
             Self::Office(format) => format.as_str(),
         }
     }
@@ -185,7 +186,7 @@ impl Format {
             Self::Video(format) => format.mime_type(),
             Self::Audio(format) => format.mime_type(),
             Self::Font(format) => format.mime_type(),
-            Self::Pdf => anyformat_pdf::MIME_TYPE,
+            Self::Pdf(format) => format.mime_type(),
             Self::Office(format) => format.mime_type(),
         }
     }
@@ -198,7 +199,7 @@ impl Format {
             Self::Video(format) => format.extensions(),
             Self::Audio(format) => format.extensions(),
             Self::Font(format) => format.extensions(),
-            Self::Pdf => anyformat_pdf::EXTENSIONS,
+            Self::Pdf(format) => format.extensions(),
             Self::Office(format) => format.extensions(),
         }
     }
@@ -258,7 +259,7 @@ mod tests {
             detect(b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2"),
             Some(Format::Video(VideoFormat::Mp4))
         );
-        assert_eq!(detect(b"%PDF-1.7\n"), Some(Format::Pdf));
+        assert_eq!(detect(b"%PDF-1.7\n"), Some(Format::Pdf(PdfFormat::Pdf)));
     }
 
     #[test]
@@ -281,11 +282,12 @@ mod tests {
 
     #[test]
     fn describes_pdf() {
-        assert_eq!(Format::Pdf.family(), Family::Pdf);
-        assert_eq!(Format::Pdf.as_str(), "pdf");
-        assert_eq!(Format::Pdf.mime_type(), "application/pdf");
-        assert_eq!(Format::Pdf.extensions(), &["pdf"]);
-        assert_eq!(Format::Pdf.to_string(), "pdf");
+        let pdf = Format::Pdf(PdfFormat::Pdf);
+        assert_eq!(pdf.family(), Family::Pdf);
+        assert_eq!(pdf.as_str(), "pdf");
+        assert_eq!(pdf.mime_type(), "application/pdf");
+        assert_eq!(pdf.extensions(), &["pdf"]);
+        assert_eq!(pdf.to_string(), "pdf");
     }
 
     #[test]
@@ -304,11 +306,11 @@ mod tests {
             + VideoFormat::ALL.len()
             + AudioFormat::ALL.len()
             + FontFormat::ALL.len()
-            + 1
+            + PdfFormat::ALL.len()
             + OfficeFormat::ALL.len();
         assert_eq!(formats.len(), total);
         assert_eq!(formats[0], Format::Image(ImageFormat::Png));
-        assert!(formats.contains(&Format::Pdf));
+        assert!(formats.contains(&Format::Pdf(PdfFormat::Pdf)));
         for format in formats {
             assert!(!format.extensions().is_empty(), "{format}");
         }

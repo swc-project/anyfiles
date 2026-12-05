@@ -14,8 +14,8 @@ Instructions for the crates in `crates/`. Also read the
   in a `fixtures` directory, and check that no sample matches more than one
   family.
 - `anyformat_<family>` implements one format family. Today each family
-  detects formats from the leading bytes of a file. The PDF family is
-  different: it exposes `is_pdf` and `detect_version` instead of `detect`.
+  detects formats from the leading bytes of a file with `detect`. The PDF
+  family also has `detect_version`, which reads the version in the header.
 - `anyformat_image` puts everything except `detect` and `ImageFormat` behind
   the default `processing` feature. The workspace dependency turns off the
   default features, so a crate that needs decoding, encoding, comparison, or
