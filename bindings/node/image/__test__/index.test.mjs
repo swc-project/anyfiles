@@ -11,6 +11,7 @@ import {
   decode,
   decodeSync,
   detect,
+  detectSync,
   encode,
   encodeSync,
   formatSupport,
@@ -41,17 +42,39 @@ function checkered(width, height) {
 
 test('detects a png header', () => {
   const data = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1')
-  assert.deepEqual(detect(data), { format: 'png', mimeType: 'image/png' })
+  assert.deepEqual(detectSync(data), { format: 'png', mimeType: 'image/png' })
 })
 
 test('accepts a Uint8Array', () => {
   const data = new Uint8Array(Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'))
-  assert.equal(detect(data)?.format, 'png')
+  assert.equal(detectSync(data)?.format, 'png')
 })
 
 test('returns null for unknown data', () => {
-  assert.equal(detect(encoder.encode('plain text')), null)
-  assert.equal(detect(new Uint8Array()), null)
+  assert.equal(detectSync(encoder.encode('plain text')), null)
+  assert.equal(detectSync(new Uint8Array()), null)
+})
+
+test('detect gives the result of detectSync on the thread pool', async () => {
+  const data = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1')
+  const promise = detect(data)
+  assert.ok(promise instanceof Promise)
+  assert.deepEqual(await promise, detectSync(data))
+  assert.equal(await detect(encoder.encode('plain text')), null)
+  assert.equal(await detect(new Uint8Array()), null)
+})
+
+test('detect copies the input before it returns', async () => {
+  const data = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1')
+  const promise = detect(data)
+  data.fill(0)
+  assert.equal((await promise)?.format, 'png')
+})
+
+test('detect rejects an argument of a wrong type', async () => {
+  const promise = detect('text')
+  assert.ok(promise instanceof Promise)
+  await assert.rejects(promise)
 })
 
 test('lists supported formats', () => {
@@ -72,7 +95,7 @@ test('encodes and decodes png', async () => {
   const image = checkered(7, 5)
   const png = encodeSync(image, { format: 'png' })
   assert.ok(Buffer.isBuffer(png))
-  assert.equal(detect(png).format, 'png')
+  assert.equal(detectSync(png).format, 'png')
 
   const decoded = decodeSync(png)
   assert.equal(decoded.width, 7)
@@ -275,7 +298,7 @@ test('reports arguments of a wrong type as ERR_INVALID_ARG_TYPE', async () => {
   assert.throws(() => encodeSync(image), wrongType)
   assert.throws(() => encodeSync(image, { format: 'png', compression: 9 }), wrongType)
   assert.throws(() => decodeSync(encoder.encode('x'), { maxPixels: '5' }), wrongType)
-  assert.throws(() => detect(123), wrongType)
+  assert.throws(() => detectSync(123), wrongType)
   await assert.rejects(compareImages(image, image, { diffColor: 'red' }), wrongType)
 })
 

@@ -67,7 +67,7 @@ Detect a file of any family:
 import { readFile } from 'node:fs/promises'
 import { detect } from '@swc/anyformat'
 
-detect(await readFile('upload.bin'))
+await detect(await readFile('upload.bin'))
 // => { family: 'video', format: 'mp4', mimeType: 'video/mp4', extensions: ['mp4', 'm4v'] }
 ```
 

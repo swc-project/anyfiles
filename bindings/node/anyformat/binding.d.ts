@@ -10,14 +10,15 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 /**
- * Identifies the format of `data` from its leading bytes. Tries the
- * families in the order image, video, audio, font, pdf, office, and returns
- * the first match.
+ * Identifies the format of `data` from its leading bytes, on the thread
+ * pool. Tries the families in the order image, video, audio, font, pdf,
+ * office, and returns the first match. Copies only the leading bytes that
+ * the families need, so the caller can change `data` after the call.
  *
  * `families` limits the detection to these families. Returns `null` when
  * the format is not recognized.
  */
-export declare function detect(data: Uint8Array, families?: Array<string> | undefined | null): DetectedFile | null
+export declare function detect(data: Uint8Array, families?: Array<string> | undefined | null): Promise<DetectedFile | null>
 
 /** A file format identified by `detect`, with its family. */
 export interface DetectedFile {
@@ -33,6 +34,16 @@ export interface DetectedFile {
    */
   extensions: Array<string>
 }
+
+/**
+ * Identifies the format of `data` from its leading bytes. Tries the
+ * families in the order image, video, audio, font, pdf, office, and returns
+ * the first match.
+ *
+ * `families` limits the detection to these families. Returns `null` when
+ * the format is not recognized.
+ */
+export declare function detectSync(data: Uint8Array, families?: Array<string> | undefined | null): DetectedFile | null
 
 /** Returns every format that `detect` can return. */
 export declare function listSupportedFormats(): Array<DetectedFile>

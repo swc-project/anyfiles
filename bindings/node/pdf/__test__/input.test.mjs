@@ -10,10 +10,12 @@ import {
   detectVersion,
   detectVersionFile,
   detectVersionFileSync,
+  detectVersionSync,
   isPdf,
   isPdfFile,
   isPdfFileSync,
   isPdfStream,
+  isPdfSync,
 } from '../index.js'
 
 const encoder = new TextEncoder()
@@ -52,19 +54,26 @@ async function collect(stream) {
   return Buffer.concat(parts)
 }
 
+test('the asynchronous bytes functions give the results of the Sync functions', async () => {
+  for (const [index, data] of SAMPLES.entries()) {
+    assert.equal(await isPdf(data), isPdfSync(data), `sample ${index}`)
+    assert.equal(await detectVersion(data), detectVersionSync(data), `sample ${index}`)
+  }
+})
+
 test('the file functions give the result of the bytes functions', async () => {
   for (const [index, data] of SAMPLES.entries()) {
     const path = join(dir, `sample-${index}.pdf`)
     writeFileSync(path, data)
     for (const input of [path, pathToFileURL(path)]) {
-      assert.equal(await isPdfFile(input), isPdf(data), `sample ${index}`)
-      assert.equal(isPdfFileSync(input), isPdf(data), `sample ${index}`)
-      assert.equal(await detectVersionFile(input), detectVersion(data), `sample ${index}`)
-      assert.equal(detectVersionFileSync(input), detectVersion(data), `sample ${index}`)
+      assert.equal(await isPdfFile(input), isPdfSync(data), `sample ${index}`)
+      assert.equal(isPdfFileSync(input), isPdfSync(data), `sample ${index}`)
+      assert.equal(await detectVersionFile(input), detectVersionSync(data), `sample ${index}`)
+      assert.equal(detectVersionFileSync(input), detectVersionSync(data), `sample ${index}`)
     }
   }
-  assert.equal(isPdf(lateHeader), true)
-  assert.equal(isPdf(tooLateHeader), false)
+  assert.equal(isPdfSync(lateHeader), true)
+  assert.equal(isPdfSync(tooLateHeader), false)
 })
 
 test('the file functions report I/O errors', async () => {
@@ -81,11 +90,11 @@ test('the file functions report a directory', { skip: process.platform === 'win3
   assert.throws(() => detectVersionFileSync(dir), { code: 'EISDIR' })
 })
 
-test('isPdfStream gives the result of isPdf and all of the bytes', async () => {
+test('isPdfStream gives the result of isPdfSync and all of the bytes', async () => {
   for (const [index, data] of SAMPLES.entries()) {
     for (const size of [1, 100, 65536]) {
       const { result, stream } = await isPdfStream(chunks(data, size))
-      assert.equal(result, isPdf(data), `sample ${index}, chunks of ${size}`)
+      assert.equal(result, isPdfSync(data), `sample ${index}, chunks of ${size}`)
       assert.deepEqual(await collect(stream), Buffer.from(data), `sample ${index}, chunks of ${size}`)
     }
   }
@@ -130,7 +139,7 @@ test('isPdfStream keeps the bytes of a chunk that the input reuses', async () =>
   }
   for (const [index, data] of SAMPLES.entries()) {
     const { result, stream } = await isPdfStream(reused(data, 4))
-    assert.equal(result, isPdf(data), `sample ${index}`)
+    assert.equal(result, isPdfSync(data), `sample ${index}`)
     const reader = stream.getReader()
     const first = await reader.read()
     if (!first.done) {

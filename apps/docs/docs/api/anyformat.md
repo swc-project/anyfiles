@@ -108,6 +108,10 @@ type Family = 'image' | 'audio' | 'video' | 'font' | 'pdf' | 'office'
 function detect(
   data: Uint8Array,
   options?: { families?: readonly Family[] | null } | null,
+): Promise<DetectedFile | null>
+function detectSync(
+  data: Uint8Array,
+  options?: { families?: readonly Family[] | null } | null,
 ): DetectedFile | null
 ```
 
@@ -115,12 +119,17 @@ function detect(
 import { readFile } from 'node:fs/promises'
 import { detect } from '@swc/anyformat'
 
-detect(await readFile('photo.jpg'))
+await detect(await readFile('photo.jpg'))
 // => { family: 'image', format: 'jpeg', mimeType: 'image/jpeg', extensions: ['jpg', 'jpeg'] }
 
-detect(await readFile('photo.jpg'), { families: ['audio', 'video'] })
+await detect(await readFile('photo.jpg'), { families: ['audio', 'video'] })
 // => null
 ```
+
+`detect` detects the format on the libuv thread pool. It copies only the
+leading bytes that the families need, so you can change `data` after the
+call. `detectSync` blocks the event loop. An argument of a wrong type rejects
+the promise of `detect` and makes `detectSync` throw.
 
 ### Python
 

@@ -10,12 +10,14 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 /**
- * Reads the version, for example `"1.7"`, from the PDF header of `data`.
+ * Reads the version, for example `"1.7"`, from the PDF header of `data`, on
+ * the thread pool. Copies only the first 1031 bytes, so the caller can
+ * change `data` after the call.
  *
  * Returns `null` when the first 1024 bytes of `data` do not contain a PDF
  * header.
  */
-export declare function detectVersion(data: Uint8Array): string | null
+export declare function detectVersion(data: Uint8Array): Promise<string | null>
 
 /**
  * Reads the version, for example `"1.7"`, from the PDF header of the file at
@@ -36,13 +38,25 @@ export declare function detectVersionFile(path: string): Promise<string | null>
 export declare function detectVersionFileSync(path: string): string | null
 
 /**
+ * Reads the version, for example `"1.7"`, from the PDF header of `data`.
+ *
+ * Returns `null` when the first 1024 bytes of `data` do not contain a PDF
+ * header.
+ */
+export declare function detectVersionSync(data: Uint8Array): string | null
+
+/**
  * The number of leading bytes that `isPdf` and `detectVersion` read. The
  * public API uses it for `isPdfStream` and does not export it.
  */
 export declare const HEADER_PREFIX_LEN: number
 
-/** Returns `true` when `data` starts with a PDF file header. */
-export declare function isPdf(data: Uint8Array): boolean
+/**
+ * Returns `true` when `data` starts with a PDF file header, on the thread
+ * pool. Copies only the first 1031 bytes, so the caller can change `data`
+ * after the call.
+ */
+export declare function isPdf(data: Uint8Array): Promise<boolean>
 
 /**
  * Returns `true` when the file at `path` starts with a PDF file header, on
@@ -55,3 +69,6 @@ export declare function isPdfFile(path: string): Promise<boolean>
  * Reads only the first 1031 bytes.
  */
 export declare function isPdfFileSync(path: string): boolean
+
+/** Returns `true` when `data` starts with a PDF file header. */
+export declare function isPdfSync(data: Uint8Array): boolean

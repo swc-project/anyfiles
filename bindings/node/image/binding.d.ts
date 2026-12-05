@@ -131,11 +131,13 @@ export interface DecodeOptions {
 export declare function decodeSync(data: Uint8Array, options?: DecodeOptions | undefined | null): DecodedImage
 
 /**
- * Identifies the image format of `data` from its leading bytes.
+ * Identifies the image format of `data` from its leading bytes, on the
+ * thread pool. Copies only the leading bytes that `detectPrefixLenSync` asks
+ * for, so the caller can change `data` after the call.
  *
  * Returns `null` when the format is not recognized.
  */
-export declare function detect(data: Uint8Array): DetectedFormat | null
+export declare function detect(data: Uint8Array): Promise<DetectedFormat | null>
 
 /** A format identified by `detect`. */
 export interface DetectedFormat {
@@ -167,6 +169,13 @@ export declare function detectFileSync(path: string): DetectedFormat | null
  * maximum value is 16 MiB.
  */
 export declare function detectPrefixLenSync(data: Uint8Array): number
+
+/**
+ * Identifies the image format of `data` from its leading bytes.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detectSync(data: Uint8Array): DetectedFormat | null
 
 /** Encodes a raw image on the thread pool. */
 export declare function encode(image: RawImageInput, options: EncodeOptions): Promise<Buffer>

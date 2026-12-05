@@ -11,10 +11,18 @@ const { fileFunction, fileFunctionSync, streamFunction } = require('./input.js')
 
 const headerPrefixLen = () => binding.HEADER_PREFIX_LEN
 
-module.exports.detectVersion = binding.detectVersion
+// The native functions throw for an argument of a wrong type. An
+// asynchronous function always returns a promise, so reject in that case.
+module.exports.detectVersion = async function detectVersion(data) {
+  return binding.detectVersion(data)
+}
+module.exports.detectVersionSync = binding.detectVersionSync
 module.exports.detectVersionFile = fileFunction(binding.detectVersionFile)
 module.exports.detectVersionFileSync = fileFunctionSync(binding.detectVersionFileSync)
-module.exports.isPdf = binding.isPdf
+module.exports.isPdf = async function isPdf(data) {
+  return binding.isPdf(data)
+}
+module.exports.isPdfSync = binding.isPdfSync
 module.exports.isPdfFile = fileFunction(binding.isPdfFile)
 module.exports.isPdfFileSync = fileFunctionSync(binding.isPdfFileSync)
-module.exports.isPdfStream = streamFunction(headerPrefixLen, binding.isPdf)
+module.exports.isPdfStream = streamFunction(headerPrefixLen, binding.isPdfSync)

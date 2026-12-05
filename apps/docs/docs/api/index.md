@@ -1,7 +1,7 @@
 # API reference
 
 Each format family is one package for Node.js and one package for Python. The
-two packages of a family have the same functions and options. Some Node.js
+two packages of a family have the same functions and options. Most Node.js
 functions also have a synchronous form with the `Sync` suffix, and the image
 family also has the constant `formatSupport` (`FORMAT_SUPPORT` in Python).
 
@@ -72,3 +72,8 @@ available, for example for an audio file that starts with an ID3v2 tag.
 
 The Node.js API uses camel case, and the Python API uses snake case. A `null`
 result in Node.js is `None` in Python.
+
+In Node.js, a function name without the `Sync` suffix returns a promise and
+does the work on the libuv thread pool, for example `detect`. The form with
+the `Sync` suffix, for example `detectSync`, returns the result and blocks the
+event loop. The Python functions return the result and have no suffix.

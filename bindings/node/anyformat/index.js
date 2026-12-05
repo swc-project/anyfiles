@@ -4,7 +4,7 @@
 //
 // `napi build` generates `binding.js` and `binding.d.ts`. This file selects the
 // exports of the generated binding that are the public API, and checks the
-// arguments of `detect`.
+// arguments of `detect` and `detectSync`.
 
 const binding = require('./binding.js')
 
@@ -65,12 +65,25 @@ function familiesOf(options) {
   return [...families]
 }
 
-function detect(data, options) {
+// Checks the arguments of `detect` and `detectSync`, and returns the
+// arguments of the native function.
+function detectArgs(data, options) {
   if (!isUint8Array(data)) {
     throw invalidType('"data" argument', 'a Uint8Array, for example a Buffer', data)
   }
-  return binding.detect(data, familiesOf(options))
+  return [data, familiesOf(options)]
+}
+
+// An asynchronous function always returns a promise, so an argument of a
+// wrong type rejects the promise.
+async function detect(data, options) {
+  return binding.detect(...detectArgs(data, options))
+}
+
+function detectSync(data, options) {
+  return binding.detectSync(...detectArgs(data, options))
 }
 
 module.exports.detect = detect
+module.exports.detectSync = detectSync
 module.exports.supportedFormats = supportedFormats

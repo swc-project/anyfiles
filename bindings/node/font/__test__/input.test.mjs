@@ -6,7 +6,7 @@ import { ReadableStream } from 'node:stream/web'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { detect, detectFile, detectFileSync, detectPrefixLenSync, detectStream } from '../index.js'
+import { detect, detectSync, detectFile, detectFileSync, detectPrefixLenSync, detectStream } from '../index.js'
 
 const latin1 = (text) => Buffer.from(text, 'latin1')
 
@@ -42,11 +42,21 @@ async function collect(stream) {
   return Buffer.concat(parts)
 }
 
-test('detectFile gives the result of detect on the bytes of the file', async () => {
+test('detect gives the result of detectSync', async () => {
+  for (const [index, data] of SAMPLES.entries()) {
+    assert.deepEqual(await detect(data), detectSync(data), `sample ${index}`)
+    // detect copies only the prefix that detectPrefixLenSync asks for. The
+    // bytes after the prefix do not change the result.
+    const padded = Buffer.concat([data, Buffer.alloc(65536, 0x20)])
+    assert.deepEqual(await detect(padded), detectSync(padded), `sample ${index}, padded`)
+  }
+})
+
+test('detectFile gives the result of detectSync on the bytes of the file', async () => {
   for (const [index, data] of SAMPLES.entries()) {
     const path = join(dir, `sample-${index}`)
     writeFileSync(path, data)
-    const expected = detect(data)
+    const expected = detectSync(data)
     assert.deepEqual(await detectFile(path), expected, `sample ${index}`)
     assert.deepEqual(detectFileSync(path), expected, `sample ${index}`)
     assert.deepEqual(await detectFile(pathToFileURL(path)), expected, `sample ${index}`)
@@ -78,11 +88,11 @@ test('detectPrefixLenSync gives the number of bytes that detect needs', () => {
   }
 })
 
-test('detectStream gives the result of detect and all of the bytes', async () => {
+test('detectStream gives the result of detectSync and all of the bytes', async () => {
   for (const [index, data] of SAMPLES.entries()) {
     for (const size of [1, 7, 65536]) {
       const { result, stream } = await detectStream(chunks(data, size))
-      assert.deepEqual(result, detect(data), `sample ${index}, chunks of ${size}`)
+      assert.deepEqual(result, detectSync(data), `sample ${index}, chunks of ${size}`)
       assert.deepEqual(await collect(stream), Buffer.from(data), `sample ${index}, chunks of ${size}`)
     }
   }
@@ -98,7 +108,7 @@ test('detectStream accepts a ReadableStream', async () => {
     },
   })
   const { result, stream } = await detectStream(input)
-  assert.deepEqual(result, detect(data))
+  assert.deepEqual(result, detectSync(data))
   assert.deepEqual(await collect(stream), Buffer.from(data))
 })
 
@@ -142,7 +152,7 @@ test('detectStream keeps the bytes of a chunk that the input reuses', async () =
   }
   for (const [index, data] of SAMPLES.entries()) {
     const { result, stream } = await detectStream(reused(data, 4))
-    assert.deepEqual(result, detect(data), `sample ${index}`)
+    assert.deepEqual(result, detectSync(data), `sample ${index}`)
     const reader = stream.getReader()
     const first = await reader.read()
     if (!first.done) {

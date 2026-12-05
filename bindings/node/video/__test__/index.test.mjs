@@ -1,23 +1,45 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { detect, supportedFormats } from '../index.js'
+import { detect, detectSync, supportedFormats } from '../index.js'
 
 const encoder = new TextEncoder()
 
 test('detects a webm header', () => {
   const data = Buffer.from('\x1a\x45\xdf\xa3\x9f\x42\x82\x84webm', 'latin1')
-  assert.deepEqual(detect(data), { format: 'webm', mimeType: 'video/webm' })
+  assert.deepEqual(detectSync(data), { format: 'webm', mimeType: 'video/webm' })
 })
 
 test('accepts a Uint8Array', () => {
   const data = new Uint8Array(Buffer.from('\x1a\x45\xdf\xa3\x9f\x42\x82\x84webm', 'latin1'))
-  assert.equal(detect(data)?.format, 'webm')
+  assert.equal(detectSync(data)?.format, 'webm')
 })
 
 test('returns null for unknown data', () => {
-  assert.equal(detect(encoder.encode('plain text')), null)
-  assert.equal(detect(new Uint8Array()), null)
+  assert.equal(detectSync(encoder.encode('plain text')), null)
+  assert.equal(detectSync(new Uint8Array()), null)
+})
+
+test('detect gives the result of detectSync on the thread pool', async () => {
+  const data = Buffer.from('\x1a\x45\xdf\xa3\x9f\x42\x82\x84webm', 'latin1')
+  const promise = detect(data)
+  assert.ok(promise instanceof Promise)
+  assert.deepEqual(await promise, detectSync(data))
+  assert.equal(await detect(encoder.encode('plain text')), null)
+  assert.equal(await detect(new Uint8Array()), null)
+})
+
+test('detect copies the input before it returns', async () => {
+  const data = Buffer.from('\x1a\x45\xdf\xa3\x9f\x42\x82\x84webm', 'latin1')
+  const promise = detect(data)
+  data.fill(0)
+  assert.equal((await promise)?.format, 'webm')
+})
+
+test('detect rejects an argument of a wrong type', async () => {
+  const promise = detect('text')
+  assert.ok(promise instanceof Promise)
+  await assert.rejects(promise)
 })
 
 test('lists supported formats', () => {

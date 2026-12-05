@@ -13,10 +13,43 @@ use napi_derive::napi;
 #[napi]
 pub const HEADER_PREFIX_LEN: u32 = anyformat::pdf::HEADER_PREFIX_LEN as u32;
 
+/// Copies the leading bytes of `data` that `isPdf` and `detectVersion` read.
+fn header_prefix(data: &[u8]) -> Vec<u8> {
+    let len = anyformat::pdf::detect_prefix_len(data).min(data.len());
+    data[..len].to_vec()
+}
+
 /// Returns `true` when `data` starts with a PDF file header.
 #[napi]
-pub fn is_pdf(data: &[u8]) -> bool {
+pub fn is_pdf_sync(data: &[u8]) -> bool {
     anyformat::pdf::detect(data).is_some()
+}
+
+pub struct IsPdfTask {
+    prefix: Vec<u8>,
+}
+
+impl Task for IsPdfTask {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat::pdf::detect(&self.prefix).is_some())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// Returns `true` when `data` starts with a PDF file header, on the thread
+/// pool. Copies only the first 1031 bytes, so the caller can change `data`
+/// after the call.
+#[napi(ts_return_type = "Promise<boolean>")]
+pub fn is_pdf(data: &[u8]) -> AsyncTask<IsPdfTask> {
+    AsyncTask::new(IsPdfTask {
+        prefix: header_prefix(data),
+    })
 }
 
 /// Reads the version, for example `"1.7"`, from the PDF header of `data`.
@@ -24,8 +57,38 @@ pub fn is_pdf(data: &[u8]) -> bool {
 /// Returns `null` when the first 1024 bytes of `data` do not contain a PDF
 /// header.
 #[napi]
-pub fn detect_version(data: &[u8]) -> Option<String> {
+pub fn detect_version_sync(data: &[u8]) -> Option<String> {
     anyformat::pdf::detect_version(data).map(|version| version.to_string())
+}
+
+pub struct DetectVersionTask {
+    prefix: Vec<u8>,
+}
+
+impl Task for DetectVersionTask {
+    type Output = Option<anyformat::pdf::PdfVersion>;
+    type JsValue = Option<String>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat::pdf::detect_version(&self.prefix))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output.map(|version| version.to_string()))
+    }
+}
+
+/// Reads the version, for example `"1.7"`, from the PDF header of `data`, on
+/// the thread pool. Copies only the first 1031 bytes, so the caller can
+/// change `data` after the call.
+///
+/// Returns `null` when the first 1024 bytes of `data` do not contain a PDF
+/// header.
+#[napi(ts_return_type = "Promise<string | null>")]
+pub fn detect_version(data: &[u8]) -> AsyncTask<DetectVersionTask> {
+    AsyncTask::new(DetectVersionTask {
+        prefix: header_prefix(data),
+    })
 }
 
 /// Makes a JavaScript `Error` for an I/O error on the file at `path`. The

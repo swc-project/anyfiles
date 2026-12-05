@@ -2,7 +2,24 @@
 
 import type { ReadableStream } from 'node:stream/web'
 
-export { detectVersion, isPdf } from './binding.js'
+export { detectVersionSync, isPdfSync } from './binding.js'
+
+/**
+ * Returns `true` when `data` starts with a PDF file header, on the thread
+ * pool. Copies only the first 1031 bytes, so the caller can change `data`
+ * after the call.
+ */
+export declare function isPdf(data: Uint8Array): Promise<boolean>
+
+/**
+ * Reads the version, for example `"1.7"`, from the PDF header of `data`, on
+ * the thread pool. Copies only the first 1031 bytes, so the caller can
+ * change `data` after the call.
+ *
+ * Returns `null` when the first 1024 bytes of `data` do not contain a PDF
+ * header.
+ */
+export declare function detectVersion(data: Uint8Array): Promise<string | null>
 
 /**
  * Reads the version, for example `"1.7"`, from the PDF header of the file at

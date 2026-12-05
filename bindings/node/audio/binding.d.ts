@@ -10,11 +10,13 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 /**
- * Identifies the audio format of `data` from its leading bytes.
+ * Identifies the audio format of `data` from its leading bytes, on the
+ * thread pool. Copies only the leading bytes that `detectPrefixLenSync` asks
+ * for, so the caller can change `data` after the call.
  *
  * Returns `null` when the format is not recognized.
  */
-export declare function detect(data: Uint8Array): DetectedFormat | null
+export declare function detect(data: Uint8Array): Promise<DetectedFormat | null>
 
 /** A format identified by `detect`. */
 export interface DetectedFormat {
@@ -46,6 +48,13 @@ export declare function detectFileSync(path: string): DetectedFormat | null
  * maximum value is 16 MiB.
  */
 export declare function detectPrefixLenSync(data: Uint8Array): number
+
+/**
+ * Identifies the audio format of `data` from its leading bytes.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detectSync(data: Uint8Array): DetectedFormat | null
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>

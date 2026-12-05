@@ -64,11 +64,15 @@ export interface DetectedFormat {
 }
 
 /**
- * Identifies the image format of `data` from its leading bytes.
+ * Identifies the image format of `data` from its leading bytes, on the thread
+ * pool. Copies only the leading bytes that `detectPrefixLenSync` asks for, so
+ * the caller can change `data` after the call.
  *
  * Returns `null` when the format is not recognized.
  */
-export declare function detect(data: Uint8Array): DetectedFormat | null
+export declare function detect(data: Uint8Array): Promise<DetectedFormat | null>
+/** The synchronous form of `detect`. */
+export declare function detectSync(data: Uint8Array): DetectedFormat | null
 
 /**
  * The number of leading bytes that `detect` needs to give its final result

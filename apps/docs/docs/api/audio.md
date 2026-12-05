@@ -33,16 +33,21 @@ audio stream after the tag.
 ### Node.js
 
 ```ts
-function detect(data: Uint8Array): DetectedFormat | null
+function detect(data: Uint8Array): Promise<DetectedFormat | null>
+function detectSync(data: Uint8Array): DetectedFormat | null
 ```
 
 ```js
 import { readFile } from 'node:fs/promises'
 import { detect } from '@swc/anyformat-audio'
 
-detect(await readFile('song.flac'))
+await detect(await readFile('song.flac'))
 // => { format: 'flac', mimeType: 'audio/flac' }
 ```
+
+`detect` detects the format on the libuv thread pool. It copies only the
+leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, so
+you can change `data` after the call. `detectSync` blocks the event loop.
 
 ### Python
 

@@ -847,6 +847,7 @@ module.exports.detect = nativeBinding.detect
 module.exports.detectFile = nativeBinding.detectFile
 module.exports.detectFileSync = nativeBinding.detectFileSync
 module.exports.detectPrefixLenSync = nativeBinding.detectPrefixLenSync
+module.exports.detectSync = nativeBinding.detectSync
 module.exports.encode = nativeBinding.encode
 module.exports.encodeSync = nativeBinding.encodeSync
 module.exports.listFormatSupport = nativeBinding.listFormatSupport

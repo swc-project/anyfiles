@@ -4,8 +4,17 @@ import type { ReadableStream } from 'node:stream/web'
 
 import type { DetectedFormat } from './binding.js'
 
-export { detect, detectPrefixLenSync, supportedFormats } from './binding.js'
+export { detectPrefixLenSync, detectSync, supportedFormats } from './binding.js'
 export type { DetectedFormat } from './binding.js'
+
+/**
+ * Identifies the video format of `data` from its leading bytes, on the
+ * thread pool. Copies only the leading bytes that `detectPrefixLenSync` asks
+ * for, so the caller can change `data` after the call.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detect(data: Uint8Array): Promise<DetectedFormat | null>
 
 /**
  * Identifies the video format of the file at `path` on the thread pool. Reads

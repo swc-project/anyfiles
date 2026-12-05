@@ -31,8 +31,38 @@ impl From<OfficeFormat> for DetectedFormat {
 ///
 /// Returns `null` when the format is not recognized.
 #[napi]
-pub fn detect(data: &[u8]) -> Option<DetectedFormat> {
+pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
     anyformat::office::detect(data).map(DetectedFormat::from)
+}
+
+pub struct DetectTask {
+    prefix: Vec<u8>,
+}
+
+impl Task for DetectTask {
+    type Output = Option<OfficeFormat>;
+    type JsValue = Option<DetectedFormat>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat::office::detect(&self.prefix))
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output.map(DetectedFormat::from))
+    }
+}
+
+/// Identifies the office document format of `data` from its leading bytes, on
+/// the thread pool. Copies only the leading bytes that `detectPrefixLenSync`
+/// asks for, so the caller can change `data` after the call.
+///
+/// Returns `null` when the format is not recognized.
+#[napi(ts_return_type = "Promise<DetectedFormat | null>")]
+pub fn detect(data: &[u8]) -> AsyncTask<DetectTask> {
+    let len = anyformat::office::detect_prefix_len(data).min(data.len());
+    AsyncTask::new(DetectTask {
+        prefix: data[..len].to_vec(),
+    })
 }
 
 /// Returns the identifiers of every format that `detect` can return.

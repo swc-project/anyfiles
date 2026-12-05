@@ -19,16 +19,21 @@ Returns `true` when `data` starts with a PDF file header.
 ### Node.js
 
 ```ts
-function isPdf(data: Uint8Array): boolean
+function isPdf(data: Uint8Array): Promise<boolean>
+function isPdfSync(data: Uint8Array): boolean
 ```
 
 ```js
 import { readFile } from 'node:fs/promises'
 import { isPdf } from '@swc/anyformat-pdf'
 
-isPdf(await readFile('paper.pdf'))
+await isPdf(await readFile('paper.pdf'))
 // => true
 ```
+
+`isPdf` reads the header on the libuv thread pool. It copies only the first
+1031 bytes, so you can change `data` after the call. `isPdfSync` blocks the
+event loop.
 
 ### Python
 
@@ -54,16 +59,21 @@ not contain a PDF header.
 ### Node.js
 
 ```ts
-function detectVersion(data: Uint8Array): string | null
+function detectVersion(data: Uint8Array): Promise<string | null>
+function detectVersionSync(data: Uint8Array): string | null
 ```
 
 ```js
 import { readFile } from 'node:fs/promises'
 import { detectVersion } from '@swc/anyformat-pdf'
 
-detectVersion(await readFile('paper.pdf'))
+await detectVersion(await readFile('paper.pdf'))
 // => '1.7'
 ```
+
+`detectVersion` reads the header on the libuv thread pool. It copies only the
+first 1031 bytes, so you can change `data` after the call.
+`detectVersionSync` blocks the event loop.
 
 ### Python
 

@@ -33,16 +33,21 @@ near the start of the file, so the first few kilobytes are usually enough.
 ### Node.js
 
 ```ts
-function detect(data: Uint8Array): DetectedFormat | null
+function detect(data: Uint8Array): Promise<DetectedFormat | null>
+function detectSync(data: Uint8Array): DetectedFormat | null
 ```
 
 ```js
 import { readFile } from 'node:fs/promises'
 import { detect } from '@swc/anyformat-office'
 
-detect(await readFile('report.docx'))
+await detect(await readFile('report.docx'))
 // => { format: 'docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
 ```
+
+`detect` detects the format on the libuv thread pool. It copies only the
+leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, so
+you can change `data` after the call. `detectSync` blocks the event loop.
 
 ### Python
 

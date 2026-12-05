@@ -39,7 +39,7 @@ the file. 64 bytes are enough for most image files.
 import { readFile } from 'node:fs/promises'
 import { detect } from '@swc/anyformat-image'
 
-detect(await readFile('photo.avif'))
+await detect(await readFile('photo.avif'))
 // => { format: 'avif', mimeType: 'image/avif' }
 ```
 
@@ -59,7 +59,8 @@ anyformat_image.detect(Path("photo.avif").read_bytes())
 </Tabs>
 
 When the format is not recognized, `detect` returns `null` in Node.js and `None`
-in Python.
+in Python. In Node.js, `detect` returns a promise and does the work on the libuv
+thread pool. `detectSync` is the synchronous form.
 
 ## List the supported formats
 
