@@ -245,6 +245,42 @@ test('compares encoded files and encodes the diff', () => {
   assert.equal(same.width, 5)
 })
 
+test('returns the decoded inputs', async () => {
+  const a = solid(3, 2, [0, 0, 0, 255])
+  const b = solid(3, 2, [255, 255, 255, 255])
+  const aPng = encodeSync(a, { format: 'png' })
+  const bPng = encodeSync(b, { format: 'png' })
+
+  const result = await compareImages(aPng, bPng, { diff: 'raw', decoded: true })
+  assert.equal(result.diffPixels, 6)
+  assert.equal(result.diffImage.width, 3)
+  for (const [decoded, expected] of [
+    [result.decodedA, a],
+    [result.decodedB, b],
+  ]) {
+    assert.equal(decoded.width, 3)
+    assert.equal(decoded.height, 2)
+    assert.equal(decoded.pixelFormat, 'rgba8')
+    assert.ok(Buffer.isBuffer(decoded.data))
+    assert.deepEqual([...decoded.data], [...expected.data])
+  }
+
+  // A raw input is not copied into the result.
+  const mixed = compareImagesSync(a, bPng, { decoded: true })
+  assert.equal(mixed.decodedA, null)
+  assert.deepEqual([...mixed.decodedB.data], [...b.data])
+
+  // Byte-identical files are decoded when `decoded` is true.
+  const same = compareImagesSync(aPng, Buffer.from(aPng), { decoded: true })
+  assert.equal(same.diffPixels, 0)
+  assert.deepEqual([...same.decodedA.data], [...a.data])
+  assert.deepEqual([...same.decodedB.data], [...a.data])
+
+  const without = compareImagesSync(aPng, bPng)
+  assert.equal(without.decodedA, null)
+  assert.equal(without.decodedB, null)
+})
+
 test('reports a size mismatch with the dimensions', async () => {
   await assert.rejects(compareImages(solid(2, 3, [0, 0, 0, 255]), solid(3, 2, [0, 0, 0, 255])), {
     code: 'ERR_IMAGE_SIZE_MISMATCH',
@@ -282,6 +318,7 @@ test('treats null options as the defaults', async () => {
     ignoreMask: null,
     decode: { formats: null, maxPixels: null, orientation: null, pixelFormat: null, png: null },
     diff: null,
+    decoded: null,
   }
   assert.equal(compareImagesSync(a, a, nulls).diffPixels, 0)
   assert.equal((await compareImages(a, a, null)).diffImage, null)
@@ -295,6 +332,7 @@ test('reports arguments of a wrong type as ERR_INVALID_ARG_TYPE', async () => {
   const wrongType = { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' }
   assert.throws(() => compareImagesSync(image, image, { includeAA: 1 }), wrongType)
   assert.throws(() => compareImagesSync(image, image, { threshold: '0.1' }), wrongType)
+  assert.throws(() => compareImagesSync(image, image, { decoded: 1 }), wrongType)
   assert.throws(() => encodeSync(image), wrongType)
   assert.throws(() => encodeSync(image, { format: 'png', compression: 9 }), wrongType)
   assert.throws(() => decodeSync(encoder.encode('x'), { maxPixels: '5' }), wrongType)

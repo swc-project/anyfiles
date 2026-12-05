@@ -159,6 +159,7 @@ const COMPARE_OPTIONS = {
   ignoreMask: PIXEL_MASK,
   decode: DECODE_OPTIONS,
   diff: { or: STRING, options: ENCODE_OPTIONS },
+  decoded: BOOLEAN,
 }
 const OUTPUT = { or: STRING, options: ENCODE_OPTIONS }
 const RESIZE_OPTIONS = {

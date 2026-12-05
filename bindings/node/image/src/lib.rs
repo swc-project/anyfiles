@@ -907,6 +907,8 @@ pub struct CompareOptions {
     /// 'raw' or encode options.
     #[napi(ts_type = "'raw' | EncodeOptions | null")]
     pub diff: Option<Either<String, EncodeOptions>>,
+    /// Return the decoded pixels of the inputs that are encoded files.
+    pub decoded: Option<bool>,
 }
 
 /// The compare options without the borrowed ignore mask.
@@ -915,6 +917,7 @@ struct ParsedCompareOptions {
     ignore_mask: Option<Bytes>,
     decode: anyformat_image::DecodeOptions,
     diff: DiffOutput,
+    decoded: bool,
 }
 
 impl ParsedCompareOptions {
@@ -926,6 +929,7 @@ impl ParsedCompareOptions {
                 ignore_mask: None,
                 decode: anyformat_image::DecodeOptions::default(),
                 diff: DiffOutput::None,
+                decoded: false,
             });
         };
         if let Some(algorithm) = parse_name(
@@ -979,6 +983,7 @@ impl ParsedCompareOptions {
             ignore_mask: options.ignore_mask.map(Bytes::Js),
             decode: DecodeOptions::to_core(options.decode)?,
             diff,
+            decoded: options.decoded.unwrap_or(false),
         })
     }
 
@@ -989,6 +994,7 @@ impl ParsedCompareOptions {
         options.compare = compare;
         options.decode = self.decode.clone();
         options.diff = self.diff.clone();
+        options.decoded = self.decoded;
         options
     }
 }
@@ -1056,6 +1062,10 @@ pub struct CompareResult {
     pub diff_image: Option<RawImage>,
     /// The encoded diff image when `diff` is encode options.
     pub diff_encoded: Option<Buffer>,
+    /// The decoded pixels of input a when `decoded` is true and input a is an encoded file.
+    pub decoded_a: Option<RawImage>,
+    /// The decoded pixels of input b when `decoded` is true and input b is an encoded file.
+    pub decoded_b: Option<RawImage>,
 }
 
 impl CompareResult {
@@ -1075,6 +1085,16 @@ impl CompareResult {
             diff_encoded: output
                 .diff_encoded
                 .map(|data| js_buffer(env, &data))
+                .transpose()?,
+            // Each image is dropped after its copy, so that the peak memory
+            // has only one more image.
+            decoded_a: output
+                .decoded_a
+                .map(|image| RawImage::from_core(env, &image))
+                .transpose()?,
+            decoded_b: output
+                .decoded_b
+                .map(|image| RawImage::from_core(env, &image))
                 .transpose()?,
         })
     }

@@ -60,6 +60,8 @@ export interface CompareOptions {
   decode?: DecodeOptions
   /** 'raw' or encode options. */
   diff?: 'raw' | EncodeOptions | null
+  /** Return the decoded pixels of the inputs that are encoded files. */
+  decoded?: boolean
 }
 
 /** The result of `compareImages`. */
@@ -80,6 +82,10 @@ export interface CompareResult {
   diffImage: RawImage | null
   /** The encoded diff image when `diff` is encode options. */
   diffEncoded: Buffer | null
+  /** The decoded pixels of input a when `decoded` is true and input a is an encoded file. */
+  decodedA: RawImage | null
+  /** The decoded pixels of input b when `decoded` is true and input b is an encoded file. */
+  decodedB: RawImage | null
 }
 
 /** Copies a rectangle of an image on the thread pool. */

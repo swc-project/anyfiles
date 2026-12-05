@@ -645,12 +645,13 @@ is the default value.
 The memory that a call needs grows with the number of pixels. These are
 typical peak values for an 8-bit RGBA file:
 
-| Call                                              | Bytes for each pixel |
-| ------------------------------------------------- | -------------------- |
-| `decode`                                          | 8                    |
-| `compareImages` with two encoded inputs, no diff  | 8                    |
-| `compareImages` with two encoded inputs, `'raw'`  | 16                   |
-| `compareImages` with two encoded inputs, PNG diff | 16                   |
+| Call                                                            | Bytes for each pixel |
+| --------------------------------------------------------------- | -------------------- |
+| `decode`                                                        | 8                    |
+| `compareImages` with two encoded inputs, no diff                | 8                    |
+| `compareImages` with two encoded inputs, `'raw'`                | 16                   |
+| `compareImages` with two encoded inputs, PNG diff               | 16                   |
+| `compareImages` with two encoded inputs, `'raw'`, and `decoded` | 16                   |
 
 The result of `decode` keeps 4 bytes for each pixel. The peak is higher,
 because the binding copies the pixels into a `Buffer` or `bytes` object. A
@@ -858,6 +859,7 @@ def compare_images(
     ignore_mask: Buffer | None = None,
     decode: DecodeOptions | None = None,
     diff: Literal["raw"] | EncodeOptions | None = None,
+    decoded: bool | None = False,
 ) -> CompareResult
 ```
 
@@ -879,8 +881,8 @@ if result.diff_pixels > 0 and result.diff_encoded is not None:
 A `RawImage` is a raw image. Another object must support the buffer protocol
 and is an encoded file. Wrap a NumPy array of pixels in a `RawImage`.
 
-In Python, `diff_image` and `diff_encoded` have the type `... | None`. Check
-for `None` before you use them.
+In Python, `diff_image`, `diff_encoded`, `decoded_a`, and `decoded_b` have
+the type `... | None`. Check for `None` before you use them.
 
 ### Algorithms
 
@@ -930,6 +932,7 @@ checks the values more strictly than pixelmatch:
 | `ignoreMask`   | `ignore_mask`    | `null`          | One byte for each pixel, row by row (`y * width + x`). The comparison skips pixels with a non-zero value. See [Ignore mask](#ignore-mask). |
 | `decode`       | `decode`         | `null`          | The [decode options](#decode-options) for inputs that are encoded files. In Python, a `DecodeOptions`.                                     |
 | `diff`         | `diff`           | `null`          | `'raw'` returns the diff image in `diffImage`. Encode options return an encoded file in `diffEncoded`. `null` makes no diff image.         |
+| `decoded`      | `decoded`        | `false`         | Return the decoded pixels of the inputs that are encoded files in `decodedA` and `decodedB`. See [Decoded inputs](#decoded-inputs).       |
 
 ### Ignore mask
 
@@ -955,6 +958,33 @@ cannot detect the mistake.
 | `diffBounds`        | `diff_bounds`        | `Rect \| null`                 | The smallest rectangle (`x`, `y`, `width`, `height`) that contains all different pixels. `null` when there is none.                          |
 | `diffImage`         | `diff_image`         | Raw image or `null`            | The diff image when `diff` is `'raw'`.                                                                                                       |
 | `diffEncoded`       | `diff_encoded`       | `Buffer` or `bytes`, or `null` | The encoded diff image when `diff` is encode options.                                                                                        |
+| `decodedA`          | `decoded_a`          | Raw image or `null`            | The decoded pixels of input a when `decoded` is `true` and input a is an encoded file.                                                       |
+| `decodedB`          | `decoded_b`          | Raw image or `null`            | The decoded pixels of input b when `decoded` is `true` and input b is an encoded file.                                                       |
+
+### Decoded inputs
+
+With `decoded: true`, the result also has the pixels of each encoded input,
+as `decode` returns them with the `decode` options. Use these pixels when
+you need more than the diff image, for example to draw a composite of the
+two images and the diff. Then you do not decode the files again. A raw
+input is not copied: its `decodedA` or `decodedB` is `null`.
+
+```js
+const result = compareImagesSync(expectedPng, actualPng, { diff: 'raw', decoded: true })
+const { decodedA: expected, decodedB: actual, diffImage } = result
+```
+
+```python
+result = anyformat_image.compare_images(expected_png, actual_png, diff="raw", decoded=True)
+expected, actual, diff_image = result.decoded_a, result.decoded_b, result.diff_image
+```
+
+The decoded pixels add 4 bytes for each pixel of each input to the result.
+When the inputs have different sizes, the function fails with
+`ERR_IMAGE_SIZE_MISMATCH` and returns no pixels. To handle a size mismatch
+without a second decode, read the sizes with `readImageInfo` (Python:
+`read_image_info`) first. See [Ignore mask](#ignore-mask) for the size of a
+file with EXIF orientation 5 to 8.
 
 ### Differences from pixelmatch
 
@@ -973,8 +1003,9 @@ cannot detect the mistake.
   `Uint8ClampedArray`, because JavaScript rounds and clamps for that type.
   The diff image of this function follows the `Uint8Array` behavior.
 
-When both inputs are byte-identical encoded files and `diff` is `null`, the
-function reads only the header of one file and returns `diffPixels: 0`. It
+When both inputs are byte-identical encoded files, `diff` is `null`, and
+`decoded` is `false`, the function reads only the header of one file and
+returns `diffPixels: 0`. It
 still makes the checks of the `decode` options that need only the header,
 for example `formats` and `maxPixels`. In this case, it does not find errors
 in the image data.

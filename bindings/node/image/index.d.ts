@@ -328,6 +328,11 @@ export interface CompareOptions {
    * options return an encoded file in `diffEncoded`. Default: null.
    */
   diff?: 'raw' | EncodeOptions | null | undefined
+  /**
+   * Return the decoded pixels of the inputs that are encoded files in
+   * `decodedA` and `decodedB`. Default: false.
+   */
+  decoded?: boolean | null | undefined
 }
 
 /** A rectangle in pixels. */
@@ -357,6 +362,16 @@ export interface CompareResult {
   diffImage: RawImageBuffer | null
   /** The encoded diff image when `diff` is encode options. Otherwise null. */
   diffEncoded: OwnedBuffer | null
+  /**
+   * The decoded pixels of input a when `decoded` is true and input a is an
+   * encoded file. Otherwise null.
+   */
+  decodedA: RawImageBuffer | null
+  /**
+   * The decoded pixels of input b when `decoded` is true and input b is an
+   * encoded file. Otherwise null.
+   */
+  decodedB: RawImageBuffer | null
 }
 
 /** The result of a comparison with `diff: 'raw'`. */

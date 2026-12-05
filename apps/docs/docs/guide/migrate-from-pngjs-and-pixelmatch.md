@@ -56,6 +56,12 @@ const result = await compareImages(
 await fs.writeFile('diff.png', result.diffEncoded)
 ```
 
+When the program also needs the pixels of the two files, for example to
+draw a composite of the two images and the diff, add `decoded: true`. The
+result then has the decoded pixels in `decodedA` and `decodedB`, so the
+program does not decode the files again. See
+[Decoded inputs](../api/image#decoded-inputs).
+
 The pixels of the two files stay in native memory. To compare images that
 are already in memory, pass raw images. A pngjs `PNG` object is a valid raw
 image, so you can migrate one step at a time:
@@ -94,6 +100,7 @@ result.diffImage.data // the pixels that pixelmatch writes into the output
 | `pixelmatch(..., { windowSize: 16 })`                     | `result.windowDiffPixels`                                                      |
 | pixelmatch 6 or 7 pinned in `package.json`                | `algorithm: 'pixelmatch6'` or `'pixelmatch7'`                                  |
 | `PNG.sync.read` twice, `pixelmatch`, `PNG.sync.write`     | `compareImages(bufA, bufB, { ...opts, diff: { format: 'png' } })`              |
+| `PNG.sync.read` twice, `pixelmatch` with an output        | `compareImages(bufA, bufB, { ...opts, diff: 'raw', decoded: true })`           |
 
 The comparison options have the same names and defaults as pixelmatch 8.
 The values are checked more strictly than in pixelmatch. See

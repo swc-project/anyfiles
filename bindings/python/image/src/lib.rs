@@ -928,6 +928,10 @@ struct CompareResult {
     diff_image: Option<Py<RawImage>>,
     /// The encoded diff image when `diff` is encode options, otherwise None.
     diff_encoded: Option<Py<PyBytes>>,
+    /// The decoded pixels of input a when `decoded` is True and input a is an encoded file, otherwise None.
+    decoded_a: Option<Py<RawImage>>,
+    /// The decoded pixels of input b when `decoded` is True and input b is an encoded file, otherwise None.
+    decoded_b: Option<Py<RawImage>>,
 }
 
 #[pymethods]
@@ -960,6 +964,16 @@ impl CompareResult {
             diff_encoded: output
                 .diff_encoded
                 .map(|data| PyBytes::new(py, &data).unbind()),
+            // Each image is dropped after its copy, so that the peak memory
+            // has only one more image.
+            decoded_a: output
+                .decoded_a
+                .map(|image| Py::new(py, RawImage::from_core(py, image)))
+                .transpose()?,
+            decoded_b: output
+                .decoded_b
+                .map(|image| Py::new(py, RawImage::from_core(py, image)))
+                .transpose()?,
         })
     }
 }
@@ -1093,7 +1107,7 @@ impl<'py> Input<'py> {
 /// Each input is a `RawImage` or an encoded file.
 #[pyfunction]
 #[pyo3(
-    text_signature = "(a, b, *, algorithm='pixelmatch8', threshold=0.1, include_aa=False, alpha=0.1, aa_color=(255, 255, 0), diff_color=(255, 0, 0), diff_color_alt=None, diff_mask=False, checkerboard=True, window_size=None, ignore_mask=None, decode=None, diff=None)"
+    text_signature = "(a, b, *, algorithm='pixelmatch8', threshold=0.1, include_aa=False, alpha=0.1, aa_color=(255, 255, 0), diff_color=(255, 0, 0), diff_color_alt=None, diff_mask=False, checkerboard=True, window_size=None, ignore_mask=None, decode=None, diff=None, decoded=False)"
 )]
 #[pyo3(signature = (
     a,
@@ -1112,6 +1126,7 @@ impl<'py> Input<'py> {
     ignore_mask = None,
     decode = None,
     diff = None,
+    decoded = None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn compare_images(
@@ -1131,6 +1146,7 @@ fn compare_images(
     ignore_mask: Option<&Bound<'_, PyAny>>,
     decode: Option<PyRef<'_, DecodeOptions>>,
     diff: Option<&Bound<'_, PyAny>>,
+    decoded: Option<bool>,
 ) -> PyResult<CompareResult> {
     let window_size = window_size
         .map(|size| {
@@ -1189,6 +1205,7 @@ fn compare_images(
         .map(|decode| decode.options.clone())
         .unwrap_or_default();
     options.diff = diff;
+    options.decoded = decoded.unwrap_or(false);
 
     let (a, b) = (a.core(), b.core());
     let output = py

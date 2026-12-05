@@ -342,6 +342,14 @@ class CompareResult:
     def diff_encoded(self) -> bytes | None:
         """The encoded diff image when `diff` is encode options, otherwise None."""
 
+    @property
+    def decoded_a(self) -> RawImage | None:
+        """The decoded pixels of input a when `decoded` is True and input a is an encoded file, otherwise None."""
+
+    @property
+    def decoded_b(self) -> RawImage | None:
+        """The decoded pixels of input b when `decoded` is True and input b is an encoded file, otherwise None."""
+
 def read_image_info(data: Buffer, *, formats: Sequence[ImageFormat] | None = None) -> ImageInfo:
     """Parses the header and the metadata of an encoded image. Does not
     decompress the pixel data.
@@ -386,6 +394,7 @@ def compare_images(
     ignore_mask: Buffer | None = None,
     decode: DecodeOptions | None = None,
     diff: Literal["raw"] | EncodeOptions | None = None,
+    decoded: bool | None = False,
 ) -> CompareResult:
     """Compares two images pixel by pixel with the algorithm of pixelmatch.
 

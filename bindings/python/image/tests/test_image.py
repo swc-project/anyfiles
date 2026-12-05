@@ -195,6 +195,37 @@ def test_compares_encoded_files() -> None:
     assert (same.diff_pixels, same.width) == (0, 5)
 
 
+def test_returns_the_decoded_inputs() -> None:
+    a = solid(3, 2, (0, 0, 0, 255))
+    b = solid(3, 2, (255, 255, 255, 255))
+    a_png = encode(a, PngEncodeOptions())
+    b_png = encode(b, PngEncodeOptions())
+
+    result = compare_images(a_png, b_png, diff="raw", decoded=True)
+    assert result.diff_pixels == 6
+    assert result.diff_image is not None
+    for decoded, expected in ((result.decoded_a, a), (result.decoded_b, b)):
+        assert decoded is not None
+        assert (decoded.width, decoded.height, decoded.pixel_format) == (3, 2, "rgba8")
+        assert isinstance(decoded.data, bytes)
+        assert decoded.data == expected.data
+
+    # A raw input is not copied into the result.
+    mixed = compare_images(a, b_png, decoded=True)
+    assert mixed.decoded_a is None
+    assert mixed.decoded_b is not None
+    assert mixed.decoded_b.data == b.data
+
+    # Byte-identical files are decoded when `decoded` is True.
+    same = compare_images(a_png, bytes(a_png), decoded=True)
+    assert same.diff_pixels == 0
+    assert same.decoded_a is not None and same.decoded_a.data == a.data
+    assert same.decoded_b is not None and same.decoded_b.data == a.data
+
+    without = compare_images(a_png, b_png, decoded=None)
+    assert (without.decoded_a, without.decoded_b) == (None, None)
+
+
 def test_reports_a_size_mismatch() -> None:
     with pytest.raises(anyformat_image.ImageSizeMismatchError) as error:
         compare_images(solid(2, 3, (0, 0, 0, 255)), solid(3, 2, (0, 0, 0, 255)))
