@@ -195,18 +195,30 @@ importers:
         version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
 
   bindings/node/audio:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@napi-rs/cli':
         specifier: 'catalog:'
         version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
 
   bindings/node/font:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@napi-rs/cli':
         specifier: 'catalog:'
         version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
 
   bindings/node/image:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@napi-rs/cli':
         specifier: 'catalog:'
@@ -228,22 +240,36 @@ importers:
         version: 7.0.0
 
   bindings/node/office:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@napi-rs/cli':
         specifier: 'catalog:'
         version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
 
   bindings/node/pdf:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@napi-rs/cli':
         specifier: 'catalog:'
         version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
 
   bindings/node/video:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@napi-rs/cli':
         specifier: 'catalog:'
         version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+
+  bindings/python/anyformat: {}
 
   bindings/python/audio: {}
 
@@ -256,6 +282,8 @@ importers:
   bindings/python/pdf: {}
 
   bindings/python/video: {}
+
+  packages/utils: {}
 
 packages:
 

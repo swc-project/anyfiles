@@ -1,7 +1,6 @@
 'use strict'
 
-// The functions that take a file path or a stream. Each family package has a
-// copy of this file. Keep the copies equal.
+// Helpers for the functions that take a file path or a stream.
 
 const { fileURLToPath } = require('node:url')
 const { ReadableStream } = require('node:stream/web')

@@ -7,7 +7,7 @@
 // packages will connect to the public API here.
 
 const binding = require('./binding.js')
-const { fileFunction, fileFunctionSync, streamFunction } = require('./input.js')
+const { fileFunction, fileFunctionSync, streamFunction } = require('@swc/anyformat-utils')
 
 const headerPrefixLen = () => binding.HEADER_PREFIX_LEN
 

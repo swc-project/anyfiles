@@ -1,5 +1,7 @@
 'use strict'
 
-// Helpers that every anyformat Node.js package shares. The package has no
-// exports yet.
-module.exports = {}
+// Helpers that every anyformat Node.js package shares.
+
+const { fileFunction, fileFunctionSync, streamFunction, toPath } = require('./input.js')
+
+module.exports = { fileFunction, fileFunctionSync, streamFunction, toPath }

@@ -13,7 +13,6 @@
   "files": [
     "index.js",
     "index.d.ts",
-    "input.js",
     "binding.js",
     "binding.d.ts"
   ],
@@ -45,6 +44,9 @@
     "build": "napi build --platform --js binding.js --dts binding.d.ts --release",
     "build:debug": "napi build --platform --js binding.js --dts binding.d.ts",
     "test": "node --test"
+  },
+  "dependencies": {
+    "@swc/anyformat-utils": "workspace:*"
   },
   "devDependencies": {
     "@napi-rs/cli": "catalog:",

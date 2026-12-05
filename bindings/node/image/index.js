@@ -7,7 +7,7 @@
 // packages will connect to the public API here.
 
 const binding = require('./binding.js')
-const { streamFunction, toPath } = require('./input.js')
+const { streamFunction, toPath } = require('@swc/anyformat-utils')
 
 // The codes that napi-rs gives to an argument of a wrong type.
 const TYPE_ERROR_CODES = new Set([
