@@ -40,7 +40,8 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 
 `packages/utils` (`@swc/anyformat-utils`) is the package for JavaScript
 helpers and types that every binding shares. Put a helper there when two or
-more bindings need it. `input.js` has the helpers for file paths and streams.
+more bindings need it. `args.js` has the helpers for argument checks, and
+`input.js` has the helpers for file paths and streams.
 
 - Each binding that uses it lists it in `dependencies` as `workspace:*`.
   `pnpm pack` in the Publish workflow replaces that protocol with the exact

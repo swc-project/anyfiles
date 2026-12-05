@@ -2,6 +2,20 @@
 
 import type { ReadableStream } from 'node:stream/web'
 
+/** Describes a value for an error message, as Node.js does. */
+export declare function describe(value: unknown): string
+
+/**
+ * Returns a `TypeError` with the code `ERR_INVALID_ARG_TYPE`. Its message is
+ * `The <name> must be <expected>. Received <description of value>`.
+ */
+export declare function invalidType(name: string, expected: string, value: unknown): TypeError & {
+  code: 'ERR_INVALID_ARG_TYPE'
+}
+
+/** Returns true for a `Uint8Array`, for example a `Buffer`. */
+export declare function isUint8Array(value: unknown): value is Uint8Array
+
 /**
  * Converts a path argument to a string. A `URL` must use the `file:` scheme.
  * Throws a `TypeError` with the code `ERR_INVALID_ARG_TYPE` for a value of

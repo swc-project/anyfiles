@@ -11,6 +11,7 @@
   "main": "index.js",
   "types": "index.d.ts",
   "files": [
+    "args.js",
     "index.js",
     "index.d.ts",
     "input.js"
