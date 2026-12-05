@@ -60,6 +60,16 @@ Publish workflow skips a version that is already published.
   The `test` task runs `build:debug` first, so it also regenerates
   `binding.js` and `binding.d.ts`.
 - Test all packages: `pnpm turbo run test --filter='./bindings/node/*'`.
+- Test all packages with the WebAssembly modules. CI runs the same commands:
+
+  ```sh
+  rustup target add wasm32-wasip1-threads
+  pnpm --filter './bindings/node/*' --workspace-concurrency=1 run build:debug --target wasm32-wasip1-threads
+  NAPI_RS_FORCE_WASI=error pnpm --filter './bindings/node/*' run test
+  ```
+
+  `NAPI_RS_FORCE_WASI=error` makes the loader use the WebAssembly module and
+  fail when it cannot load it. The values `1` and `0` have no effect.
 
 ## Add or change a function
 

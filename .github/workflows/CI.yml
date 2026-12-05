@@ -47,6 +47,28 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: git diff --exit-code -- 'bindings/node/*/binding.js' 'bindings/node/*/binding.d.ts'
 
+  node-wasm:
+    name: Node.js (WebAssembly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: ./.github/actions/setup
+      - run: rustup target add wasm32-wasip1-threads
+      - name: Build the WebAssembly modules
+        run: >-
+          pnpm --filter './bindings/node/*' --workspace-concurrency=1
+          run build:debug --target wasm32-wasip1-threads
+      # `error` makes the loader use the WebAssembly module, and fail when it
+      # cannot load it. The loader does not fall back to a native addon.
+      - name: Test the WebAssembly modules
+        env:
+          NAPI_RS_FORCE_WASI: error
+        run: pnpm --filter './bindings/node/*' run test
+      - name: Check that the generated bindings are committed
+        run: git diff --exit-code -- 'bindings/node/*/binding.js' 'bindings/node/*/binding.d.ts'
+
   python:
     name: Python (${{ matrix.os }})
     strategy:
@@ -78,7 +100,7 @@ jobs:
   done:
     name: CI Done
     if: always()
-    needs: [rust, node, python, docs]
+    needs: [rust, node, node-wasm, python, docs]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a required job did not succeed
