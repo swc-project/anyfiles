@@ -32,6 +32,8 @@ mod pixelmatch8;
 pub use crate::io::ImageInput;
 pub use crate::raw::Rect;
 
+use rayon::prelude::*;
+
 use crate::codec::{DecodeOptions, EncodeOptions, encode, read_decode_header};
 use crate::error::{CompareInput, ImageError};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
@@ -264,29 +266,29 @@ pub fn compare(
     output: Option<&mut [u8]>,
     options: &CompareOptions<'_>,
 ) -> Result<CompareResult, ImageError> {
+    let band_rows = (BAND_PIXELS / (a.width() as usize).max(1)).max(1);
+    compare_in_bands(a, b, output, options, band_rows)
+}
+
+/// [`compare`] with bands of `band_rows` rows.
+fn compare_in_bands(
+    a: RawImageRef<'_>,
+    b: RawImageRef<'_>,
+    output: Option<&mut [u8]>,
+    options: &CompareOptions<'_>,
+    band_rows: usize,
+) -> Result<CompareResult, ImageError> {
     validate(a, b, output.as_deref(), options)?;
     match options.algorithm {
-        Algorithm::Pixelmatch8 => run(
-            a,
-            b,
-            output,
-            options,
-            pixelmatch8::Pixelmatch8::new(options),
-        ),
-        Algorithm::Pixelmatch7 => run(
-            a,
-            b,
-            output,
-            options,
-            pixelmatch7::Pixelmatch7::new(options),
-        ),
-        Algorithm::Pixelmatch6 => run(
-            a,
-            b,
-            output,
-            options,
-            pixelmatch6::Pixelmatch6::new(options),
-        ),
+        Algorithm::Pixelmatch8 => run(a, b, output, options, band_rows, || {
+            pixelmatch8::Pixelmatch8::new(options)
+        }),
+        Algorithm::Pixelmatch7 => run(a, b, output, options, band_rows, || {
+            pixelmatch7::Pixelmatch7::new(options)
+        }),
+        Algorithm::Pixelmatch6 => run(a, b, output, options, band_rows, || {
+            pixelmatch6::Pixelmatch6::new(options)
+        }),
     }
 }
 
@@ -317,21 +319,93 @@ fn draw_gray_row<M: Metric>(output: &mut [u8], row: &[u8], alpha: f64) {
     }
 }
 
-fn run<M: Metric>(
+/// The number of pixels in one band of rows. The comparison processes the
+/// bands in parallel. An image with only one band is compared on the calling
+/// thread, because the start of parallel work costs more than it saves.
+const BAND_PIXELS: usize = 1 << 16;
+
+/// A band of rows `y0..y1`, with its part of the diff image and of the mask.
+struct Band<'a> {
+    y0: usize,
+    y1: usize,
+    output: Option<&'a mut [u8]>,
+    mask: Option<&'a mut [u8]>,
+}
+
+/// The result of one band.
+#[derive(Default)]
+struct BandResult {
+    diff_pixels: u64,
+    antialiased_pixels: u64,
+    diff_rows: Option<(usize, usize)>,
+    min_x: usize,
+    max_x: usize,
+}
+
+/// The read-only state that every band uses.
+struct Shared<'a> {
+    img1: &'a [u8],
+    img2: &'a [u8],
+    p1: &'a [[u8; 4]],
+    p2: &'a [[u8; 4]],
+    width: usize,
+    height: usize,
+    options: &'a CompareOptions<'a>,
+}
+
+fn run<M: Metric + Send>(
     a: RawImageRef<'_>,
     b: RawImageRef<'_>,
-    mut output: Option<&mut [u8]>,
+    output: Option<&mut [u8]>,
     options: &CompareOptions<'_>,
-    mut metric: M,
+    band_rows: usize,
+    new_metric: impl Fn() -> M + Sync + Send,
 ) -> Result<CompareResult, ImageError> {
     let width = a.width() as usize;
     let height = a.height() as usize;
     let len = width * height;
     let row_bytes = width * 4;
     let (img1, img2) = (a.data(), b.data());
-    let p1 = img1.as_chunks::<4>().0;
-    let p2 = img2.as_chunks::<4>().0;
-    let alt_color = options.diff_color_alt.unwrap_or(options.diff_color);
+    let shared = Shared {
+        img1,
+        img2,
+        p1: img1.as_chunks::<4>().0,
+        p2: img2.as_chunks::<4>().0,
+        width,
+        height,
+        options,
+    };
+
+    // 0: same or ignored, 1: different, 2: anti-aliased.
+    let mut mask = options.window_size.map(|_| vec![0u8; len]);
+
+    let mut output_chunks = output.map(|output| output.chunks_mut(band_rows * row_bytes));
+    let mut mask_chunks = mask
+        .as_deref_mut()
+        .map(|mask| mask.chunks_mut(band_rows * width));
+    let bands: Vec<Band<'_>> = (0..height)
+        .step_by(band_rows)
+        .map(|y0| Band {
+            y0,
+            y1: (y0 + band_rows).min(height),
+            output: output_chunks.as_mut().and_then(Iterator::next),
+            mask: mask_chunks.as_mut().and_then(Iterator::next),
+        })
+        .collect();
+
+    // Each worker thread makes its own metric, because a metric has a cache.
+    let results: Vec<BandResult> = if bands.len() > 1 {
+        bands
+            .into_par_iter()
+            .map_init(&new_metric, |metric, band| run_band(&shared, metric, band))
+            .collect()
+    } else {
+        let mut metric = new_metric();
+        bands
+            .into_iter()
+            .map(|band| run_band(&shared, &mut metric, band))
+            .collect()
+    };
 
     let mut result = CompareResult {
         width: a.width(),
@@ -341,72 +415,15 @@ fn run<M: Metric>(
         window_diff_pixels: options.window_size.map(|_| 0),
         diff_bounds: None,
     };
-    // 0: same or ignored, 1: different, 2: anti-aliased.
-    let mut mask = options.window_size.map(|_| vec![0u8; len]);
     let mut diff_rows: Option<(usize, usize)> = None;
     let (mut min_x, mut max_x) = (usize::MAX, 0);
-
-    // The result is the same as the pixel loop of pixelmatch: the loop first
-    // draws the gray background of every pixel of a row, then draws over
-    // the pixels that differ.
-    for y in 0..height {
-        let start = y * width;
-        if let Some(output) = output.as_deref_mut()
-            && !options.diff_mask
-        {
-            draw_gray_row::<M>(
-                &mut output[start * 4..start * 4 + row_bytes],
-                &img1[start * 4..start * 4 + row_bytes],
-                options.alpha,
-            );
-        }
-        if p1[start..start + width] == p2[start..start + width] {
-            continue;
-        }
-
-        for x in 0..width {
-            let i = start + x;
-            if p1[i] == p2[i]
-                || metric.within_threshold(p1[i], p2[i])
-                || options.ignore_mask.is_some_and(|mask| mask[i] != 0)
-            {
-                continue;
-            }
-            let pos = i * 4;
-            let delta = metric.delta(img1, img2, pos);
-            if delta == 0 {
-                continue;
-            }
-            let excluded_aa = !options.include_aa
-                && (antialiased(&metric, img1, x, y, width, height, p1, p2)
-                    || antialiased(&metric, img2, x, y, width, height, p2, p1));
-            if excluded_aa {
-                if let Some(output) = output.as_deref_mut()
-                    && !options.diff_mask
-                {
-                    draw(output, pos, options.aa_color);
-                }
-                if let Some(mask) = mask.as_mut() {
-                    mask[i] = 2;
-                }
-                result.antialiased_pixels += 1;
-            } else {
-                if let Some(output) = output.as_deref_mut() {
-                    let color = if delta < 0 {
-                        alt_color
-                    } else {
-                        options.diff_color
-                    };
-                    draw(output, pos, color);
-                }
-                if let Some(mask) = mask.as_mut() {
-                    mask[i] = 1;
-                }
-                diff_rows = Some(diff_rows.map_or((y, y), |(first, _)| (first, y)));
-                min_x = min_x.min(x);
-                max_x = max_x.max(x);
-                result.diff_pixels += 1;
-            }
+    for band in results {
+        result.diff_pixels += band.diff_pixels;
+        result.antialiased_pixels += band.antialiased_pixels;
+        if let Some((first, last)) = band.diff_rows {
+            diff_rows = Some(diff_rows.map_or((first, last), |(f, _)| (f, last)));
+            min_x = min_x.min(band.min_x);
+            max_x = max_x.max(band.max_x);
         }
     }
 
@@ -429,6 +446,97 @@ fn run<M: Metric>(
         }
     }
     Ok(result)
+}
+
+fn run_band<M: Metric>(shared: &Shared<'_>, metric: &mut M, band: Band<'_>) -> BandResult {
+    let Shared {
+        img1,
+        img2,
+        p1,
+        p2,
+        width,
+        height,
+        options,
+    } = *shared;
+    let Band {
+        y0,
+        y1,
+        mut output,
+        mut mask,
+    } = band;
+    let row_bytes = width * 4;
+    let alt_color = options.diff_color_alt.unwrap_or(options.diff_color);
+    let mut result = BandResult {
+        min_x: usize::MAX,
+        ..BandResult::default()
+    };
+
+    // The result is the same as the pixel loop of pixelmatch: the loop first
+    // draws the gray background of every pixel of a row, then draws over
+    // the pixels that differ.
+    for y in y0..y1 {
+        let start = y * width;
+        let local = (y - y0) * width;
+        if let Some(output) = output.as_deref_mut()
+            && !options.diff_mask
+        {
+            draw_gray_row::<M>(
+                &mut output[local * 4..local * 4 + row_bytes],
+                &img1[start * 4..start * 4 + row_bytes],
+                options.alpha,
+            );
+        }
+        if p1[start..start + width] == p2[start..start + width] {
+            continue;
+        }
+
+        for x in 0..width {
+            let i = start + x;
+            if p1[i] == p2[i]
+                || metric.within_threshold(p1[i], p2[i])
+                || options.ignore_mask.is_some_and(|mask| mask[i] != 0)
+            {
+                continue;
+            }
+            let pos = i * 4;
+            let delta = metric.delta(img1, img2, pos);
+            if delta == 0 {
+                continue;
+            }
+            let out_pos = (local + x) * 4;
+            let excluded_aa = !options.include_aa
+                && (antialiased(&*metric, img1, x, y, width, height, p1, p2)
+                    || antialiased(&*metric, img2, x, y, width, height, p2, p1));
+            if excluded_aa {
+                if let Some(output) = output.as_deref_mut()
+                    && !options.diff_mask
+                {
+                    draw(output, out_pos, options.aa_color);
+                }
+                if let Some(mask) = mask.as_deref_mut() {
+                    mask[local + x] = 2;
+                }
+                result.antialiased_pixels += 1;
+            } else {
+                if let Some(output) = output.as_deref_mut() {
+                    let color = if delta < 0 {
+                        alt_color
+                    } else {
+                        options.diff_color
+                    };
+                    draw(output, out_pos, color);
+                }
+                if let Some(mask) = mask.as_deref_mut() {
+                    mask[local + x] = 1;
+                }
+                result.diff_rows = Some(result.diff_rows.map_or((y, y), |(first, _)| (first, y)));
+                result.min_x = result.min_x.min(x);
+                result.max_x = result.max_x.max(x);
+                result.diff_pixels += 1;
+            }
+        }
+    }
+    result
 }
 
 /// Returns the largest number of different pixels (mask value 1) in any
@@ -637,12 +745,11 @@ pub fn compare_images(
         });
     }
 
-    let a = a
-        .load(&options.decode)
-        .map_err(|error| error.in_input(CompareInput::A))?;
-    let b = b
-        .load(&options.decode)
-        .map_err(|error| error.in_input(CompareInput::B))?;
+    // Decode the two inputs at the same time.
+    // Decode the two inputs in parallel.
+    let (a, b) = rayon::join(|| a.load(&options.decode), || b.load(&options.decode));
+    let a = a.map_err(|error| error.in_input(CompareInput::A))?;
+    let b = b.map_err(|error| error.in_input(CompareInput::B))?;
     let (a, b) = (a.image(), b.image());
     let mut diff = match options.diff {
         DiffOutput::None => None,
@@ -850,6 +957,19 @@ mod tests {
         assert!(diff.image.data().chunks(4).all(|p| p == [255, 0, 0, 255]));
     }
 
+    /// A deterministic pseudo-random number generator for the tests.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> u8 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 56) as u8
+        }
+    }
+
     #[test]
     fn yiq_bound_never_hides_a_difference() {
         for threshold in [0.01, 0.05, 0.1, 0.2, 0.5] {
@@ -883,5 +1003,79 @@ mod tests {
         // Semi-transparent colors use the exact metric.
         let pm7 = pixelmatch7::Pixelmatch7::new(&CompareOptions::default());
         assert!(!pm7.within_threshold([0, 0, 0, 254], [0, 0, 1, 254]));
+    }
+
+    #[test]
+    fn bands_give_the_same_result() {
+        let (width, height) = (37u32, 29u32);
+        let mut rng = Lcg(1);
+        // Blocks of solid colors, so that the anti-aliasing detector finds
+        // pixels with siblings of the same color.
+        let colors: Vec<[u8; 4]> = (0..64)
+            .map(|_| [rng.next(), rng.next(), rng.next(), 255])
+            .collect();
+        let color = |x: u32, y: u32| colors[((y / 4) * 10 + x / 5) as usize % colors.len()];
+        let a: Vec<u8> = (0..height)
+            .flat_map(|y| (0..width).flat_map(move |x| color(x, y)))
+            .collect();
+        let mut b = a.clone();
+        for (i, pixel) in b.chunks_mut(4).enumerate() {
+            let (x, y) = (i as u32 % width, i as u32 / width);
+            match rng.next() % 8 {
+                // A small change, often within the threshold.
+                0 => pixel[0] = pixel[0].wrapping_add(rng.next() % 12),
+                // A large change.
+                1 => pixel[1] = pixel[1].wrapping_add(128),
+                // A semi-transparent pixel.
+                2 => pixel[3] = rng.next(),
+                // The mean of the colors at the left and the right, as
+                // anti-aliasing draws it.
+                3 | 4 => {
+                    let (l, r) = (
+                        color(x.saturating_sub(1), y),
+                        color((x + 1).min(width - 1), y),
+                    );
+                    for c in 0..3 {
+                        pixel[c] = ((u16::from(l[c]) + u16::from(r[c])) / 2) as u8;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let a = RawImage::new(width, height, PixelFormat::Rgba8, a).unwrap();
+        let b = RawImage::new(width, height, PixelFormat::Rgba8, b).unwrap();
+        let ignore: Vec<u8> = (0..width * height).map(|i| u8::from(i % 13 == 0)).collect();
+
+        for algorithm in Algorithm::ALL {
+            for diff_mask in [false, true] {
+                for ignore_mask in [None, Some(ignore.as_slice())] {
+                    let options = CompareOptions {
+                        algorithm: *algorithm,
+                        diff_mask,
+                        window_size: Some(5),
+                        ignore_mask,
+                        ..CompareOptions::default()
+                    };
+                    let run = |band_rows| {
+                        let mut output = vec![7u8; a.data().len()];
+                        let result = compare_in_bands(
+                            a.as_ref(),
+                            b.as_ref(),
+                            Some(&mut output),
+                            &options,
+                            band_rows,
+                        )
+                        .unwrap();
+                        (result, output)
+                    };
+                    let expected = run(height as usize);
+                    assert!(expected.0.diff_pixels > 0);
+                    assert!(expected.0.antialiased_pixels > 0);
+                    for band_rows in [1, 2, 7] {
+                        assert_eq!(run(band_rows), expected, "{algorithm:?} {band_rows}");
+                    }
+                }
+            }
+        }
     }
 }
