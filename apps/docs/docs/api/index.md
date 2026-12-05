@@ -14,6 +14,13 @@ family also has the constant `formatSupport` (`FORMAT_SUPPORT` in Python).
 | [PDF](./pdf)       | `isPdf`, `detectVersion`                                                                                            | `is_pdf`, `detect_version`                                                                                               |
 | [Office](./office) | `detect`, `supportedFormats`                                                                                        | `detect`, `supported_formats`                                                                                            |
 
+The `anyformat` package detects the format of a file of any family. It is one
+package for Node.js and one package for Python, like a family.
+
+| Package                   | Node.js                                 | Python                        |
+| ------------------------- | --------------------------------------- | ----------------------------- |
+| [Any format](./anyformat) | `detect`, `supportedFormats` (constant) | `detect`, `SUPPORTED_FORMATS` |
+
 ## Input
 
 The functions take the bytes of a file: a `Uint8Array` in Node.js, for

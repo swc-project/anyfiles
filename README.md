@@ -14,6 +14,15 @@ and published for Node.js and Python.
 | PDF    | `@swc/anyformat-pdf`    | `anyformat-pdf`    | PDF (header version)                                           |
 | Office | `@swc/anyformat-office` | `anyformat-office` | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
 
+To identify a file of any family, for example an upload, use the `anyformat`
+package. Its `detect` tries every family in the order image, video, audio,
+font, PDF, office, and returns the family, the format, the MIME type, and the
+usual file extensions. See the [API reference](https://anyformat.swc.rs/api/anyformat).
+
+| Package    | npm package      | PyPI package | Rust crate         |
+| ---------- | ---------------- | ------------ | ------------------ |
+| Any format | `@swc/anyformat` | `anyformat`  | `crates/anyformat` |
+
 Each family is implemented in a Rust crate (`crates/anyformat_<family>`) and
 starts with format detection from the leading bytes of a file. Decoding,
 encoding, and conversion are added per family.
@@ -32,9 +41,12 @@ apps/
 crates/
   anyformat_core/     Shared container helpers (ISO BMFF, RIFF) and macros
   anyformat_<family>/ One crate per format family
+  anyformat/          Detection of every family (the anyformat package)
 bindings/
   node/<family>/      napi-rs binding, published as @swc/anyformat-<family>
+  node/anyformat/     napi-rs binding, published as @swc/anyformat
   python/<family>/    PyO3 binding, published as anyformat-<family>
+  python/anyformat/   PyO3 binding, published as anyformat
 ```
 
 ## Usage
@@ -47,6 +59,16 @@ import { detect } from '@swc/anyformat-image'
 
 detect(await readFile('photo.avif'))
 // => { format: 'avif', mimeType: 'image/avif' }
+```
+
+Detect a file of any family:
+
+```js
+import { readFile } from 'node:fs/promises'
+import { detect } from '@swc/anyformat'
+
+detect(await readFile('upload.bin'))
+// => { family: 'video', format: 'mp4', mimeType: 'video/mp4', extensions: ['mp4', 'm4v'] }
 ```
 
 Compare two screenshots and write a diff image, off the main thread:
@@ -68,10 +90,14 @@ if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
 ```python
 from pathlib import Path
 
+import anyformat
 import anyformat_image
 
 anyformat_image.detect(Path("photo.avif").read_bytes())
 # => DetectedFormat(format='avif', mime_type='image/avif')
+
+anyformat.detect(Path("upload.bin").read_bytes())
+# => DetectedFile(family='video', format='mp4', mime_type='video/mp4', extensions=('mp4', 'm4v'))
 
 result = anyformat_image.compare_images(
     Path("expected.png").read_bytes(),

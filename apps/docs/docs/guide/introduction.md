@@ -17,6 +17,15 @@ and each format family is published as a package for Node.js and for Python.
 Install only the families that you use. Each package contains one native module
 and has no runtime dependencies.
 
+To identify a file that can be of any family, for example a file that a user
+uploads, install [`@swc/anyformat`](../api/anyformat) (`anyformat` on PyPI).
+Its `detect` function tries the detection of every family and returns the
+family, the format, the MIME type, and the usual file extensions.
+
+| Package                        | npm package      | PyPI package |
+| ------------------------------ | ---------------- | ------------ |
+| [Any format](../api/anyformat) | `@swc/anyformat` | `anyformat`  |
+
 ## What a package does today
 
 Each family starts with format detection. The `detect` function reads the

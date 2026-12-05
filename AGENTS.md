@@ -24,6 +24,13 @@ family (image, audio, video, font, pdf, office) has:
 - A Python binding (PyO3 and maturin) in `bindings/python/<family>`, published
   as `anyformat-<family>`.
 
+The `anyformat` package detects the format of a file of any family. It has
+the same layers: the crate `crates/anyformat`, the Node.js binding
+`bindings/node/anyformat` (`@swc/anyformat`), and the Python binding
+`bindings/python/anyformat` (`anyformat`, private Turborepo package
+`@swc/anyformat-python`). It contains only the detection code of each
+family.
+
 The repository is a Turborepo monorepo on a pnpm workspace. The Rust crates
 are one Cargo workspace, and the Python packages are one uv workspace.
 
@@ -91,7 +98,10 @@ Copy the structure of an existing family, for example image. Then:
    `@swc/anyformat-<family>-python` (private Turborepo package), and
    `anyformat-<family>` (PyPI).
 3. Run `pnpm install` and `uv lock`, and commit the lock files.
-4. Add the family to the tables in `README.md`.
+4. Add the family to the tables in `README.md`. Add the family crate to
+   `crates/anyformat`: a `Family` variant, a `Format` variant, and the
+   detection order. Include its `src/detect_cases.rs` in
+   `crates/anyformat/tests/families.rs`.
 5. Add a page for the family in `apps/docs/docs/api`, and add the family to
    the sidebar in `apps/docs/rspress.config.ts`, the home page, and the
    tables in `apps/docs/docs/guide/introduction.md` and
