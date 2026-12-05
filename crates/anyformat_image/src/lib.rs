@@ -115,28 +115,12 @@ pub fn detect(data: &[u8]) -> Option<ImageFormat> {
 mod tests {
     use super::*;
 
+    include!("detect_cases.rs");
+
     #[test]
     fn detects_formats() {
-        let cases: &[(&[u8], ImageFormat)] = &[
-            (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", ImageFormat::Png),
-            (b"\xff\xd8\xff\xe0\0\x10JFIF\0", ImageFormat::Jpeg),
-            (b"GIF89a\x01\0\x01\0", ImageFormat::Gif),
-            (b"RIFF\x1a\0\0\0WEBPVP8L", ImageFormat::Webp),
-            (b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf", ImageFormat::Avif),
-            (b"\0\0\0\x18ftypmif1\0\0\0\0mif1heic", ImageFormat::Heic),
-            (b"\xff\x0a\xfa\x7f", ImageFormat::JpegXl),
-            (JPEG_XL_CONTAINER, ImageFormat::JpegXl),
-            (b"II*\0\x08\0\0\0", ImageFormat::Tiff),
-            (b"MM\0+\0\x08\0\0", ImageFormat::Tiff),
-            (
-                b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0",
-                ImageFormat::Bmp,
-            ),
-            (b"\0\0\x01\0\x01\0\x10\x10", ImageFormat::Ico),
-            (b"qoif\0\0\0\x01\0\0\0\x01\x04\0", ImageFormat::Qoi),
-        ];
-        for (data, format) in cases {
-            assert_eq!(detect(data), Some(*format), "{format}");
+        for (data, format) in detect_cases() {
+            assert_eq!(detect(&data), Some(format), "{format}");
         }
     }
 

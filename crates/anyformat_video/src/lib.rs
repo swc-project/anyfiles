@@ -122,33 +122,12 @@ fn is_mpeg_ts(data: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    include!("detect_cases.rs");
+
     #[test]
     fn detects_formats() {
-        let mut ts = [0u8; MPEG_TS_PACKET_SIZE * 2 + 1];
-        ts[0] = 0x47;
-        ts[MPEG_TS_PACKET_SIZE] = 0x47;
-        ts[MPEG_TS_PACKET_SIZE * 2] = 0x47;
-
-        let cases: &[(&[u8], VideoFormat)] = &[
-            (b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2", VideoFormat::Mp4),
-            (b"\0\0\0\x14ftypmp42\0\0\0\0mp42", VideoFormat::Mp4),
-            (b"\0\0\0\x14ftypqt  \0\0\x02\0qt  ", VideoFormat::Mov),
-            (b"\0\0\0\x14ftyp3gp5\0\0\0\0", VideoFormat::ThreeGp),
-            (
-                b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01\x42\x82\x84webm",
-                VideoFormat::Webm,
-            ),
-            (
-                b"\x1a\x45\xdf\xa3\xa3\x42\x86\x81\x01\x42\x82\x88matroska",
-                VideoFormat::Matroska,
-            ),
-            (b"RIFF\0\0\0\0AVI LIST", VideoFormat::Avi),
-            (b"FLV\x01\x05\0\0\0\x09", VideoFormat::Flv),
-            (b"\0\0\x01\xba\x44\0\x04", VideoFormat::MpegPs),
-            (&ts, VideoFormat::MpegTs),
-        ];
-        for (data, format) in cases {
-            assert_eq!(detect(data), Some(*format), "{format}");
+        for (data, format) in detect_cases() {
+            assert_eq!(detect(&data), Some(format), "{format}");
         }
     }
 

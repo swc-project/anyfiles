@@ -65,22 +65,15 @@ pub fn detect_version(data: &[u8]) -> Option<PdfVersion> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn reads_version() {
-        let version = detect_version(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n").unwrap();
-        assert_eq!(version, PdfVersion { major: 1, minor: 7 });
-        assert_eq!(version.to_string(), "1.7");
-        assert_eq!(
-            detect_version(b"%PDF-2.0\n"),
-            Some(PdfVersion { major: 2, minor: 0 })
-        );
-    }
+    include!("detect_cases.rs");
 
     #[test]
-    fn finds_header_after_leading_bytes() {
-        let mut data = Vec::from([b' '; 1000]);
-        data.extend_from_slice(b"%PDF-1.4\n");
-        assert!(is_pdf(&data));
+    fn reads_version() {
+        for (data, version) in detect_cases() {
+            assert_eq!(detect_version(&data), Some(version), "{version}");
+            assert!(is_pdf(&data));
+        }
+        assert_eq!(PdfVersion { major: 1, minor: 7 }.to_string(), "1.7");
     }
 
     #[test]

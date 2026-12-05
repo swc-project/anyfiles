@@ -38,6 +38,11 @@ Instructions for the crates in `crates/`. Also read the
   example `anyformat_office/src/zip.rs`.
 - Write a doc comment for each public item.
 - Put unit tests in a `#[cfg(test)] mod tests` block at the end of the file.
+- Each family keeps its detection samples in `src/detect_cases.rs`. The
+  `detects_formats` test of the family and the tests of the `anyformat` crate
+  include this file with `include!`, so the file uses only the format type of
+  the family and no `use` declarations. `cargo fmt` does not format an included
+  file: run `rustfmt --edition 2024` on it.
 - Formatting follows `rustfmt.toml` (edition 2024). Run `cargo fmt --all`.
 
 ## Format enums
@@ -59,8 +64,9 @@ the usual file extensions without a dot. Put the most common extension first.
    specific signature before a general signature that can also match it. If
    the new format needs more leading bytes than the doc comment of `detect`
    states, update that doc comment.
-3. Add a positive case to the `detects_formats` test. Add a negative case to
-   `rejects_unknown_data` when other data can have the same signature.
+3. Add a positive case to `src/detect_cases.rs` of the family crate. Add a
+   negative case to `rejects_unknown_data` when other data can have the same
+   signature.
 4. Update the "Formats detected today" column in the root `README.md`.
 
 The bindings read the new identifier through `ALL`, `as_str`, and

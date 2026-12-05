@@ -55,23 +55,12 @@ pub fn detect(data: &[u8]) -> Option<FontFormat> {
 mod tests {
     use super::*;
 
+    include!("detect_cases.rs");
+
     #[test]
     fn detects_formats() {
-        let mut eot = [0u8; 36];
-        eot[8..12].copy_from_slice(&0x0002_0001u32.to_le_bytes());
-        eot[34..36].copy_from_slice(b"LP");
-
-        let cases: &[(&[u8], FontFormat)] = &[
-            (b"\0\x01\0\0\0\x0f\0\x80", FontFormat::Ttf),
-            (b"true\0\x0f\0\x80", FontFormat::Ttf),
-            (b"OTTO\0\x0b\0\x80", FontFormat::Otf),
-            (b"ttcf\0\x01\0\0", FontFormat::Ttc),
-            (b"wOFF\0\x01\0\0", FontFormat::Woff),
-            (b"wOF2OTTO", FontFormat::Woff2),
-            (&eot, FontFormat::Eot),
-        ];
-        for (data, format) in cases {
-            assert_eq!(detect(data), Some(*format), "{format}");
+        for (data, format) in detect_cases() {
+            assert_eq!(detect(&data), Some(format), "{format}");
         }
     }
 
