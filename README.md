@@ -19,9 +19,9 @@ package. Its `detect` tries every family in the order image, video, audio,
 font, PDF, office, and returns the family, the format, the MIME type, and the
 usual file extensions. See the [API reference](https://anyformat.swc.rs/api/anyformat).
 
-| Package    | npm package      | PyPI package | Rust crate         |
-| ---------- | ---------------- | ------------ | ------------------ |
-| Any format | `@swc/anyformat` | `anyformat`  | `crates/anyformat` |
+| Package    | npm package      | PyPI package     | Rust crate         |
+| ---------- | ---------------- | ---------------- | ------------------ |
+| Any format | `@swc/anyformat` | `anyformat-core` | `crates/anyformat` |
 
 The `anyformat` crate (`crates/anyformat`) detects the formats of every family
 from the leading bytes of a file. The packages of each family use it for
@@ -46,7 +46,7 @@ bindings/
   node/<family>/      napi-rs binding, published as @swc/anyformat-<family>
   node/anyformat/     napi-rs binding, published as @swc/anyformat
   python/<family>/    PyO3 binding, published as anyformat-<family>
-  python/anyformat/   PyO3 binding, published as anyformat
+  python/anyformat/   PyO3 binding, published as anyformat-core
 packages/
   utils/              Shared JavaScript helpers and types of the Node.js
                       bindings, published as @swc/anyformat-utils
@@ -93,14 +93,14 @@ if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
 ```python
 from pathlib import Path
 
-import anyformat
+import anyformat_core
 import anyformat_image
 
 # Reads only the leading bytes of the file.
 anyformat_image.detect_file("photo.avif")
 # => DetectedFormat(format='avif', mime_type='image/avif')
 
-anyformat.detect(Path("upload.bin").read_bytes())
+anyformat_core.detect(Path("upload.bin").read_bytes())
 # => DetectedFile(family='video', format='mp4', mime_type='video/mp4', extensions=('mp4', 'm4v'))
 
 result = anyformat_image.compare_images(

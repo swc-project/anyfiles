@@ -1,14 +1,15 @@
 # Any format
 
-The `anyformat` package identifies the format of a file of any family. Use it
-when a file can be of any family, for example a file that a user uploads. It
-replaces `file-type` in Node.js, and `python-magic` (which needs libmagic) or
-`filetype` in Python, for the formats that anyformat supports.
+The `@swc/anyformat` (Node.js) and `anyformat-core` (Python) packages
+identify the format of a file of any family. Use them when a file can be of
+any family, for example a file that a user uploads. They replace `file-type`
+in Node.js, and `python-magic` (which needs libmagic) or `filetype` in Python,
+for the formats that anyformat supports.
 
 | Language | Package          | Module           |
 | -------- | ---------------- | ---------------- |
 | Node.js  | `@swc/anyformat` | `@swc/anyformat` |
-| Python   | `anyformat`      | `anyformat`      |
+| Python   | `anyformat-core` | `anyformat_core` |
 
 The package contains the detection code of every family and nothing else. To
 decode, encode, or compare files, install the package of the family, for
@@ -145,12 +146,12 @@ def detect(data: Buffer, *, families: Sequence[Family] | None = None) -> Detecte
 ```python
 from pathlib import Path
 
-import anyformat
+import anyformat_core
 
-anyformat.detect(Path("photo.jpg").read_bytes())
+anyformat_core.detect(Path("photo.jpg").read_bytes())
 # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
 
-anyformat.detect(Path("photo.jpg").read_bytes(), families=["audio", "video"])
+anyformat_core.detect(Path("photo.jpg").read_bytes(), families=["audio", "video"])
 # => None
 ```
 
@@ -199,8 +200,8 @@ SUPPORTED_FORMATS: tuple[DetectedFile, ...]
 ```
 
 ```python
-import anyformat
+import anyformat_core
 
-[format.format for format in anyformat.SUPPORTED_FORMATS if format.family == "font"]
+[format.format for format in anyformat_core.SUPPORTED_FORMATS if format.family == "font"]
 # => ['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot']
 ```

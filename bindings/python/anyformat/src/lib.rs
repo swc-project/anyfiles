@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString, PyTuple};
 
 /// A file format identified by `detect`, with its family.
-#[pyclass(frozen, eq, hash, module = "anyformat")]
+#[pyclass(frozen, eq, hash, module = "anyformat_core")]
 #[derive(PartialEq, Eq, Hash)]
 struct DetectedFile {
     family: &'static str,

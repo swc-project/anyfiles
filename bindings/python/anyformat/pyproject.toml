@@ -3,7 +3,7 @@ requires = ["maturin>=1.16,<2"]
 build-backend = "maturin"
 
 [project]
-name = "anyformat"
+name = "anyformat-core"
 description = "Detects the format of any file that anyformat supports, for Python"
 license = "Apache-2.0"
 requires-python = ">=3.10"
@@ -19,9 +19,9 @@ Repository = "https://github.com/swc-project/anyformat"
 
 [tool.maturin]
 # The native extension module is private. The public API of the package is
-# `python/anyformat/__init__.py`.
+# `python/anyformat_core/__init__.py`.
 python-source = "python"
-module-name = "anyformat._native"
+module-name = "anyformat_core._native"
 # Keep the bytecode of local test runs out of the wheels and sdists.
 exclude = ["python/**/__pycache__/**"]
 

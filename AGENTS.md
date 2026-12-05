@@ -30,9 +30,9 @@ family (image, audio, video, font, pdf, office) has:
 The `anyformat` package detects the format of a file of any family. It has
 the same layers: the crate `crates/anyformat`, the Node.js binding
 `bindings/node/anyformat` (`@swc/anyformat`), and the Python binding
-`bindings/python/anyformat` (`anyformat`, private Turborepo package
-`@swc/anyformat-python`). The bindings of each family also use the crate
-`anyformat` for `detect`.
+`bindings/python/anyformat` (`anyformat-core` on PyPI, imported as
+`anyformat_core`, private Turborepo package `@swc/anyformat-python`). The
+bindings of each family also use the crate `anyformat` for `detect`.
 
 `packages/utils` is the plain JavaScript package `@swc/anyformat-utils`. It
 holds the helpers and types that every Node.js binding shares. It has no

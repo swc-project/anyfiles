@@ -19,13 +19,13 @@ and has no runtime dependencies. Where no native module can load, the Node.js
 packages can use a [WebAssembly build](./webassembly).
 
 To identify a file that can be of any family, for example a file that a user
-uploads, install [`@swc/anyformat`](../api/anyformat) (`anyformat` on PyPI).
+uploads, install [`@swc/anyformat`](../api/anyformat) (`anyformat-core` on PyPI).
 Its `detect` function tries the detection of every family and returns the
 family, the format, the MIME type, and the usual file extensions.
 
-| Package                        | npm package      | PyPI package |
-| ------------------------------ | ---------------- | ------------ |
-| [Any format](../api/anyformat) | `@swc/anyformat` | `anyformat`  |
+| Package                        | npm package      | PyPI package     |
+| ------------------------------ | ---------------- | ---------------- |
+| [Any format](../api/anyformat) | `@swc/anyformat` | `anyformat-core` |
 
 ## What a package does today
 

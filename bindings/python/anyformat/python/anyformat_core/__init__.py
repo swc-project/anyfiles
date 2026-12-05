@@ -5,7 +5,7 @@ font, pdf, office) and returns the first match. See
 https://anyformat.swc.rs/api/anyformat for the API reference.
 """
 
-# The native extension module `anyformat._native` implements the API.
+# The native extension module `anyformat_core._native` implements the API.
 
 from typing import Literal
 
