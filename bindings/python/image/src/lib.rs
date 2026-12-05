@@ -1,5 +1,8 @@
 //! Python binding for `anyformat_image`.
 
+use std::io;
+use std::path::PathBuf;
+
 use anyformat_image::compare::{
     Algorithm, CompareImagesOptions, CompareImagesResult, DiffOutput, ImageInput,
 };
@@ -12,7 +15,7 @@ use anyformat_image::{
     PixelFormat, ResizeFilter, ResizeFit,
 };
 use pyo3::create_exception;
-use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyBlockingIOError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyString, PyTuple};
 
@@ -116,12 +119,7 @@ impl DetectedFormat {
 #[pyfunction]
 fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = bytes_of(data)?;
-    Ok(
-        anyformat_image::detect(data.as_bytes()).map(|format| DetectedFormat {
-            format: format.as_str(),
-            mime_type: format.mime_type(),
-        }),
-    )
+    Ok(anyformat_image::detect(data.as_bytes()).map(detected_format))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -132,6 +130,51 @@ fn supported_formats() -> Vec<&'static str> {
         .copied()
         .map(ImageFormat::as_str)
         .collect()
+}
+
+fn detected_format(format: ImageFormat) -> DetectedFormat {
+    DetectedFormat {
+        format: format.as_str(),
+        mime_type: format.mime_type(),
+    }
+}
+
+/// The number of leading bytes that `detect` needs to give its final result
+/// for this input. The value can grow when more bytes are available. The
+/// maximum value is 16 MiB.
+#[pyfunction]
+fn detect_prefix_len(data: &Bound<'_, PyAny>) -> PyResult<usize> {
+    let data = bytes_of(data)?;
+    Ok(anyformat_image::detect_prefix_len(data.as_bytes()))
+}
+
+/// Identifies the image format of the file at `path`. Reads only the leading
+/// bytes that `detect_prefix_len` asks for.
+///
+/// Returns `None` when the format is not recognized.
+#[pyfunction]
+fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
+    let file: PathBuf = path.extract()?;
+    let format = path
+        .py()
+        .detach(|| anyformat_image::detect_file(&file))
+        .map_err(|error| io_error(error, path))?;
+    Ok(format.map(detected_format))
+}
+
+/// Identifies the image format of the seekable binary file object `f`. Reads
+/// the bytes that `detect_prefix_len` asks for from the position of `f`, and
+/// then seeks back to that position.
+///
+/// Returns `None` when the format is not recognized.
+#[pyfunction]
+fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
+    let data = read_stream_prefix(
+        f,
+        anyformat_image::detect_prefix_len,
+        "read a prefix of detect_prefix_len(data) bytes and call detect",
+    )?;
+    Ok(anyformat_image::detect(&data).map(detected_format))
 }
 
 // ---------------------------------------------------------------------------
@@ -943,6 +986,26 @@ fn read_image_info(
     info_to_py(py, info)
 }
 
+/// Parses the header and the metadata of the image in the file at `path`.
+/// Reads only the byte ranges that it needs. For PNG, it stops at the first
+/// `IDAT` chunk.
+#[pyfunction]
+#[pyo3(signature = (path, *, formats = None))]
+fn read_image_info_file(
+    py: Python<'_>,
+    path: &Bound<'_, PyAny>,
+    formats: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Py<PyAny>> {
+    let mut options = anyformat_image::ReadInfoOptions::default();
+    options.formats = parse_formats(formats)?;
+    let file: PathBuf = path.extract()?;
+    let info = py
+        .detach(|| anyformat_image::read_info_file(&file, &options))
+        .map_err(|error| io_error(error, path))?
+        .map_err(|error| to_py_err(py, error))?;
+    info_to_py(py, info)
+}
+
 /// Decodes an encoded image. Detects the format with `detect`.
 #[pyfunction]
 #[pyo3(
@@ -1288,6 +1351,79 @@ fn alpha_bounds(
     Ok(rect.map(Rect::from))
 }
 
+pyo3::import_exception!(io, UnsupportedOperation);
+
+/// Makes the `OSError` subclass for an I/O error on the file at `path`, as
+/// `open` does. For example, a missing file gives `FileNotFoundError`, and
+/// the `filename` of the exception is `path`.
+fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
+    let py = path.py();
+    let class = PyErr::from(io::Error::from(error.kind())).get_type(py);
+    let message = error.to_string();
+    let result = match error.raw_os_error() {
+        Some(code) => {
+            let suffix = format!(" (os error {code})");
+            let strerror = message.strip_suffix(&suffix).unwrap_or(&message);
+            if cfg!(windows) {
+                // Python finds `errno` from the Windows error code.
+                class.call1((py.None(), strerror, path, code))
+            } else {
+                class.call1((code, strerror, path))
+            }
+        }
+        None => class.call1((message, path)),
+    };
+    match result {
+        Ok(value) => PyErr::from_value(value),
+        Err(error) => error,
+    }
+}
+
+/// Reads the leading bytes that `prefix_len` asks for from the binary file
+/// object `f`, and seeks back to the position of `f` before the call.
+/// `fallback` tells what to do when `f` is not seekable.
+fn read_stream_prefix(
+    f: &Bound<'_, PyAny>,
+    prefix_len: impl Fn(&[u8]) -> usize,
+    fallback: &str,
+) -> PyResult<Vec<u8>> {
+    if !f.call_method0("seekable")?.is_truthy()? {
+        return Err(UnsupportedOperation::new_err(format!(
+            "the file object is not seekable; {fallback}"
+        )));
+    }
+    let position = f.call_method0("tell")?;
+    let result = read_prefix(f, prefix_len);
+    // Seek back also after an error of `read`.
+    let seek = f.call_method1("seek", (position,));
+    let data = result?;
+    seek?;
+    Ok(data)
+}
+
+fn read_prefix(f: &Bound<'_, PyAny>, prefix_len: impl Fn(&[u8]) -> usize) -> PyResult<Vec<u8>> {
+    let mut data = Vec::new();
+    loop {
+        let len = prefix_len(&data);
+        if data.len() >= len {
+            return Ok(data);
+        }
+        while data.len() < len {
+            let chunk = f.call_method1("read", (len - data.len(),))?;
+            if chunk.is_none() {
+                return Err(PyBlockingIOError::new_err(
+                    "the file object is in non-blocking mode and has no data",
+                ));
+            }
+            let chunk = chunk.cast_into::<PyBytes>()?;
+            if chunk.as_bytes().is_empty() {
+                return Ok(data);
+            }
+            data.extend_from_slice(chunk.as_bytes());
+        }
+    }
+}
+
 #[pymodule(name = "_native")]
 fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
@@ -1348,8 +1484,12 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("DEFAULT_MAX_PIXELS", anyformat_image::DEFAULT_MAX_PIXELS)?;
 
     m.add_function(wrap_pyfunction!(detect, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_file, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_prefix_len, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_stream, m)?)?;
     m.add_function(wrap_pyfunction!(supported_formats, m)?)?;
     m.add_function(wrap_pyfunction!(read_image_info, m)?)?;
+    m.add_function(wrap_pyfunction!(read_image_info_file, m)?)?;
     m.add_function(wrap_pyfunction!(decode, m)?)?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
     m.add_function(wrap_pyfunction!(compare_images, m)?)?;

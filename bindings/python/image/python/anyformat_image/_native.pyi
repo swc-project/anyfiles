@@ -1,4 +1,5 @@
-from typing import Final, Literal, Sequence, final, overload
+import os
+from typing import BinaryIO, Final, Literal, Sequence, final, overload
 
 # Any object that supports the buffer protocol: bytes, bytearray, memoryview,
 # or an array, for example a NumPy array.
@@ -62,6 +63,27 @@ class DetectedFormat:
 
 def detect(data: Buffer) -> DetectedFormat | None:
     """Identifies the image format of `data` from its leading bytes.
+
+    Returns `None` when the format is not recognized.
+    """
+
+def detect_prefix_len(data: Buffer) -> int:
+    """The number of leading bytes that `detect` needs to give its final result
+    for this input. The value can grow when more bytes are available. The
+    maximum value is 16 MiB.
+    """
+
+def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None:
+    """Identifies the image format of the file at `path`. Reads only the leading
+    bytes that `detect_prefix_len` asks for.
+
+    Returns `None` when the format is not recognized.
+    """
+
+def detect_stream(f: BinaryIO) -> DetectedFormat | None:
+    """Identifies the image format of the seekable binary file object `f`. Reads
+    the bytes that `detect_prefix_len` asks for from the position of `f`, and
+    then seeks back to that position.
 
     Returns `None` when the format is not recognized.
     """
@@ -323,6 +345,14 @@ class CompareResult:
 def read_image_info(data: Buffer, *, formats: Sequence[ImageFormat] | None = None) -> ImageInfo:
     """Parses the header and the metadata of an encoded image. Does not
     decompress the pixel data.
+    """
+
+def read_image_info_file(
+    path: str | os.PathLike[str], *, formats: Sequence[ImageFormat] | None = None
+) -> ImageInfo:
+    """Parses the header and the metadata of the image in the file at `path`.
+    Reads only the byte ranges that it needs. For PNG, it stops at the first
+    `IDAT` chunk.
     """
 
 def decode(

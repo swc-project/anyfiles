@@ -1,4 +1,5 @@
-from typing import final
+import os
+from typing import BinaryIO, final
 
 @final
 class DetectedFormat:
@@ -14,6 +15,27 @@ class DetectedFormat:
 
 def detect(data: bytes) -> DetectedFormat | None:
     """Identifies the video format of `data` from its leading bytes.
+
+    Returns `None` when the format is not recognized.
+    """
+
+def detect_prefix_len(data: bytes) -> int:
+    """The number of leading bytes that `detect` needs to give its final result
+    for this input. The value can grow when more bytes are available. The
+    maximum value is 16 MiB.
+    """
+
+def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None:
+    """Identifies the video format of the file at `path`. Reads only the leading
+    bytes that `detect_prefix_len` asks for.
+
+    Returns `None` when the format is not recognized.
+    """
+
+def detect_stream(f: BinaryIO) -> DetectedFormat | None:
+    """Identifies the video format of the seekable binary file object `f`. Reads
+    the bytes that `detect_prefix_len` asks for from the position of `f`, and
+    then seeks back to that position.
 
     Returns `None` when the format is not recognized.
     """

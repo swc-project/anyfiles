@@ -1,6 +1,10 @@
+import errno
+import io
 import math
 import random
+import sys
 from pathlib import Path
+from typing import Callable
 
 import pytest
 
@@ -520,3 +524,173 @@ def test_finds_the_bounds_of_transparent_and_opaque_images() -> None:
     with pytest.raises(anyformat_image.UnsupportedFormatError):
         alpha_bounds(b"plain text")
 
+
+MODULE = anyformat_image
+
+_AVIF = b"\0\0\0\x60ftypmif1\0\0\0\0" + b"mif1" * 19 + b"avif"
+
+# The samples of the detection tests of the Rust crate, and some unknown data.
+SAMPLES = [
+    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+    b"\xff\xd8\xff\xe0\0\x10JFIF\0",
+    b"GIF89a\x01\0\x01\0",
+    b"RIFF\x1a\0\0\0WEBPVP8L",
+    b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf",
+    b"\0\0\0\x18ftypmif1\0\0\0\0mif1heic",
+    b"\xff\x0a\xfa\x7f",
+    b"II*\0\x08\0\0\0",
+    b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0",
+    b"\0\0\x01\0\x01\0\x10\x10",
+    b"qoif\0\0\0\x01\0\0\0\x01\x04\0",
+    _AVIF,
+    b"plain text",
+]
+
+
+def test_detect_prefix_len_reads_a_whole_ftyp_box() -> None:
+    assert MODULE.detect_prefix_len(_AVIF) == 96
+    assert MODULE.detect(_AVIF[:64]) is None
+    assert MODULE.detect_prefix_len(bytearray(_AVIF)) == 96
+
+
+def _fields(value: object) -> object:
+    """Returns the public attributes of an object of this package as a dict."""
+    if type(value).__module__ != "anyformat_image":
+        return value
+    names = [name for name in dir(value) if not name.startswith("_")]
+    return {name: _fields(getattr(value, name)) for name in names if not callable(getattr(value, name))}
+
+
+def _outcome(fn: "Callable[[], object]") -> object:
+    """Returns the fields of the result of `fn`, or the type and message of its
+    exception.
+    """
+    try:
+        return _fields(fn())
+    except Exception as error:  # noqa: BLE001
+        return (type(error), str(error))
+
+
+def test_read_image_info_file_gives_the_result_of_read_image_info() -> None:
+    paths = sorted(PNGSUITE.glob("*.png"))
+    assert len(paths) > 100
+    for path in paths:
+        data = path.read_bytes()
+        expected = _outcome(lambda: MODULE.read_image_info(data))
+        assert _outcome(lambda: MODULE.read_image_info_file(path)) == expected, path.name
+
+
+def test_read_image_info_file_checks_the_options(tmp_path: Path) -> None:
+    png = PNGSUITE / "basn0g01.png"
+    with pytest.raises(MODULE.UnsupportedFormatError):
+        MODULE.read_image_info_file(png, formats=["jpeg"])
+    with pytest.raises(FileNotFoundError):
+        MODULE.read_image_info_file(tmp_path / "missing.png")
+
+
+def test_detect_stream_reads_a_png_fixture() -> None:
+    with (PNGSUITE / "basn0g01.png").open("rb") as f:
+        f.seek(0)
+        result = MODULE.detect_stream(f)
+        assert result is not None
+        assert result.format == "png"
+        assert f.tell() == 0
+
+
+class _CountingReader(io.BytesIO):
+    """A binary file object that counts the bytes that `read` returns."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.bytes_read = 0
+
+    def read(self, size: "int | None" = -1) -> bytes:
+        chunk = super().read(size)
+        self.bytes_read += len(chunk)
+        return chunk
+
+
+class _ByteReader(io.BytesIO):
+    """A binary file object whose `read` returns one byte at a time."""
+
+    def read(self, size: "int | None" = -1) -> bytes:
+        return super().read(1)
+
+
+class _Unseekable(io.RawIOBase):
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return False
+
+
+def test_detect_file_gives_the_result_of_detect(tmp_path: Path) -> None:
+    for index, data in enumerate(SAMPLES):
+        path = tmp_path / f"sample-{index}"
+        path.write_bytes(data)
+        expected = MODULE.detect(data)
+        assert MODULE.detect_file(path) == expected, index
+        assert MODULE.detect_file(str(path)) == expected, index
+
+
+def test_detect_file_reports_a_missing_file(tmp_path: Path) -> None:
+    path = tmp_path / "missing"
+    with pytest.raises(FileNotFoundError) as info:
+        MODULE.detect_file(path)
+    assert info.value.filename == path
+    assert info.value.errno == errno.ENOENT
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot open a directory as a file")
+def test_detect_file_reports_a_directory(tmp_path: Path) -> None:
+    with pytest.raises(IsADirectoryError):
+        MODULE.detect_file(tmp_path)
+
+
+def test_detect_file_rejects_a_path_of_a_wrong_type() -> None:
+    with pytest.raises(TypeError):
+        MODULE.detect_file(42)  # type: ignore[arg-type]
+
+
+def test_detect_stream_gives_the_result_of_detect() -> None:
+    for index, data in enumerate(SAMPLES):
+        for f in (io.BytesIO(b"junk" + data), _ByteReader(b"junk" + data)):
+            f.seek(4)
+            assert MODULE.detect_stream(f) == MODULE.detect(data), index
+            assert f.tell() == 4
+
+
+def test_detect_stream_reads_only_the_prefix() -> None:
+    for data in SAMPLES:
+        f = _CountingReader(data + bytes(100_000))
+        MODULE.detect_stream(f)
+        assert f.bytes_read == MODULE.detect_prefix_len(f.getvalue())
+        assert f.tell() == 0
+
+
+def test_detect_stream_reads_a_real_file(tmp_path: Path) -> None:
+    path = tmp_path / "sample"
+    path.write_bytes(SAMPLES[0])
+    with path.open("rb") as f:
+        f.seek(0)
+        assert MODULE.detect_stream(f) == MODULE.detect(SAMPLES[0])
+        assert f.tell() == 0
+
+
+def test_detect_stream_requires_a_seekable_file() -> None:
+    with pytest.raises(io.UnsupportedOperation):
+        MODULE.detect_stream(_Unseekable())
+
+
+def test_detect_stream_rejects_a_text_file() -> None:
+    f = io.StringIO("text")
+    with pytest.raises(TypeError):
+        MODULE.detect_stream(f)  # type: ignore[arg-type]
+    assert f.tell() == 0
+
+
+def test_detect_prefix_len_gives_the_bytes_that_detect_needs() -> None:
+    for data in SAMPLES:
+        assert MODULE.detect_prefix_len(data) >= 1
+    assert MODULE.detect_prefix_len(b"") >= 1
