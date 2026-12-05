@@ -1,13 +1,16 @@
 name: Binary size
 
-# Measures the native module of each binding package and reports the packages
-# whose size a pull request changes.
+# Measures the native module of each binding package and the WebAssembly
+# module of each Node.js package, and reports the packages whose size a pull
+# request changes.
 #
 # The job builds the release cdylib of each binding crate for
-# x86_64-unknown-linux-gnu two times in the same directory: first for the base
-# branch (the first parent of the merge commit), then for the merge commit of
-# the pull request. The report lists only the packages whose size changed. It
-# goes to the job summary and to a comment on the pull request.
+# x86_64-unknown-linux-gnu, and the WebAssembly module of each Node.js package
+# for wasm32-wasip1-threads. It builds them two times in the same directory:
+# first for the base branch (the first parent of the merge commit), then for
+# the merge commit of the pull request. The report lists only the packages
+# whose size changed. It goes to the job summary and to a comment on the pull
+# request.
 #
 # The token of a pull request from a fork cannot write comments, so these pull
 # requests get only the job summary.
@@ -25,6 +28,8 @@ on:
       - bindings/node/*/package.json
       - bindings/python/*/pyproject.toml
       - crates/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - rust-toolchain.toml
 
 concurrency:
@@ -54,20 +59,31 @@ jobs:
           # The merge commit and its parents.
           fetch-depth: 2
       - name: Install the Rust toolchain
-        run: rustup toolchain install
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
           key: binary-size
+      # The WebAssembly build uses @napi-rs/cli and emnapi from the workspace.
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
       - name: Measure the base branch
         run: |
           # Use the script of the pull request for both measurements.
           cp .github/scripts/binary-size.mjs "$RUNNER_TEMP/"
           git checkout --detach HEAD^1
           rustup toolchain install
+          rustup target add wasm32-wasip1-threads
+          pnpm install --frozen-lockfile
           node "$RUNNER_TEMP/binary-size.mjs" measure "$RUNNER_TEMP/base.json"
       - name: Measure the pull request
         run: |
           git checkout --detach "$GITHUB_SHA"
+          pnpm install --frozen-lockfile
           node "$RUNNER_TEMP/binary-size.mjs" measure "$RUNNER_TEMP/head.json"
       - name: Write the report
         id: report

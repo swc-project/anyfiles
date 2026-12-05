@@ -4,7 +4,10 @@
 //
 //   node binary-size.mjs measure <out.json>
 //     Builds the release cdylib of each binding crate in bindings/ with
-//     Cargo, and writes the size of each library to <out.json>.
+//     Cargo, and writes the size of each library to <out.json>. For each
+//     Node.js package that has the wasm32-wasip1-threads target, it also
+//     builds the WebAssembly module with `napi build` and writes its size.
+//     The WebAssembly build needs the installed workspace (`pnpm install`).
 //
 //   node binary-size.mjs report <base.json> <head.json> <out.md>
 //     Compares two measurements and writes a Markdown report to <out.md>.
@@ -17,12 +20,18 @@
 // standard library.
 
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 
 // The first line of the report. The workflow finds its earlier comment on a
 // pull request by this text.
 const MARKER = '<!-- anyformat-binary-size -->'
+
+// The WebAssembly target of the Node.js packages. napi-rs publishes its module
+// in the `<package>-wasm32-wasi` package.
+const WASI_TARGET = 'wasm32-wasip1-threads'
+const WASI_PLATFORM = 'wasm32-wasi'
 
 const BINDINGS = [
   { dir: 'node', label: 'Node.js' },
@@ -40,11 +49,15 @@ function libraryFileName(crate) {
   }
 }
 
+function readPackageJson(packageDir) {
+  return JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
+}
+
 // Returns the name under which the package is published: the npm name for
 // Node.js and the PyPI name for Python.
 function publishedName(binding, packageDir) {
   if (binding.dir === 'node') {
-    return JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')).name
+    return readPackageJson(packageDir).name
   }
   const pyproject = readFileSync(join(packageDir, 'pyproject.toml'), 'utf8')
   const project = pyproject.split(/^\[project\]\s*$/m)[1]
@@ -82,9 +95,41 @@ function measure(outFile) {
     const file = join(metadata.target_directory, 'release', libraryFileName(crate))
     const size = statSync(file).size
     console.log(`${crate}: ${size} bytes`)
-    results.push({ crate, binding: binding.label, package: publishedName(binding, packageDir), size })
+    results.push({ id: crate, binding: binding.label, package: publishedName(binding, packageDir), size })
+
+    if (binding.dir === 'node') {
+      const wasm = measureWasm(packageDir)
+      if (wasm) {
+        console.log(`${crate} (${WASI_TARGET}): ${wasm.size} bytes`)
+        results.push({ id: `${crate}:${WASI_TARGET}`, binding: binding.label, ...wasm })
+      }
+    }
   }
   writeFileSync(outFile, `${JSON.stringify(results, null, 2)}\n`)
+}
+
+// Builds the WebAssembly module of a Node.js package in release mode, as the
+// Publish workflow does. Returns undefined when the package does not have the
+// WebAssembly target. The build writes to a temporary directory, so it does
+// not change the files of the package.
+function measureWasm(packageDir) {
+  const packageJson = readPackageJson(packageDir)
+  const napi = packageJson.napi ?? {}
+  if (!napi.targets?.includes(WASI_TARGET)) return undefined
+  const outDir = mkdtempSync(join(tmpdir(), 'binary-size-'))
+  try {
+    console.log(`::group::napi build --release --target ${WASI_TARGET} (${packageJson.name})`)
+    execFileSync(
+      'pnpm',
+      ['exec', 'napi', 'build', '--platform', '--release', '--target', WASI_TARGET, '--output-dir', outDir],
+      { cwd: packageDir, stdio: 'inherit' },
+    )
+    console.log('::endgroup::')
+    const size = statSync(join(outDir, `${napi.binaryName}.${WASI_PLATFORM}.wasm`)).size
+    return { package: `${packageJson.name}-${WASI_PLATFORM}`, size }
+  } finally {
+    rmSync(outDir, { recursive: true, force: true })
+  }
 }
 
 function formatSize(bytes) {
@@ -107,13 +152,13 @@ function shortSha(name) {
 }
 
 function report(baseFile, headFile, outFile) {
-  const base = new Map(JSON.parse(readFileSync(baseFile, 'utf8')).map((r) => [r.crate, r]))
-  const head = new Map(JSON.parse(readFileSync(headFile, 'utf8')).map((r) => [r.crate, r]))
+  const base = new Map(JSON.parse(readFileSync(baseFile, 'utf8')).map((r) => [r.id, r]))
+  const head = new Map(JSON.parse(readFileSync(headFile, 'utf8')).map((r) => [r.id, r]))
 
   const rows = []
-  for (const crate of new Set([...base.keys(), ...head.keys()])) {
-    const b = base.get(crate)
-    const h = head.get(crate)
+  for (const id of new Set([...base.keys(), ...head.keys()])) {
+    const b = base.get(id)
+    const h = head.get(id)
     if (b && h && b.size === h.size) continue
     const info = h ?? b
     rows.push({
@@ -134,7 +179,8 @@ function report(baseFile, headFile, outFile) {
     '## Binary size',
     '',
     'Size of the native module of each package, built in release mode for ' +
-      `\`x86_64-unknown-linux-gnu\`.${commits}`,
+      `\`x86_64-unknown-linux-gnu\`, and of the WebAssembly module of each ` +
+      `Node.js package, built for \`${WASI_TARGET}\`.${commits}`,
     '',
   ]
   if (rows.length === 0) {
