@@ -20,6 +20,7 @@ on:
       - .github/workflows/publish.yml
       - bindings/node/*/package.json
       - bindings/python/*/pyproject.toml
+      - packages/*/package.json
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -137,7 +138,31 @@ jobs:
           pattern: node-*
           path: artifacts
           merge-multiple: true
-      - name: Publish the packages
+      # The packages in packages/ are plain JavaScript. Publish them before
+      # the bindings, because the bindings can depend on them.
+      - name: Publish the JavaScript packages
+        env:
+          DRY_RUN: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
+        run: |
+          for dir in packages/*/; do
+            (
+              cd "$dir"
+              name=$(node -p "require('./package.json').name")
+              version=$(node -p "require('./package.json').version")
+              echo "::group::$name@$version"
+              pnpm pack --out ../../package.tgz
+              tar -tzf ../../package.tgz
+              if [ "$DRY_RUN" = true ]; then
+                echo "Dry run: $name@$version is not published"
+              elif npm view "$name@$version" version > /dev/null 2>&1; then
+                echo "$name@$version is already published"
+              else
+                npm publish ../../package.tgz
+              fi
+              echo "::endgroup::"
+            )
+          done
+      - name: Publish the bindings
         env:
           DRY_RUN: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
         run: |

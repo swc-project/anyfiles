@@ -203,14 +203,16 @@ the repository stores no registry token.
 - npm: each family has a main package and one package for each platform, for
   example `@swc/anyformat-image-linux-x64-gnu`. `napi create-npm-dirs` makes
   the platform packages in the workflow, and the main package lists them in
-  `optionalDependencies`.
+  `optionalDependencies`. The plain JavaScript packages in `packages/`, for
+  example `@swc/anyformat-utils`, are published before the bindings.
 - PyPI: each family has abi3 wheels for each platform and an sdist.
 
 To release:
 
 1. Set the new version in `[workspace.package]` of the root `Cargo.toml`
    (the Python packages read it) and in each
-   `bindings/node/<family>/package.json`.
+   `bindings/node/<family>/package.json`. Set the version in
+   `packages/<name>/package.json` only when that package changes.
 2. Merge the change to `main`.
 3. Run the Publish workflow on `main` from the Actions tab. The workflow
    skips versions that are already published.
