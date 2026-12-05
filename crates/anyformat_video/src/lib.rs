@@ -8,23 +8,23 @@ anyformat_core::define_formats! {
     /// A video format that [`detect`] can identify.
     pub enum VideoFormat {
         /// MPEG-4 Part 14.
-        Mp4 => ("mp4", "video/mp4"),
+        Mp4 => ("mp4", "video/mp4", ["mp4", "m4v"]),
         /// QuickTime File Format.
-        Mov => ("mov", "video/quicktime"),
+        Mov => ("mov", "video/quicktime", ["mov", "qt"]),
         /// 3GPP and 3GPP2 multimedia files.
-        ThreeGp => ("3gp", "video/3gpp"),
+        ThreeGp => ("3gp", "video/3gpp", ["3gp", "3g2"]),
         /// WebM.
-        Webm => ("webm", "video/webm"),
+        Webm => ("webm", "video/webm", ["webm"]),
         /// Matroska.
-        Matroska => ("mkv", "video/x-matroska"),
+        Matroska => ("mkv", "video/x-matroska", ["mkv"]),
         /// Audio Video Interleave.
-        Avi => ("avi", "video/x-msvideo"),
+        Avi => ("avi", "video/x-msvideo", ["avi"]),
         /// Flash Video.
-        Flv => ("flv", "video/x-flv"),
+        Flv => ("flv", "video/x-flv", ["flv"]),
         /// MPEG transport stream.
-        MpegTs => ("ts", "video/mp2t"),
+        MpegTs => ("ts", "video/mp2t", ["ts", "m2ts", "mts"]),
         /// MPEG program stream.
-        MpegPs => ("mpg", "video/mpeg"),
+        MpegPs => ("mpg", "video/mpeg", ["mpg", "mpeg"]),
     }
 }
 

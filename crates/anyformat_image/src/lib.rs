@@ -33,27 +33,27 @@ anyformat_core::define_formats! {
     /// An image format that [`detect`] can identify.
     pub enum ImageFormat {
         /// Portable Network Graphics.
-        Png => ("png", "image/png"),
+        Png => ("png", "image/png", ["png"]),
         /// JPEG (JFIF or Exif).
-        Jpeg => ("jpeg", "image/jpeg"),
+        Jpeg => ("jpeg", "image/jpeg", ["jpg", "jpeg"]),
         /// Graphics Interchange Format.
-        Gif => ("gif", "image/gif"),
+        Gif => ("gif", "image/gif", ["gif"]),
         /// WebP.
-        Webp => ("webp", "image/webp"),
+        Webp => ("webp", "image/webp", ["webp"]),
         /// AV1 Image File Format.
-        Avif => ("avif", "image/avif"),
+        Avif => ("avif", "image/avif", ["avif"]),
         /// High Efficiency Image File Format with HEVC coding.
-        Heic => ("heic", "image/heic"),
+        Heic => ("heic", "image/heic", ["heic", "heif"]),
         /// JPEG XL, as a bare codestream or in an ISO BMFF container.
-        JpegXl => ("jxl", "image/jxl"),
+        JpegXl => ("jxl", "image/jxl", ["jxl"]),
         /// Tagged Image File Format, including BigTIFF.
-        Tiff => ("tiff", "image/tiff"),
+        Tiff => ("tiff", "image/tiff", ["tiff", "tif"]),
         /// Windows bitmap.
-        Bmp => ("bmp", "image/bmp"),
+        Bmp => ("bmp", "image/bmp", ["bmp"]),
         /// Windows icon.
-        Ico => ("ico", "image/vnd.microsoft.icon"),
+        Ico => ("ico", "image/vnd.microsoft.icon", ["ico"]),
         /// Quite OK Image Format.
-        Qoi => ("qoi", "image/qoi"),
+        Qoi => ("qoi", "image/qoi", ["qoi"]),
     }
 }
 

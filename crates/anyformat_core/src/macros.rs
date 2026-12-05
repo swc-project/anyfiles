@@ -1,5 +1,5 @@
-/// Defines a format enum with a stable lowercase identifier and a MIME type
-/// for each variant.
+/// Defines a format enum with a stable lowercase identifier, a MIME type, and
+/// the usual file extensions for each variant.
 ///
 /// The bindings expose the identifier (`as_str`) to JavaScript and Python, so
 /// do not change an identifier after it is published.
@@ -9,13 +9,16 @@
 ///     /// A test format.
 ///     pub enum TestFormat {
 ///         /// Portable Network Graphics.
-///         Png => ("png", "image/png"),
+///         Png => ("png", "image/png", ["png"]),
+///         /// JPEG.
+///         Jpeg => ("jpeg", "image/jpeg", ["jpg", "jpeg"]),
 ///     }
 /// }
 ///
 /// assert_eq!(TestFormat::Png.as_str(), "png");
 /// assert_eq!(TestFormat::Png.mime_type(), "image/png");
-/// assert_eq!(TestFormat::ALL, &[TestFormat::Png]);
+/// assert_eq!(TestFormat::Jpeg.extensions(), &["jpg", "jpeg"]);
+/// assert_eq!(TestFormat::ALL, &[TestFormat::Png, TestFormat::Jpeg]);
 /// ```
 #[macro_export]
 macro_rules! define_formats {
@@ -24,7 +27,11 @@ macro_rules! define_formats {
         $vis:vis enum $name:ident {
             $(
                 $(#[$variant_meta:meta])*
-                $variant:ident => ($id:literal, $mime:literal),
+                $variant:ident => (
+                    $id:literal,
+                    $mime:literal,
+                    [$($extension:literal),+ $(,)?] $(,)?
+                ),
             )+
         }
     ) => {
@@ -53,6 +60,14 @@ macro_rules! define_formats {
             pub const fn mime_type(self) -> &'static str {
                 match self {
                     $(Self::$variant => $mime,)+
+                }
+            }
+
+            /// Returns the usual file extensions of the format, without a
+            /// dot. The first extension is the most common one.
+            pub const fn extensions(self) -> &'static [&'static str] {
+                match self {
+                    $(Self::$variant => &[$($extension),+],)+
                 }
             }
         }

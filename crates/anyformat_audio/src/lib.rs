@@ -8,25 +8,25 @@ anyformat_core::define_formats! {
     /// An audio format that [`detect`] can identify.
     pub enum AudioFormat {
         /// MPEG-1/2 Audio Layer III.
-        Mp3 => ("mp3", "audio/mpeg"),
+        Mp3 => ("mp3", "audio/mpeg", ["mp3"]),
         /// Advanced Audio Coding in an ADTS stream.
-        Aac => ("aac", "audio/aac"),
+        Aac => ("aac", "audio/aac", ["aac"]),
         /// MPEG-4 audio (`.m4a`, `.m4b`).
-        M4a => ("m4a", "audio/mp4"),
+        M4a => ("m4a", "audio/mp4", ["m4a", "m4b"]),
         /// Free Lossless Audio Codec.
-        Flac => ("flac", "audio/flac"),
+        Flac => ("flac", "audio/flac", ["flac"]),
         /// Waveform Audio File Format.
-        Wav => ("wav", "audio/wav"),
+        Wav => ("wav", "audio/wav", ["wav"]),
         /// Audio Interchange File Format, including AIFF-C.
-        Aiff => ("aiff", "audio/aiff"),
+        Aiff => ("aiff", "audio/aiff", ["aiff", "aif", "aifc"]),
         /// Opus in an Ogg container.
-        Opus => ("opus", "audio/opus"),
+        Opus => ("opus", "audio/opus", ["opus"]),
         /// Ogg with a codec other than Opus, usually Vorbis.
-        Ogg => ("ogg", "audio/ogg"),
+        Ogg => ("ogg", "audio/ogg", ["ogg", "oga"]),
         /// Standard MIDI File.
-        Midi => ("midi", "audio/midi"),
+        Midi => ("midi", "audio/midi", ["mid", "midi"]),
         /// Adaptive Multi-Rate audio.
-        Amr => ("amr", "audio/amr"),
+        Amr => ("amr", "audio/amr", ["amr"]),
     }
 }
 

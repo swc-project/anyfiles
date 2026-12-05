@@ -26,6 +26,9 @@ impl fmt::Display for PdfVersion {
 /// The MIME type of PDF files.
 pub const MIME_TYPE: &str = "application/pdf";
 
+/// The usual file extensions of PDF files, without a dot.
+pub const EXTENSIONS: &[&str] = &["pdf"];
+
 /// Returns `true` when `data` starts with a PDF file header.
 pub fn is_pdf(data: &[u8]) -> bool {
     detect_version(data).is_some()

@@ -43,7 +43,8 @@ Instructions for the crates in `crates/`. Also read the
 ## Format enums
 
 Each family defines its format enum with `anyformat_core::define_formats!`.
-Each variant has a stable lowercase identifier and a MIME type.
+Each variant has a stable lowercase identifier, a MIME type, and a list of
+the usual file extensions without a dot. Put the most common extension first.
 
 - The bindings expose the identifier to JavaScript and Python. Do not change
   or remove an identifier after it is published.
@@ -52,7 +53,8 @@ Each variant has a stable lowercase identifier and a MIME type.
 
 ## Add a format to a family
 
-1. Add a variant to the `define_formats!` block of the family crate.
+1. Add a variant to the `define_formats!` block of the family crate, with
+   its identifier, MIME type, and file extensions.
 2. Add the detection logic to `detect`. The checks run in order, so put a
    specific signature before a general signature that can also match it. If
    the new format needs more leading bytes than the doc comment of `detect`

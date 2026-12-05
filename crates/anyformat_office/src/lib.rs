@@ -10,29 +10,32 @@ anyformat_core::define_formats! {
         /// Office Open XML word processing document.
         Docx => (
             "docx",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ["docx"]
         ),
         /// Office Open XML spreadsheet.
         Xlsx => (
             "xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ["xlsx"]
         ),
         /// Office Open XML presentation.
         Pptx => (
             "pptx",
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ["pptx"]
         ),
         /// OpenDocument text document.
-        Odt => ("odt", "application/vnd.oasis.opendocument.text"),
+        Odt => ("odt", "application/vnd.oasis.opendocument.text", ["odt"]),
         /// OpenDocument spreadsheet.
-        Ods => ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
+        Ods => ("ods", "application/vnd.oasis.opendocument.spreadsheet", ["ods"]),
         /// OpenDocument presentation.
-        Odp => ("odp", "application/vnd.oasis.opendocument.presentation"),
+        Odp => ("odp", "application/vnd.oasis.opendocument.presentation", ["odp"]),
         /// Compound File Binary, the container of legacy `.doc`, `.xls`, and
         /// `.ppt` files.
-        Cfb => ("cfb", "application/x-cfb"),
+        Cfb => ("cfb", "application/x-cfb", ["doc", "xls", "ppt"]),
         /// Rich Text Format.
-        Rtf => ("rtf", "application/rtf"),
+        Rtf => ("rtf", "application/rtf", ["rtf"]),
     }
 }
 

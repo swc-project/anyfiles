@@ -8,17 +8,17 @@ anyformat_core::define_formats! {
     /// A font format that [`detect`] can identify.
     pub enum FontFormat {
         /// OpenType or TrueType font with TrueType outlines.
-        Ttf => ("ttf", "font/ttf"),
+        Ttf => ("ttf", "font/ttf", ["ttf"]),
         /// OpenType font with CFF outlines.
-        Otf => ("otf", "font/otf"),
+        Otf => ("otf", "font/otf", ["otf"]),
         /// TrueType or OpenType font collection.
-        Ttc => ("ttc", "font/collection"),
+        Ttc => ("ttc", "font/collection", ["ttc"]),
         /// Web Open Font Format 1.0.
-        Woff => ("woff", "font/woff"),
+        Woff => ("woff", "font/woff", ["woff"]),
         /// Web Open Font Format 2.0.
-        Woff2 => ("woff2", "font/woff2"),
+        Woff2 => ("woff2", "font/woff2", ["woff2"]),
         /// Embedded OpenType.
-        Eot => ("eot", "application/vnd.ms-fontobject"),
+        Eot => ("eot", "application/vnd.ms-fontobject", ["eot"]),
     }
 }
 
