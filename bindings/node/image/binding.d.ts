@@ -147,7 +147,7 @@ export interface DetectedFormat {
 
 /**
  * Identifies the image format of the file at `path` on the thread pool.
- * Reads only the leading bytes that `detectPrefixLen` asks for.
+ * Reads only the leading bytes that `detectPrefixLenSync` asks for.
  *
  * Returns `null` when the format is not recognized.
  */
@@ -155,7 +155,7 @@ export declare function detectFile(path: string): Promise<DetectedFormat | null>
 
 /**
  * Identifies the image format of the file at `path`. Reads only the leading
- * bytes that `detectPrefixLen` asks for.
+ * bytes that `detectPrefixLenSync` asks for.
  *
  * Returns `null` when the format is not recognized.
  */
@@ -166,7 +166,7 @@ export declare function detectFileSync(path: string): DetectedFormat | null
  * for this input. The value can grow when more bytes are available. The
  * maximum value is 16 MiB.
  */
-export declare function detectPrefixLen(data: Uint8Array): number
+export declare function detectPrefixLenSync(data: Uint8Array): number
 
 /** Encodes a raw image on the thread pool. */
 export declare function encode(image: RawImageInput, options: EncodeOptions): Promise<Buffer>

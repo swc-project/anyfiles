@@ -6,7 +6,7 @@ import { ReadableStream } from 'node:stream/web'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { detect, detectFile, detectFileSync, detectPrefixLen, detectStream } from '../index.js'
+import { detect, detectFile, detectFileSync, detectPrefixLenSync, detectStream } from '../index.js'
 
 const latin1 = (text) => Buffer.from(text, 'latin1')
 
@@ -44,7 +44,7 @@ function mp3WithTag() {
 
 test('detectStream reads a whole ID3v2 tag in 1-byte chunks', async () => {
   const data = mp3WithTag()
-  assert.equal(detectPrefixLen(data), 10 + 200 * 1024 + 4096)
+  assert.equal(detectPrefixLenSync(data), 10 + 200 * 1024 + 4096)
   const { result, stream } = await detectStream(chunks(data, 1))
   assert.deepEqual(result, { format: 'mp3', mimeType: 'audio/mpeg' })
   assert.deepEqual(await collect(stream), Buffer.from(data))
@@ -95,10 +95,10 @@ test('detectFile rejects a path of a wrong type', async () => {
   await assert.rejects(detectFile(new URL('https://example.com/a')), { code: 'ERR_INVALID_URL_SCHEME' })
 })
 
-test('detectPrefixLen gives the number of bytes that detect needs', () => {
-  assert.equal(typeof detectPrefixLen(new Uint8Array()), 'number')
+test('detectPrefixLenSync gives the number of bytes that detect needs', () => {
+  assert.equal(typeof detectPrefixLenSync(new Uint8Array()), 'number')
   for (const data of SAMPLES) {
-    assert.ok(detectPrefixLen(data) >= 1)
+    assert.ok(detectPrefixLenSync(data) >= 1)
   }
 })
 
@@ -142,7 +142,7 @@ test('detectStream reads only the prefix', async () => {
   }
   const { result, stream } = await detectStream(source())
   assert.equal(result, null)
-  assert.equal(pulled, Math.ceil(detectPrefixLen(new Uint8Array(pulled * 1024)) / 1024))
+  assert.equal(pulled, Math.ceil(detectPrefixLenSync(new Uint8Array(pulled * 1024)) / 1024))
   await stream.cancel()
 })
 

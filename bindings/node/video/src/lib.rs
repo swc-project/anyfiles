@@ -49,7 +49,7 @@ pub fn supported_formats() -> Vec<&'static str> {
 /// for this input. The value can grow when more bytes are available. The
 /// maximum value is 16 MiB.
 #[napi]
-pub fn detect_prefix_len(data: &[u8]) -> u32 {
+pub fn detect_prefix_len_sync(data: &[u8]) -> u32 {
     u32::try_from(anyformat::video::detect_prefix_len(data)).unwrap_or(u32::MAX)
 }
 
@@ -72,7 +72,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
 }
 
 /// Identifies the video format of the file at `path`. Reads only the leading
-/// bytes that `detectPrefixLen` asks for.
+/// bytes that `detectPrefixLenSync` asks for.
 ///
 /// Returns `null` when the format is not recognized.
 #[napi]
@@ -102,7 +102,7 @@ impl Task for DetectFileTask {
 }
 
 /// Identifies the video format of the file at `path` on the thread pool.
-/// Reads only the leading bytes that `detectPrefixLen` asks for.
+/// Reads only the leading bytes that `detectPrefixLenSync` asks for.
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(ts_return_type = "Promise<DetectedFormat | null>")]

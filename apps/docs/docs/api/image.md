@@ -37,7 +37,7 @@ crops images. Together, these functions replace pngjs and pixelmatch. See
 | Identify the format                    | `detect`                                      | `detect`               |
 | Identify the format of a file          | `detectFile` / `detectFileSync`               | `detect_file`          |
 | Identify the format of a stream        | `detectStream`                                | `detect_stream`        |
-| Tell how many bytes `detect` needs     | `detectPrefixLen`                             | `detect_prefix_len`    |
+| Tell how many bytes `detect` needs     | `detectPrefixLenSync`                             | `detect_prefix_len`    |
 | List the formats                       | `supportedFormats`                            | `supported_formats`    |
 | List the operations of the format      | `formatSupport` (constant)                    | `FORMAT_SUPPORT`       |
 | Read the header and metadata           | `readImageInfo` / `readImageInfoSync`         | `read_image_info`      |
@@ -55,7 +55,7 @@ crops images. Together, these functions replace pngjs and pixelmatch. See
   `encode`, `compareImages`, `resize`, `crop`, and `alphaBounds` return a
   `Promise` and run on the libuv thread pool, so they do not block the
   event loop. Their `Sync` forms return the value directly. `detect`,
-  `detectPrefixLen`, and `supportedFormats` are fast and synchronous.
+  `detectPrefixLenSync`, and `supportedFormats` are fast and synchronous.
   `detectStream` returns a `Promise` and reads the stream on the main
   thread.
 - The libuv thread pool has 4 threads by default, and `fs`, `zlib`, and
@@ -111,7 +111,7 @@ Node.js and `None` in Python when the format is not recognized.
 
 The first 64 bytes of a file are enough for most files. An AVIF or HEIC file
 with a long list of brands in its `ftyp` box needs the whole box. See
-[`detectPrefixLen`](#detectprefixlen). `detect` does not
+[`detectPrefixLenSync`](#detectprefixlensync). `detect` does not
 validate the rest of the file. Use [`readImageInfo`](#readimageinfo) to
 parse and validate the header.
 
@@ -147,7 +147,7 @@ anyformat_image.detect(Path("photo.avif").read_bytes())
 ## `detectFile`
 
 Identifies the image format of the file at `path`. The function reads only the
-leading bytes that [`detectPrefixLen`](#detectprefixlen) asks for, not the whole
+leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, not the whole
 file. The result is the same as the result of `detect` on the bytes of the
 file. Returns `null` in Node.js and `None` in Python when the format is not
 recognized.
@@ -198,7 +198,7 @@ example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
 
 Identifies the image format of a stream, for example an upload or an HTTP
 response. The function reads only the leading bytes that
-[`detectPrefixLen`](#detectprefixlen) asks for.
+[`detectPrefixLenSync`](#detectprefixlensync) asks for.
 
 ### Node.js
 
@@ -217,7 +217,7 @@ const { result, stream } = await detectStream(createReadStream('photo.avif'))
 // stream gives all of the bytes of photo.avif.
 ```
 
-The function reads chunks until it has the bytes that `detectPrefixLen` asks
+The function reads chunks until it has the bytes that `detectPrefixLenSync` asks
 for, or until the input ends. Then it calls `detect`. The returned `stream`
 gives all of the bytes of the input, including the bytes that the function
 read, so use the returned stream and not the input stream. The input can be a
@@ -255,7 +255,7 @@ while len(data) < anyformat_image.detect_prefix_len(data):
 anyformat_image.detect(data)
 ```
 
-## `detectPrefixLen`
+## `detectPrefixLenSync`
 
 Returns the number of leading bytes that `detect` needs to give its final
 result for `data`, the bytes read so far. The value can grow when more bytes are
@@ -268,7 +268,7 @@ Use it to read a prefix yourself.
 ### Node.js
 
 ```ts
-function detectPrefixLen(data: Uint8Array): number
+function detectPrefixLenSync(data: Uint8Array): number
 ```
 
 ### Python

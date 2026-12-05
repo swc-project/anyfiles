@@ -10,7 +10,7 @@ import {
   detect,
   detectFile,
   detectFileSync,
-  detectPrefixLen,
+  detectPrefixLenSync,
   detectStream,
   readImageInfo,
   readImageInfoFile,
@@ -38,8 +38,8 @@ const SAMPLES = [
   latin1('plain text'),
 ]
 
-test('detectPrefixLen reads a whole ftyp box', () => {
-  assert.equal(detectPrefixLen(avif), 96)
+test('detectPrefixLenSync reads a whole ftyp box', () => {
+  assert.equal(detectPrefixLenSync(avif), 96)
   assert.equal(detect(avif.subarray(0, 64)), null)
   assert.equal(detect(avif)?.format, 'avif')
 })
@@ -89,10 +89,10 @@ test('detectFile rejects a path of a wrong type', async () => {
   await assert.rejects(detectFile(new URL('https://example.com/a')), { code: 'ERR_INVALID_URL_SCHEME' })
 })
 
-test('detectPrefixLen gives the number of bytes that detect needs', () => {
-  assert.equal(typeof detectPrefixLen(new Uint8Array()), 'number')
+test('detectPrefixLenSync gives the number of bytes that detect needs', () => {
+  assert.equal(typeof detectPrefixLenSync(new Uint8Array()), 'number')
   for (const data of SAMPLES) {
-    assert.ok(detectPrefixLen(data) >= 1)
+    assert.ok(detectPrefixLenSync(data) >= 1)
   }
 })
 
@@ -136,7 +136,7 @@ test('detectStream reads only the prefix', async () => {
   }
   const { result, stream } = await detectStream(source())
   assert.equal(result, null)
-  assert.equal(pulled, Math.ceil(detectPrefixLen(new Uint8Array(pulled * 1024)) / 1024))
+  assert.equal(pulled, Math.ceil(detectPrefixLenSync(new Uint8Array(pulled * 1024)) / 1024))
   await stream.cancel()
 })
 

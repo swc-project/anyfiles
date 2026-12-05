@@ -293,8 +293,8 @@ const checkInputAndRect = (args) => {
 module.exports.detect = wrap(binding.detect, false, checkData)
 module.exports.detectFile = wrap(binding.detectFile, true, checkPath)
 module.exports.detectFileSync = wrap(binding.detectFileSync, false, checkPath)
-module.exports.detectPrefixLen = wrap(binding.detectPrefixLen, false, checkData)
-module.exports.detectStream = streamFunction(binding.detectPrefixLen, binding.detect)
+module.exports.detectPrefixLenSync = wrap(binding.detectPrefixLenSync, false, checkData)
+module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, binding.detect)
 module.exports.supportedFormats = wrap(binding.supportedFormats, false)
 module.exports.formatSupport = Object.freeze(
   binding.listFormatSupport().map((support) => Object.freeze(support)),

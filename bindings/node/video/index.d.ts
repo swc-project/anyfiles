@@ -4,12 +4,12 @@ import type { ReadableStream } from 'node:stream/web'
 
 import type { DetectedFormat } from './binding.js'
 
-export { detect, detectPrefixLen, supportedFormats } from './binding.js'
+export { detect, detectPrefixLenSync, supportedFormats } from './binding.js'
 export type { DetectedFormat } from './binding.js'
 
 /**
  * Identifies the video format of the file at `path` on the thread pool. Reads
- * only the leading bytes that `detectPrefixLen` asks for.
+ * only the leading bytes that `detectPrefixLenSync` asks for.
  *
  * Returns `null` when the format is not recognized. Rejects with an `Error`
  * whose `code` is the errno name, for example `ENOENT`, when the file cannot
@@ -19,7 +19,7 @@ export declare function detectFile(path: string | URL): Promise<DetectedFormat |
 
 /**
  * Identifies the video format of the file at `path`. Reads only the leading
- * bytes that `detectPrefixLen` asks for.
+ * bytes that `detectPrefixLenSync` asks for.
  *
  * Returns `null` when the format is not recognized.
  */
@@ -35,7 +35,7 @@ export interface DetectStreamResult {
 
 /**
  * Identifies the video format of a stream. Reads chunks until it has the
- * bytes that `detectPrefixLen` asks for or the input ends.
+ * bytes that `detectPrefixLenSync` asks for or the input ends.
  *
  * The returned `stream` gives all of the bytes of the input, including the
  * bytes that the function read. Use it in place of the input stream.

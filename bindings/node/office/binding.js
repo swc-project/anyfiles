@@ -838,5 +838,5 @@ module.exports = nativeBinding
 module.exports.detect = nativeBinding.detect
 module.exports.detectFile = nativeBinding.detectFile
 module.exports.detectFileSync = nativeBinding.detectFileSync
-module.exports.detectPrefixLen = nativeBinding.detectPrefixLen
+module.exports.detectPrefixLenSync = nativeBinding.detectPrefixLenSync
 module.exports.supportedFormats = nativeBinding.supportedFormats

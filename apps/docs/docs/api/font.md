@@ -55,7 +55,7 @@ anyformat_font.detect(Path("Inter.woff2").read_bytes())
 ## `detectFile`
 
 Identifies the font format of the file at `path`. The function reads only the
-leading bytes that [`detectPrefixLen`](#detectprefixlen) asks for, not the whole
+leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, not the whole
 file. The result is the same as the result of `detect` on the bytes of the
 file. Returns `null` in Node.js and `None` in Python when the format is not
 recognized.
@@ -106,7 +106,7 @@ example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
 
 Identifies the font format of a stream, for example an upload or an HTTP
 response. The function reads only the leading bytes that
-[`detectPrefixLen`](#detectprefixlen) asks for.
+[`detectPrefixLenSync`](#detectprefixlensync) asks for.
 
 ### Node.js
 
@@ -125,7 +125,7 @@ const { result, stream } = await detectStream(createReadStream('Inter.woff2'))
 // stream gives all of the bytes of Inter.woff2.
 ```
 
-The function reads chunks until it has the bytes that `detectPrefixLen` asks
+The function reads chunks until it has the bytes that `detectPrefixLenSync` asks
 for, or until the input ends. Then it calls `detect`. The returned `stream`
 gives all of the bytes of the input, including the bytes that the function
 read, so use the returned stream and not the input stream. The input can be a
@@ -163,7 +163,7 @@ while len(data) < anyformat_font.detect_prefix_len(data):
 anyformat_font.detect(data)
 ```
 
-## `detectPrefixLen`
+## `detectPrefixLenSync`
 
 Returns the number of leading bytes that `detect` needs to give its final
 result for `data`, the bytes read so far. The value is always 64 bytes. The
@@ -176,7 +176,7 @@ Use it to read a prefix yourself.
 ### Node.js
 
 ```ts
-function detectPrefixLen(data: Uint8Array): number
+function detectPrefixLenSync(data: Uint8Array): number
 ```
 
 ### Python
