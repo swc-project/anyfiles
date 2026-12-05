@@ -12,7 +12,6 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 | `binding.d.ts`          | Generated    | Types of the native addon, made by `napi build`      |
 | `index.js`              | Hand-written | Public entry point of the package                    |
 | `index.d.ts`            | Hand-written | Public types of the package                          |
-| `input.js`              | Hand-written | File path and stream helpers, the same in each package |
 | `__test__/*.test.mjs`   | Hand-written | Tests with `node:test`                               |
 
 ## Rules
@@ -27,9 +26,9 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
   by one. Do not re-export everything from `binding.js`, because the
   generated loader also exports internal names such as `__napiBindingTarget`.
 - Import from `../index.js` in tests, not from `../binding.js`.
-- `input.js` converts path arguments and implements the stream functions.
-  Each package has a copy. Keep the copies equal: a change to one copy goes
-  to every copy.
+- Use the file path and stream helpers of `@swc/anyformat-utils`
+  (`toPath`, `fileFunction`, `fileFunctionSync`, and `streamFunction`). Do
+  not copy them into a package.
 - Keep the `files` list of `package.json` in sync with the files that the
   package must publish.
 - The packages support Node.js 18 and later. Do not use newer Node.js APIs
@@ -40,11 +39,22 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 ## Shared helpers and types
 
 `packages/utils` (`@swc/anyformat-utils`) is the package for JavaScript
-helpers and types that every binding shares. It has no exports yet. When a
-binding uses it, add it to `dependencies` with the `workspace:` protocol.
-`pnpm pack` in the Publish workflow replaces that protocol with the version.
-Bump the version of `@swc/anyformat-utils` when you change it, because the
-Publish workflow skips a version that is already published.
+helpers and types that every binding shares. Put a helper there when two or
+more bindings need it. `args.js` has the helpers for argument checks, and
+`input.js` has the helpers for file paths and streams.
+
+- Each binding that uses it lists it in `dependencies` as `workspace:*`.
+  `pnpm pack` in the Publish workflow replaces that protocol with the exact
+  version.
+- Bump the version of `@swc/anyformat-utils` when you change it, because the
+  Publish workflow skips a version that is already published.
+- Add each new file to the `files` list of its `package.json`.
+- Pass the `binding` object to `fileFunction`, `fileFunctionSync`, and
+  `toPath`, for example `fileFunction(binding.detectFile, binding)`. When the
+  WebAssembly build is loaded, these helpers make a relative path absolute,
+  because WASI resolves a relative path against the root directory.
+- The `test` task of each binding lists `packages/**` as a Turborepo input.
+  A change to `packages/utils` makes Turborepo run the binding tests again.
 
 ## Synchronous and asynchronous functions
 

@@ -1,62 +1,48 @@
 'use strict'
 
-// The functions that take a file path or a stream. Each family package has a
-// copy of this file. Keep the copies equal.
+// Helpers for the functions that take a file path or a stream.
 
 const { isAbsolute, resolve } = require('node:path')
 const { ReadableStream } = require('node:stream/web')
 const { fileURLToPath } = require('node:url')
 
-const { __napiBindingTarget } = require('./binding.js')
+const { invalidType, isUint8Array } = require('./args.js')
 
-// The WebAssembly build reads files through WASI. WASI resolves a relative
-// path against the root directory and not against the working directory of
-// the process, so this build gets an absolute path.
-const wasi = __napiBindingTarget === 'wasm32-wasi'
-
-// Describes a value for an error message, as Node.js does.
-function describe(value) {
-  if (value === null) return 'null'
-  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
-    return `an instance of ${Object.prototype.toString.call(value).slice(8, -1)}`
-  }
-  if (Array.isArray(value)) return 'an array'
-  if (typeof value === 'object') return 'an object'
-  return `type ${typeof value}`
-}
-
-function invalidType(name, expected, value) {
-  const error = new TypeError(`The ${name} must be ${expected}. Received ${describe(value)}`)
-  error.code = 'ERR_INVALID_ARG_TYPE'
-  return error
-}
-
-function isUint8Array(value) {
-  return ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]'
+// Returns true when `binding`, the exports of the generated `binding.js`, is
+// the WebAssembly build.
+function isWasi(binding) {
+  return binding !== undefined && binding.__napiBindingTarget === 'wasm32-wasi'
 }
 
 // Converts a path argument to a string. A `URL` must use the `file:` scheme.
-function toPath(path) {
+//
+// The WebAssembly build reads files through WASI. WASI resolves a relative
+// path against the root directory and not against the working directory of
+// the process. When `binding` is the WebAssembly build, a relative path
+// becomes absolute.
+function toPath(path, binding) {
   if (typeof path === 'string') {
     // An empty path stays empty, so that it gives ENOENT as in Node.js.
-    return wasi && path !== '' && !isAbsolute(path) ? resolve(path) : path
+    return isWasi(binding) && path !== '' && !isAbsolute(path) ? resolve(path) : path
   }
   if (path instanceof URL) return fileURLToPath(path)
   throw invalidType('"path" argument', 'of type string or an instance of URL', path)
 }
 
-// Wraps the native function of a synchronous file function.
-function fileFunctionSync(fn) {
+// Wraps the native function of a synchronous file function. `binding` is
+// the exports of the generated `binding.js` that `fn` comes from.
+function fileFunctionSync(fn, binding) {
   return function fileFunctionSync(path) {
-    return fn(toPath(path))
+    return fn(toPath(path, binding))
   }
 }
 
 // Wraps the native function of an asynchronous file function. The function
-// always returns a promise.
-function fileFunction(fn) {
+// always returns a promise. `binding` is the exports of the generated
+// `binding.js` that `fn` comes from.
+function fileFunction(fn, binding) {
   return async function fileFunction(path) {
-    return fn(toPath(path))
+    return fn(toPath(path, binding))
   }
 }
 

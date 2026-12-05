@@ -219,6 +219,10 @@ importers:
         version: 2.0.0-beta.3
 
   bindings/node/audio:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@emnapi/core':
         specifier: 'catalog:'
@@ -237,6 +241,10 @@ importers:
         version: 2.0.0-beta.3
 
   bindings/node/font:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@emnapi/core':
         specifier: 'catalog:'
@@ -255,6 +263,10 @@ importers:
         version: 2.0.0-beta.3
 
   bindings/node/image:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@emnapi/core':
         specifier: 'catalog:'
@@ -288,6 +300,10 @@ importers:
         version: 7.0.0
 
   bindings/node/office:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@emnapi/core':
         specifier: 'catalog:'
@@ -306,6 +322,10 @@ importers:
         version: 2.0.0-beta.3
 
   bindings/node/pdf:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@emnapi/core':
         specifier: 'catalog:'
@@ -324,6 +344,10 @@ importers:
         version: 2.0.0-beta.3
 
   bindings/node/video:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@emnapi/core':
         specifier: 'catalog:'

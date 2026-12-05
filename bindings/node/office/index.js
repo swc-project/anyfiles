@@ -7,7 +7,7 @@
 // packages will connect to the public API here.
 
 const binding = require('./binding.js')
-const { fileFunction, fileFunctionSync, streamFunction } = require('./input.js')
+const { fileFunction, fileFunctionSync, streamFunction } = require('@swc/anyformat-utils')
 
 // The native function throws for an argument of a wrong type. An
 // asynchronous function always returns a promise, so reject in that case.
@@ -15,8 +15,8 @@ module.exports.detect = async function detect(data) {
   return binding.detect(data)
 }
 module.exports.detectSync = binding.detectSync
-module.exports.detectFile = fileFunction(binding.detectFile)
-module.exports.detectFileSync = fileFunctionSync(binding.detectFileSync)
+module.exports.detectFile = fileFunction(binding.detectFile, binding)
+module.exports.detectFileSync = fileFunctionSync(binding.detectFileSync, binding)
 module.exports.detectPrefixLenSync = binding.detectPrefixLenSync
 module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, binding.detectSync)
 module.exports.supportedFormats = binding.supportedFormats

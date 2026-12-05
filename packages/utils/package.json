@@ -1,6 +1,6 @@
 {
   "name": "@swc/anyformat-utils",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Shared helpers and types of the anyformat Node.js packages",
   "license": "Apache-2.0",
   "repository": {
@@ -11,8 +11,10 @@
   "main": "index.js",
   "types": "index.d.ts",
   "files": [
+    "args.js",
     "index.js",
-    "index.d.ts"
+    "index.d.ts",
+    "input.js"
   ],
   "engines": {
     "node": ">= 18"
