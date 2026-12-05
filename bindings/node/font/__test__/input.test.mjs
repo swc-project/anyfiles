@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ReadableStream } from 'node:stream/web'
+import { after, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+import { detect, detectFile, detectFileSync, detectPrefixLen, detectStream } from '../index.js'
+
+const latin1 = (text) => Buffer.from(text, 'latin1')
+
+// The samples of the detection tests of the Rust crate, and some unknown data.
+const eot = new Uint8Array(36)
+eot.set([0x01, 0x00, 0x02, 0x00], 8)
+eot.set(latin1('LP'), 34)
+
+const SAMPLES = [
+  latin1('\x00\x01\x00\x00\x00\x0f\x00\x80'),
+  latin1('true\x00\x0f\x00\x80'),
+  latin1('OTTO\x00\x0b\x00\x80'),
+  latin1('ttcf\x00\x01\x00\x00'),
+  latin1('wOFF\x00\x01\x00\x00'),
+  latin1('wOF2OTTO'),
+  eot,
+  latin1('plain text'),
+]
+
+const dir = mkdtempSync(join(tmpdir(), 'anyformat-font-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+
+// Yields `data` in chunks of `size` bytes.
+async function* chunks(data, size) {
+  for (let offset = 0; offset < data.length; offset += size) {
+    yield data.subarray(offset, offset + size)
+  }
+}
+
+async function collect(stream) {
+  const parts = []
+  for await (const chunk of stream) parts.push(chunk)
+  return Buffer.concat(parts)
+}
+
+test('detectFile gives the result of detect on the bytes of the file', async () => {
+  for (const [index, data] of SAMPLES.entries()) {
+    const path = join(dir, `sample-${index}`)
+    writeFileSync(path, data)
+    const expected = detect(data)
+    assert.deepEqual(await detectFile(path), expected, `sample ${index}`)
+    assert.deepEqual(detectFileSync(path), expected, `sample ${index}`)
+    assert.deepEqual(await detectFile(pathToFileURL(path)), expected, `sample ${index}`)
+    assert.deepEqual(detectFileSync(pathToFileURL(path)), expected, `sample ${index}`)
+  }
+})
+
+test('detectFile reports a missing file', async () => {
+  const path = join(dir, 'missing')
+  await assert.rejects(detectFile(path), { code: 'ENOENT', path })
+  assert.throws(() => detectFileSync(path), { code: 'ENOENT', path })
+})
+
+test('detectFile reports a directory', { skip: process.platform === 'win32' }, async () => {
+  await assert.rejects(detectFile(dir), { code: 'EISDIR' })
+  assert.throws(() => detectFileSync(dir), { code: 'EISDIR' })
+})
+
+test('detectFile rejects a path of a wrong type', async () => {
+  await assert.rejects(detectFile(42), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(() => detectFileSync(null), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  await assert.rejects(detectFile(new URL('https://example.com/a')), { code: 'ERR_INVALID_URL_SCHEME' })
+})
+
+test('detectPrefixLen gives the number of bytes that detect needs', () => {
+  assert.equal(typeof detectPrefixLen(new Uint8Array()), 'number')
+  for (const data of SAMPLES) {
+    assert.ok(detectPrefixLen(data) >= 1)
+  }
+})
+
+test('detectStream gives the result of detect and all of the bytes', async () => {
+  for (const [index, data] of SAMPLES.entries()) {
+    for (const size of [1, 7, 65536]) {
+      const { result, stream } = await detectStream(chunks(data, size))
+      assert.deepEqual(result, detect(data), `sample ${index}, chunks of ${size}`)
+      assert.deepEqual(await collect(stream), Buffer.from(data), `sample ${index}, chunks of ${size}`)
+    }
+  }
+})
+
+test('detectStream accepts a ReadableStream', async () => {
+  const data = SAMPLES[0]
+  const input = new ReadableStream({
+    start(controller) {
+      controller.enqueue(data.subarray(0, 2))
+      controller.enqueue(data.subarray(2))
+      controller.close()
+    },
+  })
+  const { result, stream } = await detectStream(input)
+  assert.deepEqual(result, detect(data))
+  assert.deepEqual(await collect(stream), Buffer.from(data))
+})
+
+test('detectStream gives null for an empty stream', async () => {
+  const { result, stream } = await detectStream(chunks(new Uint8Array(), 1))
+  assert.equal(result, null)
+  assert.equal((await collect(stream)).length, 0)
+})
+
+test('detectStream reads only the prefix', async () => {
+  let pulled = 0
+  async function* source() {
+    for (;;) {
+      pulled += 1
+      yield new Uint8Array(1024)
+    }
+  }
+  const { result, stream } = await detectStream(source())
+  assert.equal(result, null)
+  assert.equal(pulled, Math.ceil(detectPrefixLen(new Uint8Array(pulled * 1024)) / 1024))
+  await stream.cancel()
+})
+
+test('detectStream rejects bad input', async () => {
+  await assert.rejects(detectStream(42), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  async function* strings() {
+    yield 'text'
+  }
+  await assert.rejects(detectStream(strings()), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+})

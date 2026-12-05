@@ -2,6 +2,9 @@
 
 #![deny(clippy::all)]
 
+use std::io;
+
+use anyformat_core::source::errno_name;
 use anyformat_image::compare::{
     Algorithm, CompareImagesOptions, DiffOutput, ImageInput as CoreImageInput,
 };
@@ -49,6 +52,53 @@ pub fn supported_formats() -> Vec<&'static str> {
         .copied()
         .map(ImageFormat::as_str)
         .collect()
+}
+
+/// The number of leading bytes that `detect` needs to give its final result
+/// for this input. The value can grow when more bytes are available. The
+/// maximum value is 16 MiB.
+#[napi]
+pub fn detect_prefix_len(data: &[u8]) -> u32 {
+    u32::try_from(anyformat_image::detect_prefix_len(data)).unwrap_or(u32::MAX)
+}
+
+/// Identifies the image format of the file at `path`. Reads only the leading
+/// bytes that `detectPrefixLen` asks for.
+///
+/// Returns `null` when the format is not recognized.
+#[napi]
+pub fn detect_file_sync(env: Env, path: String) -> Result<Option<DetectedFormat>> {
+    anyformat_image::detect_file(&path)
+        .map(|format| format.map(DetectedFormat::from))
+        .map_err(|error| io_error(&env, error, &path))
+}
+
+pub struct DetectFileTask {
+    path: String,
+}
+
+impl Task for DetectFileTask {
+    type Output = io::Result<Option<ImageFormat>>;
+    type JsValue = Option<DetectedFormat>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat_image::detect_file(&self.path))
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        output
+            .map(|format| format.map(DetectedFormat::from))
+            .map_err(|error| io_error(&env, error, &self.path))
+    }
+}
+
+/// Identifies the image format of the file at `path` on the thread pool.
+/// Reads only the leading bytes that `detectPrefixLen` asks for.
+///
+/// Returns `null` when the format is not recognized.
+#[napi(ts_return_type = "Promise<DetectedFormat | null>")]
+pub fn detect_file(path: String) -> AsyncTask<DetectFileTask> {
+    AsyncTask::new(DetectFileTask { path })
 }
 
 // ---------------------------------------------------------------------------
@@ -110,6 +160,24 @@ fn to_js_error(env: &Env, error: BindingError) -> Error {
 
 fn sync_result<T>(env: &Env, result: BindingResult<T>) -> Result<T> {
     result.map_err(|error| to_js_error(env, error))
+}
+
+/// Makes a JavaScript `Error` for an I/O error on the file at `path`. The
+/// `code` is the Node.js errno name, for example `ENOENT`, or `ERR_IO` when
+/// the error has no such name.
+fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
+    let build = || -> Result<Error> {
+        let code = errno_name(&error);
+        let message = match code {
+            Some(code) => format!("{code}: {error}, '{path}'"),
+            None => format!("{error}, '{path}'"),
+        };
+        let mut object = env.create_error(Error::from_reason(message))?;
+        object.set_named_property("code", code.unwrap_or("ERR_IO"))?;
+        object.set_named_property("path", path)?;
+        Ok(Error::from(object.to_unknown()))
+    };
+    build().unwrap_or_else(|error| error)
 }
 
 // ---------------------------------------------------------------------------
@@ -623,6 +691,61 @@ pub fn read_image_info(
         data: data.to_vec(),
         options,
     }))
+}
+
+/// Reads the header and the metadata of the image in the file at `path`.
+/// Reads only the byte ranges that it needs. For PNG, it stops at the first
+/// `IDAT` chunk.
+#[napi]
+pub fn read_image_info_file_sync(
+    env: Env,
+    path: String,
+    options: Option<ReadImageInfoOptions>,
+) -> Result<ImageInfo> {
+    let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
+    match anyformat_image::read_info_file(&path, &options) {
+        Ok(result) => sync_result(
+            &env,
+            result.map(ImageInfo::from).map_err(BindingError::from),
+        ),
+        Err(error) => Err(io_error(&env, error, &path)),
+    }
+}
+
+pub struct ReadImageInfoFileTask {
+    path: String,
+    options: anyformat_image::ReadInfoOptions,
+}
+
+impl Task for ReadImageInfoFileTask {
+    type Output = io::Result<std::result::Result<anyformat_image::ImageInfo, ImageError>>;
+    type JsValue = ImageInfo;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat_image::read_info_file(&self.path, &self.options))
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        match output {
+            Ok(result) => result
+                .map(ImageInfo::from)
+                .map_err(|error| to_js_error(&env, error.into())),
+            Err(error) => Err(io_error(&env, error, &self.path)),
+        }
+    }
+}
+
+/// Reads the header and the metadata of the image in the file at `path` on
+/// the thread pool. Reads only the byte ranges that it needs. For PNG, it
+/// stops at the first `IDAT` chunk.
+#[napi(ts_return_type = "Promise<ImageInfo>")]
+pub fn read_image_info_file(
+    env: Env,
+    path: String,
+    options: Option<ReadImageInfoOptions>,
+) -> Result<AsyncTask<ReadImageInfoFileTask>> {
+    let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
+    Ok(AsyncTask::new(ReadImageInfoFileTask { path, options }))
 }
 
 /// Decodes an encoded image.

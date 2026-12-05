@@ -12,6 +12,7 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 | `binding.d.ts`          | Generated    | Types of the native addon, made by `napi build`      |
 | `index.js`              | Hand-written | Public entry point of the package                    |
 | `index.d.ts`            | Hand-written | Public types of the package                          |
+| `input.js`              | Hand-written | File path and stream helpers, the same in each package |
 | `__test__/*.test.mjs`   | Hand-written | Tests with `node:test`                               |
 
 ## Rules
@@ -26,6 +27,9 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
   by one. Do not re-export everything from `binding.js`, because the
   generated loader also exports internal names such as `__napiBindingTarget`.
 - Import from `../index.js` in tests, not from `../binding.js`.
+- `input.js` converts path arguments and implements the stream functions.
+  Each package has a copy. Keep the copies equal: a change to one copy goes
+  to every copy.
 - Keep the `files` list of `package.json` in sync with the files that the
   package must publish.
 - The packages support Node.js 18 and later. Do not use newer Node.js APIs

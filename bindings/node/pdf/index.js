@@ -7,6 +7,14 @@
 // packages will connect to the public API here.
 
 const binding = require('./binding.js')
+const { fileFunction, fileFunctionSync, streamFunction } = require('./input.js')
+
+const headerPrefixLen = () => binding.HEADER_PREFIX_LEN
 
 module.exports.detectVersion = binding.detectVersion
+module.exports.detectVersionFile = fileFunction(binding.detectVersionFile)
+module.exports.detectVersionFileSync = fileFunctionSync(binding.detectVersionFileSync)
 module.exports.isPdf = binding.isPdf
+module.exports.isPdfFile = fileFunction(binding.isPdfFile)
+module.exports.isPdfFileSync = fileFunctionSync(binding.isPdfFileSync)
+module.exports.isPdfStream = streamFunction(headerPrefixLen, binding.isPdf)

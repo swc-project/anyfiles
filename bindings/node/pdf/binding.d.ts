@@ -17,5 +17,41 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
  */
 export declare function detectVersion(data: Uint8Array): string | null
 
+/**
+ * Reads the version, for example `"1.7"`, from the PDF header of the file at
+ * `path`, on the thread pool. Reads only the first 1031 bytes.
+ *
+ * Returns `null` when the first 1024 bytes of the file do not contain a PDF
+ * header.
+ */
+export declare function detectVersionFile(path: string): Promise<string | null>
+
+/**
+ * Reads the version, for example `"1.7"`, from the PDF header of the file at
+ * `path`. Reads only the first 1031 bytes.
+ *
+ * Returns `null` when the first 1024 bytes of the file do not contain a PDF
+ * header.
+ */
+export declare function detectVersionFileSync(path: string): string | null
+
+/**
+ * The number of leading bytes that `isPdf` and `detectVersion` read. The
+ * public API uses it for `isPdfStream` and does not export it.
+ */
+export declare const HEADER_PREFIX_LEN: number
+
 /** Returns `true` when `data` starts with a PDF file header. */
 export declare function isPdf(data: Uint8Array): boolean
+
+/**
+ * Returns `true` when the file at `path` starts with a PDF file header, on
+ * the thread pool. Reads only the first 1031 bytes.
+ */
+export declare function isPdfFile(path: string): Promise<boolean>
+
+/**
+ * Returns `true` when the file at `path` starts with a PDF file header.
+ * Reads only the first 1031 bytes.
+ */
+export declare function isPdfFileSync(path: string): boolean

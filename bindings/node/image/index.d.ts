@@ -2,6 +2,8 @@
 
 /// <reference types="node" />
 
+import type { ReadableStream } from 'node:stream/web'
+
 // Only the declarations with `export` are part of the API.
 export {}
 
@@ -67,6 +69,50 @@ export interface DetectedFormat {
  * Returns `null` when the format is not recognized.
  */
 export declare function detect(data: Uint8Array): DetectedFormat | null
+
+/**
+ * The number of leading bytes that `detect` needs to give its final result
+ * for this input. The value can grow when more bytes are available. The
+ * maximum value is 16 MiB.
+ */
+export declare function detectPrefixLen(data: Uint8Array): number
+
+/**
+ * Identifies the image format of the file at `path` on the thread pool. Reads
+ * only the leading bytes that `detectPrefixLen` asks for.
+ *
+ * Returns `null` when the format is not recognized. Rejects with an `Error`
+ * whose `code` is the errno name, for example `ENOENT`, when the file cannot
+ * be read.
+ */
+export declare function detectFile(path: string | URL): Promise<DetectedFormat | null>
+
+/**
+ * Identifies the image format of the file at `path`. Reads only the leading
+ * bytes that `detectPrefixLen` asks for.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detectFileSync(path: string | URL): DetectedFormat | null
+
+/** The result of `detectStream`. */
+export interface DetectStreamResult {
+  /** The format, or `null` when the format is not recognized. */
+  result: DetectedFormat | null
+  /** A stream that gives all of the bytes of the input. */
+  stream: ReadableStream<Uint8Array>
+}
+
+/**
+ * Identifies the image format of a stream. Reads chunks until it has the
+ * bytes that `detectPrefixLen` asks for or the input ends.
+ *
+ * The returned `stream` gives all of the bytes of the input, including the
+ * bytes that the function read. Use it in place of the input stream.
+ */
+export declare function detectStream(
+  stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+): Promise<DetectStreamResult>
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): ImageFormat[]
@@ -162,6 +208,18 @@ export interface ReadImageInfoOptions {
 export declare function readImageInfo(data: Uint8Array, options?: ReadImageInfoOptions | null): Promise<ImageInfo>
 /** The synchronous form of `readImageInfo`. */
 export declare function readImageInfoSync(data: Uint8Array, options?: ReadImageInfoOptions | null): ImageInfo
+/**
+ * Reads the header and the metadata of the image in the file at `path` on the
+ * thread pool. Reads only the byte ranges that it needs. For PNG, it stops at
+ * the first `IDAT` chunk.
+ *
+ * Rejects with an `Error` whose `code` is the errno name, for example
+ * `ENOENT`, when the file cannot be read, and with the error of
+ * `readImageInfo` for a format error.
+ */
+export declare function readImageInfoFile(path: string | URL, options?: ReadImageInfoOptions | null): Promise<ImageInfo>
+/** The synchronous form of `readImageInfoFile`. */
+export declare function readImageInfoFileSync(path: string | URL, options?: ReadImageInfoOptions | null): ImageInfo
 
 export interface DecodeOptions {
   /**

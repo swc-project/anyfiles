@@ -24,5 +24,28 @@ export interface DetectedFormat {
   mimeType: string
 }
 
+/**
+ * Identifies the video format of the file at `path` on the thread pool.
+ * Reads only the leading bytes that `detectPrefixLen` asks for.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detectFile(path: string): Promise<DetectedFormat | null>
+
+/**
+ * Identifies the video format of the file at `path`. Reads only the leading
+ * bytes that `detectPrefixLen` asks for.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detectFileSync(path: string): DetectedFormat | null
+
+/**
+ * The number of leading bytes that `detect` needs to give its final result
+ * for this input. The value can grow when more bytes are available. The
+ * maximum value is 16 MiB.
+ */
+export declare function detectPrefixLen(data: Uint8Array): number
+
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>

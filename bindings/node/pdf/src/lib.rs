@@ -2,7 +2,16 @@
 
 #![deny(clippy::all)]
 
+use std::io;
+
+use anyformat_core::source::errno_name;
+use napi::bindgen_prelude::*;
 use napi_derive::napi;
+
+/// The number of leading bytes that `isPdf` and `detectVersion` read. The
+/// public API uses it for `isPdfStream` and does not export it.
+#[napi]
+pub const HEADER_PREFIX_LEN: u32 = anyformat_pdf::HEADER_PREFIX_LEN as u32;
 
 /// Returns `true` when `data` starts with a PDF file header.
 #[napi]
@@ -17,4 +26,94 @@ pub fn is_pdf(data: &[u8]) -> bool {
 #[napi]
 pub fn detect_version(data: &[u8]) -> Option<String> {
     anyformat_pdf::detect_version(data).map(|version| version.to_string())
+}
+
+/// Makes a JavaScript `Error` for an I/O error on the file at `path`. The
+/// `code` is the Node.js errno name, for example `ENOENT`, or `ERR_IO` when
+/// the error has no such name.
+fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
+    let build = || -> Result<Error> {
+        let code = errno_name(&error);
+        let message = match code {
+            Some(code) => format!("{code}: {error}, '{path}'"),
+            None => format!("{error}, '{path}'"),
+        };
+        let mut object = env.create_error(Error::from_reason(message))?;
+        object.set_named_property("code", code.unwrap_or("ERR_IO"))?;
+        object.set_named_property("path", path)?;
+        Ok(Error::from(object.to_unknown()))
+    };
+    build().unwrap_or_else(|error| error)
+}
+
+/// Returns `true` when the file at `path` starts with a PDF file header.
+/// Reads only the first 1031 bytes.
+#[napi]
+pub fn is_pdf_file_sync(env: Env, path: String) -> Result<bool> {
+    anyformat_pdf::is_pdf_file(&path).map_err(|error| io_error(&env, error, &path))
+}
+
+pub struct IsPdfFileTask {
+    path: String,
+}
+
+impl Task for IsPdfFileTask {
+    type Output = io::Result<bool>;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat_pdf::is_pdf_file(&self.path))
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        output.map_err(|error| io_error(&env, error, &self.path))
+    }
+}
+
+/// Returns `true` when the file at `path` starts with a PDF file header, on
+/// the thread pool. Reads only the first 1031 bytes.
+#[napi(ts_return_type = "Promise<boolean>")]
+pub fn is_pdf_file(path: String) -> AsyncTask<IsPdfFileTask> {
+    AsyncTask::new(IsPdfFileTask { path })
+}
+
+/// Reads the version, for example `"1.7"`, from the PDF header of the file at
+/// `path`. Reads only the first 1031 bytes.
+///
+/// Returns `null` when the first 1024 bytes of the file do not contain a PDF
+/// header.
+#[napi]
+pub fn detect_version_file_sync(env: Env, path: String) -> Result<Option<String>> {
+    anyformat_pdf::detect_version_file(&path)
+        .map(|version| version.map(|version| version.to_string()))
+        .map_err(|error| io_error(&env, error, &path))
+}
+
+pub struct DetectVersionFileTask {
+    path: String,
+}
+
+impl Task for DetectVersionFileTask {
+    type Output = io::Result<Option<anyformat_pdf::PdfVersion>>;
+    type JsValue = Option<String>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat_pdf::detect_version_file(&self.path))
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        output
+            .map(|version| version.map(|version| version.to_string()))
+            .map_err(|error| io_error(&env, error, &self.path))
+    }
+}
+
+/// Reads the version, for example `"1.7"`, from the PDF header of the file at
+/// `path`, on the thread pool. Reads only the first 1031 bytes.
+///
+/// Returns `null` when the first 1024 bytes of the file do not contain a PDF
+/// header.
+#[napi(ts_return_type = "Promise<string | null>")]
+pub fn detect_version_file(path: String) -> AsyncTask<DetectVersionFileTask> {
+    AsyncTask::new(DetectVersionFileTask { path })
 }

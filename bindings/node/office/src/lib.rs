@@ -2,7 +2,11 @@
 
 #![deny(clippy::all)]
 
+use std::io;
+
+use anyformat_core::source::errno_name;
 use anyformat_office::OfficeFormat;
+use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 /// A format identified by `detect`.
@@ -39,4 +43,69 @@ pub fn supported_formats() -> Vec<&'static str> {
         .copied()
         .map(OfficeFormat::as_str)
         .collect()
+}
+
+/// The number of leading bytes that `detect` needs to give its final result
+/// for this input. The value can grow when more bytes are available. The
+/// maximum value is 16 MiB.
+#[napi]
+pub fn detect_prefix_len(data: &[u8]) -> u32 {
+    u32::try_from(anyformat_office::detect_prefix_len(data)).unwrap_or(u32::MAX)
+}
+
+/// Makes a JavaScript `Error` for an I/O error on the file at `path`. The
+/// `code` is the Node.js errno name, for example `ENOENT`, or `ERR_IO` when
+/// the error has no such name.
+fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
+    let build = || -> Result<Error> {
+        let code = errno_name(&error);
+        let message = match code {
+            Some(code) => format!("{code}: {error}, '{path}'"),
+            None => format!("{error}, '{path}'"),
+        };
+        let mut object = env.create_error(Error::from_reason(message))?;
+        object.set_named_property("code", code.unwrap_or("ERR_IO"))?;
+        object.set_named_property("path", path)?;
+        Ok(Error::from(object.to_unknown()))
+    };
+    build().unwrap_or_else(|error| error)
+}
+
+/// Identifies the office document format of the file at `path`. Reads only the leading
+/// bytes that `detectPrefixLen` asks for.
+///
+/// Returns `null` when the format is not recognized.
+#[napi]
+pub fn detect_file_sync(env: Env, path: String) -> Result<Option<DetectedFormat>> {
+    anyformat_office::detect_file(&path)
+        .map(|format| format.map(DetectedFormat::from))
+        .map_err(|error| io_error(&env, error, &path))
+}
+
+pub struct DetectFileTask {
+    path: String,
+}
+
+impl Task for DetectFileTask {
+    type Output = io::Result<Option<OfficeFormat>>;
+    type JsValue = Option<DetectedFormat>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat_office::detect_file(&self.path))
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        output
+            .map(|format| format.map(DetectedFormat::from))
+            .map_err(|error| io_error(&env, error, &self.path))
+    }
+}
+
+/// Identifies the office document format of the file at `path` on the thread pool.
+/// Reads only the leading bytes that `detectPrefixLen` asks for.
+///
+/// Returns `null` when the format is not recognized.
+#[napi(ts_return_type = "Promise<DetectedFormat | null>")]
+pub fn detect_file(path: String) -> AsyncTask<DetectFileTask> {
+    AsyncTask::new(DetectFileTask { path })
 }

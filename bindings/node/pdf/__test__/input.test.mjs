@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ReadableStream } from 'node:stream/web'
+import { after, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+import {
+  detectVersion,
+  detectVersionFile,
+  detectVersionFileSync,
+  isPdf,
+  isPdfFile,
+  isPdfFileSync,
+  isPdfStream,
+} from '../index.js'
+
+const encoder = new TextEncoder()
+
+// A header that starts at byte 1023, the last position that the functions
+// search.
+const lateHeader = new Uint8Array(2000).fill(0x20)
+lateHeader.set(encoder.encode('%PDF-1.4\n'), 1023)
+
+// A header that starts at byte 1024, after the last position.
+const tooLateHeader = new Uint8Array(2000).fill(0x20)
+tooLateHeader.set(encoder.encode('%PDF-1.4\n'), 1024)
+
+const SAMPLES = [
+  encoder.encode('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n'),
+  encoder.encode('%PDF-2.0\n'),
+  lateHeader,
+  tooLateHeader,
+  encoder.encode('plain text'),
+  new Uint8Array(),
+]
+
+const dir = mkdtempSync(join(tmpdir(), 'anyformat-pdf-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+
+// Yields `data` in chunks of `size` bytes.
+async function* chunks(data, size) {
+  for (let offset = 0; offset < data.length; offset += size) {
+    yield data.subarray(offset, offset + size)
+  }
+}
+
+async function collect(stream) {
+  const parts = []
+  for await (const chunk of stream) parts.push(chunk)
+  return Buffer.concat(parts)
+}
+
+test('the file functions give the result of the bytes functions', async () => {
+  for (const [index, data] of SAMPLES.entries()) {
+    const path = join(dir, `sample-${index}.pdf`)
+    writeFileSync(path, data)
+    for (const input of [path, pathToFileURL(path)]) {
+      assert.equal(await isPdfFile(input), isPdf(data), `sample ${index}`)
+      assert.equal(isPdfFileSync(input), isPdf(data), `sample ${index}`)
+      assert.equal(await detectVersionFile(input), detectVersion(data), `sample ${index}`)
+      assert.equal(detectVersionFileSync(input), detectVersion(data), `sample ${index}`)
+    }
+  }
+  assert.equal(isPdf(lateHeader), true)
+  assert.equal(isPdf(tooLateHeader), false)
+})
+
+test('the file functions report I/O errors', async () => {
+  const path = join(dir, 'missing.pdf')
+  await assert.rejects(isPdfFile(path), { code: 'ENOENT', path })
+  assert.throws(() => isPdfFileSync(path), { code: 'ENOENT', path })
+  await assert.rejects(detectVersionFile(path), { code: 'ENOENT', path })
+  assert.throws(() => detectVersionFileSync(path), { code: 'ENOENT', path })
+  await assert.rejects(isPdfFile(42), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+})
+
+test('the file functions report a directory', { skip: process.platform === 'win32' }, async () => {
+  await assert.rejects(isPdfFile(dir), { code: 'EISDIR' })
+  assert.throws(() => detectVersionFileSync(dir), { code: 'EISDIR' })
+})
+
+test('isPdfStream gives the result of isPdf and all of the bytes', async () => {
+  for (const [index, data] of SAMPLES.entries()) {
+    for (const size of [1, 100, 65536]) {
+      const { result, stream } = await isPdfStream(chunks(data, size))
+      assert.equal(result, isPdf(data), `sample ${index}, chunks of ${size}`)
+      assert.deepEqual(await collect(stream), Buffer.from(data), `sample ${index}, chunks of ${size}`)
+    }
+  }
+})
+
+test('isPdfStream accepts a ReadableStream', async () => {
+  const data = SAMPLES[0]
+  const input = new ReadableStream({
+    start(controller) {
+      controller.enqueue(data)
+      controller.close()
+    },
+  })
+  const { result, stream } = await isPdfStream(input)
+  assert.equal(result, true)
+  assert.deepEqual(await collect(stream), Buffer.from(data))
+})
+
+test('isPdfStream reads only the first 1031 bytes', async () => {
+  let pulled = 0
+  async function* source() {
+    for (;;) {
+      pulled += 1
+      yield new Uint8Array(1)
+    }
+  }
+  const { result, stream } = await isPdfStream(source())
+  assert.equal(result, false)
+  assert.equal(pulled, 1031)
+  await stream.cancel()
+})

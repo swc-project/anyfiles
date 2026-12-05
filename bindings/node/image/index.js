@@ -7,6 +7,7 @@
 // packages will connect to the public API here.
 
 const binding = require('./binding.js')
+const { streamFunction, toPath } = require('./input.js')
 
 // The codes that napi-rs gives to an argument of a wrong type.
 const TYPE_ERROR_CODES = new Set([
@@ -271,6 +272,9 @@ function wrap(fn, isAsync, prepare, optionsIndex = -1, schema = null, required =
 }
 
 const checkData = (args) => checkFile('data', args[0])
+const checkPath = (args) => {
+  args[0] = toPath(args[0])
+}
 const checkImage = (args) => {
   args[0] = normalizeRawImage('image', args[0])
 }
@@ -287,6 +291,10 @@ const checkInputAndRect = (args) => {
 }
 
 module.exports.detect = wrap(binding.detect, false, checkData)
+module.exports.detectFile = wrap(binding.detectFile, true, checkPath)
+module.exports.detectFileSync = wrap(binding.detectFileSync, false, checkPath)
+module.exports.detectPrefixLen = wrap(binding.detectPrefixLen, false, checkData)
+module.exports.detectStream = streamFunction(binding.detectPrefixLen, binding.detect)
 module.exports.supportedFormats = wrap(binding.supportedFormats, false)
 module.exports.formatSupport = Object.freeze(
   binding.listFormatSupport().map((support) => Object.freeze(support)),
@@ -294,6 +302,8 @@ module.exports.formatSupport = Object.freeze(
 
 module.exports.readImageInfo = wrap(binding.readImageInfo, true, checkData, 1, READ_INFO_OPTIONS)
 module.exports.readImageInfoSync = wrap(binding.readImageInfoSync, false, checkData, 1, READ_INFO_OPTIONS)
+module.exports.readImageInfoFile = wrap(binding.readImageInfoFile, true, checkPath, 1, READ_INFO_OPTIONS)
+module.exports.readImageInfoFileSync = wrap(binding.readImageInfoFileSync, false, checkPath, 1, READ_INFO_OPTIONS)
 module.exports.decode = wrap(binding.decode, true, checkData, 1, DECODE_OPTIONS)
 module.exports.decodeSync = wrap(binding.decodeSync, false, checkData, 1, DECODE_OPTIONS)
 module.exports.encode = wrap(binding.encode, true, checkImage, 1, ENCODE_OPTIONS, true)

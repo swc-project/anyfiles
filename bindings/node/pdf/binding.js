@@ -836,4 +836,9 @@ function __napiStampBindingTarget(exportsObject, target) {
 module.exports.__napiBindingTarget = __napiStampBindingTarget(nativeBinding, __napiLoadedBindingTarget)
 module.exports = nativeBinding
 module.exports.detectVersion = nativeBinding.detectVersion
+module.exports.detectVersionFile = nativeBinding.detectVersionFile
+module.exports.detectVersionFileSync = nativeBinding.detectVersionFileSync
+module.exports.HEADER_PREFIX_LEN = nativeBinding.HEADER_PREFIX_LEN
 module.exports.isPdf = nativeBinding.isPdf
+module.exports.isPdfFile = nativeBinding.isPdfFile
+module.exports.isPdfFileSync = nativeBinding.isPdfFileSync

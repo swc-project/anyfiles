@@ -145,6 +145,29 @@ export interface DetectedFormat {
   mimeType: string
 }
 
+/**
+ * Identifies the image format of the file at `path` on the thread pool.
+ * Reads only the leading bytes that `detectPrefixLen` asks for.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detectFile(path: string): Promise<DetectedFormat | null>
+
+/**
+ * Identifies the image format of the file at `path`. Reads only the leading
+ * bytes that `detectPrefixLen` asks for.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detectFileSync(path: string): DetectedFormat | null
+
+/**
+ * The number of leading bytes that `detect` needs to give its final result
+ * for this input. The value can grow when more bytes are available. The
+ * maximum value is 16 MiB.
+ */
+export declare function detectPrefixLen(data: Uint8Array): number
+
 /** Encodes a raw image on the thread pool. */
 export declare function encode(image: RawImageInput, options: EncodeOptions): Promise<Buffer>
 
@@ -249,6 +272,20 @@ export interface RawImageInput {
 
 /** Reads the header and the metadata of an encoded image on the thread pool. */
 export declare function readImageInfo(data: Uint8Array, options?: ReadImageInfoOptions | undefined | null): Promise<ImageInfo>
+
+/**
+ * Reads the header and the metadata of the image in the file at `path` on
+ * the thread pool. Reads only the byte ranges that it needs. For PNG, it
+ * stops at the first `IDAT` chunk.
+ */
+export declare function readImageInfoFile(path: string, options?: ReadImageInfoOptions | undefined | null): Promise<ImageInfo>
+
+/**
+ * Reads the header and the metadata of the image in the file at `path`.
+ * Reads only the byte ranges that it needs. For PNG, it stops at the first
+ * `IDAT` chunk.
+ */
+export declare function readImageInfoFileSync(path: string, options?: ReadImageInfoOptions | undefined | null): ImageInfo
 
 /** Options of `readImageInfo`. */
 export interface ReadImageInfoOptions {

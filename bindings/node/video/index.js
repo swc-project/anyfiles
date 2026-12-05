@@ -7,6 +7,11 @@
 // packages will connect to the public API here.
 
 const binding = require('./binding.js')
+const { fileFunction, fileFunctionSync, streamFunction } = require('./input.js')
 
 module.exports.detect = binding.detect
+module.exports.detectFile = fileFunction(binding.detectFile)
+module.exports.detectFileSync = fileFunctionSync(binding.detectFileSync)
+module.exports.detectPrefixLen = binding.detectPrefixLen
+module.exports.detectStream = streamFunction(binding.detectPrefixLen, binding.detect)
 module.exports.supportedFormats = binding.supportedFormats
