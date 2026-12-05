@@ -6,6 +6,7 @@ use super::{CompareOptions, Metric};
 
 pub(super) struct Pixelmatch7 {
     max_delta: f64,
+    reject_bound: u32,
     checkerboard: bool,
 }
 
@@ -14,6 +15,7 @@ impl Pixelmatch7 {
         // 35215 is the maximum possible value for the YIQ difference metric.
         Self {
             max_delta: 35215.0 * options.threshold * options.threshold,
+            reject_bound: super::yiq_reject_bound(35215.0 * options.threshold * options.threshold),
             checkerboard: options.checkerboard,
         }
     }
@@ -56,6 +58,10 @@ fn read(img: &[u8], pos: usize) -> [u8; 4] {
 }
 
 impl Metric for Pixelmatch7 {
+    fn within_threshold(&self, p1: [u8; 4], p2: [u8; 4]) -> bool {
+        super::yiq_within(p1, p2, self.reject_bound)
+    }
+
     fn delta(&mut self, img1: &[u8], img2: &[u8], pos: usize) -> i8 {
         let [dr, dg, db] = self.channel_deltas(pos, read(img1, pos), read(img2, pos));
         let y = dr * 0.29889531 + dg * 0.58662247 + db * 0.11448223;

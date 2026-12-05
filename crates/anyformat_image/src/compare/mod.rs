@@ -154,12 +154,41 @@ trait Metric {
     /// differ.
     fn delta(&mut self, img1: &[u8], img2: &[u8], pos: usize) -> i8;
 
+    /// Returns `true` when the colors are provably within the threshold, so
+    /// [`Metric::delta`] would return 0. A cheap check before `delta`.
+    fn within_threshold(&self, _p1: [u8; 4], _p2: [u8; 4]) -> bool {
+        false
+    }
+
     /// The brightness difference between the center pixel at `center` and
     /// its neighbor at `neighbor`, for the anti-aliasing detector.
     fn brightness(&self, img: &[u8], center: usize, neighbor: usize) -> f64;
 
     /// The gray value of an unchanged pixel in the diff image.
     fn gray(img: &[u8], pos: usize, alpha: f64) -> f64;
+}
+
+/// The largest eigenvalue of the quadratic form of the YIQ metric,
+/// 0.25607814..., rounded up.
+const YIQ_LAMBDA_MAX: f64 = 0.2560782;
+
+/// The largest sum of squared channel differences of two opaque colors that
+/// is provably within `max_delta` in the YIQ metric. The YIQ delta is at most
+/// `YIQ_LAMBDA_MAX * (dr^2 + dg^2 + db^2)`. The margin keeps a color on the
+/// boundary from a wrong result because of floating-point rounding.
+fn yiq_reject_bound(max_delta: f64) -> u32 {
+    (max_delta / YIQ_LAMBDA_MAX * (1.0 - 1e-6)).floor() as u32
+}
+
+/// Returns `true` when both colors are opaque and the sum of the squared
+/// channel differences is not more than `bound`.
+fn yiq_within(p1: [u8; 4], p2: [u8; 4], bound: u32) -> bool {
+    if p1[3] != 255 || p2[3] != 255 {
+        return false;
+    }
+    let d = |c: usize| u32::from(p1[c].abs_diff(p2[c]));
+    let (dr, dg, db) = (d(0), d(1), d(2));
+    dr * dr + dg * dg + db * db <= bound
 }
 
 fn validate(
@@ -337,7 +366,10 @@ fn run<M: Metric>(
 
         for x in 0..width {
             let i = start + x;
-            if p1[i] == p2[i] || options.ignore_mask.is_some_and(|mask| mask[i] != 0) {
+            if p1[i] == p2[i]
+                || metric.within_threshold(p1[i], p2[i])
+                || options.ignore_mask.is_some_and(|mask| mask[i] != 0)
+            {
                 continue;
             }
             let pos = i * 4;
@@ -816,5 +848,40 @@ mod tests {
         )
         .unwrap();
         assert!(diff.image.data().chunks(4).all(|p| p == [255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn yiq_bound_never_hides_a_difference() {
+        for threshold in [0.01, 0.05, 0.1, 0.2, 0.5] {
+            let options = CompareOptions {
+                threshold,
+                ..CompareOptions::default()
+            };
+            let mut pm7 = pixelmatch7::Pixelmatch7::new(&options);
+            let mut pm6 = pixelmatch6::Pixelmatch6::new(&options);
+            let mut within = 0;
+            for base in [[128u8, 128, 128], [70, 180, 100]] {
+                for dr in -40i16..=40 {
+                    for dg in -40i16..=40 {
+                        for db in -40i16..=40 {
+                            let p1 = [base[0], base[1], base[2], 255];
+                            let shift = |c: u8, d: i16| (i16::from(c) + d) as u8;
+                            let p2 = [shift(p1[0], dr), shift(p1[1], dg), shift(p1[2], db), 255];
+                            if p1 == p2 || !pm7.within_threshold(p1, p2) {
+                                continue;
+                            }
+                            within += 1;
+                            assert!(pm6.within_threshold(p1, p2));
+                            assert_eq!(pm7.delta(&p1, &p2, 0), 0, "{p1:?} {p2:?} {threshold}");
+                            assert_eq!(pm6.delta(&p1, &p2, 0), 0, "{p1:?} {p2:?} {threshold}");
+                        }
+                    }
+                }
+            }
+            assert!(within > 0, "{threshold}");
+        }
+        // Semi-transparent colors use the exact metric.
+        let pm7 = pixelmatch7::Pixelmatch7::new(&CompareOptions::default());
+        assert!(!pm7.within_threshold([0, 0, 0, 254], [0, 0, 1, 254]));
     }
 }
