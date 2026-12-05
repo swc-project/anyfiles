@@ -184,7 +184,7 @@ fn to_js_error(env: &Env, error: BindingError) -> Error {
                 object.set_named_property("actual", dimensions_object(env, *actual)?)?;
             }
         }
-        Ok(Error::from(object.to_unknown()))
+        Ok(Error::from_unknown_without_coercion(object.to_unknown()))
     };
     build().unwrap_or_else(|error| error)
 }
@@ -206,7 +206,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
         let mut object = env.create_error(Error::from_reason(message))?;
         object.set_named_property("code", code.unwrap_or("ERR_IO"))?;
         object.set_named_property("path", path)?;
-        Ok(Error::from(object.to_unknown()))
+        Ok(Error::from_unknown_without_coercion(object.to_unknown()))
     };
     build().unwrap_or_else(|error| error)
 }
