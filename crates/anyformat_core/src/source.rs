@@ -68,15 +68,32 @@ impl FileSource {
     pub fn new(file: File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         if metadata.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::IsADirectory,
-                "is a directory",
-            ));
+            return Err(is_a_directory());
         }
         Ok(Self {
             file,
             len: metadata.len(),
         })
+    }
+}
+
+/// The error of a read from a directory. Linux and macOS let `File::open`
+/// open a directory, and the first read fails with `EISDIR`. Give that error
+/// before the read, because the length of a directory is not 0.
+fn is_a_directory() -> io::Error {
+    // EISDIR is 21 on Linux, macOS, and the BSDs.
+    if cfg!(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )) {
+        io::Error::from_raw_os_error(21)
+    } else {
+        io::Error::new(io::ErrorKind::IsADirectory, "is a directory")
     }
 }
 
