@@ -9,6 +9,8 @@ use std::borrow::Cow;
 use std::io::{self, Cursor};
 
 use ::png::{BitDepth, ColorType, Transformations};
+use anyformat_core::read_u32_be;
+use anyformat_core::source::{ByteSource, read_to};
 
 use self::filter::{FilterMode, RowFilter, filter_image};
 
@@ -405,6 +407,34 @@ fn check_palette(info: &::png::Info<'_>) -> Result<(), ImageError> {
         });
     }
     Ok(())
+}
+
+/// Extends `data`, the leading bytes of `source`, to the end of the header of
+/// the first `IDAT` or `IEND` chunk, or to the end of the input. These are the
+/// bytes that [`read_info`] parses.
+pub(crate) fn read_to_image_data<S: ByteSource + ?Sized>(
+    source: &mut S,
+    data: &mut Vec<u8>,
+) -> io::Result<()> {
+    // The chunks start after the 8-byte signature.
+    let mut offset = 8usize;
+    loop {
+        // The length and the type of the chunk.
+        if !read_to(source, data, offset.saturating_add(8))? {
+            return Ok(());
+        }
+        let length = read_u32_be(data, offset).unwrap_or(0) as usize;
+        let chunk_type = data.get(offset + 4..offset + 8).unwrap_or_default();
+        // The decoder stops at an invalid chunk type, so the bytes after it
+        // are not needed.
+        if matches!(chunk_type, b"IDAT" | b"IEND")
+            || !chunk_type.iter().all(u8::is_ascii_alphabetic)
+        {
+            return Ok(());
+        }
+        // The data and the CRC of the chunk.
+        offset = offset.saturating_add(length).saturating_add(12);
+    }
 }
 
 /// Parses the chunks before the first `IDAT` chunk.

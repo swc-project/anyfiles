@@ -2,6 +2,10 @@
 
 #![deny(unsafe_code)]
 
+use std::io;
+use std::path::Path;
+
+use anyformat_core::source::{ByteSource, FileSource, MAX_PREFIX_LEN, read_prefix};
 use anyformat_core::{isobmff::FileType, read_fourcc, riff};
 
 anyformat_core::define_formats! {
@@ -67,14 +71,39 @@ pub fn detect(data: &[u8]) -> Option<AudioFormat> {
     detect_frame_sync(data)
 }
 
-/// Returns the bytes after a leading ID3v2 tag, or `data` when there is no
-/// tag.
-fn skip_id3v2(data: &[u8]) -> &[u8] {
-    let Some(header) = data.get(..10) else {
-        return data;
-    };
+/// The number of bytes after a leading ID3v2 tag that [`detect`] needs.
+const DETECT_PREFIX_LEN: usize = 4096;
+
+/// The number of leading bytes that [`detect`] needs to give its final result
+/// for this input. The value can grow when more bytes are available.
+///
+/// The value is 4096 bytes, plus the size of the ID3v2 tag when `data` starts
+/// with an ID3v2 header. The maximum value is 16 MiB.
+pub fn detect_prefix_len(data: &[u8]) -> usize {
+    id3v2_len(data)
+        .unwrap_or(0)
+        .saturating_add(DETECT_PREFIX_LEN)
+        .min(MAX_PREFIX_LEN)
+}
+
+/// Identifies the audio format of `source`. Reads only the leading bytes that
+/// [`detect_prefix_len`] asks for.
+pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<AudioFormat>> {
+    Ok(detect(&read_prefix(source, detect_prefix_len)?))
+}
+
+/// Identifies the audio format of the file at `path`. Reads only the leading
+/// bytes that [`detect_prefix_len`] asks for.
+pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<AudioFormat>> {
+    detect_source(&mut FileSource::open(path)?)
+}
+
+/// Returns the size of a leading ID3v2 tag, including its header and footer,
+/// or `None` when `data` does not start with an ID3v2 header.
+fn id3v2_len(data: &[u8]) -> Option<usize> {
+    let header = data.get(..10)?;
     if !header.starts_with(b"ID3") || header[6..10].iter().any(|b| b & 0x80 != 0) {
-        return data;
+        return None;
     }
     // The tag size is a 28-bit "synchsafe" integer that excludes the header
     // and the optional footer.
@@ -82,7 +111,16 @@ fn skip_id3v2(data: &[u8]) -> &[u8] {
         .iter()
         .fold(0usize, |acc, &b| (acc << 7) | usize::from(b));
     let footer = if header[5] & 0x10 != 0 { 10 } else { 0 };
-    data.get(10 + size + footer..).unwrap_or(&[])
+    Some(10 + size + footer)
+}
+
+/// Returns the bytes after a leading ID3v2 tag, or `data` when there is no
+/// tag.
+fn skip_id3v2(data: &[u8]) -> &[u8] {
+    match id3v2_len(data) {
+        Some(len) => data.get(len..).unwrap_or(&[]),
+        None => data,
+    }
 }
 
 fn detect_ogg(data: &[u8]) -> AudioFormat {
@@ -127,6 +165,8 @@ fn detect_frame_sync(data: &[u8]) -> Option<AudioFormat> {
 
 #[cfg(test)]
 mod tests {
+    use anyformat_core::source::CountingSource;
+
     use super::*;
 
     #[test]
@@ -158,7 +198,46 @@ mod tests {
         ];
         for (data, format) in cases {
             assert_eq!(detect(data), Some(*format), "{format}");
+            assert_eq!(detect_source(&mut &data[..]).unwrap(), Some(*format));
         }
+    }
+
+    /// An MP3 file with a 200 KiB ID3v2 tag.
+    fn mp3_with_tag() -> Vec<u8> {
+        let size = 200 * 1024;
+        let mut data = b"ID3\x04\0\0".to_vec();
+        data.extend((0..4).rev().map(|i| ((size >> (7 * i)) & 0x7f) as u8));
+        data.resize(10 + size, 0);
+        data.extend_from_slice(b"\xff\xfb\x90\x64");
+        data.resize(data.len() + 100_000, 0);
+        data
+    }
+
+    #[test]
+    fn reads_whole_id3v2_tag() {
+        let data = mp3_with_tag();
+        let tag_len = 10 + 200 * 1024;
+        assert_eq!(detect_prefix_len(&data[..9]), 4096);
+        assert_eq!(detect_prefix_len(&data[..10]), tag_len + 4096);
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), Some(AudioFormat::Mp3));
+        assert_eq!(source.end(), (tag_len + 4096) as u64);
+        assert_eq!(detect(&data[..4096]), None);
+
+        // The largest tag size.
+        assert_eq!(
+            detect_prefix_len(b"ID3\x04\0\0\x7f\x7f\x7f\x7f"),
+            MAX_PREFIX_LEN
+        );
+    }
+
+    #[test]
+    fn reads_only_the_prefix() {
+        let mut data = b"fLaC\0\0\0\x22".to_vec();
+        data.resize(100_000, 0);
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), Some(AudioFormat::Flac));
+        assert_eq!(source.bytes_read(), 4096);
     }
 
     #[test]

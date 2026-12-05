@@ -2,6 +2,10 @@
 
 #![deny(unsafe_code)]
 
+use std::io;
+use std::path::Path;
+
+use anyformat_core::source::{ByteSource, FileSource, read_prefix};
 use anyformat_core::{isobmff::FileType, riff};
 
 anyformat_core::define_formats! {
@@ -36,10 +40,35 @@ const MP4_BRAND_PREFIXES: [&[u8]; 8] = [
     b"iso", b"mp4", b"avc", b"dash", b"M4V", b"mmp4", b"f4v", b"MSNV",
 ];
 
+/// The number of leading bytes that [`detect`] needs: the sync bytes of the
+/// first four MPEG-TS packets.
+const DETECT_PREFIX_LEN: usize = MPEG_TS_PACKET_SIZE * 3 + 1;
+
+/// The number of leading bytes that [`detect`] needs to give its final result
+/// for this input. The value is always 565 bytes. The other families have a
+/// function with the same name whose value can grow when more bytes are
+/// available.
+pub fn detect_prefix_len(_data: &[u8]) -> usize {
+    DETECT_PREFIX_LEN
+}
+
+/// Identifies the video format of `source`. Reads only the leading bytes that
+/// [`detect_prefix_len`] asks for.
+pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<VideoFormat>> {
+    Ok(detect(&read_prefix(source, detect_prefix_len)?))
+}
+
+/// Identifies the video format of the file at `path`. Reads only the leading
+/// bytes that [`detect_prefix_len`] asks for.
+pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<VideoFormat>> {
+    detect_source(&mut FileSource::open(path)?)
+}
+
 /// Identifies the video format of `data` from its leading bytes.
 ///
-/// 512 bytes are enough for every supported format. MPEG transport streams
-/// need at least two packets (377 bytes) to be identified.
+/// 565 bytes are enough for every supported format. MPEG transport streams
+/// need at least two packets (377 bytes) to be identified, and `detect`
+/// checks the sync byte of up to four packets.
 pub fn detect(data: &[u8]) -> Option<VideoFormat> {
     if let Some(ftyp) = FileType::parse(data) {
         return detect_isobmff(&ftyp);
@@ -120,6 +149,8 @@ fn is_mpeg_ts(data: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use anyformat_core::source::CountingSource;
+
     use super::*;
 
     #[test]
@@ -149,7 +180,22 @@ mod tests {
         ];
         for (data, format) in cases {
             assert_eq!(detect(data), Some(*format), "{format}");
+            assert_eq!(detect_source(&mut &data[..]).unwrap(), Some(*format));
         }
+    }
+
+    #[test]
+    fn reads_four_packets() {
+        // Three packets, and a fourth packet with a bad sync byte.
+        let mut ts = vec![0u8; 4096];
+        for packet in 0..3 {
+            ts[packet * MPEG_TS_PACKET_SIZE] = 0x47;
+        }
+        assert_eq!(detect(&ts[..512]), Some(VideoFormat::MpegTs));
+        assert_eq!(detect(&ts), None);
+        let mut source = CountingSource::new(ts.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), None);
+        assert_eq!(source.bytes_read(), 565);
     }
 
     #[test]

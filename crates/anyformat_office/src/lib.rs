@@ -4,6 +4,11 @@
 
 mod zip;
 
+use std::io;
+use std::path::Path;
+
+use anyformat_core::source::{ByteSource, FileSource, MAX_PREFIX_LEN, read_prefix};
+
 anyformat_core::define_formats! {
     /// An office document format that [`detect`] can identify.
     pub enum OfficeFormat {
@@ -38,6 +43,52 @@ anyformat_core::define_formats! {
 
 const CFB_MAGIC: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
+/// The smallest number of leading bytes that [`detect_prefix_len`] returns.
+const DETECT_PREFIX_LEN: usize = 64;
+
+/// The number of leading bytes that [`detect`] needs to give its final result
+/// for this input. The value can grow when more bytes are available.
+///
+/// For a ZIP archive, the value is the end of the local file headers and the
+/// entries up to the first entry that identifies the format. The value is at
+/// least 64 bytes. The maximum value is 16 MiB.
+pub fn detect_prefix_len(data: &[u8]) -> usize {
+    let zip_len = if data.starts_with(zip::LOCAL_FILE_HEADER_SIGNATURE) {
+        zip::detect_prefix_len(data, |name| entry_format(name).is_some())
+    } else {
+        0
+    };
+    zip_len.clamp(DETECT_PREFIX_LEN, MAX_PREFIX_LEN)
+}
+
+/// Identifies the office document format of `source`. Reads only the leading
+/// bytes that [`detect_prefix_len`] asks for.
+pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<OfficeFormat>> {
+    Ok(detect(&read_prefix(source, detect_prefix_len)?))
+}
+
+/// Identifies the office document format of the file at `path`. Reads only
+/// the leading bytes that [`detect_prefix_len`] asks for.
+pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<OfficeFormat>> {
+    detect_source(&mut FileSource::open(path)?)
+}
+
+/// Returns the format that the name of a ZIP entry identifies. The
+/// `mimetype` entry of OpenDocument is not handled here, because its contents
+/// identify the format.
+fn entry_format(name: &[u8]) -> Option<OfficeFormat> {
+    if name.starts_with(b"word/") {
+        return Some(OfficeFormat::Docx);
+    }
+    if name.starts_with(b"xl/") {
+        return Some(OfficeFormat::Xlsx);
+    }
+    if name.starts_with(b"ppt/") {
+        return Some(OfficeFormat::Pptx);
+    }
+    None
+}
+
 /// Identifies the office document format of `data` from its leading bytes.
 ///
 /// For ZIP-based formats, `data` must contain the local file headers up to
@@ -60,7 +111,7 @@ pub fn detect(data: &[u8]) -> Option<OfficeFormat> {
 fn detect_zip(data: &[u8]) -> Option<OfficeFormat> {
     for entry in zip::LocalEntries::new(data) {
         // OpenDocument stores its MIME type uncompressed in the first entry.
-        if entry.name == b"mimetype" {
+        if entry.name == zip::MIMETYPE {
             return match entry.stored_data()? {
                 b"application/vnd.oasis.opendocument.text" => Some(OfficeFormat::Odt),
                 b"application/vnd.oasis.opendocument.spreadsheet" => Some(OfficeFormat::Ods),
@@ -68,14 +119,8 @@ fn detect_zip(data: &[u8]) -> Option<OfficeFormat> {
                 _ => None,
             };
         }
-        if entry.name.starts_with(b"word/") {
-            return Some(OfficeFormat::Docx);
-        }
-        if entry.name.starts_with(b"xl/") {
-            return Some(OfficeFormat::Xlsx);
-        }
-        if entry.name.starts_with(b"ppt/") {
-            return Some(OfficeFormat::Pptx);
+        if let Some(format) = entry_format(entry.name) {
+            return Some(format);
         }
     }
     None
@@ -83,6 +128,8 @@ fn detect_zip(data: &[u8]) -> Option<OfficeFormat> {
 
 #[cfg(test)]
 mod tests {
+    use anyformat_core::source::CountingSource;
+
     use super::*;
 
     fn zip(entries: &[(&[u8], &[u8])]) -> Vec<u8> {
@@ -137,6 +184,72 @@ mod tests {
         ];
         for (data, format) in cases {
             assert_eq!(detect(data), Some(*format), "{format}");
+            assert_eq!(detect_source(&mut &data[..]).unwrap(), Some(*format));
+        }
+    }
+
+    #[test]
+    fn reads_entries_up_to_identifying_entry() {
+        let content = vec![b'x'; 10_000];
+        let data = zip(&[
+            (b"[Content_Types].xml", &content),
+            (b"_rels/.rels", b"<Relationships/>"),
+            (b"word/document.xml", &content),
+            (b"word/styles.xml", &content),
+        ]);
+        let name_end = data
+            .windows(17)
+            .position(|window| window == b"word/document.xml")
+            .unwrap()
+            + 17;
+        assert_eq!(detect_prefix_len(&data), name_end);
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(
+            detect_source(&mut source).unwrap(),
+            Some(OfficeFormat::Docx)
+        );
+        assert_eq!(source.end(), name_end as u64);
+    }
+
+    #[test]
+    fn reads_mimetype_contents() {
+        let data = zip(&[
+            (b"mimetype", b"application/vnd.oasis.opendocument.text"),
+            (b"content.xml", &[b'x'; 10_000]),
+        ]);
+        // The header, the name, and the contents of the `mimetype` entry.
+        assert_eq!(detect_prefix_len(&data), 30 + 8 + 39);
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), Some(OfficeFormat::Odt));
+        assert_eq!(source.bytes_read(), 77);
+    }
+
+    /// The result of `detect_source` on each prefix of an archive is the
+    /// result of `detect` on that prefix.
+    #[test]
+    fn source_matches_detect_on_each_prefix() {
+        let archives = [
+            zip(&[
+                (b"[Content_Types].xml", b"<Types/>"),
+                (b"_rels/.rels", &[b'r'; 100]),
+                (b"xl/workbook.xml", b"<workbook/>"),
+            ]),
+            zip(&[
+                (
+                    b"mimetype",
+                    b"application/vnd.oasis.opendocument.spreadsheet",
+                ),
+                (b"content.xml", b"<x/>"),
+            ]),
+            zip(&[(b"readme.txt", b"hello"), (b"other.txt", &[b'o'; 80])]),
+        ];
+        for archive in &archives {
+            for len in 0..=archive.len() {
+                let data = &archive[..len];
+                let mut source = CountingSource::new(data);
+                assert_eq!(detect_source(&mut source).unwrap(), detect(data), "{len}");
+                assert!(source.end() as usize <= detect_prefix_len(data).min(len));
+            }
         }
     }
 

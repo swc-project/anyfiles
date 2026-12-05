@@ -6,7 +6,10 @@
 use std::fs;
 use std::path::Path;
 
-use anyformat_image::{DecodeOptions, ImageError, ReadInfoOptions, decode, read_info};
+use anyformat_core::source::CountingSource;
+use anyformat_image::{
+    DecodeOptions, ImageError, ReadInfoOptions, decode, read_info, read_info_file, read_info_source,
+};
 
 #[test]
 fn decodes_pngsuite() {
@@ -43,4 +46,41 @@ fn decodes_pngsuite() {
         );
     }
     assert_eq!((valid, corrupted), (162, 14));
+}
+
+/// `read_info_source` gives the result of `read_info` on the whole file, and
+/// stops at the first `IDAT` chunk.
+#[test]
+fn reads_info_from_source() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pngsuite");
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "png") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        let data = fs::read(&path).unwrap();
+        let expected = read_info(&data, &ReadInfoOptions::default());
+        let mut source = CountingSource::new(data.as_slice());
+        let actual = read_info_source(&mut source, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(
+            format!("{actual:?}"),
+            format!("{expected:?}"),
+            "{name}: the result differs"
+        );
+        let actual = read_info_file(&path, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(
+            format!("{actual:?}"),
+            format!("{expected:?}"),
+            "{name}: the file result differs"
+        );
+        if let Some(idat) = data.windows(4).position(|window| window == b"IDAT") {
+            // The type of the first IDAT chunk ends at `idat + 4`.
+            assert!(
+                source.end() <= (idat + 4).max(64) as u64,
+                "{name}: read {} bytes, IDAT at {idat}",
+                source.end()
+            );
+        }
+    }
 }

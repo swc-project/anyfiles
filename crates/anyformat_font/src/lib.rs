@@ -2,7 +2,11 @@
 
 #![deny(unsafe_code)]
 
+use std::io;
+use std::path::Path;
+
 use anyformat_core::read_u32_le;
+use anyformat_core::source::{ByteSource, FileSource, read_prefix};
 
 anyformat_core::define_formats! {
     /// A font format that [`detect`] can identify.
@@ -24,7 +28,32 @@ anyformat_core::define_formats! {
 
 const EOT_VERSIONS: [u32; 3] = [0x0001_0000, 0x0002_0001, 0x0002_0002];
 
+/// The number of leading bytes that [`detect`] needs.
+const DETECT_PREFIX_LEN: usize = 64;
+
+/// The number of leading bytes that [`detect`] needs to give its final result
+/// for this input. The value is always 64 bytes. The other families have a
+/// function with the same name whose value can grow when more bytes are
+/// available.
+pub fn detect_prefix_len(_data: &[u8]) -> usize {
+    DETECT_PREFIX_LEN
+}
+
+/// Identifies the font format of `source`. Reads only the leading bytes that
+/// [`detect_prefix_len`] asks for.
+pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<FontFormat>> {
+    Ok(detect(&read_prefix(source, detect_prefix_len)?))
+}
+
+/// Identifies the font format of the file at `path`. Reads only the leading
+/// bytes that [`detect_prefix_len`] asks for.
+pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<FontFormat>> {
+    detect_source(&mut FileSource::open(path)?)
+}
+
 /// Identifies the font format of `data` from its leading bytes.
+///
+/// The first 64 bytes of a file are enough for every supported format.
 pub fn detect(data: &[u8]) -> Option<FontFormat> {
     if data.starts_with(b"\0\x01\0\0") || data.starts_with(b"true") {
         return Some(FontFormat::Ttf);
@@ -53,6 +82,8 @@ pub fn detect(data: &[u8]) -> Option<FontFormat> {
 
 #[cfg(test)]
 mod tests {
+    use anyformat_core::source::CountingSource;
+
     use super::*;
 
     #[test]
@@ -72,7 +103,17 @@ mod tests {
         ];
         for (data, format) in cases {
             assert_eq!(detect(data), Some(*format), "{format}");
+            assert_eq!(detect_source(&mut &data[..]).unwrap(), Some(*format));
         }
+    }
+
+    #[test]
+    fn reads_only_the_prefix() {
+        let mut data = b"wOF2OTTO".to_vec();
+        data.resize(100_000, 0);
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), Some(FontFormat::Woff2));
+        assert_eq!(source.bytes_read(), 64);
     }
 
     #[test]

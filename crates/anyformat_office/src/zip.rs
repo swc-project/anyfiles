@@ -11,6 +11,49 @@ const METHOD_STORED: u16 = 0;
 /// start.
 const MAX_ENTRIES: usize = 64;
 
+/// The name of the entry whose contents identify an OpenDocument file.
+pub(crate) const MIMETYPE: &[u8] = b"mimetype";
+
+/// Returns the number of leading bytes that [`LocalEntries`] needs to reach
+/// the same entries as on the whole archive, up to the first entry that
+/// identifies the format. `is_identifying` tells if the name of an entry
+/// identifies the format. The [`MIMETYPE`] entry also identifies the format,
+/// and its contents are included.
+pub(crate) fn detect_prefix_len(data: &[u8], is_identifying: impl Fn(&[u8]) -> bool) -> usize {
+    let mut offset = 0usize;
+    for _ in 0..MAX_ENTRIES {
+        let Some(header) = data.get(offset..offset.saturating_add(LOCAL_FILE_HEADER_SIZE)) else {
+            return offset.saturating_add(LOCAL_FILE_HEADER_SIZE);
+        };
+        if !header.starts_with(LOCAL_FILE_HEADER_SIGNATURE) {
+            return offset;
+        }
+        // The header is complete, so these reads succeed.
+        let flags = read_u16_le(header, 6).unwrap_or(0);
+        let compressed_size = read_u32_le(header, 18).unwrap_or(0) as usize;
+        let name_len = usize::from(read_u16_le(header, 26).unwrap_or(0));
+        let extra_len = usize::from(read_u16_le(header, 28).unwrap_or(0));
+
+        let name_start = offset.saturating_add(LOCAL_FILE_HEADER_SIZE);
+        let name_end = name_start.saturating_add(name_len);
+        let Some(name) = data.get(name_start..name_end) else {
+            return name_end;
+        };
+        let data_end = name_end
+            .saturating_add(extra_len)
+            .saturating_add(compressed_size);
+        if name == MIMETYPE {
+            return data_end;
+        }
+        let has_size = flags & FLAG_DATA_DESCRIPTOR == 0 || compressed_size != 0;
+        if is_identifying(name) || !has_size {
+            return name_end;
+        }
+        offset = data_end;
+    }
+    offset
+}
+
 /// An entry read from a local file header.
 pub(crate) struct LocalEntry<'a> {
     pub name: &'a [u8],

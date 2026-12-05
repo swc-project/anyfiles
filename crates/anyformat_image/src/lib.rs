@@ -16,11 +16,15 @@ mod raw;
 mod transform;
 mod zlib;
 
-use anyformat_core::{isobmff::FileType, read_u16_le, read_u32_le, riff};
+use std::path::Path;
+
+use anyformat_core::source::{ByteSource, FileSource, MAX_PREFIX_LEN, read_prefix};
+use anyformat_core::{isobmff::FileType, read_fourcc, read_u16_le, read_u32_be, read_u32_le, riff};
 
 pub use codec::{
     DEFAULT_MAX_PIXELS, DecodeOptions, DecodedImage, EncodeOptions, FormatDetails, FormatSupport,
     ImageInfo, Orientation, ReadInfoOptions, decode, encode, format_support, read_info,
+    read_info_file, read_info_source,
 };
 pub use error::{CompareInput, Dimensions, ImageError, Operation};
 pub use io::{ImageInput, ImageOutput, LoadedImage, OutputImage};
@@ -61,10 +65,44 @@ const JPEG_XL_CONTAINER: &[u8] = b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a";
 const HEIC_BRANDS: [[u8; 4]; 6] = [*b"heic", *b"heix", *b"heim", *b"heis", *b"hevc", *b"hevx"];
 const BMP_DIB_HEADER_SIZES: [u32; 7] = [12, 40, 52, 56, 64, 108, 124];
 
+/// The number of leading bytes that [`detect`] needs for a file without an
+/// `ftyp` box.
+const DETECT_PREFIX_LEN: usize = 64;
+
+/// The number of leading bytes that [`detect`] needs to give its final result
+/// for this input. The value can grow when more bytes are available.
+///
+/// The value is 64 bytes, or the size of the `ftyp` box when `data` starts
+/// with a longer `ftyp` box. The maximum value is 16 MiB.
+pub fn detect_prefix_len(data: &[u8]) -> usize {
+    let ftyp_len = match (read_u32_be(data, 0), read_fourcc(data, 4)) {
+        (Some(size), Some(box_type)) if &box_type == b"ftyp" => {
+            usize::try_from(size).unwrap_or(usize::MAX)
+        }
+        _ => 0,
+    };
+    ftyp_len.clamp(DETECT_PREFIX_LEN, MAX_PREFIX_LEN)
+}
+
+/// Identifies the image format of `source`. Reads only the leading bytes that
+/// [`detect_prefix_len`] asks for.
+pub fn detect_source<S: ByteSource + ?Sized>(
+    source: &mut S,
+) -> std::io::Result<Option<ImageFormat>> {
+    Ok(detect(&read_prefix(source, detect_prefix_len)?))
+}
+
+/// Identifies the image format of the file at `path`. Reads only the leading
+/// bytes that [`detect_prefix_len`] asks for.
+pub fn detect_file(path: impl AsRef<Path>) -> std::io::Result<Option<ImageFormat>> {
+    detect_source(&mut FileSource::open(path)?)
+}
+
 /// Identifies the image format of `data` from its leading bytes.
 ///
-/// Only the first bytes of a file are needed; 64 bytes are enough for every
-/// supported format.
+/// The first 64 bytes of a file are enough for most files. A file that
+/// starts with an `ftyp` box (AVIF and HEIC) needs the whole box. See
+/// [`detect_prefix_len`].
 pub fn detect(data: &[u8]) -> Option<ImageFormat> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Some(ImageFormat::Png);
@@ -113,6 +151,8 @@ pub fn detect(data: &[u8]) -> Option<ImageFormat> {
 
 #[cfg(test)]
 mod tests {
+    use anyformat_core::source::CountingSource;
+
     use super::*;
 
     #[test]
@@ -137,7 +177,90 @@ mod tests {
         ];
         for (data, format) in cases {
             assert_eq!(detect(data), Some(*format), "{format}");
+            assert_eq!(detect_source(&mut &data[..]).unwrap(), Some(*format));
         }
+    }
+
+    #[test]
+    fn reads_whole_ftyp_box() {
+        // `avif` is the 20th compatible brand.
+        let mut data = b"\0\0\0\x60ftypmif1\0\0\0\0".to_vec();
+        for _ in 0..19 {
+            data.extend_from_slice(b"mif1");
+        }
+        data.extend_from_slice(b"avif");
+        assert_eq!(data.len(), 0x60);
+        data.resize(4096, 0);
+        assert_eq!(detect_prefix_len(&data[..8]), 96);
+        assert_eq!(detect_prefix_len(&data), 96);
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), Some(ImageFormat::Avif));
+        assert_eq!(source.end(), 96);
+        assert_eq!(detect(&data[..64]), None);
+
+        // A size that is larger than the limit.
+        assert_eq!(
+            detect_prefix_len(b"\xff\xff\xff\xffftypmif1"),
+            anyformat_core::source::MAX_PREFIX_LEN
+        );
+    }
+
+    #[test]
+    fn reads_only_the_prefix() {
+        let mut data = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        data.resize(100_000, 0);
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), Some(ImageFormat::Png));
+        assert_eq!(source.bytes_read(), 64);
+    }
+
+    #[test]
+    fn reads_info_until_invalid_chunk() {
+        let image = RawImage::new(3, 2, PixelFormat::Rgba8, vec![7; 24]).unwrap();
+        let options = EncodeOptions::Png(png::PngEncodeOptions::default());
+        let mut data = encode(image.as_ref(), &options).unwrap();
+        let idat = data
+            .windows(4)
+            .position(|window| window == b"IDAT")
+            .unwrap();
+        // Zeros in place of the IDAT chunk: a chunk with an invalid type.
+        data.truncate(idat - 4);
+        data.resize(1 << 20, 0);
+        let expected = read_info(&data, &ReadInfoOptions::default());
+        let mut source = CountingSource::new(data.as_slice());
+        let actual = read_info_source(&mut source, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+        assert!(source.end() <= 64.max(idat as u64 + 4));
+    }
+
+    /// A 4 GiB sparse file whose first bytes are a PNG signature and an IHDR
+    /// chunk. Windows does not make a sparse file with `set_len`.
+    #[cfg(unix)]
+    #[test]
+    fn detects_large_sparse_file() {
+        use std::io::Write;
+
+        use anyformat_core::source::FileSource;
+
+        let path =
+            std::env::temp_dir().join(format!("anyformat-image-sparse-{}.png", std::process::id()));
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0")
+            .unwrap();
+        file.set_len(4 << 30).unwrap();
+        drop(file);
+
+        let result = FileSource::open(&path).and_then(|file| {
+            let mut source = CountingSource::new(file);
+            let format = detect_source(&mut source)?;
+            Ok((format, source.bytes_read()))
+        });
+        let by_path = detect_file(&path);
+        std::fs::remove_file(&path).unwrap();
+        let (format, bytes_read) = result.unwrap();
+        assert_eq!(format, Some(ImageFormat::Png));
+        assert!(bytes_read <= 64, "{bytes_read}");
+        assert_eq!(by_path.unwrap(), Some(ImageFormat::Png));
     }
 
     #[test]

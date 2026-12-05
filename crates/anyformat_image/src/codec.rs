@@ -1,9 +1,14 @@
 //! Format-independent entry points: read info, decode, and encode.
 
+use std::io;
+use std::path::Path;
+
+use anyformat_core::source::{ByteSource, FileSource, read_prefix};
+
 use crate::error::{Dimensions, ImageError, Operation};
 use crate::png::{PngDecodeOptions, PngDetails, PngEncodeOptions};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
-use crate::{ImageFormat, detect};
+use crate::{ImageFormat, detect, detect_prefix_len};
 
 /// Which operations are available for a format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -203,6 +208,32 @@ pub fn read_info(data: &[u8], options: &ReadInfoOptions) -> Result<ImageInfo, Im
             operation: Operation::ReadInfo,
         }),
     }
+}
+
+/// Parses the header and the metadata of the image in `source`, as
+/// [`read_info`] does on the bytes of the whole input.
+///
+/// Reads only the ranges that [`read_info`] needs. For PNG, the function
+/// stops at the header of the first `IDAT` chunk. The outer result has the
+/// I/O errors, and the inner result has the errors of [`read_info`].
+pub fn read_info_source<S: ByteSource + ?Sized>(
+    source: &mut S,
+    options: &ReadInfoOptions,
+) -> io::Result<Result<ImageInfo, ImageError>> {
+    let mut data = read_prefix(source, detect_prefix_len)?;
+    if detect(&data) == Some(ImageFormat::Png) {
+        crate::png::read_to_image_data(source, &mut data)?;
+    }
+    Ok(read_info(&data, options))
+}
+
+/// Parses the header and the metadata of the image in the file at `path`.
+/// See [`read_info_source`].
+pub fn read_info_file(
+    path: impl AsRef<Path>,
+    options: &ReadInfoOptions,
+) -> io::Result<Result<ImageInfo, ImageError>> {
+    read_info_source(&mut FileSource::open(path)?, options)
 }
 
 /// Reads the header of an encoded image and makes the checks of [`decode`]
