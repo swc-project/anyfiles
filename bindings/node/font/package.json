@@ -1,6 +1,6 @@
 {
   "name": "@swc/anyformat-font",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "High-performance font processing for Node.js",
   "license": "Apache-2.0",
   "repository": {
