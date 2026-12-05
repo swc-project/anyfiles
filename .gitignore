@@ -28,5 +28,14 @@ dist/
 # Platform packages that `napi create-npm-dirs` makes in the Publish workflow
 /bindings/node/*/npm/
 
+# Files that `napi build --target wasm32-wasip1-threads` makes. The Publish
+# workflow copies them into the wasm32-wasi package.
+/bindings/node/*/*.wasm
+/bindings/node/*/*.wasi.cjs
+/bindings/node/*/*.wasi.d.cts
+/bindings/node/*/*.wasi-browser.js
+/bindings/node/*/wasi-worker*.mjs
+/bindings/node/*/browser.js
+
 # Turborepo
 .turbo/

@@ -82,6 +82,10 @@ jobs:
           - host: ubuntu-latest
             target: x86_64-unknown-freebsd
             flags: -x
+          # The WebAssembly fallback for platforms with no native package.
+          # It goes to the `<package>-wasm32-wasi` package.
+          - host: ubuntu-latest
+            target: wasm32-wasip1-threads
     runs-on: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v7
@@ -113,7 +117,16 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: node-${{ matrix.target }}
-          path: bindings/node/*/*.node
+          # The WebAssembly build also makes the loaders and the workers that
+          # `napi artifacts` copies into the wasm32-wasi package. The
+          # `.debug.wasm` file is not published.
+          path: |
+            bindings/node/*/*.node
+            bindings/node/*/*.wasm32-wasi.wasm
+            bindings/node/*/*.wasi.cjs
+            bindings/node/*/*.wasi.d.cts
+            bindings/node/*/*.wasi-browser.js
+            bindings/node/*/wasi-worker*.mjs
           if-no-files-found: error
 
   node-publish:

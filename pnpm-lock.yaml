@@ -164,12 +164,24 @@ settings:
 
 catalogs:
   default:
+    '@emnapi/core':
+      specifier: 2.0.0-beta.3
+      version: 2.0.0-beta.3
+    '@emnapi/runtime':
+      specifier: 2.0.0-beta.3
+      version: 2.0.0-beta.3
     '@napi-rs/cli':
       specifier: ^3.11.1
       version: 3.11.1
+    '@napi-rs/wasm-runtime':
+      specifier: ^1.2.7
+      version: 1.2.7
     '@rspress/core':
       specifier: ^2.1.6
       version: 2.1.6
+    emnapi:
+      specifier: 2.0.0-beta.3
+      version: 2.0.0-beta.3
     turbo:
       specifier: ^2.11.13
       version: 2.11.13
@@ -190,27 +202,75 @@ importers:
 
   bindings/node/anyformat:
     devDependencies:
+      '@emnapi/core':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+      '@emnapi/runtime':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
       '@napi-rs/cli':
         specifier: 'catalog:'
-        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(emnapi@2.0.0-beta.3)
+      '@napi-rs/wasm-runtime':
+        specifier: 'catalog:'
+        version: 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+      emnapi:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
 
   bindings/node/audio:
     devDependencies:
+      '@emnapi/core':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+      '@emnapi/runtime':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
       '@napi-rs/cli':
         specifier: 'catalog:'
-        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(emnapi@2.0.0-beta.3)
+      '@napi-rs/wasm-runtime':
+        specifier: 'catalog:'
+        version: 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+      emnapi:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
 
   bindings/node/font:
     devDependencies:
+      '@emnapi/core':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+      '@emnapi/runtime':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
       '@napi-rs/cli':
         specifier: 'catalog:'
-        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(emnapi@2.0.0-beta.3)
+      '@napi-rs/wasm-runtime':
+        specifier: 'catalog:'
+        version: 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+      emnapi:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
 
   bindings/node/image:
     devDependencies:
+      '@emnapi/core':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+      '@emnapi/runtime':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
       '@napi-rs/cli':
         specifier: 'catalog:'
-        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(emnapi@2.0.0-beta.3)
+      '@napi-rs/wasm-runtime':
+        specifier: 'catalog:'
+        version: 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+      emnapi:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
       pixelmatch:
         specifier: 8.0.0
         version: 8.0.0
@@ -229,21 +289,59 @@ importers:
 
   bindings/node/office:
     devDependencies:
+      '@emnapi/core':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+      '@emnapi/runtime':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
       '@napi-rs/cli':
         specifier: 'catalog:'
-        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(emnapi@2.0.0-beta.3)
+      '@napi-rs/wasm-runtime':
+        specifier: 'catalog:'
+        version: 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+      emnapi:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
 
   bindings/node/pdf:
     devDependencies:
+      '@emnapi/core':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+      '@emnapi/runtime':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
       '@napi-rs/cli':
         specifier: 'catalog:'
-        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(emnapi@2.0.0-beta.3)
+      '@napi-rs/wasm-runtime':
+        specifier: 'catalog:'
+        version: 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+      emnapi:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
 
   bindings/node/video:
     devDependencies:
+      '@emnapi/core':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+      '@emnapi/runtime':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
       '@napi-rs/cli':
         specifier: 'catalog:'
-        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(emnapi@2.0.0-beta.3)
+      '@napi-rs/wasm-runtime':
+        specifier: 'catalog:'
+        version: 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+      emnapi:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+
+  bindings/python/anyformat: {}
 
   bindings/python/audio: {}
 
@@ -256,6 +354,8 @@ importers:
   bindings/python/pdf: {}
 
   bindings/python/video: {}
+
+  packages/utils: {}
 
 packages:
 
@@ -1177,6 +1277,14 @@ packages:
   devlop@1.1.0:
     resolution: {integrity: sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==}
 
+  emnapi@2.0.0-beta.3:
+    resolution: {integrity: sha512-Qf19h1+9LJgSYHMnQ2Us11AlAH9OaRlg9d3LBrP+4VirfbTcy3W9+muJUPFmmKx8K5kqfS58XuYY9wAJJXIAzQ==}
+    peerDependencies:
+      node-addon-api: '>= 6.1.0'
+    peerDependenciesMeta:
+      node-addon-api:
+        optional: true
+
   entities@6.0.1:
     resolution: {integrity: sha512-aN97NXWF6AWBTahfVOIrB/NShkzi5H7F9r1s9mD3cDj4Ko5f2qhhVoYMibXF7GlLveb/D2ioWay8lxI97Ven3g==}
     engines: {node: '>=0.12'}
@@ -1825,7 +1933,6 @@ snapshots:
     dependencies:
       '@emnapi/wasi-threads': 2.2.0
       tslib: 2.9.1
-    optional: true
 
   '@emnapi/core@2.0.0-beta.4':
     dependencies:
@@ -1836,7 +1943,6 @@ snapshots:
   '@emnapi/runtime@2.0.0-beta.3':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@emnapi/runtime@2.0.0-beta.4':
     dependencies:
@@ -1846,7 +1952,6 @@ snapshots:
   '@emnapi/wasi-threads@2.2.0':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@inquirer/ansi@2.1.1': {}
 
@@ -1976,7 +2081,7 @@ snapshots:
       '@types/react': 19.3.3
       react: 19.3.1
 
-  '@napi-rs/cli@3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)':
+  '@napi-rs/cli@3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(emnapi@2.0.0-beta.3)':
     dependencies:
       '@inquirer/prompts': 8.8.1
       '@napi-rs/cross-toolchain': 1.0.5
@@ -1993,6 +2098,7 @@ snapshots:
     optionalDependencies:
       '@emnapi/core': 2.0.0-beta.3
       '@emnapi/runtime': 2.0.0-beta.3
+      emnapi: 2.0.0-beta.3
     transitivePeerDependencies:
       - '@napi-rs/cross-toolchain-arm64-target-aarch64'
       - '@napi-rs/cross-toolchain-arm64-target-armv7'
@@ -2166,7 +2272,6 @@ snapshots:
       '@emnapi/core': 2.0.0-beta.3
       '@emnapi/runtime': 2.0.0-beta.3
       '@tybys/wasm-util': 0.10.5
-    optional: true
 
   '@napi-rs/wasm-runtime@1.2.7(@emnapi/core@2.0.0-beta.4)(@emnapi/runtime@2.0.0-beta.4)':
     dependencies:
@@ -2534,7 +2639,6 @@ snapshots:
   '@tybys/wasm-util@0.10.5':
     dependencies:
       tslib: 2.9.1
-    optional: true
 
   '@types/debug@4.1.13':
     dependencies:
@@ -2640,6 +2744,8 @@ snapshots:
   devlop@1.1.0:
     dependencies:
       dequal: 2.0.3
+
+  emnapi@2.0.0-beta.3: {}
 
   entities@6.0.1: {}
 
@@ -3639,8 +3745,7 @@ snapshots:
 
   trough@2.2.0: {}
 
-  tslib@2.9.1:
-    optional: true
+  tslib@2.9.1: {}
 
   turbo@2.11.13:
     optionalDependencies:
