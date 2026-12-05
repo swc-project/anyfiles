@@ -176,7 +176,10 @@ finds only matches at distance 1, and the level has almost no effect: levels
 
 A measurement on one Apple Silicon Mac with Node.js 24, with one synthetic
 1920 × 1080 screenshot and a changed copy. pngjs wrote the PNG input files.
-Both packages use one thread.
+Both packages used one thread. Since this measurement, `compareImages` uses
+all CPU cores (see
+[Asynchronous calls and threads](../api/image#asynchronous-calls-and-threads)),
+so the two comparison rows can be faster on a computer with more than one core.
 
 | Operation                                  | pngjs and pixelmatch 8 | `@swc/anyformat-image` |
 | ------------------------------------------ | ---------------------- | ---------------------- |

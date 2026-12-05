@@ -53,13 +53,22 @@ crops images. Together, these functions replace pngjs and pixelmatch. See
   event loop. Their `Sync` forms return the value directly. `detect` and
   `supportedFormats` are fast and synchronous.
 - The libuv thread pool has 4 threads by default, and `fs`, `zlib`, and
-  `crypto` use the same pool. To run more comparisons at the same time, set
-  the `UV_THREADPOOL_SIZE` environment variable before the process starts.
+  `crypto` use the same pool. To run more calls at the same time, set the
+  `UV_THREADPOOL_SIZE` environment variable before the process starts.
   In a worker thread, use the `Sync` forms: the worker is already off the
   main thread.
 - In Python, the functions release the GIL while they work.
   `asyncio.to_thread` and thread pools can run several calls in parallel.
-- One call uses one thread.
+- One call of `compareImages` (Python: `compare_images`) uses all CPU cores.
+  It decodes the two inputs at the same time, and it compares bands of rows
+  in parallel. It compares an image of about 65536 pixels or fewer on one
+  thread, because the start of parallel work costs more than it saves.
+- The parallel work runs on one global [rayon](https://docs.rs/rayon) thread
+  pool, which has one thread for each CPU core by default. To change the
+  number of threads, set the `RAYON_NUM_THREADS` environment variable before
+  the first comparison. Concurrent comparisons share this pool, so more
+  concurrent comparisons do not make the comparisons faster in total.
+- The other functions use one thread for each call.
 
 ### Buffers
 
