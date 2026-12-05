@@ -22,12 +22,14 @@ pub(crate) const MIMETYPE: &[u8] = b"mimetype";
 pub(crate) fn detect_prefix_len(data: &[u8], is_identifying: impl Fn(&[u8]) -> bool) -> usize {
     let mut offset = 0usize;
     for _ in 0..MAX_ENTRIES {
+        // The signature tells if there is a next header.
+        let signature_end = offset.saturating_add(LOCAL_FILE_HEADER_SIGNATURE.len());
+        if data.get(offset..signature_end) != Some(LOCAL_FILE_HEADER_SIGNATURE) {
+            return signature_end;
+        }
         let Some(header) = data.get(offset..offset.saturating_add(LOCAL_FILE_HEADER_SIZE)) else {
             return offset.saturating_add(LOCAL_FILE_HEADER_SIZE);
         };
-        if !header.starts_with(LOCAL_FILE_HEADER_SIGNATURE) {
-            return offset;
-        }
         // The header is complete, so these reads succeed.
         let flags = read_u16_le(header, 6).unwrap_or(0);
         let compressed_size = read_u32_le(header, 18).unwrap_or(0) as usize;
