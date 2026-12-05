@@ -3,8 +3,16 @@
 // The functions that take a file path or a stream. Each family package has a
 // copy of this file. Keep the copies equal.
 
-const { fileURLToPath } = require('node:url')
+const { isAbsolute, resolve } = require('node:path')
 const { ReadableStream } = require('node:stream/web')
+const { fileURLToPath } = require('node:url')
+
+const { __napiBindingTarget } = require('./binding.js')
+
+// The WebAssembly build reads files through WASI. WASI resolves a relative
+// path against the root directory and not against the working directory of
+// the process, so this build gets an absolute path.
+const wasi = __napiBindingTarget === 'wasm32-wasi'
 
 // Describes a value for an error message, as Node.js does.
 function describe(value) {
@@ -29,7 +37,10 @@ function isUint8Array(value) {
 
 // Converts a path argument to a string. A `URL` must use the `file:` scheme.
 function toPath(path) {
-  if (typeof path === 'string') return path
+  if (typeof path === 'string') {
+    // An empty path stays empty, so that it gives ENOENT as in Node.js.
+    return wasi && path !== '' && !isAbsolute(path) ? resolve(path) : path
+  }
   if (path instanceof URL) return fileURLToPath(path)
   throw invalidType('"path" argument', 'of type string or an instance of URL', path)
 }

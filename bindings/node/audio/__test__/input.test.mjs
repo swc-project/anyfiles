@@ -53,6 +53,17 @@ test('detectStream reads a whole ID3v2 tag in 1-byte chunks', async () => {
 const dir = mkdtempSync(join(tmpdir(), 'anyformat-audio-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
+// Runs `fn` with `directory` as the working directory of the process.
+async function inDirectory(directory, fn) {
+  const cwd = process.cwd()
+  process.chdir(directory)
+  try {
+    await fn()
+  } finally {
+    process.chdir(cwd)
+  }
+}
+
 // Yields `data` in chunks of `size` bytes.
 async function* chunks(data, size) {
   for (let offset = 0; offset < data.length; offset += size) {
@@ -86,6 +97,16 @@ test('detectFile gives the result of detectSync on the bytes of the file', async
     assert.deepEqual(await detectFile(pathToFileURL(path)), expected, `sample ${index}`)
     assert.deepEqual(detectFileSync(pathToFileURL(path)), expected, `sample ${index}`)
   }
+})
+
+test('detectFile accepts a path relative to the working directory', async () => {
+  writeFileSync(join(dir, 'relative'), SAMPLES[0])
+  const expected = detectSync(SAMPLES[0])
+  assert.notEqual(expected, null)
+  await inDirectory(dir, async () => {
+    assert.deepEqual(await detectFile('relative'), expected)
+    assert.deepEqual(detectFileSync('relative'), expected)
+  })
 })
 
 test('detectFile reports a missing file', async () => {

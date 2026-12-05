@@ -41,6 +41,17 @@ const SAMPLES = [
 const dir = mkdtempSync(join(tmpdir(), 'anyformat-pdf-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
+// Runs `fn` with `directory` as the working directory of the process.
+async function inDirectory(directory, fn) {
+  const cwd = process.cwd()
+  process.chdir(directory)
+  try {
+    await fn()
+  } finally {
+    process.chdir(cwd)
+  }
+}
+
 // Yields `data` in chunks of `size` bytes.
 async function* chunks(data, size) {
   for (let offset = 0; offset < data.length; offset += size) {
@@ -59,6 +70,18 @@ test('the asynchronous bytes functions give the results of the Sync functions', 
     assert.equal(await isPdf(data), isPdfSync(data), `sample ${index}`)
     assert.equal(await detectVersion(data), detectVersionSync(data), `sample ${index}`)
   }
+})
+
+test('the file functions accept a path relative to the working directory', async () => {
+  writeFileSync(join(dir, 'relative.pdf'), SAMPLES[0])
+  const version = detectVersionSync(SAMPLES[0])
+  assert.notEqual(version, null)
+  await inDirectory(dir, async () => {
+    assert.equal(await isPdfFile('relative.pdf'), true)
+    assert.equal(isPdfFileSync('relative.pdf'), true)
+    assert.equal(await detectVersionFile('relative.pdf'), version)
+    assert.equal(detectVersionFileSync('relative.pdf'), version)
+  })
 })
 
 test('the file functions give the result of the bytes functions', async () => {
