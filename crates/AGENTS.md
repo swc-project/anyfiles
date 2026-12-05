@@ -8,6 +8,11 @@ Instructions for the crates in `crates/`. Also read the
 - `anyformat_core` holds helpers that more than one family uses: the
   `define_formats!` macro, the checked byte readers, ISO BMFF (`isobmff`), and
   RIFF (`riff`).
+- `anyformat` detects the format of a file of any family. It calls the
+  detection code of each family crate and adds no format logic of its own.
+  Its tests include `src/detect_cases.rs` of each family and read every file
+  in a `fixtures` directory, and check that no sample matches more than one
+  family.
 - `anyformat_<family>` implements one format family. Today each family
   detects formats from the leading bytes of a file. The PDF family is
   different: it exposes `is_pdf` and `detect_version` instead of `detect`.
