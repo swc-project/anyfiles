@@ -277,6 +277,38 @@ const CACHE_SHIFT: u32 = 32 - CACHE_BITS;
 const CACHE_SIZE: usize = 1 << CACHE_BITS;
 const FIBONACCI: u32 = 0x9e37_79b1;
 
+/// Upper bounds of the HyAB distance of one step: two opaque colors that
+/// differ by at most 1 in each channel. Each entry `(v, bound)` holds for
+/// pairs whose channels are all `v` or more, up to the next entry. The
+/// `step_bounds_cover_every_step` test checks the bounds against all 2^24
+/// colors of this implementation.
+const STEP_BOUNDS: [(usize, f64); 24] = [
+    (0, 0.044664),
+    (1, 0.021306),
+    (2, 0.015339),
+    (3, 0.012403),
+    (4, 0.010756),
+    (5, 0.009616),
+    (6, 0.008663),
+    (7, 0.008087),
+    (8, 0.007591),
+    (16, 0.007169),
+    (32, 0.007152),
+    (48, 0.006993),
+    (64, 0.006794),
+    (80, 0.006605),
+    (96, 0.006434),
+    (112, 0.006282),
+    (128, 0.006148),
+    (144, 0.006028),
+    (160, 0.005920),
+    (176, 0.005822),
+    (192, 0.005733),
+    (208, 0.005651),
+    (224, 0.005575),
+    (240, 0.005505),
+];
+
 const TOE_K1: f64 = 0.206;
 const TOE_K2: f64 = 0.03;
 
@@ -421,9 +453,29 @@ fn oklab_hyab_delta(d_lr: f64, dl: f64, dm: f64, ds: f64, max_delta: f64) -> i8 
     if d_lr > 0.0 { -1 } else { 1 }
 }
 
+/// For each smallest channel value `v`, the largest Chebyshev distance
+/// between two opaque colors that is provably within `threshold`.
+///
+/// HyAB is a metric, so the distance of two colors is at most the sum of the
+/// distances of the steps between them. Two colors at a Chebyshev distance
+/// `d` have a path of `d` steps, and every color on the path has channels
+/// between the channels of the two colors. Thus, when all channels of the two
+/// colors are `v` or more, the distance is at most `d * bound(v)`. The margin
+/// covers the rounding of the floating-point comparison.
+fn step_limits(threshold: f64) -> [u8; 256] {
+    let mut limits = [0; 256];
+    for (i, &(start, bound)) in STEP_BOUNDS.iter().enumerate() {
+        let end = STEP_BOUNDS.get(i + 1).map_or(256, |&(next, _)| next);
+        let steps = (threshold * (1.0 - 1e-6) / bound).floor().clamp(0.0, 255.0);
+        limits[start..end].fill(steps as u8);
+    }
+    limits
+}
+
 pub(super) struct Pixelmatch8 {
     tables: &'static Tables,
     threshold: f64,
+    step_limits: [u8; 256],
     checkerboard: bool,
     cache_keys: Vec<u32>,
     cache_values: Vec<[f64; 4]>,
@@ -434,6 +486,7 @@ impl Pixelmatch8 {
         Self {
             tables: &TABLES,
             threshold: options.threshold,
+            step_limits: step_limits(options.threshold),
             checkerboard: options.checkerboard,
             cache_keys: Vec::new(),
             cache_values: Vec::new(),
@@ -495,6 +548,19 @@ fn read(img: &[u8], pos: usize) -> [u8; 4] {
 }
 
 impl Metric for Pixelmatch8 {
+    fn within_threshold(&self, p1: [u8; 4], p2: [u8; 4]) -> bool {
+        if p1[3] != 255 || p2[3] != 255 {
+            return false;
+        }
+        let mut distance = 0;
+        let mut min = 255;
+        for c in 0..3 {
+            distance = distance.max(p1[c].abs_diff(p2[c]));
+            min = min.min(p1[c]).min(p2[c]);
+        }
+        distance <= self.step_limits[usize::from(min)]
+    }
+
     fn delta(&mut self, img1: &[u8], img2: &[u8], pos: usize) -> i8 {
         let p1 = read(img1, pos);
         let p2 = read(img2, pos);
@@ -550,5 +616,123 @@ mod tests {
         for (x, bits) in cases {
             assert_eq!(js_cbrt(x).to_bits(), bits, "cbrt({x:e})");
         }
+    }
+
+    /// The HyAB distance of two opaque colors, as `oklab_hyab_delta`
+    /// computes it.
+    fn hyab(a: [f64; 4], b: [f64; 4]) -> f64 {
+        let (dl, dm, ds) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+        let da = 1.9779984951 * dl - 2.4285922050 * dm + 0.4505937099 * ds;
+        let db = 0.0259040371 * dl + 0.7827717662 * dm - 0.8086757660 * ds;
+        (a[3] - b[3]).abs() + (da * da + db * db).sqrt()
+    }
+
+    /// For each channel value `v`, the largest HyAB distance of two opaque
+    /// colors that differ by at most 1 in each channel and whose channels are
+    /// all `v` or more. Checks all 2^24 colors.
+    fn exact_step_bounds() -> Vec<f64> {
+        use rayon::prelude::*;
+        let plane = |r: usize| -> Vec<[f64; 4]> {
+            (0..1 << 16)
+                .map(|i| TABLES.opaque_lab(r as u8, (i >> 8) as u8, i as u8))
+                .collect()
+        };
+        // Each direction once: the first non-zero step is +1.
+        let mut directions = vec![(0, 0, 1)];
+        directions.extend((-1..=1).map(|db| (0, 1, db)));
+        directions.extend((-1..=1).flat_map(|dg| (-1..=1).map(move |db| (1, dg, db))));
+        let by_min = (0..256usize)
+            .into_par_iter()
+            .map(|r| {
+                let (current, next) = (plane(r), plane((r + 1).min(255)));
+                let mut by_min = vec![0.0f64; 256];
+                for g in 0..256i32 {
+                    for b in 0..256i32 {
+                        for &(dr, dg, db) in &directions {
+                            let (g2, b2) = (g + dg, b + db);
+                            if r + dr > 255 || !(0..256).contains(&g2) || !(0..256).contains(&b2) {
+                                continue;
+                            }
+                            let other = if dr == 0 { &current } else { &next };
+                            let d = hyab(
+                                current[(g * 256 + b) as usize],
+                                other[(g2 * 256 + b2) as usize],
+                            );
+                            let v = (r as i32).min(g).min(b).min(g2).min(b2) as usize;
+                            by_min[v] = by_min[v].max(d);
+                        }
+                    }
+                }
+                by_min
+            })
+            .reduce(
+                || vec![0.0; 256],
+                |a, b| a.iter().zip(&b).map(|(x, y)| x.max(*y)).collect(),
+            );
+        // The largest distance with all channels `v` or more.
+        let mut bounds = by_min;
+        for v in (0..255).rev() {
+            bounds[v] = bounds[v].max(bounds[v + 1]);
+        }
+        bounds
+    }
+
+    #[test]
+    fn step_bounds_cover_every_step() {
+        let exact = exact_step_bounds();
+        for (i, &(start, bound)) in STEP_BOUNDS.iter().enumerate() {
+            let end = STEP_BOUNDS.get(i + 1).map_or(256, |&(next, _)| next);
+            for (v, &exact) in exact.iter().enumerate().take(end).skip(start) {
+                assert!(bound >= exact, "v = {v}: {bound} < {exact}");
+            }
+        }
+    }
+
+    #[test]
+    fn step_limits_never_hide_a_difference() {
+        let mut rng = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        for threshold in [0.0, 0.01, 0.05, 0.1, 0.2, 0.5, 1.0] {
+            let options = CompareOptions {
+                threshold,
+                ..CompareOptions::default()
+            };
+            let mut metric = Pixelmatch8::new(&options);
+            let mut within = 0;
+            for _ in 0..200_000 {
+                let bits = next();
+                let p1 = [bits as u8, (bits >> 8) as u8, (bits >> 16) as u8, 255];
+                // A distance up to 32, often near the limit.
+                let shift =
+                    |c: u8, bits: u64| (i32::from(c) + (bits % 65) as i32 - 32).clamp(0, 255) as u8;
+                let p2 = [
+                    shift(p1[0], bits >> 24),
+                    shift(p1[1], bits >> 32),
+                    shift(p1[2], bits >> 40),
+                    255,
+                ];
+                if p1 == p2 || !metric.within_threshold(p1, p2) {
+                    continue;
+                }
+                within += 1;
+                assert_eq!(metric.delta(&p1, &p2, 0), 0, "{p1:?} {p2:?} {threshold}");
+            }
+            if threshold == 0.0 {
+                assert_eq!(within, 0);
+            } else if threshold >= 0.05 {
+                assert!(within > 0, "{threshold}");
+            }
+        }
+        let metric = Pixelmatch8::new(&CompareOptions::default());
+        // Semi-transparent colors use the exact metric.
+        assert!(!metric.within_threshold([90, 90, 90, 254], [90, 90, 91, 254]));
+        // Near black, one step can be over the default threshold of 0.1.
+        assert!(metric.within_threshold([0, 0, 0, 255], [1, 2, 0, 255]));
+        assert!(!metric.within_threshold([0, 0, 0, 255], [3, 0, 0, 255]));
     }
 }
