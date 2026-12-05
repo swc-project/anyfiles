@@ -98,7 +98,9 @@ async function readPrefix(reader, prefixLen) {
         await reader.cancel(error).catch(() => {})
         throw error
       }
-      chunks.push(chunk)
+      // Copy the chunk: an async iterable can reuse its buffer for the next
+      // chunk.
+      chunks.push(chunk.slice())
       length += chunk.length
     }
     prefix = concat(chunks, length)

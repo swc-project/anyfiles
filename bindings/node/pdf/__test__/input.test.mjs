@@ -117,3 +117,25 @@ test('isPdfStream reads only the first 1031 bytes', async () => {
   assert.equal(pulled, 1031)
   await stream.cancel()
 })
+
+test('isPdfStream keeps the bytes of a chunk that the input reuses', async () => {
+  // An async iterable that gives every chunk in the same buffer.
+  async function* reused(data, size) {
+    const buffer = new Uint8Array(size)
+    for (let offset = 0; offset < data.length; offset += size) {
+      const chunk = data.subarray(offset, offset + size)
+      buffer.set(chunk)
+      yield buffer.subarray(0, chunk.length)
+    }
+  }
+  for (const [index, data] of SAMPLES.entries()) {
+    const { result, stream } = await isPdfStream(reused(data, 4))
+    assert.equal(result, isPdf(data), `sample ${index}`)
+    const reader = stream.getReader()
+    const first = await reader.read()
+    if (!first.done) {
+      assert.deepEqual(Buffer.from(first.value), Buffer.from(data.subarray(0, first.value.length)), `sample ${index}`)
+    }
+    await reader.cancel()
+  }
+})

@@ -133,3 +133,25 @@ test('detectStream rejects bad input', async () => {
   }
   await assert.rejects(detectStream(strings()), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
 })
+
+test('detectStream keeps the bytes of a chunk that the input reuses', async () => {
+  // An async iterable that gives every chunk in the same buffer.
+  async function* reused(data, size) {
+    const buffer = new Uint8Array(size)
+    for (let offset = 0; offset < data.length; offset += size) {
+      const chunk = data.subarray(offset, offset + size)
+      buffer.set(chunk)
+      yield buffer.subarray(0, chunk.length)
+    }
+  }
+  for (const [index, data] of SAMPLES.entries()) {
+    const { result, stream } = await detectStream(reused(data, 4))
+    assert.deepEqual(result, detect(data), `sample ${index}`)
+    const reader = stream.getReader()
+    const first = await reader.read()
+    if (!first.done) {
+      assert.deepEqual(Buffer.from(first.value), Buffer.from(data.subarray(0, first.value.length)), `sample ${index}`)
+    }
+    await reader.cancel()
+  }
+})
