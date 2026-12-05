@@ -3,13 +3,15 @@
 //! This crate holds container-level helpers that more than one format family
 //! needs. For example, ISO BMFF (`ftyp`) is used by images (AVIF, HEIC), audio
 //! (M4A), and video (MP4, MOV). RIFF is used by images (WebP), audio (WAV), and
-//! video (AVI).
+//! video (AVI). The `source` module reads the leading bytes of a file without
+//! reading the whole file.
 
 #![deny(unsafe_code)]
 
 pub mod isobmff;
 mod macros;
 pub mod riff;
+pub mod source;
 
 /// A four-character code, such as an ISO BMFF brand or a RIFF form type.
 pub type FourCc = [u8; 4];
