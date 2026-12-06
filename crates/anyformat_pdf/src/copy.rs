@@ -44,12 +44,14 @@
 //! marked `TODO(layer 4b)` (outlines, page labels, article threads,
 //! optional content, the structure tree) and `TODO(layer 5)` (form fields).
 
+mod actions;
 mod analysis;
 
 use std::collections::HashMap;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
+use self::actions::Targets;
 pub(crate) use self::analysis::Source;
 use crate::error::{Error, Result};
 use crate::info::read_rotation;
@@ -305,6 +307,10 @@ impl<'s, 'a> Copier<'s, 'a> {
                 }
                 id => id,
             };
+            if self.targets(scope).is_dead_link(dict) {
+                occurrence.removed_annots = true;
+                continue;
+            }
             if let Some(&out) = id.and_then(|id| occurrence.overlay.get(&id)) {
                 occurrence.annots.push(out);
                 continue;
@@ -541,7 +547,28 @@ impl<'s, 'a> Copier<'s, 'a> {
         scope: usize,
         overlay: Option<&HashMap<ObjectId, ObjectId>>,
     ) -> Result<()> {
+        let targets = self.targets(scope);
+        let mut stack = vec![&mut *object];
+        while let Some(object) = stack.pop() {
+            match object {
+                Object::Dictionary(dict) => {
+                    targets.apply(dict);
+                    stack.extend(dict.iter_mut().map(|(_, value)| value));
+                }
+                Object::Array(items) => stack.extend(items.iter_mut()),
+                _ => {}
+            }
+        }
         self.map_refs(object, Domain::Scoped(scope), overlay)
+    }
+
+    /// The pages of a scope, to apply the rules of links and actions.
+    fn targets(&self, scope: usize) -> Targets<'_, 'a> {
+        let state = &self.scopes[scope];
+        Targets {
+            source: self.source(scope),
+            pages: &state.pages,
+        }
     }
 
     /// Maps the references of `object` to the output.
@@ -1039,6 +1066,149 @@ mod tests {
         assert_eq!(total, 100);
         // lopdf follows the tree too.
         assert_eq!(Document::load_mem(&out).unwrap().get_pages().len(), 100);
+    }
+
+    /// Three pages. Page 0 has a link to page 1, a link with a GoTo action
+    /// to page 2, a widget with a GoTo action to page 2, a URI link, a
+    /// remote GoTo link, and a page action to page 2. Page 1 has a link to
+    /// page 0. The open action shows page 2.
+    fn linked() -> Vec<u8> {
+        PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /OpenAction [5 0 R /Fit] >>",
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>")
+            .object(
+                3,
+                "<< /Type /Page /Parent 2 0 R /Contents 20 0 R \
+                 /Annots [10 0 R 11 0 R 12 0 R 13 0 R 14 0 R] \
+                 /AA << /O << /S /GoTo /D [5 0 R /Fit] >> >> >>",
+            )
+            .object(4, "<< /Type /Page /Parent 2 0 R /Annots [15 0 R] >>")
+            .object(5, "<< /Type /Page /Parent 2 0 R /Contents 21 0 R >>")
+            .object(10, "<< /Subtype /Link /Dest [4 0 R /XYZ 0 0 0] >>")
+            .object(11, "<< /Subtype /Link /A << /S /GoTo /D [5 0 R /Fit] >> >>")
+            .object(
+                12,
+                "<< /Subtype /Widget /FT /Btn /T (b) /A << /S /GoTo /D [5 0 R /Fit] >> >>",
+            )
+            .object(
+                13,
+                "<< /Subtype /Link /A << /S /URI /URI (https://example.com) >> >>",
+            )
+            .object(
+                14,
+                "<< /Subtype /Link /A << /S /GoToR /F (other.pdf) /D [0 /Fit] >> >>",
+            )
+            .object(15, "<< /Subtype /Link /Dest [3 0 R /Fit] >>")
+            .stream(20, "", b"(page-0) Tj")
+            .stream(21, "", b"(page-2) Tj")
+            .build("/Root 1 0 R")
+    }
+
+    /// The annotation dictionaries of a page of the output.
+    fn annotation_dicts(output: &Output, index: usize) -> Vec<Dictionary> {
+        output
+            .entry(index, b"Annots")
+            .map(|annots| annots.as_array().unwrap().clone())
+            .unwrap_or_default()
+            .iter()
+            .map(|annot| output.deref(annot).as_dict().unwrap().clone())
+            .collect()
+    }
+
+    fn subtype(dict: &Dictionary) -> &[u8] {
+        dict.get(b"Subtype").unwrap().as_name().unwrap()
+    }
+
+    #[test]
+    fn maps_links_and_destinations() {
+        let data = linked();
+        let out = select(&data, &[0, 1, 0]);
+        let output = Output::new(&out);
+        assert!(!contains(&out, b"(page-2) Tj"));
+        // The open action and the page action showed page 2.
+        assert!(!output.catalog().has(b"OpenAction"));
+        assert!(!output.page(0).has(b"AA"));
+        for index in [0, 2] {
+            let annots = annotation_dicts(&output, index);
+            let subtypes: Vec<_> = annots.iter().map(subtype).collect();
+            assert_eq!(subtypes, [b"Link".as_slice(), b"Widget", b"Link", b"Link"]);
+            // The link points at page 1 of the output.
+            let dest = annots[0].get(b"Dest").unwrap().as_array().unwrap();
+            assert_eq!(dest[0], Object::Reference(output.pages[1]));
+            // The widget stays without its action.
+            assert!(!annots[1].has(b"A"));
+            assert!(annots[1].has(b"T"));
+            // URI and remote GoTo actions do not change.
+            let uri = output
+                .deref(annots[2].get(b"A").unwrap())
+                .as_dict()
+                .unwrap();
+            assert_eq!(uri.get(b"S").unwrap().as_name().unwrap(), b"URI");
+            let remote = output
+                .deref(annots[3].get(b"A").unwrap())
+                .as_dict()
+                .unwrap();
+            assert_eq!(
+                remote.get(b"D").unwrap(),
+                &Object::Array(vec![0.into(), "Fit".into()])
+            );
+        }
+        // The link of page 1 points at the first occurrence of page 0.
+        let annots = annotation_dicts(&output, 1);
+        let dest = annots[0].get(b"Dest").unwrap().as_array().unwrap();
+        assert_eq!(dest[0], Object::Reference(output.pages[0]));
+
+        // All pages: everything stays.
+        let out = select(&data, &[0, 1, 2]);
+        let output = Output::new(&out);
+        let open = output
+            .catalog()
+            .get(b"OpenAction")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(open[0], Object::Reference(output.pages[2]));
+        assert_eq!(annotation_dicts(&output, 0).len(), 5);
+        assert!(output.page(0).has(b"AA"));
+    }
+
+    #[test]
+    fn maps_links_in_each_scope() {
+        let data = linked();
+        // The first part is separate and has no page 1, so its link to page
+        // 1 goes. The second part has its own pages.
+        let parts = [
+            Part {
+                separate: true,
+                ..part(0, &[0])
+            },
+            part(0, &[0, 1]),
+        ];
+        let out = merge(&[&data], &parts, None);
+        let output = Output::new(&out);
+        let first = annotation_dicts(&output, 0);
+        assert_eq!(first.len(), 3);
+        assert_eq!(subtype(&first[0]), b"Widget");
+        let second = annotation_dicts(&output, 1);
+        assert_eq!(second.len(), 4);
+        let dest = second[0].get(b"Dest").unwrap().as_array().unwrap();
+        assert_eq!(dest[0], Object::Reference(output.pages[2]));
+        let back = annotation_dicts(&output, 2);
+        let dest = back[0].get(b"Dest").unwrap().as_array().unwrap();
+        assert_eq!(dest[0], Object::Reference(output.pages[1]));
+
+        // Without `separate`, the parts share one scope: the link of the
+        // first part points at page 1 of the second part.
+        let parts = [part(0, &[0]), part(0, &[1])];
+        let out = merge(&[&data], &parts, None);
+        let output = Output::new(&out);
+        let first = annotation_dicts(&output, 0);
+        assert_eq!(first.len(), 4);
+        let dest = first[0].get(b"Dest").unwrap().as_array().unwrap();
+        assert_eq!(dest[0], Object::Reference(output.pages[1]));
     }
 
     #[test]
