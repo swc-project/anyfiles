@@ -133,8 +133,6 @@ impl PageRef {
     /// The value of `entry` that the nearest `/Pages` node above the page
     /// defines, as the file has it: a reference is not resolved. The copy
     /// engine writes it on a copy of a page that does not define `entry`.
-    // Only the tests use it until the copy engine does.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn inherited_value<'a>(
         &self,
         document: &'a Document,
@@ -170,6 +168,13 @@ pub(crate) struct PageNodes {
 }
 
 impl PageNodes {
+    /// The root and the `/Pages` nodes that the walk read.
+    pub(crate) fn ids(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        self.root
+            .into_iter()
+            .chain(self.counts.iter().map(|&(id, _)| id))
+    }
+
     /// Points the catalog `/Pages` at the root of the walk, and sets the
     /// `/Count` of each `/Pages` node to the number of pages that the walk
     /// found below it, so that a reader that uses `/Count` or does not

@@ -219,21 +219,28 @@ fn rotate(loaded: &mut Loaded, targets: &[Option<i64>], mode: RotateMode) {
         if !seen.insert(page.id) {
             continue;
         }
-        let current = match mode {
-            RotateMode::Add => page
-                .get(document, Inheritable::Rotate)
-                .map_or(0, read_rotation),
-            RotateMode::Set => 0,
-        };
-        // `rem_euclid` before the sum, so that no angle overflows.
-        let quarters = (i64::from(current / 90) + (angle / 90).rem_euclid(4)).rem_euclid(4);
-        rotations.push((page.id, quarters * 90));
+        let current = page
+            .get(document, Inheritable::Rotate)
+            .map_or(0, read_rotation);
+        rotations.push((page.id, rotated(current, angle, mode)));
     }
     for (id, rotation) in rotations {
         if let Ok(page) = loaded.document.get_dictionary_mut(id) {
             page.set("Rotate", Object::Integer(rotation));
         }
     }
+}
+
+/// The rotation of a page, 0, 90, 180, or 270, after `angle` (a multiple
+/// of 90) is applied with `mode` to its current rotation `current` (as
+/// [`read_rotation`] reads it).
+pub(crate) fn rotated(current: u16, angle: i64, mode: RotateMode) -> i64 {
+    let current = match mode {
+        RotateMode::Add => i64::from(current / 90),
+        RotateMode::Set => 0,
+    };
+    // `rem_euclid` before the sum, so that no angle overflows.
+    (current + (angle / 90).rem_euclid(4)).rem_euclid(4) * 90
 }
 
 #[cfg(test)]
@@ -307,6 +314,16 @@ mod tests {
             .iter()
             .map(|page| loaded.document.get_dictionary(page.id).unwrap().clone())
             .collect()
+    }
+
+    #[test]
+    fn computes_rotations() {
+        assert_eq!(super::rotated(90, 90, RotateMode::Add), 180);
+        assert_eq!(super::rotated(270, 180, RotateMode::Add), 90);
+        assert_eq!(super::rotated(90, -90, RotateMode::Add), 0);
+        assert_eq!(super::rotated(180, -450, RotateMode::Set), 270);
+        assert_eq!(super::rotated(0, i64::MIN / 90 * 90, RotateMode::Add), 0);
+        assert_eq!(super::rotated(270, 90 * 1_000_000_001, RotateMode::Add), 0);
     }
 
     #[test]
