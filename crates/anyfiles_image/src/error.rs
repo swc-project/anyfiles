@@ -62,7 +62,7 @@ impl CompareInput {
 }
 
 /// An error of the image API.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ImageError {
     /// The format is unknown, has no implementation of the operation, or is
@@ -123,6 +123,28 @@ pub enum ImageError {
         /// The error.
         error: Box<ImageError>,
     },
+    /// An error that one image of a list of images caused, for example a
+    /// file that is not valid. [`code`](Self::code) and
+    /// [`format`](Self::format) are the values of the inner error.
+    InImage {
+        /// The position of the image in the list, from 0.
+        index: usize,
+        /// The error.
+        error: Box<ImageError>,
+    },
+    /// An operation needs more memory than its limit, for example the
+    /// tables of Wu's quantizer.
+    MemoryLimit {
+        /// A description of the problem.
+        message: String,
+    },
+    /// The quality of a quantized image is less than the minimum.
+    Quality {
+        /// The quality that the result reached, from 0 to 100.
+        quality: f64,
+        /// The minimum quality, from 0 to 100.
+        min: f64,
+    },
 }
 
 impl ImageError {
@@ -130,7 +152,7 @@ impl ImageError {
     /// example `"ERR_IMAGE_DECODE"`.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Input { error, .. } => error.code(),
+            Self::Input { error, .. } | Self::InImage { error, .. } => error.code(),
             Self::UnsupportedFormat { .. } => "ERR_UNSUPPORTED_FORMAT",
             Self::Decode { .. } => "ERR_IMAGE_DECODE",
             Self::Encode { .. } => "ERR_IMAGE_ENCODE",
@@ -138,20 +160,24 @@ impl ImageError {
             Self::InvalidImage { .. } => "ERR_INVALID_IMAGE",
             Self::SizeMismatch { .. } => "ERR_IMAGE_SIZE_MISMATCH",
             Self::InvalidArgument { .. } => "ERR_INVALID_ARG_VALUE",
+            Self::MemoryLimit { .. } => "ERR_IMAGE_LIMIT",
+            Self::Quality { .. } => "ERR_IMAGE_QUALITY",
         }
     }
 
     /// Returns the format that the error is about, when there is one.
     pub fn format(&self) -> Option<ImageFormat> {
         match self {
-            Self::Input { error, .. } => error.format(),
+            Self::Input { error, .. } | Self::InImage { error, .. } => error.format(),
             Self::UnsupportedFormat { format, .. } => *format,
             Self::Decode { format, .. }
             | Self::Encode { format, .. }
             | Self::Limit { format, .. } => Some(*format),
             Self::InvalidImage { .. }
             | Self::SizeMismatch { .. }
-            | Self::InvalidArgument { .. } => None,
+            | Self::InvalidArgument { .. }
+            | Self::MemoryLimit { .. }
+            | Self::Quality { .. } => None,
         }
     }
 
@@ -164,11 +190,28 @@ impl ImageError {
         }
     }
 
-    /// Returns the error without the input of a comparison.
+    /// Returns the position of the image in a list of images that caused
+    /// the error, when the error is about one image of a list.
+    pub const fn index(&self) -> Option<usize> {
+        match self {
+            Self::InImage { index, .. } => Some(*index),
+            _ => None,
+        }
+    }
+
+    /// Returns the error without the input of a comparison and without the
+    /// position of an image in a list.
     pub fn without_input(&self) -> &Self {
         match self {
-            Self::Input { error, .. } => error.without_input(),
+            Self::Input { error, .. } | Self::InImage { error, .. } => error.without_input(),
             _ => self,
+        }
+    }
+
+    pub(crate) fn in_image(self, index: usize) -> Self {
+        Self::InImage {
+            index,
+            error: Box::new(self),
         }
     }
 
@@ -224,6 +267,12 @@ impl fmt::Display for ImageError {
             ),
             Self::InvalidArgument { message } => f.write_str(message),
             Self::Input { input, error } => write!(f, "input {}: {error}", input.as_str()),
+            Self::InImage { index, error } => write!(f, "image {index}: {error}"),
+            Self::MemoryLimit { message } => f.write_str(message),
+            Self::Quality { quality, min } => write!(
+                f,
+                "the quality {quality:.2} of the result is less than the minimum {min}"
+            ),
         }
     }
 }
