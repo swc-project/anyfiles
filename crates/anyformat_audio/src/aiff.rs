@@ -123,9 +123,11 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     };
     stream.set_sample_frames(u64::from(common.sample_frames) * frames_per_count);
     if is_pcm {
+        // Each sample point takes whole bytes, for example 3 bytes for 20
+        // bits.
         let bits = match codec {
             Some(Codec::Alaw | Codec::Ulaw) => 8,
-            _ => common.bits_per_sample,
+            _ => common.bits_per_sample.div_ceil(8) * 8,
         };
         stream.bitrate =
             bitrate(f64::from(sample_rate) * f64::from(common.channels) * f64::from(bits));
@@ -218,6 +220,18 @@ mod tests {
         let kinds: Vec<_> = info.tag_blocks.iter().map(|b| b.kind).collect();
         assert_eq!(kinds, [TagBlockKind::AiffText, TagBlockKind::Id3v2]);
         assert_eq!(info.tag_blocks[0].entries.len(), 2);
+    }
+
+    #[test]
+    fn counts_whole_bytes_for_the_bitrate() {
+        // 20 bits in each sample, stored in 3 bytes.
+        let mut comm = 1u16.to_be_bytes().to_vec();
+        comm.extend(44_100u32.to_be_bytes());
+        comm.extend(20u16.to_be_bytes());
+        comm.extend(RATE_44100);
+        let info = read_info(&file(b"AIFF", &comm, &[]), &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.bits_per_sample, Some(20));
+        assert_eq!(info.bitrate, Some(44_100 * 24));
     }
 
     #[test]
