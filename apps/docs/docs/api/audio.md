@@ -386,9 +386,13 @@ function reads only the byte ranges that it needs: the headers and the tags,
 for an Ogg file, the last page, and for a fragmented M4A file, the header of
 each fragment. The size of the audio data does not change the time of the
 call. The function reads the whole file only for an MP3 file
-without a Xing or VBRI header when `duration` is `'exact'`, and for a chained
-Ogg file: a file with streams one after the other. The duration of a chained
-file is the sum of the durations of its streams.
+without a Xing or VBRI header when `duration` is `'exact'`, for a chained
+Ogg file: a file with streams one after the other, and for an Ogg file with
+more than one stream at the start, for example a video stream. A Skeleton
+stream does not count. The duration of a chained file is the sum of the
+durations of its streams. In a file with more than one stream at the start,
+the function reads the first audio stream, and the bitrate counts only its
+pages.
 
 When `pictures` is not `'data'`, the function does not read the picture data
 of FLAC and M4A files, or of an ID3v2 tag that is larger than 64 KiB. An ID3v2

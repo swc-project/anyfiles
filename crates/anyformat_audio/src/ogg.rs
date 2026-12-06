@@ -145,21 +145,28 @@ fn read_packets(
 const AUDIO_HEADERS: [&[u8]; 4] = [b"\x01vorbis", b"OpusHead", b"\x7fFLAC", b"Speex   "];
 
 /// Returns the serial number of the first audio stream in the
-/// beginning-of-stream pages at `start`. A file can have other streams
-/// before it, for example Skeleton or Theora.
-fn audio_serial(cx: &mut Context<'_, '_>, start: u64) -> Result<Option<u32>> {
+/// beginning-of-stream pages at `start`, and whether the first link has
+/// more than one stream other than Skeleton. A file can have other streams
+/// before the audio stream, for example Skeleton or Theora.
+fn audio_serial(cx: &mut Context<'_, '_>, start: u64) -> Result<(Option<u32>, bool)> {
+    let mut serial = None;
+    let mut streams = 0;
     let mut offset = start;
     while let Some(page) = read_page(cx, offset)? {
         if page.header_type & 0x02 == 0 {
             break;
         }
         let head = cx.input.peek(page.body, 8)?;
-        if AUDIO_HEADERS.iter().any(|h| head.starts_with(h)) {
-            return Ok(Some(page.serial));
+        // A Skeleton stream has only header packets.
+        if !head.starts_with(b"fishead\0") {
+            streams += 1;
+        }
+        if serial.is_none() && AUDIO_HEADERS.iter().any(|h| head.starts_with(h)) {
+            serial = Some(page.serial);
         }
         offset = page.end();
     }
-    Ok(None)
+    Ok((serial, streams > 1))
 }
 
 /// Returns the granule position of the last page of the stream `serial`,
@@ -196,10 +203,10 @@ struct Link {
     pre_skip: u64,
     /// The granule position of the last page of the stream.
     granule: u64,
-    /// The size of the header pages of the stream: the pages before the
-    /// first page with a granule position. The header pages of the first
-    /// link are not used.
-    header_bytes: u64,
+    /// The size of the audio pages of the stream: the pages after the
+    /// header pages, which are the pages before the first page with a
+    /// granule position.
+    audio_bytes: u64,
     in_headers: bool,
 }
 
@@ -231,7 +238,7 @@ fn link_header(header: &[u8]) -> Option<(u32, u64)> {
 
 /// Reads the page headers from `start` to the end, and returns the audio
 /// stream of each link. Reads the whole file, so use it only for a file
-/// that is chained.
+/// that is chained or has more than one stream.
 fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
     let mut links: Vec<Link> = Vec::new();
     let mut offset = start;
@@ -255,7 +262,7 @@ fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
                     sample_rate,
                     pre_skip,
                     granule: 0,
-                    header_bytes: size,
+                    audio_bytes: 0,
                     in_headers: true,
                 });
                 group_has_audio = true;
@@ -269,10 +276,10 @@ fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
         // The header pages have the granule position 0. A page in which
         // no packet ends has none (all bits set).
         if link.in_headers && (page.granule == 0 || page.granule == u64::MAX) {
-            link.header_bytes += size;
             continue;
         }
         link.in_headers = false;
+        link.audio_bytes += size;
         if page.granule != u64::MAX {
             link.granule = page.granule;
         }
@@ -288,7 +295,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let mut header_count = 1;
     // Go through all the header packets, so that the bitrate does not
     // count them. Skip the packets that the options do not need.
-    let Some(serial) = audio_serial(cx, start)? else {
+    let (Some(serial), multiplexed) = audio_serial(cx, start)? else {
         return cx.invalid("the file has no Vorbis, Opus, FLAC, or Speex stream");
     };
     let (packets, headers_end) = read_packets(cx, start, serial, |index, first| {
@@ -412,12 +419,14 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let mut links = Vec::new();
     if stream.codec.is_some() {
         let (granule, last_serial) = last_granule(cx, serial)?;
-        // The last page of a chained file is in another stream. The last
-        // page of a file with a video stream can also be in another stream.
-        if last_serial.is_some_and(|s| s != serial) {
+        // The last page of a chained file is in another stream. In a file
+        // with more than one stream, for example video, the pages of the
+        // other streams are not audio data, and the last page of the audio
+        // stream can be far from the end.
+        if multiplexed || last_serial.is_some_and(|s| s != serial) {
             links = chain_links(cx, start)?;
         }
-        if links.len() > 1 {
+        if !links.is_empty() {
             if links
                 .iter()
                 .all(|l| Some(l.sample_rate) == stream.sample_rate)
@@ -435,16 +444,16 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         }
     }
     if stream.duration.is_some() {
-        // The average bitrate of the pages after the headers. The header
-        // pages of the other links can have pictures too.
-        let later_headers: u64 = links.iter().skip(1).map(|l| l.header_bytes).sum();
+        // The average bitrate of the audio pages: the pages after the
+        // headers. The header pages of the other links can have pictures
+        // too, and the other streams are not audio.
+        let audio_bytes = if links.is_empty() {
+            cx.input.len().saturating_sub(headers_end)
+        } else {
+            links.iter().map(|l| l.audio_bytes).sum()
+        };
         let nominal = stream.bitrate.take();
-        stream.set_bitrate_from_size(
-            cx.input
-                .len()
-                .saturating_sub(headers_end)
-                .saturating_sub(later_headers),
-        );
+        stream.set_bitrate_from_size(audio_bytes);
         stream.bitrate = stream.bitrate.or(nominal);
     }
     Ok(stream)
@@ -643,8 +652,9 @@ mod tests {
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.sample_frames, Some(48_000 * 5));
         assert_eq!(info.duration, Some(5.0));
-        // The bitrate does not count the header pages of either link.
-        let first_audio = page_offset(&data, 5) - page_offset(&data, 2);
+        // The bitrate does not count the header pages of either link, or
+        // the page of the other stream.
+        let first_audio = page_offset(&data, 5) - page_offset(&data, 3);
         let audio = first_audio + data.len() - page_offset(&data, 7);
         assert_eq!(info.bitrate, bitrate(audio as f64 * 8.0 / 5.0));
         // The tags of the first link.
@@ -661,6 +671,39 @@ mod tests {
         assert_eq!(info.sample_frames, None);
         assert_eq!(info.duration, Some(6.0));
         assert!(info.duration_exact);
+    }
+
+    #[test]
+    fn reads_multiplexed_files() {
+        // Two Vorbis streams that begin together. The second one continues
+        // for more than 1 MiB after the last page of the first one.
+        let vorbis = |serial: u32, title: &str| {
+            let mut ident = b"\x01vorbis\0\0\0\0\x01".to_vec();
+            ident.extend(44_100u32.to_le_bytes());
+            ident.extend([0; 16]);
+            let mut tags = b"\x03vorbis".to_vec();
+            tags.extend(comment(&[&format!("TITLE={title}")]));
+            (
+                page(0x02, 0, serial, &[&ident]),
+                page(0, 0, serial, &[&tags, b"\x05vorbis"]),
+            )
+        };
+        let (ident_a, tags_a) = vorbis(1, "A");
+        let (ident_b, tags_b) = vorbis(2, "B");
+        let mut data = [ident_a, ident_b, tags_a, tags_b].concat();
+        data.extend(page(0, 44_100, 1, &[&[0; 100]]));
+        data.extend(page(0, 44_100, 2, &[&[0; 300]]));
+        data.extend(page(0x04, 88_200, 1, &[&[0; 100]]));
+        for i in 0..20 {
+            data.extend(page(0, 88_200 * (i + 2), 2, &[&[0; 60_000]]));
+        }
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.sample_frames, Some(88_200));
+        assert_eq!(info.duration, Some(2.0));
+        // The two audio pages of the first stream: 128 bytes each.
+        assert_eq!(info.bitrate, Some(256 * 8 / 2));
+        assert_eq!(info.tags[&TagKey::Title], ["A"]);
+        assert_eq!(info.tag_blocks.len(), 1);
     }
 
     #[test]
