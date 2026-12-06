@@ -1,6 +1,8 @@
 //! Geometric operations on raw images: resize, crop, and the bounds of the
 //! pixels with a minimum alpha.
 
+use fearless_simd::{Level, Simd, dispatch};
+
 use crate::error::{Dimensions, ImageError};
 use crate::raw::{MAX_DIMENSION, PixelFormat, RawImage, RawImageRef, Rect, alloc_data};
 
@@ -232,13 +234,18 @@ fn resize_box(image: RawImageRef<'_>, target: Dimensions, out: &mut Vec<u8>) {
     let max_count = longest(&x_spans).unwrap_or(1) as u64 * longest(&y_spans).unwrap_or(1) as u64;
     // 32-bit sums are faster. Use them when the largest sum fits.
     if max_count * 255 <= u64::from(u32::MAX) {
-        box_sums::<u32>(image, &x_spans, &y_spans, out);
+        dispatch!(Level::new(), simd => box_sums::<_, u32>(simd, image, &x_spans, &y_spans, out));
     } else {
-        box_sums::<u64>(image, &x_spans, &y_spans, out);
+        dispatch!(Level::new(), simd => box_sums::<_, u64>(simd, image, &x_spans, &y_spans, out));
     }
 }
 
-fn box_sums<T>(
+/// The sums of [`resize_box`]. `dispatch!` compiles the function for each
+/// SIMD level of the CPU, and the compiler vectorizes the loops. The sums
+/// are integers, so the results are the same on each level.
+#[inline(always)]
+fn box_sums<S: Simd, T>(
+    _simd: S,
     image: RawImageRef<'_>,
     x_spans: &[(usize, usize)],
     y_spans: &[(usize, usize)],
@@ -509,8 +516,8 @@ mod tests {
             let image = rng.image(sw, sh);
             let (xs, ys) = (box_spans(sw, tw), box_spans(sh, th));
             let (mut narrow, mut wide) = (Vec::new(), Vec::new());
-            box_sums::<u32>(image.as_ref(), &xs, &ys, &mut narrow);
-            box_sums::<u64>(image.as_ref(), &xs, &ys, &mut wide);
+            dispatch!(Level::new(), simd => box_sums::<_, u32>(simd, image.as_ref(), &xs, &ys, &mut narrow));
+            dispatch!(Level::new(), simd => box_sums::<_, u64>(simd, image.as_ref(), &xs, &ys, &mut wide));
             assert_eq!(narrow, wide);
             assert_eq!(wide, reference_box(image.as_ref(), tw, th));
         }
