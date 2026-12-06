@@ -224,7 +224,9 @@ the repository stores no registry token.
   the platform packages in the workflow, and the main package lists them in
   `optionalDependencies`. The plain JavaScript packages in `packages/`, for
   example `@swc/anyformat-utils`, are published before the bindings.
-- PyPI: each family has abi3 wheels for each platform and an sdist.
+- PyPI: each family has an sdist and, for each platform, an abi3 wheel and a
+  wheel for each free-threaded CPython (3.14t and 3.15t). abi3 does not
+  support free-threaded builds.
 
 The release builds compile the standard library from source without its
 `backtrace` feature, which makes each native module about 200 KiB smaller.

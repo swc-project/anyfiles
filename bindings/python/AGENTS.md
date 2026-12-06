@@ -31,8 +31,16 @@ All of these files are hand-written.
   Do not import `_native` directly.
 - The packages use the abi3 ABI (`abi3-py310`) and support Python 3.10 and
   later. Do not use newer Python syntax in `__init__.py` or the tests.
+- The packages also support the free-threaded builds 3.14t and 3.15t. abi3
+  does not support them, so the Publish workflow builds a version-specific
+  wheel for each. Keep the native modules thread-safe, and do not set
+  `gil_used = true` on a `#[pymodule]`: on a free-threaded Python, it
+  enables the GIL. A test of each package checks that the GIL stays
+  disabled. Prefer `frozen` classes, and use `OnceLock` or `Mutex` for
+  state that changes.
 - `.cargo/config.toml` in the repository root lets plain Cargo commands build
-  these crates without a Python interpreter. Do not remove it.
+  these crates without linking libpython. Do not remove it, and do not set
+  `PYO3_NO_PYTHON` in it: the comment in the file tells why.
 - `README.md` is the project description on PyPI (`readme` in
   `pyproject.toml`). Use absolute URLs in it, because PyPI does not resolve
   relative links. When you change what a package does, update its README.
@@ -46,6 +54,9 @@ All of these files are hand-written.
   `pnpm turbo run test --filter=@swc/anyformat-<family>-python`. uv builds the
   extension module before pytest runs. uv must be installed.
 - Test all packages: `pnpm turbo run test --filter='./bindings/python/*'`.
+- Test with another Python, for example a free-threaded build: set
+  `UV_PYTHON`, for example `UV_PYTHON=3.14t`. uv downloads the Python if it
+  is not installed.
 - Build a wheel: `pnpm turbo run build --filter=@swc/anyformat-<family>-python`.
   The wheel goes to `dist/`.
 

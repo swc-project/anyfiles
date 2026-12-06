@@ -35,10 +35,13 @@ recognized, it returns `None`.
 
 ## Requirements
 
-CPython 3.10 or later. PyPI has wheels for Linux (x86_64 and aarch64, glibc
-and musl), macOS (x86_64 and arm64), and Windows (x64 and arm64). On other
-platforms, pip builds the package from the source distribution, which needs a
-Rust toolchain.
+CPython 3.10 or later. The package also supports the free-threaded builds of
+CPython 3.14 and 3.15 (3.14t and 3.15t). It does not enable the GIL, and you
+can call its functions from many threads at the same time.
+
+PyPI has wheels for Linux (x86_64 and aarch64, glibc and musl), macOS (x86_64
+and arm64), and Windows (x64 and arm64). On other platforms, pip builds the
+package from the source distribution, which needs a Rust toolchain.
 
 ## Other anyformat packages
 

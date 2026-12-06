@@ -2,7 +2,9 @@
 
 ## Requirements
 
-Python 3.10 or later.
+Python 3.10 or later. The packages also support the free-threaded builds of
+Python 3.14 and 3.15 (3.14t and 3.15t). They do not enable the GIL, and you can
+call their functions from many threads at the same time.
 
 ## Install a package
 
