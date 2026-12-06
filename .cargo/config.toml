@@ -5,3 +5,8 @@
 # maturin overrides them with the configuration of the target interpreter.
 PYO3_BUILD_EXTENSION_MODULE = "1"
 PYO3_NO_PYTHON = "1"
+
+[build]
+# Share the monomorphized generic functions of upstream crates instead of
+# instantiating them again in each crate. This flag needs a nightly compiler.
+rustflags = ["-Zshare-generics=yes"]
