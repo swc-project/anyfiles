@@ -1044,3 +1044,9 @@ def test_image_hash_measures_the_distance() -> None:
         ImageHash("07000000000")
     with pytest.raises(ValueError, match="hexadecimal"):
         ImageHash("xyz")
+
+
+def test_the_package_publishes_the_third_party_notices_of_the_hash_code() -> None:
+    package = Path(__file__).resolve().parents[1]
+    source = package.parents[2] / "crates/anyformat_image/THIRD_PARTY_NOTICES.md"
+    assert (package / "THIRD_PARTY_NOTICES.md").read_text() == source.read_text()

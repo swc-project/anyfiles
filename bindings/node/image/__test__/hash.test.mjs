@@ -93,3 +93,11 @@ test('hashDistanceSync counts the bits that differ', () => {
   assert.throws(() => hashDistanceSync('xyz', 'abc'), invalid(/hexadecimal/))
   assert.throws(() => hashDistanceSync(a, 1), { code: 'ERR_INVALID_ARG_TYPE' })
 })
+
+test('the package publishes the third-party notices of the hash code', () => {
+  const copy = readFileSync(new URL('../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../../../../crates/anyformat_image/THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8')
+  assert.equal(copy, source)
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.ok(pkg.files.includes('THIRD_PARTY_NOTICES.md'))
+})

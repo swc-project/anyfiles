@@ -14,7 +14,8 @@
     "index.js",
     "index.d.ts",
     "binding.js",
-    "binding.d.ts"
+    "binding.d.ts",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "napi": {
     "binaryName": "anyformat-image",

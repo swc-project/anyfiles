@@ -7,7 +7,9 @@
 //! `Image.frombytes("RGBA", (width, height), data)` with Pillow 13.0,
 //! SciPy 1.18, PyWavelets 1.10, and NumPy 2.5 on x86-64. The modules port
 //! the parts of these libraries that the hashes use, with the same order of
-//! the floating-point operations.
+//! the floating-point operations. `THIRD_PARTY_NOTICES.md` in the crate
+//! directory holds the licenses of the ported code. The Node.js and Python
+//! packages publish copies of it.
 
 mod dct;
 mod numpy;
