@@ -29,8 +29,9 @@ from the leading bytes of a file. The packages of each family use it for
 crate of the family (`crates/anyformat_<family>`).
 
 The image family also decodes and encodes PNG, compares images pixel by
-pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0, and
-resizes and crops images. It replaces pngjs and pixelmatch. See the [image API reference](https://anyformat.swc.rs/api/image)
+pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0,
+calculates the structural similarity (SSIM) of images, and resizes and crops
+images. It replaces pngjs and pixelmatch. See the [image API reference](https://anyformat.swc.rs/api/image)
 and [Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/migrate-from-pngjs-and-pixelmatch).
 The Rust crates are not published to crates.io yet.
 

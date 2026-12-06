@@ -2,8 +2,8 @@
 
 The image family identifies image formats from the leading bytes of a file.
 For PNG, it also reads the metadata, decodes, and encodes. It compares two
-images pixel by pixel with the same results as pixelmatch, and it resizes and
-crops images. Together, these functions replace pngjs and pixelmatch. See
+images pixel by pixel with the same results as pixelmatch, calculates the
+structural similarity (SSIM) of two images, and resizes and crops images. Together, these functions replace pngjs and pixelmatch. See
 [Migrate from pngjs and pixelmatch](../guide/migrate-from-pngjs-and-pixelmatch).
 
 | Language | Package                | Module                 |
@@ -46,6 +46,7 @@ crops images. Together, these functions replace pngjs and pixelmatch. See
 | Decode the file at a path to pixels    | `decodeFile` / `decodeFileSync`               | `decode_file`          |
 | Encode pixels to a file                | `encode` / `encodeSync`                       | `encode`               |
 | Compare two images or files            | `compareImages` / `compareImagesSync`         | `compare_images`       |
+| Calculate the SSIM of two images       | `ssim` / `ssimSync`                           | `ssim`                 |
 | Resize an image                        | `resize` / `resizeSync`                       | `resize`               |
 | Copy a rectangle of an image           | `crop` / `cropSync`                           | `crop`                 |
 | Find the bounds of opaque pixels       | `alphaBounds` / `alphaBoundsSync`             | `alpha_bounds`         |
@@ -53,7 +54,7 @@ crops images. Together, these functions replace pngjs and pixelmatch. See
 ### Asynchronous calls and threads
 
 - In Node.js, `detectFile`, `readImageInfo`, `readImageInfoFile`, `decode`,
-  `decodeFile`, `encode`, `compareImages`, `resize`, `crop`, and
+  `decodeFile`, `encode`, `compareImages`, `ssim`, `resize`, `crop`, and
   `alphaBounds` return a
   `Promise` and run on the libuv thread pool, so they do not block the
   event loop. Their `Sync` forms return the value directly. `detect`,
@@ -71,6 +72,8 @@ crops images. Together, these functions replace pngjs and pixelmatch. See
   It decodes the two inputs at the same time, and it compares bands of rows
   in parallel. It compares an image of about 65536 pixels or fewer on one
   thread, because the start of parallel work costs more than it saves.
+  `ssim` also decodes the two inputs at the same time, and it filters rows in
+  parallel in the same way.
 - The parallel work runs on one global [rayon](https://docs.rs/rayon) thread
   pool, which has one thread for each CPU core by default. To change the
   number of threads, set the `RAYON_NUM_THREADS` environment variable before
@@ -1075,6 +1078,119 @@ still makes the checks of the `decode` options that need only the header,
 for example `formats` and `maxPixels`. In this case, it does not find errors
 in the image data.
 
+## `ssim`
+
+Calculates the structural similarity (SSIM) of two images. Each input is a
+raw image or an encoded file. The result is one score from -1 to 1, where 1
+means identical. Use it to test image codecs and rendering, with a pass
+threshold that is less sensitive to noise than a count of different pixels.
+
+### Node.js
+
+```ts
+function ssim(a: ImageInput, b: ImageInput, options?: SsimOptions | null): Promise<SsimResult>
+function ssimSync(a: ImageInput, b: ImageInput, options?: SsimOptions | null): SsimResult
+
+interface SsimOptions {
+  /** Return the SSIM map as a raw grayscale image. Default: false. */
+  map?: boolean | null
+  decode?: DecodeOptions | null
+}
+```
+
+In TypeScript, with `map: true`, the result is an `SsimResultWithMap`, where
+`map` is not `null`.
+
+```js
+import { readFile } from 'node:fs/promises'
+import { ssim } from '@swc/anyformat-image'
+
+const result = await ssim(await readFile('expected.png'), await readFile('actual.png'))
+if (result.ssim < 0.98) throw new Error(`SSIM is ${result.ssim}`)
+```
+
+### Python
+
+```python
+def ssim(
+    a: RawImage | Buffer,
+    b: RawImage | Buffer,
+    *,
+    map: bool | None = False,
+    decode: DecodeOptions | None = None,
+) -> SsimResult
+```
+
+```python
+from pathlib import Path
+
+import anyformat_image
+
+result = anyformat_image.ssim(
+    Path("expected.png").read_bytes(),
+    Path("actual.png").read_bytes(),
+)
+assert result.ssim >= 0.98, result.ssim
+```
+
+The inputs are the same as the inputs of [`compareImages`](#compareimages).
+
+### SSIM options
+
+| Node.js  | Python   | Default | Description                                                                                            |
+| -------- | -------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| `map`    | `map`    | `false` | Return the SSIM map in `map`.                                                                          |
+| `decode` | `decode` | `null`  | The [decode options](#decode-options) for inputs that are encoded files. In Python, a `DecodeOptions`. |
+
+### SSIM result
+
+| Node.js | Python | Type                | Description                                                                                                                                                   |
+| ------- | ------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ssim`  | `ssim` | `number`            | The mean SSIM, from -1 to 1. 1 means identical.                                                                                                               |
+| `map`   | `map`  | Raw image or `null` | An `rgba8` image of the same size as the inputs. Each pixel is `round(clamp(ssim, 0, 1) * 255)` in R, G, and B, and 255 in A. `null` unless `map` is `true`. |
+
+The map shows the SSIM of the window around each pixel: white where the
+images are similar, and dark where they are different. It includes the
+pixels near the edges, which the mean does not include.
+
+### Algorithm
+
+The function follows Wang et al., 2004, with these settings:
+
+- It composites each pixel over white with straight alpha. Then it
+  calculates the luma with the ITU-R BT.601 weights, `0.299 R + 0.587 G +
+  0.114 B`, as a floating-point value from 0 to 255. A transparent pixel and
+  an opaque white pixel give the same luma.
+- The window is a Gaussian window with sigma 1.5 and truncation 3.5, which
+  is 11 × 11 pixels. At the edges, the filter reflects the image.
+- `K1` is 0.01, `K2` is 0.03, the data range is 255, and the covariance is
+  the population covariance.
+- The mean is over the pixels that are 5 or more pixels from each edge.
+
+These are the settings of
+`skimage.metrics.structural_similarity(a, b, gaussian_weights=True, sigma=1.5, use_sample_covariance=False, data_range=255)`
+in scikit-image, on the luma of the two images. The result is within 1e-6 of
+the result of scikit-image.
+
+The images must have the same size, or the function fails with
+`ERR_IMAGE_SIZE_MISMATCH`, as `compareImages` does. Each side must be 11
+pixels or more, or the function fails with `ERR_INVALID_ARG_VALUE` (Python:
+`ValueError`).
+
+### SSIM and `compareImages`
+
+- `compareImages` counts the pixels whose color difference is more than a
+  threshold. Each pixel is the same or different. A small change in many
+  pixels, for example noise or a different compression, can make many
+  different pixels.
+- `ssim` gives one score for the perceived similarity. It compares the
+  mean, the contrast, and the structure of the luma in a window around each
+  pixel, so small noise lowers the score a little. It does not compare
+  colors: two images with the same luma give 1.
+- Use `compareImages` when the pixels must be the same, for example in
+  screenshot tests. Use `ssim` when the images can differ a little, for
+  example after lossy encoding or on a different renderer.
+
 ## `resize`
 
 Resizes an image. The input is a raw image or an encoded file. The result is
@@ -1306,7 +1422,7 @@ that is not valid raises `TypeError`, and the other errors are subclasses of
 a `format` property in Node.js and a `format` attribute in Python when the
 format is known. In Python, `format` is `None` when the format is unknown.
 
-When one input of `compareImages` causes the error, the error also has an
+When one input of `compareImages` or `ssim` causes the error, the error also has an
 `input` property (Python: attribute) with the value `'a'` or `'b'`, and the
 message starts with `input a:` or `input b:`. Examples are an encoded file
 that is not valid and, in Node.js, a raw image with data of a wrong length.

@@ -34,8 +34,8 @@ leading bytes of a file and returns the format and its MIME type. It does not
 use the file name or the file extension.
 
 The image family also decodes and encodes PNG files, compares two images
-pixel by pixel with the same results as pixelmatch, and resizes and crops
-images. It replaces pngjs and
+pixel by pixel with the same results as pixelmatch, calculates the
+structural similarity (SSIM) of two images, and resizes and crops images. It replaces pngjs and
 pixelmatch. See [Migrate from pngjs and pixelmatch](./migrate-from-pngjs-and-pixelmatch).
 
 Decoding, encoding, and conversion will be added to the other families.
