@@ -1258,7 +1258,7 @@ pub fn compare_images(
 /// Options of `ssim`.
 #[napi(object, object_to_js = false)]
 pub struct SsimOptions {
-    /// Return the SSIM map as a raw grayscale image.
+    /// Return the SSIM map: a raw 'rgba8' image with gray pixels.
     pub map: Option<bool>,
     /// The decode options for inputs that are encoded files.
     pub decode: Option<DecodeOptions>,
@@ -1325,8 +1325,10 @@ impl SsimJob {
     }
 }
 
-/// Calculates the structural similarity (SSIM) of two images that are raw
-/// images or encoded files.
+/// Calculates the structural similarity (SSIM) of two images.
+///
+/// Each input is a raw image or an encoded file. The images must have the
+/// same size, and each side must be 11 pixels or more.
 #[napi(
     ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null"
 )]

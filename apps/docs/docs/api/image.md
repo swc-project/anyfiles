@@ -1092,7 +1092,7 @@ function ssim(a: ImageInput, b: ImageInput, options?: SsimOptions | null): Promi
 function ssimSync(a: ImageInput, b: ImageInput, options?: SsimOptions | null): SsimResult
 
 interface SsimOptions {
-  /** Return the SSIM map as a raw grayscale image. Default: false. */
+  /** Return the SSIM map, a raw 'rgba8' image with gray pixels. Default: false. */
   map?: boolean | null
   decode?: DecodeOptions | null
 }

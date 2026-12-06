@@ -428,7 +428,7 @@ export declare function compareImagesSync(
 export declare function compareImagesSync(a: ImageInput, b: ImageInput, options?: CompareOptions | null): CompareResult
 
 export interface SsimOptions {
-  /** Return the SSIM map as a raw grayscale image in `map`. Default: false. */
+  /** Return the SSIM map, a raw 'rgba8' image with gray pixels, in `map`. Default: false. */
   map?: boolean | null | undefined
   /** The decode options for inputs that are encoded files. */
   decode?: DecodeOptions | null | undefined

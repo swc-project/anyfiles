@@ -375,7 +375,7 @@ export declare function ssim(a: Uint8Array | RawImageInput, b: Uint8Array | RawI
 
 /** Options of `ssim`. */
 export interface SsimOptions {
-  /** Return the SSIM map as a raw grayscale image. */
+  /** Return the SSIM map: a raw 'rgba8' image with gray pixels. */
   map?: boolean
   /** The decode options for inputs that are encoded files. */
   decode?: DecodeOptions
@@ -390,8 +390,10 @@ export interface SsimResult {
 }
 
 /**
- * Calculates the structural similarity (SSIM) of two images that are raw
- * images or encoded files.
+ * Calculates the structural similarity (SSIM) of two images.
+ *
+ * Each input is a raw image or an encoded file. The images must have the
+ * same size, and each side must be 11 pixels or more.
  */
 export declare function ssimSync(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null): SsimResult
 
