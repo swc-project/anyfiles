@@ -8,7 +8,9 @@
 #![deny(unsafe_code)]
 
 mod error;
+mod ranges;
 mod selection;
 
 pub use error::{Error, ErrorKind, Result};
+pub use ranges::{MAX_PAGE_COUNT, parse_page_ranges};
 pub use selection::{PageRange, SelectionItem, has_page_index, resolve_selection};
