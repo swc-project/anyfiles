@@ -32,6 +32,13 @@ The image family also decodes and encodes PNG, compares images pixel by
 pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0, and
 resizes and crops images. It replaces pngjs and pixelmatch. See the [image API reference](https://anyformat.swc.rs/api/image)
 and [Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/migrate-from-pngjs-and-pixelmatch).
+
+The audio family also reads the codec, the duration, the sample rate, the
+channels, the bitrate, the tags, and the pictures of MP3, M4A, FLAC, WAV,
+AIFF, Ogg Vorbis, Opus, and Ogg FLAC files, without decoding the audio. It
+replaces pure-Python tag readers such as tinytag, and it releases the GIL, so
+Python threads read files in parallel. See the [audio API reference](https://anyformat.swc.rs/api/audio).
+
 The Rust crates are not published to crates.io yet.
 
 ## Repository layout

@@ -25,6 +25,7 @@ name = "anyformat_audio_node"
 version = "0.2.0"
 dependencies = [
  "anyformat",
+ "anyformat_audio",
  "napi",
  "napi-build",
  "napi-derive",
@@ -35,6 +36,7 @@ name = "anyformat_audio_python"
 version = "0.2.0"
 dependencies = [
  "anyformat",
+ "anyformat_audio",
  "pyo3",
  "pyo3-build-config",
 ]
