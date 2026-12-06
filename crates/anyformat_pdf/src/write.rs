@@ -197,7 +197,7 @@ const OBJECTS_PER_STREAM: usize = 100;
 const DIGEST_LEN: usize = 16;
 
 /// The largest offset that a cross-reference table can hold (10 digits).
-const MAX_TABLE_OFFSET: usize = 9_999_999_999;
+const MAX_TABLE_OFFSET: u64 = 9_999_999_999;
 
 /// Writes `doc` as a new PDF file.
 ///
@@ -458,7 +458,7 @@ fn write_with_table(
         offsets.push(push_indirect(out, number, object)?);
     }
     let xref_offset = out.len();
-    if xref_offset > MAX_TABLE_OFFSET {
+    if xref_offset as u64 > MAX_TABLE_OFFSET {
         return Err(Error::unsupported(
             "the output is too large for a cross-reference table; write object streams",
         ));
