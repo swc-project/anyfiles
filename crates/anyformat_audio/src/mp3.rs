@@ -251,7 +251,10 @@ fn free_len(data: &[u8], at: usize, header: &FrameHeader) -> Option<u32> {
                     && next.channel_mode == header.channel_mode
             })
     })?;
-    u32::try_from(next - at).ok()?.checked_sub(header.padding)
+    u32::try_from(next - at)
+        .ok()?
+        .checked_sub(header.padding)
+        .filter(|&len| len > 0)
 }
 
 /// Finds the first frame: a valid header followed by a header of the same
@@ -497,6 +500,19 @@ pub(crate) mod tests {
         };
         let info = read_info(&data, &exact).unwrap();
         assert_eq!(info.sample_frames, Some(100 * 1152));
+
+        // A Layer I frame with padding whose next header is 4 bytes later:
+        // the frame has no data, so it is not a frame.
+        let mut data = HEADER.to_vec();
+        data.resize(1000, 0);
+        data.extend([0xff, 0xff, 0x02, 0x00, 0xff, 0xff, 0x00, 0x00]);
+        data.resize(2000, 0);
+        for options in [ReadInfoOptions::default(), exact] {
+            assert_eq!(
+                read_info(&data, &options).unwrap_err().code(),
+                "ERR_AUDIO_DECODE"
+            );
+        }
     }
 
     #[test]
