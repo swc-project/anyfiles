@@ -2,15 +2,16 @@
 //!
 //! The crate reads the metadata of images, decodes and encodes them,
 //! compares images pixel by pixel, calculates the structural similarity
-//! (SSIM) of images, and resizes and crops images. The
-//! `anyformat` crate detects image formats (`anyformat::image`) and defines
-//! [`ImageFormat`].
+//! (SSIM) of images, resizes and crops images, and computes perceptual
+//! hashes. The `anyformat` crate detects image formats (`anyformat::image`)
+//! and defines [`ImageFormat`].
 
 #![deny(unsafe_code)]
 
 mod codec;
 pub mod compare;
 mod error;
+pub mod hash;
 mod io;
 mod orientation;
 pub mod png;
