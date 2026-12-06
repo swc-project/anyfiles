@@ -836,5 +836,8 @@ function __napiStampBindingTarget(exportsObject, target) {
 module.exports.__napiBindingTarget = __napiStampBindingTarget(nativeBinding, __napiLoadedBindingTarget)
 module.exports = nativeBinding
 module.exports.detect = nativeBinding.detect
+module.exports.detectFile = nativeBinding.detectFile
+module.exports.detectFileSync = nativeBinding.detectFileSync
+module.exports.detectPrefixLenSync = nativeBinding.detectPrefixLenSync
 module.exports.detectSync = nativeBinding.detectSync
 module.exports.listSupportedFormats = nativeBinding.listSupportedFormats

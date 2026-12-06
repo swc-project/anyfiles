@@ -2,8 +2,11 @@
 
 #![deny(clippy::all)]
 
+use std::io;
+
+use anyformat::source::errno_name;
 use anyformat::{Family, Format};
-use napi::bindgen_prelude::{AsyncTask, Env, Error, Result, Status, Task};
+use napi::bindgen_prelude::{AsyncTask, Env, Error, JsObjectValue, JsValue, Result, Status, Task};
 use napi_derive::napi;
 
 /// A file format identified by `detect`, with its family.
@@ -97,6 +100,88 @@ pub fn detect(data: &[u8], families: Option<Vec<String>>) -> Result<AsyncTask<De
         prefix: data[..len].to_vec(),
         families,
     }))
+}
+
+/// The number of leading bytes that `detect` needs to give its final result
+/// for this input: the largest value of the families. The value can grow
+/// when more bytes are available. The maximum value is 16 MiB.
+///
+/// `families` limits the count to these families. The value is 0 when
+/// `families` is empty.
+#[napi]
+pub fn detect_prefix_len_sync(data: &[u8], families: Option<Vec<String>>) -> Result<u32> {
+    let families = parse_families(families)?;
+    let len = anyformat::detect_prefix_len_in(data, &families);
+    Ok(u32::try_from(len).unwrap_or(u32::MAX))
+}
+
+/// Makes a JavaScript `Error` for an I/O error on the file at `path`. The
+/// `code` is the Node.js errno name, for example `ENOENT`, or `ERR_IO` when
+/// the error has no such name.
+fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
+    let build = || -> Result<Error> {
+        let code = errno_name(&error);
+        let message = match code {
+            Some(code) => format!("{code}: {error}, '{path}'"),
+            None => format!("{error}, '{path}'"),
+        };
+        let mut object = env.create_error(Error::from_reason(message))?;
+        object.set_named_property("code", code.unwrap_or("ERR_IO"))?;
+        object.set_named_property("path", path)?;
+        Ok(Error::from_unknown_without_coercion(object.to_unknown()))
+    };
+    build().unwrap_or_else(|error| error)
+}
+
+/// Identifies the format of the file at `path`. Reads only the leading bytes
+/// that `detectPrefixLenSync` asks for.
+///
+/// `families` limits the detection to these families. Returns `null` when
+/// the format is not recognized.
+#[napi]
+pub fn detect_file_sync(
+    env: Env,
+    path: String,
+    families: Option<Vec<String>>,
+) -> Result<Option<DetectedFile>> {
+    let families = parse_families(families)?;
+    anyformat::detect_file_in(&path, &families)
+        .map(|format| format.map(DetectedFile::from))
+        .map_err(|error| io_error(&env, error, &path))
+}
+
+pub struct DetectFileTask {
+    path: String,
+    families: Vec<Family>,
+}
+
+impl Task for DetectFileTask {
+    type Output = io::Result<Option<Format>>;
+    type JsValue = Option<DetectedFile>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat::detect_file_in(&self.path, &self.families))
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        output
+            .map(|format| format.map(DetectedFile::from))
+            .map_err(|error| io_error(&env, error, &self.path))
+    }
+}
+
+/// Identifies the format of the file at `path` on the thread pool. Reads
+/// only the leading bytes that `detectPrefixLenSync` asks for.
+///
+/// `families` limits the detection to these families. Returns `null` when
+/// the format is not recognized.
+#[napi(ts_return_type = "Promise<DetectedFile | null>")]
+pub fn detect_file(
+    path: String,
+    families: Option<Vec<String>>,
+) -> Result<AsyncTask<DetectFileTask>> {
+    let families = parse_families(families)?;
+    Ok(AsyncTask::new(DetectFileTask { path, families }))
 }
 
 /// Returns every format that `detect` can return.

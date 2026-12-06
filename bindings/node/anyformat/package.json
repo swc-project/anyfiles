@@ -46,6 +46,9 @@
     "build:debug": "napi build --platform --js binding.js --dts binding.d.ts",
     "test": "node --test"
   },
+  "dependencies": {
+    "@swc/anyformat-utils": "workspace:*"
+  },
   "devDependencies": {
     "@emnapi/core": "catalog:",
     "@emnapi/runtime": "catalog:",

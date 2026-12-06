@@ -36,6 +36,34 @@ export interface DetectedFile {
 }
 
 /**
+ * Identifies the format of the file at `path` on the thread pool. Reads
+ * only the leading bytes that `detectPrefixLenSync` asks for.
+ *
+ * `families` limits the detection to these families. Returns `null` when
+ * the format is not recognized.
+ */
+export declare function detectFile(path: string, families?: Array<string> | undefined | null): Promise<DetectedFile | null>
+
+/**
+ * Identifies the format of the file at `path`. Reads only the leading bytes
+ * that `detectPrefixLenSync` asks for.
+ *
+ * `families` limits the detection to these families. Returns `null` when
+ * the format is not recognized.
+ */
+export declare function detectFileSync(path: string, families?: Array<string> | undefined | null): DetectedFile | null
+
+/**
+ * The number of leading bytes that `detect` needs to give its final result
+ * for this input: the largest value of the families. The value can grow
+ * when more bytes are available. The maximum value is 16 MiB.
+ *
+ * `families` limits the count to these families. The value is 0 when
+ * `families` is empty.
+ */
+export declare function detectPrefixLenSync(data: Uint8Array, families?: Array<string> | undefined | null): number
+
+/**
  * Identifies the format of `data` from its leading bytes. Tries the
  * families in the order image, video, audio, font, pdf, office, and returns
  * the first match.

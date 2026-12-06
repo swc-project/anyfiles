@@ -4,9 +4,10 @@
 //
 // `napi build` generates `binding.js` and `binding.d.ts`. This file selects the
 // exports of the generated binding that are the public API, and checks the
-// arguments of `detect` and `detectSync`.
+// arguments of its functions.
 
 const binding = require('./binding.js')
+const { streamFunction, toPath } = require('@swc/anyformat-utils')
 
 const supportedFormats = Object.freeze(
   binding.listSupportedFormats().map((format) =>
@@ -84,6 +85,31 @@ function detectSync(data, options) {
   return binding.detectSync(...detectArgs(data, options))
 }
 
+function detectPrefixLenSync(data, options) {
+  return binding.detectPrefixLenSync(...detectArgs(data, options))
+}
+
+async function detectFile(path, options) {
+  return binding.detectFile(toPath(path, binding), familiesOf(options))
+}
+
+function detectFileSync(path, options) {
+  return binding.detectFileSync(toPath(path, binding), familiesOf(options))
+}
+
+async function detectStream(stream, options) {
+  const families = familiesOf(options)
+  const fn = streamFunction(
+    (prefix) => binding.detectPrefixLenSync(prefix, families),
+    (prefix) => binding.detectSync(prefix, families),
+  )
+  return fn(stream)
+}
+
 module.exports.detect = detect
 module.exports.detectSync = detectSync
+module.exports.detectPrefixLenSync = detectPrefixLenSync
+module.exports.detectFile = detectFile
+module.exports.detectFileSync = detectFileSync
+module.exports.detectStream = detectStream
 module.exports.supportedFormats = supportedFormats

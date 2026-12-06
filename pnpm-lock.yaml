@@ -201,6 +201,10 @@ importers:
         version: 2.1.6(@rspack/core@2.3.5(@swc/helpers@0.5.24))(micromark-util-types@2.0.3)(micromark@4.0.3)
 
   bindings/node/anyformat:
+    dependencies:
+      '@swc/anyformat-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
     devDependencies:
       '@emnapi/core':
         specifier: 'catalog:'

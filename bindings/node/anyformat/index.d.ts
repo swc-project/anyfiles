@@ -1,5 +1,9 @@
 // The public type definitions of @swc/anyformat. See index.js.
 
+/// <reference types="node" />
+
+import type { ReadableStream } from 'node:stream/web'
+
 /** A format family. */
 export type Family = 'image' | 'audio' | 'video' | 'font' | 'pdf' | 'office'
 
@@ -22,7 +26,7 @@ export interface DetectedFile {
   extensions: string[]
 }
 
-/** The options of `detect` and `detectSync`. */
+/** The options of the detection functions. */
 export interface DetectOptions {
   /** Limit the detection to these families. Default: every family. */
   families?: readonly Family[] | null
@@ -40,6 +44,52 @@ export declare function detect(data: Uint8Array, options?: DetectOptions | null)
 
 /** The synchronous form of `detect`. */
 export declare function detectSync(data: Uint8Array, options?: DetectOptions | null): DetectedFile | null
+
+/**
+ * The number of leading bytes that `detect` needs to give its final result
+ * for this input: the largest value of the families in `options.families`.
+ * The value can grow when more bytes are available. The maximum value is
+ * 16 MiB. The value is 0 when `options.families` is empty.
+ */
+export declare function detectPrefixLenSync(data: Uint8Array, options?: DetectOptions | null): number
+
+/**
+ * Identifies the format of the file at `path` on the thread pool. Reads only
+ * the leading bytes that `detectPrefixLenSync` asks for.
+ *
+ * Returns `null` when the format is not recognized. Rejects with an `Error`
+ * whose `code` is the errno name, for example `ENOENT`, when the file cannot
+ * be read.
+ */
+export declare function detectFile(path: string | URL, options?: DetectOptions | null): Promise<DetectedFile | null>
+
+/**
+ * Identifies the format of the file at `path`. Reads only the leading bytes
+ * that `detectPrefixLenSync` asks for.
+ *
+ * Returns `null` when the format is not recognized.
+ */
+export declare function detectFileSync(path: string | URL, options?: DetectOptions | null): DetectedFile | null
+
+/** The result of `detectStream`. */
+export interface DetectStreamResult {
+  /** The format, or `null` when the format is not recognized. */
+  result: DetectedFile | null
+  /** A stream that gives all of the bytes of the input. */
+  stream: ReadableStream<Uint8Array>
+}
+
+/**
+ * Identifies the format of a stream. Reads chunks until it has the bytes
+ * that `detectPrefixLenSync` asks for or the input ends.
+ *
+ * The returned `stream` gives all of the bytes of the input, including the
+ * bytes that the function read. Use it in place of the input stream.
+ */
+export declare function detectStream(
+  stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+  options?: DetectOptions | null,
+): Promise<DetectStreamResult>
 
 /**
  * Every format that `detect` can return, grouped by family in the order that

@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ReadableStream } from 'node:stream/web'
+import { after, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
-import { detect, detectSync, supportedFormats } from '../index.js'
+import {
+  detect,
+  detectFile,
+  detectFileSync,
+  detectPrefixLenSync,
+  detectStream,
+  detectSync,
+  supportedFormats,
+} from '../index.js'
 
 const encoder = new TextEncoder()
 
@@ -155,4 +168,128 @@ test('returns a result that matches an entry of supportedFormats', () => {
     )
     assert.deepEqual(result, { ...entry, extensions: [...entry.extensions] })
   }
+})
+
+// An MP3 file that starts with an ID3v2 tag: a header of 10 bytes and a body
+// of 100000 bytes. The audio family needs the whole tag and 4096 more bytes.
+const ID3_LEN = 10 + 100000
+const MP3 = Buffer.concat([
+  Buffer.from('ID3\x04\0\0\x00\x06\x0d\x20', 'latin1'),
+  Buffer.alloc(ID3_LEN - 10),
+  Buffer.from('\xff\xfb\x90\x00', 'latin1'),
+  Buffer.alloc(8192),
+])
+
+const SAMPLES = [PNG, M4A, MP4, PDF, MP3, encoder.encode('plain text'), new Uint8Array()]
+
+test('detectPrefixLenSync gives the largest prefix of the families', () => {
+  assert.equal(detectPrefixLenSync(MP3), ID3_LEN + 4096)
+  assert.ok(detectPrefixLenSync(MP3, { families: ['image'] }) < 1024)
+  assert.equal(detectPrefixLenSync(MP3, { families: [] }), 0)
+  assert.equal(detectSync(MP3)?.format, 'mp3')
+  assert.equal(detectSync(MP3.subarray(0, detectPrefixLenSync(MP3)))?.format, 'mp3')
+  assert.throws(() => detectPrefixLenSync('text'), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(() => detectPrefixLenSync(PNG, { families: ['zip'] }), { code: 'ERR_INVALID_ARG_VALUE' })
+})
+
+const dir = mkdtempSync(join(tmpdir(), 'anyformat-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+
+test('detectFile gives the result of detectSync on the bytes of the file', async () => {
+  for (const [index, data] of SAMPLES.entries()) {
+    const path = join(dir, `sample-${index}`)
+    writeFileSync(path, data)
+    const expected = detectSync(data)
+    assert.deepEqual(await detectFile(path), expected, `sample ${index}`)
+    assert.deepEqual(detectFileSync(path), expected, `sample ${index}`)
+    assert.deepEqual(await detectFile(pathToFileURL(path)), expected, `sample ${index}`)
+    for (const families of [['image'], ['audio', 'pdf'], []]) {
+      const limited = detectSync(data, { families })
+      assert.deepEqual(await detectFile(path, { families }), limited, `sample ${index}`)
+      assert.deepEqual(detectFileSync(path, { families }), limited, `sample ${index}`)
+    }
+  }
+})
+
+test('detectFile accepts a path relative to the working directory', async () => {
+  writeFileSync(join(dir, 'relative'), PNG)
+  const cwd = process.cwd()
+  process.chdir(dir)
+  try {
+    assert.equal((await detectFile('relative'))?.format, 'png')
+    assert.equal(detectFileSync('relative')?.format, 'png')
+  } finally {
+    process.chdir(cwd)
+  }
+})
+
+test('detectFile reports I/O errors and arguments of a wrong type', async () => {
+  const path = join(dir, 'missing')
+  await assert.rejects(detectFile(path), { code: 'ENOENT', path })
+  assert.throws(() => detectFileSync(path), { code: 'ENOENT', path })
+  await assert.rejects(detectFile(42), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(() => detectFileSync(null), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  await assert.rejects(detectFile(new URL('https://example.com/a')), { code: 'ERR_INVALID_URL_SCHEME' })
+  await assert.rejects(detectFile(path, { families: 'image' }), { code: 'ERR_INVALID_ARG_TYPE' })
+})
+
+test('detectFile reports a directory', { skip: process.platform === 'win32' }, async () => {
+  await assert.rejects(detectFile(dir), { code: 'EISDIR' })
+  assert.throws(() => detectFileSync(dir), { code: 'EISDIR' })
+})
+
+// Gives `data` in chunks of `size` bytes, and counts the chunks that it gave.
+function chunked(data, size) {
+  const counter = { chunks: 0 }
+  async function* generate() {
+    for (let offset = 0; offset < data.length; offset += size) {
+      counter.chunks += 1
+      yield data.subarray(offset, offset + size)
+    }
+  }
+  return { iterable: generate(), counter }
+}
+
+async function readAll(stream) {
+  const chunks = []
+  for await (const chunk of stream) chunks.push(chunk)
+  return Buffer.concat(chunks)
+}
+
+test('detectStream gives the result of detectSync and all of the bytes', async () => {
+  for (const [index, data] of SAMPLES.entries()) {
+    for (const families of [undefined, ['image'], ['audio'], []]) {
+      const options = families === undefined ? undefined : { families }
+      const { iterable } = chunked(data, 1000)
+      const { result, stream } = await detectStream(iterable, options)
+      assert.deepEqual(result, detectSync(data, options), `sample ${index}`)
+      assert.deepEqual(await readAll(stream), Buffer.from(data), `sample ${index}`)
+    }
+  }
+})
+
+test('detectStream reads only the prefix that the families need', async () => {
+  const { iterable, counter } = chunked(MP3, 1000)
+  const { result } = await detectStream(iterable, { families: ['image'] })
+  assert.equal(result, null)
+  // The image family needs 64 bytes: one chunk.
+  assert.equal(counter.chunks, 1)
+
+  const all = chunked(MP3, 1000)
+  assert.equal((await detectStream(all.iterable)).result?.format, 'mp3')
+  assert.equal(all.counter.chunks, Math.ceil((ID3_LEN + 4096) / 1000))
+})
+
+test('detectStream accepts a ReadableStream and rejects bad input', async () => {
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(PNG))
+      controller.close()
+    },
+  })
+  assert.equal((await detectStream(stream)).result?.format, 'png')
+  await assert.rejects(detectStream('text'), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  await assert.rejects(detectStream(chunked(PNG, 4).iterable, { families: ['zip'] }), {
+    code: 'ERR_INVALID_ARG_VALUE',
+  })
 })
