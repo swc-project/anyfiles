@@ -59,6 +59,16 @@ test('hashImage takes one algorithm and a raw image', async () => {
   assert.deepEqual(await hashImage(data, { algorithm: 'dhash', hashSize: 16 }), expected)
   assert.deepEqual(hashImageSync(decodeSync(data), { algorithm: 'dhash', hashSize: 16 }), expected)
   assert.deepEqual(hashImageSync(data, { hashes: [] }), [])
+  // The items are read by index, whatever the `map` method or the species of the array.
+  const shadowed = [{ algorithm: 'dhash', hashSize: 16 }]
+  shadowed.map = undefined
+  assert.deepEqual(hashImageSync(data, { hashes: shadowed }), [expected])
+  class Specs extends Array {
+    static get [Symbol.species]() {
+      return Uint16Array
+    }
+  }
+  assert.deepEqual(hashImageSync(data, { hashes: Specs.from([{ algorithm: 'dhash', hashSize: 16 }]) }), [expected])
 })
 
 test('hashImage checks the options', async () => {

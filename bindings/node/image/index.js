@@ -163,14 +163,19 @@ const checkInputs = (args) => {
 const checkInput = (args) => {
   args[0] = normalizeImageInput('image', args[0])
 }
-// Returns plain copies of the items of `options.hashes`.
+// Returns plain copies of the items of `options.hashes`. Reads the items by
+// index into a plain array, so that a `map` method or the species of an array
+// subclass has no effect.
 function normalizeHashSpecs(name, value) {
   if (!Array.isArray(value)) throw invalidType(`"${name}" property`, 'an array of objects', value)
-  return value.map((item, index) => {
+  const items = []
+  for (let index = 0; index < value.length; index++) {
+    const item = value[index]
     const itemName = `${name}[${index}]`
     if (item === undefined || item === null) throw invalidType(`"${itemName}" property`, 'an object', item)
-    return normalizeOptions(item, HASH_SPEC, itemName)
-  })
+    items.push(normalizeOptions(item, HASH_SPEC, itemName))
+  }
+  return items
 }
 
 // Checks the arguments of `hashImage`. The options argument is required.
