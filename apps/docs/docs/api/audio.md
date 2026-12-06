@@ -390,6 +390,13 @@ without a Xing or VBRI header when `duration` is `'exact'`, and for a chained
 Ogg file: a file with streams one after the other. The duration of a chained
 file is the sum of the durations of its streams.
 
+When `pictures` is not `'data'`, the function does not read the picture data
+of FLAC and M4A files, or of an ID3v2 tag that is larger than 64 KiB. An ID3v2
+tag with unsynchronisation, or with a compressed picture frame, is read
+whole. In Ogg Vorbis and Opus files, a
+picture is part of the comment header, so the function reads it with the
+other tags.
+
 ### Node.js
 
 ```ts
