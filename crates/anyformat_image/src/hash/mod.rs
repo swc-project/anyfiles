@@ -639,17 +639,21 @@ impl<'a> Images<'a> {
                 };
                 let s = scale as usize;
                 let pixels = &self.resized(s, s).data;
+                let mut values = wavelet::zeros(s * s)?;
+                for (value, &pixel) in values.iter_mut().zip(pixels) {
+                    *value = f64::from(pixel) / 255.0;
+                }
                 let mut data = Array2 {
                     rows: s,
                     columns: s,
-                    data: pixels.iter().map(|&p| f64::from(p) / 255.0).collect(),
+                    data: values,
                 };
                 let ll_max_level = scale.trailing_zeros();
                 let level = hash_size.trailing_zeros();
                 if remove_max_haar_ll {
-                    data = wavelet::remove_haar_ll(&data, ll_max_level);
+                    data = wavelet::remove_haar_ll(data, ll_max_level)?;
                 }
-                let low = wavelet::approximation(&data, wavelet, ll_max_level - level);
+                let low = wavelet::approximation(data, wavelet, ll_max_level - level)?;
                 let median = numpy::median(&low.data);
                 let bits: Vec<bool> = low.data.iter().map(|&value| value > median).collect();
                 ImageHash::from_bits(algorithm, low.rows, low.columns, &bits)

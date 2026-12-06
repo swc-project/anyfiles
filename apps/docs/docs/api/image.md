@@ -1568,8 +1568,10 @@ option value cannot use too much memory:
   4, every `hashSize` up to 250 and 256 is valid, except the prime numbers
   from 137 to 241.
 - For `'whash'`, the image scale is 4096 or less. At 4096, one call uses
-  about 700 MB of memory. Without `imageScale`, an image with a shorter side
-  of 8192 pixels or more fails. Set `imageScale` for such an image.
+  about 700 MB of memory. When that memory is not available, the call fails
+  with `ERR_INVALID_IMAGE` (Python: `InvalidImageError`). Without
+  `imageScale`, an image with a shorter side of 8192 pixels or more fails.
+  Set `imageScale` for such an image.
 
 ### Result
 

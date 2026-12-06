@@ -5,6 +5,8 @@
 //! `dwtn` and `idwtn` in PyWavelets 1.10, so that the results are the same,
 //! bit for bit.
 
+use crate::error::ImageError;
+
 /// A wavelet of `whash`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Wavelet {
@@ -179,6 +181,21 @@ fn upsample_add(input: &[f64], filter: &[f64], output: &mut [f64]) {
     }
 }
 
+/// Makes a vector of `len` zeros. Returns an error, and does not abort, when
+/// the memory is not available. An array of `whash` at the image scale 4096
+/// has 128 MiB.
+pub(crate) fn zeros(len: usize) -> Result<Vec<f64>, ImageError> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(len).map_err(|_| {
+        ImageError::invalid_image(format!(
+            "cannot allocate {} bytes for the wavelet transform of whash",
+            len.saturating_mul(size_of::<f64>())
+        ))
+    })?;
+    data.resize(len, 0.0);
+    Ok(data)
+}
+
 /// Applies `line` to each line of `array` along `axis` (0: the columns, 1:
 /// the rows), and makes an array with `out_len` values along the axis.
 fn along_axis(
@@ -186,7 +203,7 @@ fn along_axis(
     axis: usize,
     out_len: usize,
     mut line: impl FnMut(&[f64], &mut [f64]),
-) -> Array2 {
+) -> Result<Array2, ImageError> {
     let (rows, columns) = if axis == 0 {
         (out_len, array.columns)
     } else {
@@ -195,7 +212,7 @@ fn along_axis(
     let mut out = Array2 {
         rows,
         columns,
-        data: vec![0.0; rows * columns],
+        data: zeros(rows * columns)?,
     };
     if axis == 1 {
         for (input, output) in array
@@ -219,7 +236,7 @@ fn along_axis(
             }
         }
     }
-    out
+    Ok(out)
 }
 
 fn axis_len(array: &Array2, axis: usize) -> usize {
@@ -227,7 +244,7 @@ fn axis_len(array: &Array2, axis: usize) -> usize {
 }
 
 /// `dwt_axis`: one filter of the decomposition along an axis.
-fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Array2 {
+fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Result<Array2, ImageError> {
     let out_len = (axis_len(array, axis) + filter.len() - 1) / 2;
     along_axis(array, axis, out_len, |input, output| {
         downsample(input, filter, output);
@@ -236,11 +253,11 @@ fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Array2 {
 
 /// `idwt_axis` of the Haar wavelet: the sum of the reconstructions of `lo`
 /// and `hi` along an axis.
-fn idwt_axis_haar(lo: &Array2, hi: &Array2, axis: usize) -> Array2 {
+fn idwt_axis_haar(lo: &Array2, hi: &Array2, axis: usize) -> Result<Array2, ImageError> {
     let out_len = 2 * axis_len(lo, axis);
     let a = along_axis(lo, axis, out_len, |input, output| {
         upsample_add(input, &HAAR_LO, output);
-    });
+    })?;
     // `idwt_axis` adds the detail to the output of the approximation, value
     // by value.
     let mut index = 0;
@@ -261,13 +278,17 @@ fn idwt_axis_haar(lo: &Array2, hi: &Array2, axis: usize) -> Array2 {
 }
 
 /// The approximation of `wavedec2(data, wavelet, level=level)`: `coeffs[0]`.
-pub(crate) fn approximation(data: &Array2, wavelet: Wavelet, level: u32) -> Array2 {
+pub(crate) fn approximation(
+    data: Array2,
+    wavelet: Wavelet,
+    level: u32,
+) -> Result<Array2, ImageError> {
     let lo = wavelet.dec_lo();
-    let mut a = data.clone();
+    let mut a = data;
     for _ in 0..level {
-        a = dwt_axis(&dwt_axis(&a, lo, 0), lo, 1);
+        a = dwt_axis(&dwt_axis(&a, lo, 0)?, lo, 1)?;
     }
-    a
+    Ok(a)
 }
 
 /// The details of one level of the Haar decomposition: the keys `ad`, `da`,
@@ -280,17 +301,17 @@ struct Details {
 
 /// `waverec2(wavedec2(data, "haar", level), "haar")` with `coeffs[0]` set to
 /// zero, as `whash` does with `remove_max_haar_ll`.
-pub(crate) fn remove_haar_ll(data: &Array2, level: u32) -> Array2 {
-    let mut a = data.clone();
+pub(crate) fn remove_haar_ll(data: Array2, level: u32) -> Result<Array2, ImageError> {
+    let mut a = data;
     let mut details = Vec::with_capacity(level as usize);
     for _ in 0..level {
-        let lo0 = dwt_axis(&a, &HAAR_LO, 0);
-        let hi0 = dwt_axis(&a, &HAAR_DEC_HI, 0);
-        let aa = dwt_axis(&lo0, &HAAR_LO, 1);
+        let lo0 = dwt_axis(&a, &HAAR_LO, 0)?;
+        let hi0 = dwt_axis(&a, &HAAR_DEC_HI, 0)?;
+        let aa = dwt_axis(&lo0, &HAAR_LO, 1)?;
         details.push(Details {
-            ad: dwt_axis(&lo0, &HAAR_DEC_HI, 1),
-            da: dwt_axis(&hi0, &HAAR_LO, 1),
-            dd: dwt_axis(&hi0, &HAAR_DEC_HI, 1),
+            ad: dwt_axis(&lo0, &HAAR_DEC_HI, 1)?,
+            da: dwt_axis(&hi0, &HAAR_LO, 1)?,
+            dd: dwt_axis(&hi0, &HAAR_DEC_HI, 1)?,
         });
         a = aa;
     }
@@ -301,11 +322,11 @@ pub(crate) fn remove_haar_ll(data: &Array2, level: u32) -> Array2 {
     }
     for detail in details.iter().rev() {
         // `idwtn` reconstructs along the last axis first.
-        let lo = idwt_axis_haar(&a, &detail.ad, 1);
-        let hi = idwt_axis_haar(&detail.da, &detail.dd, 1);
-        a = idwt_axis_haar(&lo, &hi, 0);
+        let lo = idwt_axis_haar(&a, &detail.ad, 1)?;
+        let hi = idwt_axis_haar(&detail.da, &detail.dd, 1)?;
+        a = idwt_axis_haar(&lo, &hi, 0)?;
     }
-    a
+    Ok(a)
 }
 
 #[cfg(test)]
@@ -329,7 +350,7 @@ mod tests {
     #[test]
     fn haar_averages_blocks() {
         let data = array(4, 4, |r, c| (r * 4 + c) as f64);
-        let a = approximation(&data, Wavelet::Haar, 2);
+        let a = approximation(data.clone(), Wavelet::Haar, 2).unwrap();
         assert_eq!((a.rows, a.columns), (1, 1));
         assert!((a.data[0] - 7.5 * 4.0).abs() < 1e-12);
     }
@@ -337,9 +358,9 @@ mod tests {
     #[test]
     fn db4_extends_the_signal() {
         let data = array(16, 16, |r, c| ((r * 7 + c * 3) % 11) as f64);
-        let a = approximation(&data, Wavelet::Db4, 1);
+        let a = approximation(data.clone(), Wavelet::Db4, 1).unwrap();
         assert_eq!((a.rows, a.columns), (11, 11));
-        let a = approximation(&data, Wavelet::Db4, 3);
+        let a = approximation(data.clone(), Wavelet::Db4, 3).unwrap();
         assert_eq!((a.rows, a.columns), (8, 8));
     }
 
@@ -347,7 +368,7 @@ mod tests {
     fn removing_the_ll_band_subtracts_the_mean() {
         let data = array(8, 8, |r, c| ((r * 5 + c * 3) % 7) as f64);
         let mean = data.data.iter().sum::<f64>() / 64.0;
-        let out = remove_haar_ll(&data, 3);
+        let out = remove_haar_ll(data.clone(), 3).unwrap();
         for (a, b) in out.data.iter().zip(&data.data) {
             assert!((a - (b - mean)).abs() < 1e-12);
         }
