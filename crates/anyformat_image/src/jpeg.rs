@@ -285,14 +285,14 @@ fn byte_at<S: ByteSource + ?Sized>(
 /// The bytes at the start of a segment: `0xFF`, the marker, and the length.
 const SEGMENT_START_LEN: usize = 4;
 
-/// The number of bytes that [`read_to_scan`] reads at a time when it skips
-/// bytes that are not a segment, so that it does not read byte by byte.
-const READ_AHEAD: usize = 4096;
-
 /// Extends `data`, the leading bytes of `source`, to the end of the header of
 /// the first scan (the `SOS` segment), or to the end of the input. These are
-/// the bytes that [`read_info`] parses. For a file without bytes between the
-/// segments, it reads no further.
+/// the bytes that [`read_info`] parses.
+///
+/// When a byte that is not `0xFF` comes between two segments, or a segment
+/// length is less than 2, the function reads the rest of the input. The
+/// decoder reports these errors only after it reads more bytes, and the
+/// error is then the same as for the whole input.
 ///
 /// `data` does not grow past [`MAX_PREFIX_LEN`] (16 MiB). When the segments
 /// before the first scan are longer, [`read_info`] gives a decode error.
@@ -300,28 +300,27 @@ pub(crate) fn read_to_scan<S: ByteSource + ?Sized>(
     source: &mut S,
     data: &mut Vec<u8>,
 ) -> io::Result<()> {
-    // The segments start after the 2-byte SOI marker. The loop skips bytes
-    // between segments and fill bytes before a marker, as the decoder does.
+    // The segments start after the 2-byte SOI marker.
     let mut offset = 2usize;
-    let mut read_len = SEGMENT_START_LEN;
     loop {
-        let Some(byte) = byte_at(source, data, offset, read_len)? else {
+        let Some(byte) = byte_at(source, data, offset, SEGMENT_START_LEN)? else {
             return Ok(());
         };
         offset += 1;
         if byte != 0xff {
-            read_len = READ_AHEAD;
-            continue;
+            return read_rest(source, data);
         }
+        // Skip the fill bytes before the marker, as the decoder does. A
+        // read of 4 bytes does not go past the end of an `SOS` header, which
+        // has at least 8 bytes.
         let marker = loop {
-            let Some(byte) = byte_at(source, data, offset, read_len)? else {
+            let Some(byte) = byte_at(source, data, offset, SEGMENT_START_LEN)? else {
                 return Ok(());
             };
             offset += 1;
             if byte != 0xff && byte != 0 {
                 break byte;
             }
-            read_len = READ_AHEAD;
         };
         match marker {
             // Markers without a length: TEM, RST0 to RST7, and SOI.
@@ -338,16 +337,24 @@ pub(crate) fn read_to_scan<S: ByteSource + ?Sized>(
         };
         // The length includes its own 2 bytes.
         let length = usize::from(u16::from_be_bytes([high, low]));
+        if length < 2 {
+            return read_rest(source, data);
+        }
         let end = offset.saturating_add(length);
-        if marker == 0xda || length < 2 {
+        if marker == 0xda {
             if end <= MAX_PREFIX_LEN {
                 read_to(source, data, end)?;
             }
             return Ok(());
         }
         offset = end;
-        read_len = SEGMENT_START_LEN;
     }
+}
+
+/// Reads the rest of `source` into `data`, up to [`MAX_PREFIX_LEN`].
+fn read_rest<S: ByteSource + ?Sized>(source: &mut S, data: &mut Vec<u8>) -> io::Result<()> {
+    read_to(source, data, MAX_PREFIX_LEN)?;
+    Ok(())
 }
 
 /// Parses the segments before the first scan.
@@ -782,24 +789,53 @@ mod tests {
         assert!(source.end() < sos_end as u64, "{}", source.end());
     }
 
-    #[test]
-    fn read_to_scan_skips_fill_bytes_and_stops_at_eoi() {
-        // SOI, a COM segment, a byte between segments, fill bytes, the SOS
-        // header, and scan data that is longer than the read-ahead.
-        let mut data = b"\xff\xd8\xff\xfe\0\x04ab\0\xff\xff\xda\0\x03x".to_vec();
-        let sos_end = data.len();
-        data.resize(sos_end + 4 * READ_AHEAD, 0);
-        let mut source = CountingSource::new(data.as_slice());
-        let mut prefix = Vec::new();
-        read_to(&mut source, &mut prefix, 2).unwrap();
-        read_to_scan(&mut source, &mut prefix).unwrap();
-        assert_eq!(&prefix[..sos_end], &data[..sos_end]);
-        assert!(source.end() <= (sos_end + READ_AHEAD) as u64);
+    /// Runs [`read_info_source`] on `data`, checks that the result is the
+    /// result of [`read_info`], and returns the number of bytes it read.
+    fn source_read_len(data: &[u8]) -> u64 {
+        let mut source = CountingSource::new(data);
+        let actual = read_info_source(&mut source, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(
+            actual,
+            crate::codec::read_info(data, &ReadInfoOptions::default())
+        );
+        source.end()
+    }
 
-        let data = b"\xff\xd8\xff\xd9rest";
-        let mut prefix = data[..2].to_vec();
-        read_to_scan(&mut &data[..], &mut prefix).unwrap();
-        assert!(read_info(&prefix).is_err());
+    #[test]
+    fn read_to_scan_handles_unusual_bytes_between_segments() {
+        let jpeg = encode_jpeg(&gradient(8, 8), JpegEncodeOptions::default());
+        let sos = jpeg
+            .windows(2)
+            .position(|bytes| bytes == [0xff, 0xda])
+            .unwrap();
+        let sos_end = sos + 2 + usize::from(u16::from_be_bytes([jpeg[sos + 2], jpeg[sos + 3]]));
+        let with = |at: usize, bytes: &[u8]| {
+            let mut data = jpeg[..at].to_vec();
+            data.extend_from_slice(bytes);
+            data.extend_from_slice(&jpeg[at..]);
+            data
+        };
+
+        // Fill bytes before a marker are valid, so the reads still stop at
+        // the end of the SOS header.
+        assert_eq!(
+            source_read_len(&with(sos, b"\xff\xff\xff\xff")),
+            sos_end as u64 + 4
+        );
+        assert_eq!(source_read_len(&with(2, b"\xff\xff")), sos_end as u64 + 2);
+
+        // Other bytes between segments, and a segment length of 0 or 1. The
+        // decoder rejects them with the same error as for the whole input.
+        let stray = with(sos, b"ab");
+        assert_eq!(source_read_len(&stray), stray.len() as u64);
+        for length in [0u8, 1] {
+            let mut data = jpeg.clone();
+            data[sos + 2..sos + 4].copy_from_slice(&[0, length]);
+            assert_eq!(source_read_len(&data), data.len() as u64);
+        }
+
+        // EOI before a scan.
+        source_read_len(b"\xff\xd8\xff\xd9rest");
     }
 
     #[test]
