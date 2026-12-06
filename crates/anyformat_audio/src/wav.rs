@@ -59,6 +59,10 @@ fn codec(tag: u16) -> Option<Codec> {
 
 pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
     let len = cx.input.len();
+    // A writer that streams can leave the sizes of the RIFF chunk and of
+    // the data chunk at 0 or at the maximum value.
+    let riff_size = cx.input.peek(4, 4)?.try_into().ok().map(u32::from_le_bytes);
+    let streamed = matches!(riff_size, Some(0 | u32::MAX));
     let mut pos = 12;
     let mut format = None;
     let mut data_len = None;
@@ -70,10 +74,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
         match &id {
             b"fmt " => format = parse_format(&cx.input.read(body, size.min(64))?),
             b"data" => {
-                // A writer that streams can leave the size at 0 or at the
-                // maximum value.
                 let rest = len - body.min(len);
-                data_len = Some(if size == 0 || size > rest { rest } else { size });
+                let unknown = (size == 0 && streamed) || size > rest;
+                data_len = Some(if unknown { rest } else { size });
             }
             b"fact" => {
                 fact = cx
@@ -249,6 +252,27 @@ mod tests {
         assert_eq!(info.codec, Some(Codec::PcmFloat));
         assert_eq!(info.bits_per_sample, Some(20));
         assert_eq!(info.duration, Some(0.5));
+    }
+
+    #[test]
+    fn reads_empty_data_chunks() {
+        let mut info_list = b"INFO".to_vec();
+        info_list.extend(chunk(b"INAM", b"Title"));
+        let mut data = file(&[
+            fmt(1, 1, 8000, 16),
+            chunk(b"data", &[]),
+            chunk(b"LIST", &info_list),
+        ]);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.sample_frames, Some(0));
+        assert_eq!(info.tags[&TagKey::Title], ["Title"]);
+
+        // A streamed file: the sizes are 0, and the samples follow.
+        data.truncate(data.len() - 8 - info_list.len());
+        data[4..8].fill(0);
+        data.extend([0; 16]);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.sample_frames, Some(8));
     }
 
     #[test]
