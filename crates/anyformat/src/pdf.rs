@@ -87,25 +87,49 @@ pub fn detect(data: &[u8]) -> Option<PdfFormat> {
 /// header.
 pub fn detect_version(data: &[u8]) -> Option<PdfVersion> {
     let window = &data[..data.len().min(HEADER_PREFIX_LEN)];
-    window
-        .windows(HEADER_LEN)
-        .take(HEADER_SEARCH_LIMIT)
-        .find_map(|candidate| match candidate {
-            [
-                b'%',
-                b'P',
-                b'D',
-                b'F',
-                b'-',
-                major @ b'0'..=b'9',
-                b'.',
-                minor @ b'0'..=b'9',
-            ] => Some(PdfVersion {
-                major: major - b'0',
-                minor: minor - b'0',
-            }),
-            _ => None,
-        })
+    // The positions where a whole header can start.
+    let starts = window
+        .len()
+        .saturating_sub(HEADER_LEN - 1)
+        .min(HEADER_SEARCH_LIMIT);
+    // Most data has no `%`, so look for it in blocks first. The check of a
+    // block has no branches, so the compiler vectorizes it.
+    const BLOCK: usize = 32;
+    for (block_index, block) in window[..starts].chunks(BLOCK).enumerate() {
+        if !block
+            .iter()
+            .fold(false, |found, &byte| found | (byte == b'%'))
+        {
+            continue;
+        }
+        for (offset, _) in block.iter().enumerate().filter(|(_, byte)| **byte == b'%') {
+            let start = block_index * BLOCK + offset;
+            if let Some(version) = parse_header(&window[start..start + HEADER_LEN]) {
+                return Some(version);
+            }
+        }
+    }
+    None
+}
+
+/// Reads the version of a header of [`HEADER_LEN`] bytes.
+fn parse_header(candidate: &[u8]) -> Option<PdfVersion> {
+    match *candidate {
+        [
+            b'%',
+            b'P',
+            b'D',
+            b'F',
+            b'-',
+            major @ b'0'..=b'9',
+            b'.',
+            minor @ b'0'..=b'9',
+        ] => Some(PdfVersion {
+            major: major - b'0',
+            minor: minor - b'0',
+        }),
+        _ => None,
+    }
 }
 
 /// Returns the detection samples of the PDF family.
@@ -128,6 +152,48 @@ pub(crate) fn detect_cases() -> Vec<(Vec<u8>, PdfVersion)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The search of each position, without the block check.
+    fn reference_version(data: &[u8]) -> Option<PdfVersion> {
+        let window = &data[..data.len().min(HEADER_PREFIX_LEN)];
+        window
+            .windows(HEADER_LEN)
+            .take(HEADER_SEARCH_LIMIT)
+            .find_map(parse_header)
+    }
+
+    #[test]
+    fn block_search_matches_the_reference() {
+        let mut state = 0x1234_5678_u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        };
+        let bytes = b"%PDF-1.7x9 ";
+        for _ in 0..3000 {
+            let len = (next() % 1100) as usize;
+            let mut data: Vec<u8> = (0..len)
+                .map(|_| bytes[(next() % bytes.len() as u32) as usize])
+                .collect();
+            if len >= HEADER_LEN && next() % 2 == 0 {
+                let start = (next() as usize) % (len - HEADER_LEN + 1);
+                data[start..start + HEADER_LEN].copy_from_slice(b"%PDF-2.0");
+            }
+            assert_eq!(detect_version(&data), reference_version(&data), "{data:?}");
+        }
+        for start in 1000..1030 {
+            let mut data = vec![b'%'; start];
+            data.extend_from_slice(b"%PDF-1.4");
+            for len in start..=data.len() {
+                assert_eq!(
+                    detect_version(&data[..len]),
+                    reference_version(&data[..len])
+                );
+            }
+        }
+    }
     use crate::source::CountingSource;
 
     #[test]
