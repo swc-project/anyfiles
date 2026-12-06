@@ -12,7 +12,8 @@
     "CARGO_BUILD_TARGET",
     "CARGO_PROFILE_*",
     "RUSTFLAGS",
-    "PYO3_*"
+    "PYO3_*",
+    "UV_PYTHON"
   ],
   "tasks": {
     "build": {

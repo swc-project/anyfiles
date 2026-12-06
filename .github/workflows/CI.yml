@@ -70,18 +70,26 @@ jobs:
         run: git diff --exit-code -- 'bindings/node/*/binding.js' 'bindings/node/*/binding.d.ts'
 
   python:
-    name: Python (${{ matrix.os }})
+    name: Python (${{ matrix.os }}, ${{ matrix.python || 'default' }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        # An empty value uses the Python that uv finds on the runner. 3.14t
+        # and 3.15t are free-threaded builds, which run without the GIL.
+        python: ['', '3.14t', '3.15t']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
           lfs: true
       - uses: ./.github/actions/setup
+      # `python-version` sets `UV_PYTHON`. turbo.json adds `UV_PYTHON` to
+      # the task hashes, so the Turborepo cache keeps the results of each
+      # Python apart.
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
       - run: pnpm turbo run test --filter='./bindings/python/*'
 
   docs:
