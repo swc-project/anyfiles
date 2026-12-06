@@ -580,16 +580,24 @@ pub(crate) mod tests {
         // A cover of 200,000 bytes between two text frames.
         let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
         image.resize(200_000, 7);
-        for major in [3, 4] {
-            let mut apic = vec![3];
-            apic.extend(b"image/png\0\x03cover\0");
+        for major in [2, 3, 4] {
+            // ID3v2.2 has 3-character frame IDs, and an image format in
+            // place of the MIME type.
+            let (ids, mut apic) = if major == 2 {
+                (["TT2", "PIC", "TP1"], b"\0PNG\x03cover\0".to_vec())
+            } else {
+                (
+                    ["TIT2", "APIC", "TPE1"],
+                    b"\x03image/png\0\x03cover\0".to_vec(),
+                )
+            };
             apic.extend(&image);
             let mut data = id3::tag(
                 major,
                 &[
-                    id3::text_frame(major, "TIT2", "Song"),
-                    id3::frame(major, "APIC", &apic),
-                    id3::text_frame(major, "TPE1", "Artist"),
+                    id3::text_frame(major, ids[0], "Song"),
+                    id3::frame(major, ids[1], &apic),
+                    id3::text_frame(major, ids[2], "Artist"),
                 ],
                 100,
             );
@@ -620,7 +628,7 @@ pub(crate) mod tests {
                     let picture = &info.pictures[0];
                     let expected = &full.pictures[0];
                     assert_eq!(picture.picture_type, expected.picture_type);
-                    assert_eq!(picture.mime_type, "image/png");
+                    assert_eq!(picture.mime_type, expected.mime_type);
                     assert_eq!(picture.description, "cover");
                     assert_eq!(picture.size, 200_000);
                     assert_eq!(picture.data, None);

@@ -174,7 +174,7 @@ pub(crate) const SKIP_PICTURES_MIN: u64 = 64 * 1024;
 
 /// The result of [`read_without_picture_data`].
 pub(crate) enum Skipped {
-    /// A copy of the tag without its `APIC` frames, and the pictures of
+    /// A copy of the tag without its picture frames, and the pictures of
     /// these frames without their data.
     Tag(Vec<u8>, Vec<Picture>),
     /// The frames to copy are larger than the limit. Has their size.
@@ -182,13 +182,14 @@ pub(crate) enum Skipped {
 }
 
 /// Reads the ID3v2 tag of `len` bytes at `offset` without the data of its
-/// pictures. Copies each frame other than `APIC` to a new tag. For each
-/// `APIC` frame, reads only the start of the frame when `mode` is
-/// [`PictureMode::Info`], and nothing when it is [`PictureMode::None`].
+/// pictures. Copies each frame other than a picture frame (`APIC`, or `PIC`
+/// in ID3v2.2) to a new tag. For each picture frame, reads only the start
+/// of the frame when `mode` is [`PictureMode::Info`], and nothing when it is
+/// [`PictureMode::None`].
 ///
-/// Returns `None` when the tag is not an ID3v2.3 or ID3v2.4 tag without
-/// unsynchronisation, or when an `APIC` frame is compressed or has other
-/// format flags. The caller then reads the whole tag.
+/// Returns `None` when the tag has unsynchronisation or is a compressed
+/// ID3v2.2 tag, or when an `APIC` frame is compressed or has other format
+/// flags. The caller then reads the whole tag.
 pub(crate) fn read_without_picture_data(
     input: &mut Input<'_>,
     offset: u64,
@@ -204,9 +205,17 @@ pub(crate) fn read_without_picture_data(
     let Some(size) = synchsafe(&header[6..10]) else {
         return Ok(None);
     };
-    if !(3..=4).contains(&major) || flags & 0x80 != 0 {
+    // In ID3v2.2, the flag 0x40 is compression, which has no defined
+    // method.
+    if !(2..=4).contains(&major) || flags & 0x80 != 0 || (major == 2 && flags & 0x40 != 0) {
         return Ok(None);
     }
+    // ID3v2.2 has 3-byte frame IDs and sizes, and no frame flags.
+    let (id_len, header_len, picture_id): (usize, u64, &[u8]) = if major == 2 {
+        (3, 6, b"PIC")
+    } else {
+        (4, 10, b"APIC")
+    };
     let body_end = (offset + HEADER_LEN + u64::from(size))
         .min(offset + len)
         .min(input.len());
@@ -237,16 +246,23 @@ pub(crate) fn read_without_picture_data(
     }
 
     let mut pictures = Vec::new();
-    while pos + 10 <= body_end {
-        let Ok(frame_header) = <[u8; 10]>::try_from(input.peek(pos, 10)?) else {
-            break;
-        };
-        if !is_frame_id(&frame_header[..4]) {
+    while pos + header_len <= body_end {
+        let frame_header = input.peek(pos, header_len as usize)?;
+        if frame_header.len() as u64 != header_len || !is_frame_id(&frame_header[..id_len]) {
             break;
         }
-        let raw: [u8; 4] = frame_header[4..8].try_into().unwrap_or_default();
-        let start = pos + 10;
-        let size = if major == 3 {
+        let id = frame_header[..id_len].to_vec();
+        // The format flags of the frame. ID3v2.2 has none.
+        let format_flags = frame_header.get(9).copied().unwrap_or(0);
+        // The size: 3 bytes in ID3v2.2, and 4 bytes in the later versions.
+        let mut raw = [0; 4];
+        if major == 2 {
+            raw[1..].copy_from_slice(&frame_header[3..6]);
+        } else {
+            raw.copy_from_slice(&frame_header[4..8]);
+        }
+        let start = pos + header_len;
+        let size = if major <= 3 {
             u64::from(u32::from_be_bytes(raw))
         } else {
             let mut boundary = |size: usize| -> bool {
@@ -265,15 +281,16 @@ pub(crate) fn read_without_picture_data(
         if end > body_end {
             break;
         }
-        if &frame_header[..4] == b"APIC" {
-            if frame_header[9] != 0 {
+        if id == picture_id {
+            if format_flags != 0 {
                 return Ok(None);
             }
             if mode == PictureMode::Info {
                 let head = input.peek(start, size.min(SKIP_PICTURES_MIN) as usize)?;
+                let apic = major > 2;
                 let picture = head
                     .split_first()
-                    .and_then(|(&encoding, rest)| picture(encoding, rest, true, PictureMode::Info));
+                    .and_then(|(&encoding, rest)| picture(encoding, rest, apic, PictureMode::Info));
                 match picture {
                     // The fields before the data are in `head`.
                     Some(mut picture) if picture.size > 0 || head.len() as u64 == size => {
@@ -285,11 +302,11 @@ pub(crate) fn read_without_picture_data(
                 }
             }
         } else {
-            let copy_len = out.len() as u64 + 10 + size;
+            let copy_len = out.len() as u64 + header_len + size;
             if copy_len > max_tag_bytes {
                 return Ok(Some(Skipped::TooLarge(copy_len)));
             }
-            out.extend(input.read(pos, 10 + size)?);
+            out.extend(input.read(pos, header_len + size)?);
         }
         pos = end;
     }
