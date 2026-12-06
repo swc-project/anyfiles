@@ -56,13 +56,10 @@ impl Copier<'_, '_> {
         // The first scope of each source with copied fields, in output
         // order.
         let mut with_fields: Vec<usize> = Vec::new();
+        let mut seen = HashSet::new();
         for &field in &form.top {
             let scope = form.instances[form.fields[field].instance].scope;
-            let source = self.scopes[scope].source;
-            if !with_fields
-                .iter()
-                .any(|&other| self.scopes[other].source == source)
-            {
+            if seen.insert(self.scopes[scope].source) {
                 with_fields.push(scope);
             }
         }
@@ -72,14 +69,12 @@ impl Copier<'_, '_> {
         // The scopes whose forms make the output form: the base document,
         // then the sources with copied fields.
         let mut order: Vec<usize> = base_form.into_iter().collect();
-        for &scope in &with_fields {
-            if !order
+        let base_source = base_form.map(|scope| self.scopes[scope].source);
+        order.extend(
+            with_fields
                 .iter()
-                .any(|&other| self.scopes[other].source == self.scopes[scope].source)
-            {
-                order.push(scope);
-            }
-        }
+                .filter(|&&scope| Some(self.scopes[scope].source) != base_source),
+        );
 
         let mut defaults = Defaults {
             entries: Vec::new(),

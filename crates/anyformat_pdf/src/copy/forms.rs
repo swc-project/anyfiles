@@ -209,7 +209,7 @@ struct Instance {
     /// The copy of each widget of the instance: the node and the output id.
     widgets: HashMap<usize, ObjectId>,
     /// The nodes that the instance keeps.
-    kept: Vec<bool>,
+    kept: HashSet<usize>,
     /// The names of the top-level fields that the instance keeps.
     names: HashSet<Vec<u8>>,
     /// The new names of the top-level fields of the instance.
@@ -249,6 +249,8 @@ struct OutField {
     title: Option<Vec<u8>>,
     parent: Option<usize>,
     kids: Vec<OutKid>,
+    /// The number of fields and of widgets in `kids`.
+    counts: (usize, usize),
     /// The copy of the widget of a field that is its own widget.
     widget: Option<ObjectId>,
     /// true when `'join'` splits the field from its own widget.
@@ -271,6 +273,9 @@ struct Form<'s, 'a> {
     /// Each top-level name in the output: the instance and the field that
     /// have it first.
     used: HashMap<Vec<u8>, (usize, usize)>,
+    /// The next suffix to try for each renamed name, so that many copies
+    /// of one field do not try the same suffixes again.
+    next: HashMap<Vec<u8>, usize>,
 }
 
 impl Form<'_, '_> {
@@ -285,44 +290,40 @@ impl Form<'_, '_> {
         main: bool,
     ) -> usize {
         let tree = self.trees[scope];
-        // The fields without widgets stay only once, in the base document.
-        let widgetless = base && main;
-        let mut kept = vec![false; tree.nodes.len()];
-        for &node in widgets.keys() {
-            kept[node] = true;
+        let doc = self.docs[scope];
+        let mut seeds: Vec<usize> = widgets.keys().copied().collect();
+        if base && main {
+            // The fields without widgets stay, once, in the base document.
+            seeds.extend((0..tree.nodes.len()).filter(|&node| !tree.nodes[node].has_widget));
         }
-        if widgetless {
-            for (index, node) in tree.nodes.iter().enumerate() {
-                kept[index] |= !node.has_widget;
+        // The seeds and their ancestors. The work is linear in the number
+        // of nodes that the instance keeps.
+        let mut kept = HashSet::new();
+        for seed in seeds {
+            let mut node = Some(seed);
+            while let Some(index) = node {
+                if !kept.insert(index) {
+                    break;
+                }
+                node = tree.nodes[index].parent;
             }
         }
-        // Each kid has a larger index than its parent.
-        for index in (0..tree.nodes.len()).rev() {
-            if kept[index]
-                && let Some(parent) = tree.nodes[index].parent
-            {
-                kept[parent] = true;
-            }
-        }
+        let names = kept
+            .iter()
+            .filter(|&&node| tree.nodes[node].parent.is_none())
+            .filter_map(|&node| tree.nodes[node].title(doc))
+            .collect();
         self.instances.push(Instance {
             scope,
             grouped: !base && !tree.groups.is_empty(),
             widgets,
             kept,
-            names: HashSet::new(),
+            names,
             renames: HashMap::new(),
             handled: HashSet::new(),
             out: HashMap::new(),
         });
-        let instance = self.instances.len() - 1;
-        let names = self
-            .roots(instance)
-            .into_iter()
-            .filter(|&root| self.kept(instance, root))
-            .filter_map(|root| self.node_title(instance, root))
-            .collect();
-        self.instances[instance].names = names;
-        instance
+        self.instances.len() - 1
     }
 
     /// The top-level fields of the tree of an instance.
@@ -365,8 +366,11 @@ impl Form<'_, '_> {
     fn kept(&self, instance: usize, node: NodeRef) -> bool {
         let state = &self.instances[instance];
         match node {
-            NodeRef::Node(node) => state.kept[node],
-            NodeRef::Group(_) => self.kids(instance, node).iter().any(|&m| state.kept[m]),
+            NodeRef::Node(node) => state.kept.contains(&node),
+            NodeRef::Group(_) => self
+                .kids(instance, node)
+                .iter()
+                .any(|member| state.kept.contains(member)),
         }
     }
 
@@ -424,10 +428,12 @@ impl Form<'_, '_> {
             }
             Some(_) => {
                 let state = &mut self.instances[instance];
-                let new = (2..)
-                    .map(|n| suffixed(&name, n))
-                    .find(|new| !self.used.contains_key(new) && !state.names.contains(new))
+                let start = self.next.get(&name).copied().unwrap_or(2);
+                let (n, new) = (start..)
+                    .map(|n| (n, suffixed(&name, n)))
+                    .find(|(_, new)| !self.used.contains_key(new) && !state.names.contains(new))
                     .unwrap_or_default();
+                self.next.insert(name.clone(), n + 1);
                 state.renames.insert(name, new.clone());
                 self.used.insert(new.clone(), (instance, field));
                 self.fields[field].title = Some(new);
@@ -452,14 +458,20 @@ impl Form<'_, '_> {
         })
     }
 
+    /// Adds a kid to an output field.
+    fn push_kid(&mut self, field: usize, kid: OutKid) {
+        let field = &mut self.fields[field];
+        match kid {
+            OutKid::Field(_) => field.counts.0 += 1,
+            OutKid::Widget(..) => field.counts.1 += 1,
+        }
+        field.kids.push(kid);
+    }
+
     fn shape(&self, field: usize) -> Shape {
         let field = &self.fields[field];
-        let fields = field.kids.iter().any(|kid| matches!(kid, OutKid::Field(_)));
-        let widgets = field.widget.is_some()
-            || field
-                .kids
-                .iter()
-                .any(|kid| matches!(kid, OutKid::Widget(..)));
+        let fields = field.counts.0 > 0;
+        let widgets = field.widget.is_some() || field.counts.1 > 0;
         match (fields, widgets) {
             (false, _) => Shape::Terminal,
             (true, false) => Shape::Parent,
@@ -503,6 +515,7 @@ impl Form<'_, '_> {
                     // The first field becomes a parent of its own widget.
                     target.split = true;
                     target.kids.insert(0, OutKid::Widget(widget, true));
+                    target.counts.1 += 1;
                 }
                 let mut widgets: Vec<OutKid> = self.fields[later]
                     .widget
@@ -510,7 +523,9 @@ impl Form<'_, '_> {
                     .into_iter()
                     .collect();
                 widgets.extend(self.fields[later].kids.iter().copied());
-                self.fields[first].kids.extend(widgets);
+                for widget in widgets {
+                    self.push_kid(first, widget);
+                }
                 continue;
             }
             let kids = self.fields[later].kids.clone();
@@ -525,7 +540,7 @@ impl Form<'_, '_> {
                     Some(match_) => stack.push((match_, kid)),
                     None => {
                         self.fields[kid].parent = Some(first);
-                        self.fields[first].kids.push(OutKid::Field(kid));
+                        self.push_kid(first, OutKid::Field(kid));
                     }
                 }
             }
@@ -535,31 +550,38 @@ impl Form<'_, '_> {
     /// The output `/CO`: the ids of the fields of the source `/CO` of each
     /// instance, with the instances in output order.
     fn calculation_order(&self) -> Vec<ObjectId> {
-        let mut instances = Vec::new();
+        let mut seen_instances = HashSet::new();
+        let mut order = Vec::new();
         for &field in &self.top {
             let instance = self.fields[field].instance;
-            if !instances.contains(&instance) {
-                instances.push(instance);
+            if !seen_instances.insert(instance) {
+                continue;
             }
-        }
-        let mut seen = HashSet::new();
-        let mut order = Vec::new();
-        for instance in instances {
             let state = &self.instances[instance];
             let tree = self.trees[state.scope];
-            for &node in &tree.order {
-                let node = match tree.group_of.get(&node) {
-                    Some(&group) if state.grouped => NodeRef::Group(group),
-                    _ => NodeRef::Node(node),
-                };
-                let Some(&field) = state.out.get(&node) else {
-                    continue;
-                };
-                let field = &self.fields[field];
-                if field.joined.is_none() && seen.insert(field.id) {
-                    order.push(field.id);
-                }
+            if tree.order.is_empty() {
+                continue;
             }
+            // The fields of the instance with their positions in the
+            // source `/CO`; a group has the first position of its members.
+            let mut entries: Vec<(usize, ObjectId)> = state
+                .out
+                .iter()
+                .filter(|&(_, &field)| self.fields[field].joined.is_none())
+                .filter_map(|(&node, &field)| {
+                    let position = match node {
+                        NodeRef::Node(node) => tree.order.get(&node).copied(),
+                        NodeRef::Group(group) => tree.groups[group]
+                            .members
+                            .iter()
+                            .filter_map(|member| tree.order.get(member).copied())
+                            .min(),
+                    }?;
+                    Some((position, self.fields[field].id))
+                })
+                .collect();
+            entries.sort_unstable();
+            order.extend(entries.into_iter().map(|(_, id)| id));
         }
         order
     }
@@ -585,6 +607,12 @@ impl Form<'_, '_> {
                 NodeRef::Group(_) => None,
             };
             if self.is_field(instance, node) {
+                let kids: Vec<usize> = self
+                    .kids(instance, node)
+                    .iter()
+                    .filter(|kid| state.kept.contains(kid))
+                    .copied()
+                    .collect();
                 let index = self.fields.len();
                 self.fields.push(OutField {
                     instance,
@@ -592,27 +620,26 @@ impl Form<'_, '_> {
                     title: None,
                     parent,
                     kids: Vec::new(),
+                    counts: (0, 0),
                     widget,
                     split: false,
                     joined: None,
                     id: (0, 0),
                 });
                 if let Some(parent) = parent {
-                    self.fields[parent].kids.push(OutKid::Field(index));
+                    self.push_kid(parent, OutKid::Field(index));
                 }
                 stack.extend(
-                    self.kids(instance, node)
-                        .iter()
+                    kids.into_iter()
                         .rev()
-                        .filter(|&&kid| state.kept[kid])
-                        .map(|&kid| (NodeRef::Node(kid), Some(index))),
+                        .map(|kid| (NodeRef::Node(kid), Some(index))),
                 );
                 self.instances[instance].out.insert(node, index);
             } else if let (Some(parent), Some(widget)) = (parent, widget) {
                 // A member of a flat radio-button group loses its field
                 // entries.
                 let strip = matches!(self.fields[parent].node, NodeRef::Group(_));
-                self.fields[parent].kids.push(OutKid::Widget(widget, strip));
+                self.push_kid(parent, OutKid::Widget(widget, strip));
             }
         }
         first
@@ -643,19 +670,20 @@ impl<'s, 'a> Copier<'s, 'a> {
             fields: Vec::new(),
             top: Vec::new(),
             used: HashMap::new(),
+            next: HashMap::new(),
         };
         // The main instance of each scope: the widgets of the first
         // occurrences of its pages.
         let mut main = Vec::with_capacity(scope_count);
         for scope in 0..scope_count {
             let tree = form.trees[scope];
-            let annots = &self.scopes[scope].annots;
-            let widgets = tree
-                .nodes
+            let widgets = self.scopes[scope]
+                .annots
                 .iter()
-                .enumerate()
-                .filter(|(_, node)| node.widget)
-                .filter_map(|(index, node)| Some((index, *annots.get(&node.id)?)))
+                .filter_map(|(id, &out)| {
+                    let node = *tree.index.get(id)?;
+                    tree.nodes[node].widget.then_some((node, out))
+                })
                 .collect();
             main.push(form.add_instance(scope, widgets, Some(scope) == self.base, true));
         }
@@ -701,7 +729,7 @@ impl<'s, 'a> Copier<'s, 'a> {
                 let Some(&node) = id.and_then(|id| tree.index.get(&id)) else {
                     continue;
                 };
-                if tree.nodes[node].widget && form.instances[instance].kept[node] {
+                if tree.nodes[node].widget && form.instances[instance].kept.contains(&node) {
                     form.handle(instance, form.root_of(instance, node));
                 }
             }
@@ -722,9 +750,15 @@ impl<'s, 'a> Copier<'s, 'a> {
         occurrences: &[Occurrence<'a>],
         main: &[usize],
     ) -> Result<Option<Object>> {
-        let mut kept = None;
+        let mut scopes_of_source = vec![0usize; self.sources.len()];
+        for scope in &self.scopes {
+            scopes_of_source[scope.source] += 1;
+        }
+        let with_fields: HashSet<usize> = form.fields.iter().map(|field| field.instance).collect();
+        // The scopes whose source has `/XFA` and whose fields stay as they
+        // are, apart from the page count.
+        let mut candidates: HashMap<usize, (&Object, Vec<usize>)> = HashMap::new();
         for scope in 0..self.scopes.len() {
-            let source_index = self.scopes[scope].source;
             let source = self.source(scope);
             let Some(xfa) = source
                 .fields
@@ -734,34 +768,29 @@ impl<'s, 'a> Copier<'s, 'a> {
             else {
                 continue;
             };
-            let one_scope = self
-                .scopes
-                .iter()
-                .filter(|other| other.source == source_index)
-                .count()
-                == 1;
-            let mut copies = vec![0usize; source.pages.len()];
-            for occurrence in occurrences.iter().filter(|o| o.scope == scope) {
-                if let Some(count) = copies.get_mut(occurrence.index) {
-                    *count += 1;
-                }
-            }
             let state = &form.instances[main[scope]];
-            let same_fields = state.kept.iter().all(|&kept| kept)
+            let same_fields = state.kept.len() == source.fields.nodes.len()
                 && !state.grouped
-                && form
-                    .fields
-                    .iter()
-                    .all(|field| field.instance == main[scope]);
-            if one_scope && copies.iter().all(|&count| count == 1) && same_fields {
-                if kept.is_some() {
-                    // Two forms cannot both describe the output.
-                    return Ok(None);
-                }
-                kept = Some((scope, xfa));
+                && with_fields.iter().all(|&instance| instance == main[scope]);
+            if scopes_of_source[self.scopes[scope].source] == 1 && same_fields {
+                candidates.insert(scope, (xfa, vec![0; source.pages.len()]));
             }
         }
-        let Some((scope, xfa)) = kept else {
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        for occurrence in occurrences {
+            if let Some((_, copies)) = candidates.get_mut(&occurrence.scope)
+                && let Some(count) = copies.get_mut(occurrence.index)
+            {
+                *count += 1;
+            }
+        }
+        let mut kept = candidates
+            .into_iter()
+            .filter(|(_, (_, copies))| copies.iter().all(|&count| count == 1));
+        let (Some((scope, (xfa, _))), None) = (kept.next(), kept.next()) else {
+            // No form, or two forms that cannot both describe the output.
             return Ok(None);
         };
         let mut xfa = xfa.clone();

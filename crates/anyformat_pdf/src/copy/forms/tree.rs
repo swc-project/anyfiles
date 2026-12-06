@@ -108,9 +108,9 @@ pub(crate) struct FieldTree<'a> {
     pub(crate) groups: Vec<Group>,
     /// The group of each member.
     pub(crate) group_of: HashMap<usize, usize>,
-    /// The nodes of the calculation order (`/AcroForm /CO`), in order,
-    /// each once.
-    pub(crate) order: Vec<usize>,
+    /// The position of each node in the calculation order (`/AcroForm
+    /// /CO`). A node that occurs more than once has its first position.
+    pub(crate) order: HashMap<usize, usize>,
 }
 
 impl<'a> FieldTree<'a> {
@@ -148,6 +148,7 @@ impl<'a> FieldTree<'a> {
                 form,
                 ..FieldTree::default()
             },
+            dead: HashMap::new(),
         };
         if let Some((_, form)) = form
             && let Some(Object::Array(fields)) = get(doc, form, b"Fields")
@@ -191,13 +192,11 @@ impl<'a> FieldTree<'a> {
         if let Some((_, form)) = form
             && let Some(Object::Array(items)) = get(doc, form, b"CO")
         {
-            let mut seen = HashSet::new();
-            for item in items {
+            for (position, item) in items.iter().enumerate() {
                 if let Object::Reference(id) = item
                     && let Some(&node) = tree.index.get(id)
-                    && seen.insert(node)
                 {
-                    tree.order.push(node);
+                    tree.order.entry(node).or_insert(position);
                 }
             }
         }
@@ -313,6 +312,11 @@ struct Reader<'r, 'a> {
     annots: &'r HashSet<ObjectId>,
     skip: &'r dyn Fn(ObjectId) -> bool,
     tree: FieldTree<'a>,
+    /// The nodes of `/Parent` chains that ended at no field and have no
+    /// name or type, and the top of each chain: a climb without a name that
+    /// meets one stops there while the top is not in the tree, so that each
+    /// chain is walked once.
+    dead: HashMap<ObjectId, ObjectId>,
 }
 
 impl<'a> Reader<'_, 'a> {
@@ -383,9 +387,18 @@ impl<'a> Reader<'_, 'a> {
     /// Adds a widget that the walk from `/Fields` did not meet, with the
     /// nodes of its `/Parent` chain.
     fn climb(&mut self, widget: ObjectId) {
+        let has_name = |id: ObjectId| {
+            self.doc
+                .get_dictionary(id)
+                .is_ok_and(|dict| dict.has(b"T") || dict.has(b"FT"))
+        };
         let mut chain = vec![widget];
         let mut seen = HashSet::from([widget]);
         let mut attach = None;
+        // A chain without a name stops at a dead node: the rest of the
+        // chain has no name and no field either.
+        let mut named = has_name(widget);
+        let mut top = None;
         while let Some(&last) = chain.last() {
             let Ok(dict) = self.doc.get_dictionary(last) else {
                 break;
@@ -397,6 +410,13 @@ impl<'a> Reader<'_, 'a> {
                 attach = Some(index);
                 break;
             }
+            if !named
+                && let Some(&dead_top) = self.dead.get(&parent)
+                && !self.tree.index.contains_key(&dead_top)
+            {
+                top = Some(dead_top);
+                break;
+            }
             if !seen.insert(parent) {
                 // A cycle: the node met a second time is the top.
                 if let Some(position) = chain.iter().position(|&id| id == parent) {
@@ -404,14 +424,14 @@ impl<'a> Reader<'_, 'a> {
                 }
                 break;
             }
+            named |= has_name(parent);
             chain.push(parent);
         }
-        let named = chain.iter().any(|&id| {
-            self.doc
-                .get_dictionary(id)
-                .is_ok_and(|dict| dict.has(b"T") || dict.has(b"FT"))
-        });
+        let named = named || chain.iter().any(|&id| has_name(id));
         if attach.is_none() && !named {
+            if let Some(top) = top.or_else(|| chain.last().copied()) {
+                self.dead.extend(chain.into_iter().map(|id| (id, top)));
+            }
             return;
         }
         let mut parent = attach;
@@ -584,6 +604,33 @@ mod tests {
             ]
         );
         assert_eq!(roots, [10, 21]);
+
+        // Chains without a name are walked once. 40 and 41 share the chain
+        // 42 -> 43, which has no name; 44 has a name and the parent 43, so
+        // 43 becomes a top-level field, and 41 (later in page order) then
+        // joins it through 42. 40 came first and is not a field.
+        let data = document(
+            "",
+            "40 0 R 44 0 R 41 0 R",
+            &[
+                (40, "<< /Subtype /Widget /Parent 42 0 R >>"),
+                (41, "<< /Subtype /Widget /Parent 42 0 R >>"),
+                (42, "<< /Parent 43 0 R >>"),
+                (43, "<< >>"),
+                (44, "<< /Subtype /Widget /T (e) /Parent 43 0 R >>"),
+            ],
+        );
+        let (nodes, roots) = shape(&data);
+        assert_eq!(
+            nodes,
+            [
+                (43, None, false),
+                (44, Some(43), true),
+                (42, Some(43), false),
+                (41, Some(42), true),
+            ]
+        );
+        assert_eq!(roots, [43]);
 
         // A cycle without a name: 30 -> 31 -> 30.
         let data = document(

@@ -623,6 +623,26 @@ fn keeps_xfa_when_the_fields_stay() {
 }
 
 #[test]
+fn copies_many_occurrences_of_a_page() {
+    // The work stays linear: each copy of the page gets the next free
+    // suffix without trying the used ones again.
+    let ann = filled("Ann", "Helvetica");
+    let pages = vec![0; 10_000];
+    let output = Output::new(&select(&ann, &pages));
+    let form = output.form().unwrap();
+    let fields = output
+        .deref(form.get(b"Fields").unwrap())
+        .as_array()
+        .unwrap();
+    // `name`, `agree`, and `total` of the base document, then `name_N` and
+    // `agree_N` for each later copy.
+    assert_eq!(fields.len(), 3 + 2 * 9_999);
+    let last = output.deref(fields.last().unwrap()).as_dict().unwrap();
+    assert_eq!(last.get(b"T").unwrap().as_str().unwrap(), b"agree_10000");
+    assert_eq!(output.calculation_order().unwrap().len(), 2 + 9_999);
+}
+
+#[test]
 fn is_deterministic() {
     let ann = filled("Ann", "Helvetica");
     let bob = filled("Bob", "Courier");
