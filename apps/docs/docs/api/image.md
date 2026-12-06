@@ -1447,7 +1447,7 @@ type HashAlgorithmOptions = { algorithm: HashAlgorithm /* , options */ }
 type HashImageOptions = HashAlgorithmOptions & { decode?: DecodeOptions | null }
 
 // One hash of `hashes`. The decode options are not in each hash.
-type HashSpec = HashAlgorithmOptions & { decode?: null }
+type HashSpec = HashAlgorithmOptions & { decode?: null; hashes?: null }
 interface HashImageManyOptions {
   hashes: readonly HashSpec[]
   decode?: DecodeOptions | null

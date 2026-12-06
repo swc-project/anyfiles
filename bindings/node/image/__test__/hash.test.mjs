@@ -91,6 +91,11 @@ test('hashImage checks the options', async () => {
     () => hashImageSync(image, { hashes: [{ algorithm: 'dhash', decode: { maxPixels: 1 } }] }),
     invalid(/options\.hashes\[0\]\.decode is not valid/),
   )
+  const batch = { hashes: [{ algorithm: 'phash' }] }
+  assert.throws(
+    () => hashImageSync(image, { hashes: [{ ...batch, algorithm: 'dhash' }] }),
+    invalid(/options\.hashes\[0\]\.hashes is not valid/),
+  )
   assert.throws(() => hashImageSync(image), { code: 'ERR_INVALID_ARG_TYPE' })
   await assert.rejects(hashImage(image, { algorithm: 'md5' }), invalid(/algorithm must be/))
   // The options are checked before the input is decoded.

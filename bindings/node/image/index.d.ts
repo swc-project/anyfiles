@@ -639,7 +639,7 @@ interface HashDecodeOption {
  * The algorithm and the options of one hash in `hashes`. The decode options
  * are at the top level of `HashImageManyOptions`, not in each hash.
  */
-export type HashSpec = HashAlgorithmOptions & { decode?: null | undefined }
+export type HashSpec = HashAlgorithmOptions & { decode?: null | undefined; hashes?: null | undefined }
 
 /** The options of `hashImage` for one hash. */
 export type HashImageOptions = HashAlgorithmOptions & HashDecodeOption & { hashes?: null | undefined }
