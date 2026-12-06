@@ -67,6 +67,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
     let mut format = None;
     let mut data_len = None;
     let mut fact = None;
+    let mut data_to_end = false;
     while let Some(&[a, b, c, d, s0, s1, s2, s3]) = cx.input.peek(pos, 8)?.get(..8) {
         let id = [a, b, c, d];
         let size = u64::from(u32::from_le_bytes([s0, s1, s2, s3]));
@@ -75,8 +76,8 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
             b"fmt " => format = parse_format(&cx.input.read(body, size.min(64))?),
             b"data" => {
                 let rest = len - body.min(len);
-                let unknown = (size == 0 && streamed) || size > rest;
-                data_len = Some(if unknown { rest } else { size });
+                data_to_end = (size == 0 && streamed) || size > rest;
+                data_len = Some(if data_to_end { rest } else { size });
             }
             b"fact" => {
                 fact = cx
@@ -95,7 +96,8 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
             b"id3 " | b"ID3 " => cx.read_id3v2(body, size)?,
             _ => {}
         }
-        if &id == b"data" && size > len {
+        // The data of a streamed file goes to the end of the file.
+        if &id == b"data" && data_to_end {
             break;
         }
         pos = body + size + (size & 1);
@@ -273,6 +275,16 @@ mod tests {
         data.extend([0; 16]);
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.sample_frames, Some(8));
+
+        // The reader does not look for chunks in the samples of a streamed
+        // file.
+        data.resize(data.len() + 1_000_000, 0);
+        let mut source = anyformat::source::CountingSource::new(data.as_slice());
+        let info = crate::read_info_source(&mut source, &ReadInfoOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.sample_frames, Some(500_008));
+        assert!(source.bytes_read() < 10_000);
     }
 
     #[test]
