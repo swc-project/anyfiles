@@ -227,7 +227,7 @@ impl<'a> FieldTree<'a> {
             let Some(title) = self.nodes[root].title(doc) else {
                 continue;
             };
-            let group = *by_name.entry(title).or_insert_with(|| {
+            let group = *by_name.entry(super::name_key(&title)).or_insert_with(|| {
                 groups.push(Vec::new());
                 groups.len() - 1
             });

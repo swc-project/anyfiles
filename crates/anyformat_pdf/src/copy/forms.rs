@@ -27,7 +27,9 @@
 //!   page's `/Annots`.
 //! - **Name conflicts.** A top-level field of an instance whose name a
 //!   field of another instance already has in the output conflicts. The
-//!   fields of one instance never conflict with each other.
+//!   fields of one instance never conflict with each other. Names are
+//!   compared as text (see [`name_key`]), so a name in PDFDocEncoding and
+//!   the same name in UTF-16BE are one name.
 //! - **`'rename'`.** The `/T` of the later top-level field gets the suffix
 //!   `_2`, or the next free number. All top-level fields with one name in
 //!   one instance get the same new name, so a flat radio-button group stays
@@ -105,6 +107,18 @@ const FIELD_KEYS: [&[u8]; 16] = [
     b"FT", b"Ff", b"V", b"DV", b"DA", b"DR", b"Q", b"DS", b"RV", b"Opt", b"TI", b"TU", b"TM",
     b"MaxLen", b"Lock", b"SV",
 ];
+
+/// The key that compares a partial field name (`/T`) as text: the UTF-8
+/// bytes of the decoded text string (ISO 32000-2, 7.9.2.2), so that the
+/// same name in PDFDocEncoding, UTF-16BE, and UTF-8 is one key. A name that
+/// is not a valid text string keeps its bytes after a 0xFF byte, which no
+/// UTF-8 text has.
+pub(crate) fn name_key(title: &[u8]) -> Vec<u8> {
+    match lopdf::decode_text_string(&Object::String(title.to_vec(), StringFormat::Literal)) {
+        Ok(text) => text.into_bytes(),
+        Err(_) => std::iter::once(0xFF).chain(title.iter().copied()).collect(),
+    }
+}
 
 /// The triggers of a field's `/AA`: keystroke, format, validate, and
 /// calculate. The other triggers belong to the widget annotation.
@@ -210,9 +224,11 @@ struct Instance {
     widgets: HashMap<usize, ObjectId>,
     /// The nodes that the instance keeps.
     kept: HashSet<usize>,
-    /// The names of the top-level fields that the instance keeps.
+    /// The names of the top-level fields that the instance keeps, as
+    /// [`name_key`] gives them.
     names: HashSet<Vec<u8>>,
-    /// The new names of the top-level fields of the instance.
+    /// The new names of the top-level fields of the instance, by the
+    /// [`name_key`] of the old name.
     renames: HashMap<Vec<u8>, Vec<u8>>,
     /// The top-level fields of the instance that are in the output.
     handled: HashSet<NodeRef>,
@@ -270,11 +286,12 @@ struct Form<'s, 'a> {
     fields: Vec<OutField>,
     /// The top-level fields of the output, in order.
     top: Vec<usize>,
-    /// Each top-level name in the output: the instance and the field that
-    /// have it first.
+    /// Each top-level name in the output, as [`name_key`] gives it: the
+    /// instance and the field that have it first.
     used: HashMap<Vec<u8>, (usize, usize)>,
-    /// The next suffix to try for each renamed name, so that many copies
-    /// of one field do not try the same suffixes again.
+    /// The next suffix to try for each renamed name (by its [`name_key`]),
+    /// so that many copies of one field do not try the same suffixes
+    /// again.
     next: HashMap<Vec<u8>, usize>,
 }
 
@@ -312,6 +329,7 @@ impl Form<'_, '_> {
             .iter()
             .filter(|&&node| tree.nodes[node].parent.is_none())
             .filter_map(|&node| tree.nodes[node].title(doc))
+            .map(|title| name_key(&title))
             .collect();
         self.instances.push(Instance {
             scope,
@@ -411,9 +429,10 @@ impl Form<'_, '_> {
         }
         let field = self.add_fields(instance, root);
         self.top.push(field);
-        let Some(name) = self.node_title(instance, root) else {
+        let Some(title) = self.node_title(instance, root) else {
             return;
         };
+        let name = name_key(&title);
         if let Some(new) = self.instances[instance].renames.get(&name) {
             self.fields[field].title = Some(new.clone());
             return;
@@ -430,12 +449,15 @@ impl Form<'_, '_> {
                 let state = &mut self.instances[instance];
                 let start = self.next.get(&name).copied().unwrap_or(2);
                 let (n, new) = (start..)
-                    .map(|n| (n, suffixed(&name, n)))
-                    .find(|(_, new)| !self.used.contains_key(new) && !state.names.contains(new))
+                    .map(|n| (n, suffixed(&title, n)))
+                    .find(|(_, new)| {
+                        let key = name_key(new);
+                        !self.used.contains_key(&key) && !state.names.contains(&key)
+                    })
                     .unwrap_or_default();
                 self.next.insert(name.clone(), n + 1);
                 state.renames.insert(name, new.clone());
-                self.used.insert(new.clone(), (instance, field));
+                self.used.insert(name_key(&new), (instance, field));
                 self.fields[field].title = Some(new);
             }
         }
@@ -450,10 +472,16 @@ impl Form<'_, '_> {
             .or_else(|| self.node_title(field.instance, field.node))
     }
 
-    /// The kid of an output field with the partial name `name`.
+    /// The kid of an output field with the partial name `name`, compared
+    /// as text.
     fn kid_named(&self, field: usize, name: &[u8]) -> Option<usize> {
+        let name = name_key(name);
         self.fields[field].kids.iter().find_map(|&kid| match kid {
-            OutKid::Field(kid) if self.title(kid).as_deref() == Some(name) => Some(kid),
+            OutKid::Field(kid)
+                if self.title(kid).map(|title| name_key(&title)) == Some(name.clone()) =>
+            {
+                Some(kid)
+            }
             _ => None,
         })
     }
@@ -1047,7 +1075,7 @@ mod tests {
             let title = dict
                 .get(b"T")
                 .ok()
-                .map(|t| String::from_utf8_lossy(t.as_str().unwrap()).into_owned());
+                .map(|t| lopdf::decode_text_string(t).unwrap());
             let name = match (prefix.is_empty(), title) {
                 (_, None) => prefix.clone(),
                 (true, Some(title)) => title,
@@ -1119,6 +1147,11 @@ mod tests {
     /// field `hidden` has no widget. `group.a` has an action that shows
     /// page 0.
     pub(crate) fn form() -> Vec<u8> {
+        form_named("(name)", "(group)", "(a)")
+    }
+
+    /// [`form`] with other strings for the names `name`, `group`, and `a`.
+    fn form_named(name: &str, group: &str, a: &str) -> Vec<u8> {
         PdfBuilder::new("1.7")
             .object(
                 1,
@@ -1130,8 +1163,10 @@ mod tests {
             .object(4, "<< /Type /Page /Parent 2 0 R /Annots [13 0 R 15 0 R] >>")
             .object(
                 10,
-                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Ann) /P 3 0 R \
-                 /Rect [0 0 10 10] >>",
+                &format!(
+                    "<< /Type /Annot /Subtype /Widget /FT /Tx /T {name} /V (Ann) /P 3 0 R \
+                     /Rect [0 0 10 10] >>"
+                ),
             )
             .object(
                 11,
@@ -1145,11 +1180,13 @@ mod tests {
                 13,
                 "<< /Type /Annot /Subtype /Widget /Parent 11 0 R /P 4 0 R /AS /Off >>",
             )
-            .object(14, "<< /T (group) /Kids [15 0 R] >>")
+            .object(14, &format!("<< /T {group} /Kids [15 0 R] >>"))
             .object(
                 15,
-                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /V (x) /Parent 14 0 R \
-                 /P 4 0 R /AA << /U << /S /GoTo /D [3 0 R /Fit] >> >> >>",
+                &format!(
+                    "<< /Type /Annot /Subtype /Widget /FT /Tx /T {a} /V (x) /Parent 14 0 R \
+                     /P 4 0 R /AA << /U << /S /GoTo /D [3 0 R /Fit] >> >> >>"
+                ),
             )
             .object(16, "<< /FT /Tx /T (hidden) /V (h) >>")
             .build("/Root 1 0 R")
@@ -1263,6 +1300,56 @@ mod tests {
                 terminal("hidden", text("h"), &[]),
                 terminal("name_2", text("Ann"), &[1]),
                 terminal("check_2", name("Yes"), &[1]),
+            ]
+        );
+    }
+
+    #[test]
+    fn compares_field_names_as_text() {
+        let utf16 = |name: &str| {
+            let hex: String = name.bytes().map(|b| format!("00{b:02X}")).collect();
+            format!("<FEFF{hex}>")
+        };
+        let data = form();
+        let other = form_named(&utf16("name"), &utf16("group"), &utf16("a"));
+        let parts = [part(0, &[0, 1]), part(1, &[0, 1])];
+        let out = merge(&[&data, &other], &parts, None);
+        let output = Output::new(&out);
+        assert_eq!(
+            terminals(&output),
+            [
+                terminal("name", text("Ann"), &[0]),
+                terminal("check", name("Yes"), &[0, 1]),
+                terminal("group.a", text("x"), &[1]),
+                terminal("name_2", text("Ann"), &[2]),
+                terminal("check_2", name("Yes"), &[2, 3]),
+                terminal("group_2.a", text("x"), &[3]),
+            ]
+        );
+        // The new name keeps the encoding of the old name.
+        let fields = acroform(&output)
+            .get(b"Fields")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        let title = output
+            .deref(&fields[3])
+            .as_dict()
+            .unwrap()
+            .get(b"T")
+            .unwrap();
+        let mut expected = vec![0xFE, 0xFF];
+        expected.extend("name_2".bytes().flat_map(|b| [0, b]));
+        assert_eq!(title.as_str().unwrap(), expected);
+
+        // `'join'` joins the fields, and the kids of `group` by name.
+        let out = join(&[&data, &other], &parts, None);
+        assert_eq!(
+            terminals(&Output::new(&out)),
+            [
+                terminal("name", text("Ann"), &[0, 2]),
+                terminal("check", name("Yes"), &[0, 1, 2, 3]),
+                terminal("group.a", text("x"), &[1, 3]),
             ]
         );
     }
