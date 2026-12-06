@@ -8,6 +8,7 @@
 // crate-private items of this module.
 #![allow(dead_code)]
 
+pub(crate) mod algorithm;
 mod color;
 mod distance;
 mod fdlibm;
@@ -18,6 +19,9 @@ mod sample;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+pub use algorithm::{
+    MmcqColorSpace, MmcqVariant, PaletteAlgorithm, PnnBins, PnnOptions, RgbQuantHistogram,
+};
 pub use color::{Color, PaletteColor, WEB_PALETTE, hsl, proportions};
 pub use distance::ColorDistance;
 pub use indexed::{IndexedImage, remap_palette};
