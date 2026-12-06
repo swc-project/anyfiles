@@ -301,7 +301,7 @@ These behaviors are different from imagehash:
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, `anyformat-image` 0.2.1, imagehash 4.3.2, and the
+threads) with Python 3.12, `anyformat-image` 0.2.2, imagehash 4.3.2, and the
 versions of the reference. The inputs were a 1920 × 1080 photo, saved as a
 PNG file (3.4 MiB) and as a JPEG file at quality 90 (589 KiB). Each time
 includes the decode: `Image.open` and the imagehash function, against
@@ -317,43 +317,43 @@ in the repository.
     {
       label: 'PNG file, phash',
       bars: [
-        { label: 'imagehash', value: 47.0 },
+        { label: 'imagehash', value: 46.9 },
         { label: 'anyformat-image', value: 16.5, highlight: true },
       ],
     },
     {
       label: 'PNG file, colorhash',
       bars: [
-        { label: 'imagehash', value: 87.2 },
-        { label: 'anyformat-image', value: 25.1, highlight: true },
+        { label: 'imagehash', value: 86.3 },
+        { label: 'anyformat-image', value: 25.0, highlight: true },
       ],
     },
     {
       label: 'PNG file, 5 hashes',
       bars: [
-        { label: 'imagehash, one Image.open', value: 148.6 },
-        { label: 'anyformat-image, hashes', value: 47.0, highlight: true },
+        { label: 'imagehash, one Image.open', value: 143.5 },
+        { label: 'anyformat-image, hashes', value: 47.1, highlight: true },
       ],
     },
     {
       label: 'JPEG file, phash',
       bars: [
-        { label: 'imagehash', value: 11.7 },
+        { label: 'imagehash', value: 11.9 },
         { label: 'anyformat-image', value: 8.0, highlight: true },
       ],
     },
     {
       label: 'JPEG file, colorhash',
       bars: [
-        { label: 'imagehash', value: 50.1 },
+        { label: 'imagehash', value: 49.5 },
         { label: 'anyformat-image', value: 16.6, highlight: true },
       ],
     },
     {
       label: 'JPEG file, 5 hashes',
       bars: [
-        { label: 'imagehash, one Image.open', value: 110.7 },
-        { label: 'anyformat-image, hashes', value: 38.4, highlight: true },
+        { label: 'imagehash, one Image.open', value: 110.5 },
+        { label: 'anyformat-image, hashes', value: 38.3, highlight: true },
       ],
     },
   ]}
@@ -365,12 +365,12 @@ The 5 hashes were `average_hash`, `phash`, `dhash`, `whash`, and
 - For the PNG file, most of the time of imagehash is the PNG decode of
   Pillow: 41 ms. The decoder of `anyformat-image` took 15 ms.
 - For the JPEG file, the libjpeg-turbo decoder of Pillow is a little faster:
-  6.0 ms against 6.6 ms.
+  6.2 ms against 6.6 ms.
 - The `phash` of decoded pixels took 1.6 ms with `hash_image` and 5.6 ms
   with imagehash.
 - `colorhash` was faster for both files.
 
 With a thread pool of 24 threads, the `phash` of 96 copies of the PNG file
-took 183 ms with `hash_image` and 441 ms with imagehash. For the JPEG file,
-it took 106 ms and 173 ms. Measure with your own images if the time
+took 188 ms with `hash_image` and 451 ms with imagehash. For the JPEG file,
+it took 105 ms and 174 ms. Measure with your own images if the time
 matters.

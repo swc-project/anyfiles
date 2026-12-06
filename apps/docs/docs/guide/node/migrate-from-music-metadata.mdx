@@ -323,7 +323,7 @@ for every file.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Node.js 24.22, `@swc/anyformat-audio` 0.2.1, and
+threads) with Node.js 24.22, `@swc/anyformat-audio` 0.2.2, and
 music-metadata 13.0.5. The inputs were 22 of the sample files of
 [Differences in the results](#differences-in-the-results), from 1 KB to
 600 KB, in the page cache. Each value is the median of five runs of the mean
@@ -342,35 +342,35 @@ in the repository.
     {
       label: 'Sequential, with picture data',
       bars: [
-        { label: 'parseFile', value: 483 },
-        { label: "readAudioInfoFile, pictures: 'data'", value: 98, highlight: true },
+        { label: 'parseFile', value: 474 },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 99, highlight: true },
       ],
     },
     {
       label: 'Sequential, without pictures',
       bars: [
-        { label: 'parseFile, skipCovers: true', value: 405 },
-        { label: "readAudioInfoFile, pictures: 'none'", value: 43, highlight: true },
+        { label: 'parseFile, skipCovers: true', value: 419 },
+        { label: "readAudioInfoFile, pictures: 'none'", value: 45, highlight: true },
       ],
     },
     {
       label: 'Concurrent, with picture data',
       bars: [
         { label: 'parseFile', value: 311 },
-        { label: "readAudioInfoFile, pictures: 'data'", value: 40, highlight: true },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 35, highlight: true },
       ],
     },
     {
       label: 'Concurrent, without pictures',
       bars: [
-        { label: 'parseFile, skipCovers: true', value: 275 },
+        { label: 'parseFile, skipCovers: true', value: 273 },
         { label: "readAudioInfoFile, pictures: 'none'", value: 19, highlight: true },
       ],
     },
   ]}
 />
 
-With the default `pictures: 'info'`, the sequential time was 47 µs and the
+With the default `pictures: 'info'`, the sequential time was 49 µs and the
 concurrent time was 19 µs. With `'info'`, the function does not read the
 picture data.
 

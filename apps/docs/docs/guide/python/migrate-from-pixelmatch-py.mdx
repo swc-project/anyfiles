@@ -214,7 +214,7 @@ as a `RawImage`.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, `anyformat-image` 0.2.1, pixelmatch-py 0.4.0,
+threads) with Python 3.12, `anyformat-image` 0.2.2, pixelmatch-py 0.4.0,
 Pillow 13.0.0, and pypng 0.20220715.0. The inputs were one synthetic
 1920 × 1080 screenshot with text and rectangles, and a changed copy with
 4900 different pixels. Pillow wrote the PNG files. Each value is the median
@@ -231,8 +231,8 @@ in the repository.
     {
       label: 'Decode PNG to RGBA',
       bars: [
-        { label: 'pypng', value: 421, digits: 0 },
-        { label: 'Pillow', value: 15.8 },
+        { label: 'pypng', value: 422, digits: 0 },
+        { label: 'Pillow', value: 15.6 },
         { label: 'anyformat-image', value: 5.5, highlight: true },
       ],
     },
@@ -240,24 +240,24 @@ in the repository.
       label: 'Encode PNG',
       bars: [
         { label: 'pypng', value: 21.0 },
-        { label: 'Pillow', value: 38.4 },
+        { label: 'Pillow', value: 38.8 },
         { label: 'anyformat-image', value: 10.0, highlight: true },
       ],
     },
     {
       label: 'Compare raw images with a diff image',
       bars: [
-        { label: 'pixelmatch-py', value: 1633, digits: 0 },
-        { label: 'anyformat-image', value: 3.1, highlight: true },
-        { label: 'anyformat-image, one thread', value: 4.3, highlight: true },
+        { label: 'pixelmatch-py', value: 1619, digits: 0 },
+        { label: 'anyformat-image', value: 3.0, highlight: true },
+        { label: 'anyformat-image, one thread', value: 4.4, highlight: true },
       ],
     },
     {
       label: 'Decode two files, compare, encode the diff',
       bars: [
-        { label: 'pixelmatch-py (Pillow, contrib.PIL)', value: 1631, digits: 0 },
+        { label: 'pixelmatch-py (Pillow, contrib.PIL)', value: 1645, digits: 0 },
         { label: 'anyformat-image', value: 16.9, highlight: true },
-        { label: 'anyformat-image, one thread', value: 27.7, highlight: true },
+        { label: 'anyformat-image, one thread', value: 27.9, highlight: true },
       ],
     },
   ]}
