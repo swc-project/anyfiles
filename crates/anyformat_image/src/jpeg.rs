@@ -204,10 +204,14 @@ fn jpeg_decoder(data: &[u8]) -> JpegDecoder<ZCursor<&[u8]>> {
     // converts only YCbCr and grayscale to RGBA correctly: it cannot convert
     // RGB to RGBA, and it writes CMYK and YCCK with 3 bytes for each RGBA
     // pixel.
+    //
+    // Strict mode makes missing scan data an error, as the PNG decoder does.
+    // Without it, the decoder fills the missing blocks with gray.
     let options = ZuneOptions::default()
         .set_max_width(usize::from(u16::MAX))
         .set_max_height(usize::from(u16::MAX))
-        .jpeg_set_out_colorspace(ColorSpace::RGB);
+        .jpeg_set_out_colorspace(ColorSpace::RGB)
+        .set_strict_mode(true);
     JpegDecoder::new_with_options(ZCursor::new(data), options)
 }
 
@@ -767,6 +771,30 @@ mod tests {
                 matches!(result, Err(ImageError::Decode { .. })),
                 "{result:?}"
             );
+        }
+    }
+
+    #[test]
+    fn rejects_truncated_files() {
+        for progressive in [false, true] {
+            let options = JpegEncodeOptions {
+                progressive,
+                ..JpegEncodeOptions::default()
+            };
+            let jpeg = encode_jpeg(&gradient(64, 64), options);
+            let sos = jpeg
+                .windows(2)
+                .position(|bytes| bytes == [0xff, 0xda])
+                .unwrap();
+            let sos_end = sos + 2 + usize::from(u16::from_be_bytes([jpeg[sos + 2], jpeg[sos + 3]]));
+            for data in [&jpeg[..sos_end], &jpeg[..jpeg.len() / 2]] {
+                let result = decode_any(data, &DecodeOptions::default());
+                assert!(
+                    matches!(result, Err(ImageError::Decode { .. })),
+                    "{progressive} {}: {result:?}",
+                    data.len()
+                );
+            }
         }
     }
 

@@ -643,7 +643,8 @@ decodes baseline and progressive files with Huffman coding. It does not
 decode arithmetic coding, lossless JPEG, or 12-bit samples. It converts
 grayscale, YCbCr, RGB, CMYK, and YCCK files to `rgba8`, with an alpha of 255.
 It reads the EXIF orientation from the `APP1` segment and does not apply the
-ICC profile.
+ICC profile. A file that ends before the scan data is complete, for example
+a partly downloaded file, fails with `ERR_IMAGE_DECODE`.
 
 The decoder does not give byte-identical pixels to libjpeg or a browser.
 Decoders use different IDCT and chroma upsampling, so a sample can differ
