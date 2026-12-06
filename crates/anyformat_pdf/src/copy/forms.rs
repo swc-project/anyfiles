@@ -14,6 +14,12 @@
 //!   `/Kids` of its field, and a field that loses all of its widgets, or a
 //!   parent field that loses all of its kids, leaves the tree. Values and
 //!   appearances do not change.
+//! - **Flat radio-button groups.** In the scopes that are not the base
+//!   document, the members of each flat radio-button group of the source
+//!   (see `tree`) become widgets of one new field before the fields are
+//!   added to the output: they lose their field entries and get the group
+//!   field as `/Parent`. The field tree of the base document does not
+//!   change.
 //! - **Order.** The top-level fields of the base document come first, in
 //!   the order of the base `/Fields`. Then the top-level fields of the
 //!   other instances follow in output page order: a field comes at the
@@ -160,9 +166,19 @@ impl WidgetEdit {
     }
 }
 
+/// A node of the field tree of an instance: a node of the source, or a
+/// flat radio-button group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum NodeRef {
+    Node(usize),
+    Group(usize),
+}
+
 /// The fields of one scope, or of one later occurrence of a page.
 struct Instance {
     scope: usize,
+    /// true when the flat radio-button groups of the source are joined.
+    grouped: bool,
     /// The copy of each widget of the instance: the node and the output id.
     widgets: HashMap<usize, ObjectId>,
     /// The nodes that the instance keeps.
@@ -172,7 +188,7 @@ struct Instance {
     /// The new names of the top-level fields of the instance.
     renames: HashMap<Vec<u8>, Vec<u8>>,
     /// The top-level fields of the instance that are in the output.
-    handled: HashSet<usize>,
+    handled: HashSet<NodeRef>,
     /// The output field of each node.
     out: HashMap<usize, usize>,
 }
@@ -201,7 +217,7 @@ enum Shape {
 struct OutField {
     instance: usize,
     /// The node of the source.
-    node: usize,
+    node: NodeRef,
     /// The new partial name of a renamed top-level field.
     title: Option<Vec<u8>>,
     parent: Option<usize>,
@@ -232,14 +248,18 @@ struct Form<'s, 'a> {
 
 impl Form<'_, '_> {
     /// Adds an instance of `scope` with its widgets, and returns its index.
+    /// `base` is true for the scope of the base document, and `main` for
+    /// the main instance of a scope.
     fn add_instance(
         &mut self,
         scope: usize,
         widgets: HashMap<usize, ObjectId>,
-        widgetless: bool,
+        base: bool,
+        main: bool,
     ) -> usize {
         let tree = self.trees[scope];
-        let doc = self.docs[scope];
+        // The fields without widgets stay only once, in the base document.
+        let widgetless = base && main;
         let mut kept = vec![false; tree.nodes.len()];
         for &node in widgets.keys() {
             kept[node] = true;
@@ -257,33 +277,110 @@ impl Form<'_, '_> {
                 kept[parent] = true;
             }
         }
-        let names = tree
-            .roots
-            .iter()
-            .filter(|&&root| kept[root])
-            .filter_map(|&root| tree.nodes[root].title(doc))
-            .collect();
         self.instances.push(Instance {
             scope,
+            grouped: !base && !tree.groups.is_empty(),
             widgets,
             kept,
-            names,
+            names: HashSet::new(),
             renames: HashMap::new(),
             handled: HashSet::new(),
             out: HashMap::new(),
         });
-        self.instances.len() - 1
+        let instance = self.instances.len() - 1;
+        let names = self
+            .roots(instance)
+            .into_iter()
+            .filter(|&root| self.kept(instance, root))
+            .filter_map(|root| self.node_title(instance, root))
+            .collect();
+        self.instances[instance].names = names;
+        instance
+    }
+
+    /// The top-level fields of the tree of an instance.
+    fn roots(&self, instance: usize) -> Vec<NodeRef> {
+        let state = &self.instances[instance];
+        let tree = self.trees[state.scope];
+        let mut groups = HashSet::new();
+        tree.roots
+            .iter()
+            .filter_map(|&root| match tree.group_of.get(&root) {
+                Some(&group) if state.grouped => {
+                    groups.insert(group).then_some(NodeRef::Group(group))
+                }
+                _ => Some(NodeRef::Node(root)),
+            })
+            .collect()
+    }
+
+    /// The top-level field above the source node `node` in an instance.
+    fn root_of(&self, instance: usize, node: usize) -> NodeRef {
+        let state = &self.instances[instance];
+        let tree = self.trees[state.scope];
+        let root = tree.nodes[node].root;
+        match tree.group_of.get(&root) {
+            Some(&group) if state.grouped => NodeRef::Group(group),
+            _ => NodeRef::Node(root),
+        }
+    }
+
+    /// The kids of a node in the tree of an instance.
+    fn kids(&self, instance: usize, node: NodeRef) -> &[usize] {
+        let tree = self.trees[self.instances[instance].scope];
+        match node {
+            NodeRef::Node(node) => &tree.nodes[node].kids,
+            NodeRef::Group(group) => &tree.groups[group].members,
+        }
+    }
+
+    /// true when an instance keeps a node.
+    fn kept(&self, instance: usize, node: NodeRef) -> bool {
+        let state = &self.instances[instance];
+        match node {
+            NodeRef::Node(node) => state.kept[node],
+            NodeRef::Group(_) => self.kids(instance, node).iter().any(|&m| state.kept[m]),
+        }
+    }
+
+    /// true when a node is a field in the tree of an instance, and not a
+    /// widget of its parent.
+    fn is_field(&self, instance: usize, node: NodeRef) -> bool {
+        let state = &self.instances[instance];
+        let tree = self.trees[state.scope];
+        match node {
+            NodeRef::Node(node) if state.grouped && tree.group_of.contains_key(&node) => false,
+            NodeRef::Node(node) => tree.nodes[node].is_field(),
+            NodeRef::Group(_) => true,
+        }
+    }
+
+    /// The source dictionary of a node in the tree of an instance.
+    fn dict(&self, instance: usize, node: NodeRef) -> &Dictionary {
+        let tree = self.trees[self.instances[instance].scope];
+        match node {
+            NodeRef::Node(node) => tree.nodes[node].dict,
+            NodeRef::Group(group) => &tree.groups[group].dict,
+        }
+    }
+
+    /// The partial name of a node in the tree of an instance.
+    fn node_title(&self, instance: usize, node: NodeRef) -> Option<Vec<u8>> {
+        let doc = self.docs[self.instances[instance].scope];
+        match crate::tree::get(doc, self.dict(instance, node), b"T") {
+            Some(Object::String(title, _)) => Some(title.clone()),
+            _ => None,
+        }
     }
 
     /// Adds the top-level field `root` of an instance to the output, once.
-    fn handle(&mut self, instance: usize, root: usize) {
+    fn handle(&mut self, instance: usize, root: NodeRef) {
         if !self.instances[instance].handled.insert(root) {
             return;
         }
-        let scope = self.instances[instance].scope;
-        let field = self.add_fields(instance, root, None);
+        let field = self.add_fields(instance, root);
         self.top.push(field);
-        let Some(name) = self.trees[scope].nodes[root].title(self.docs[scope]) else {
+        let Some(name) = self.node_title(instance, root) else {
             return;
         };
         if let Some(new) = self.instances[instance].renames.get(&name) {
@@ -314,11 +411,10 @@ impl Form<'_, '_> {
     /// The partial name of an output field.
     fn title(&self, field: usize) -> Option<Vec<u8>> {
         let field = &self.fields[field];
-        let scope = self.instances[field.instance].scope;
         field
             .title
             .clone()
-            .or_else(|| self.trees[scope].nodes[field.node].title(self.docs[scope]))
+            .or_else(|| self.node_title(field.instance, field.node))
     }
 
     /// The kid of an output field with the partial name `name`.
@@ -420,16 +516,16 @@ impl Form<'_, '_> {
 
     /// Adds the output fields of the kept nodes of `root` and below, and
     /// returns the index of the field of `root`.
-    fn add_fields(&mut self, instance: usize, root: usize, parent: Option<usize>) -> usize {
-        let state = &self.instances[instance];
-        let tree = self.trees[state.scope];
+    fn add_fields(&mut self, instance: usize, root: NodeRef) -> usize {
         let first = self.fields.len();
-        let mut stack = vec![(root, parent)];
+        let mut stack = vec![(root, None)];
         while let Some((node, parent)) = stack.pop() {
             let state = &self.instances[instance];
-            let source = &tree.nodes[node];
-            let widget = state.widgets.get(&node).copied();
-            if source.is_field() {
+            let widget = match node {
+                NodeRef::Node(node) => state.widgets.get(&node).copied(),
+                NodeRef::Group(_) => None,
+            };
+            if self.is_field(instance, node) {
                 let index = self.fields.len();
                 self.fields.push(OutField {
                     instance,
@@ -446,16 +542,20 @@ impl Form<'_, '_> {
                     self.fields[parent].kids.push(OutKid::Field(index));
                 }
                 stack.extend(
-                    source
-                        .kids
+                    self.kids(instance, node)
                         .iter()
                         .rev()
                         .filter(|&&kid| state.kept[kid])
-                        .map(|&kid| (kid, Some(index))),
+                        .map(|&kid| (NodeRef::Node(kid), Some(index))),
                 );
-                self.instances[instance].out.insert(node, index);
+                if let NodeRef::Node(node) = node {
+                    self.instances[instance].out.insert(node, index);
+                }
             } else if let (Some(parent), Some(widget)) = (parent, widget) {
-                self.fields[parent].kids.push(OutKid::Widget(widget, false));
+                // A member of a flat radio-button group loses its field
+                // entries.
+                let strip = matches!(self.fields[parent].node, NodeRef::Group(_));
+                self.fields[parent].kids.push(OutKid::Widget(widget, strip));
             }
         }
         first
@@ -500,7 +600,7 @@ impl<'s, 'a> Copier<'s, 'a> {
                 .filter(|(_, node)| node.widget)
                 .filter_map(|(index, node)| Some((index, *annots.get(&node.id)?)))
                 .collect();
-            main.push(form.add_instance(scope, widgets, Some(scope) == self.base));
+            main.push(form.add_instance(scope, widgets, Some(scope) == self.base, true));
         }
         // Each later occurrence of a page with widgets.
         let mut instance_of = Vec::with_capacity(occurrences.len());
@@ -519,16 +619,18 @@ impl<'s, 'a> Copier<'s, 'a> {
                     tree.nodes[node].widget.then_some((node, out))
                 })
                 .collect();
-            instance_of
-                .push((!widgets.is_empty()).then(|| form.add_instance(scope, widgets, false)));
+            instance_of.push(
+                (!widgets.is_empty())
+                    .then(|| form.add_instance(scope, widgets, Some(scope) == self.base, false)),
+            );
         }
 
         // The fields of the base document first, then the others in page
         // order.
         if let Some(base) = self.base {
             let instance = main[base];
-            for &root in &form.trees[base].roots {
-                if form.instances[instance].kept[root] {
+            for root in form.roots(instance) {
+                if form.kept(instance, root) {
                     form.handle(instance, root);
                 }
             }
@@ -543,7 +645,7 @@ impl<'s, 'a> Copier<'s, 'a> {
                     continue;
                 };
                 if tree.nodes[node].widget && form.instances[instance].kept[node] {
-                    form.handle(instance, tree.nodes[node].root);
+                    form.handle(instance, form.root_of(instance, node));
                 }
             }
         }
@@ -618,7 +720,7 @@ impl<'s, 'a> Copier<'s, 'a> {
                 continue;
             }
             let scope = form.instances[field.instance].scope;
-            let mut dict = form.trees[scope].nodes[field.node].dict.clone();
+            let mut dict = form.dict(field.instance, field.node).clone();
             if field.split {
                 // The field entries of a field that was its own widget.
                 dict = split_field_entries(&mut dict, form.docs[scope]);
@@ -1302,6 +1404,142 @@ mod tests {
                 .unwrap()
                 .len(),
             3
+        );
+    }
+
+    /// Two pages with a flat radio-button group `choice`, as LaTeX
+    /// hyperref writes it: two widgets on page 0 (off, with the triggers
+    /// `/K` and `/E` on the first), and one on page 1 (on, `/b`). Each
+    /// widget is a top-level field with `/T (choice)`.
+    pub(crate) fn hyperref() -> Vec<u8> {
+        let radio = |state: &str, page: u32, extra: &str| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /T (choice) /FT /Btn /Ff 49152 \
+                 /AS /{state} /DA (/Helv 10 Tf 0 g) /P {page} 0 R /Rect [0 0 10 10] {extra} >>"
+            )
+        };
+        PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << \
+                 /Fields [10 0 R 11 0 R 12 0 R] >> >>",
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R /Annots [10 0 R 11 0 R] >>")
+            .object(4, "<< /Type /Page /Parent 2 0 R /Annots [12 0 R] >>")
+            .object(
+                10,
+                &radio(
+                    "Off",
+                    3,
+                    "/AA << /K << /S /JavaScript /JS (k) >> /E << /S /JavaScript /JS (e) >> >>",
+                ),
+            )
+            .object(11, &radio("Off", 3, "/TU (Pick)"))
+            .object(12, &radio("b", 4, ""))
+            .build("/Root 1 0 R")
+    }
+
+    #[test]
+    fn joins_flat_radio_button_groups() {
+        let data = hyperref();
+        let out = merge(&[&data], &[part(0, &[0, 1])], None);
+        let output = Output::new(&out);
+        assert_eq!(
+            terminals(&output),
+            [terminal("choice", name("b"), &[0, 0, 1])]
+        );
+        let group = field(&output, "choice");
+        assert!(!group.has(b"Subtype"));
+        assert_eq!(group.get(b"Ff").unwrap(), &Object::Integer(49152));
+        assert_eq!(group.get(b"FT").unwrap(), &Object::Name(b"Btn".to_vec()));
+        assert_eq!(group.get(b"TU").unwrap().as_str().unwrap(), b"Pick");
+        assert!(group.has(b"DA"));
+        let actions = group.get(b"AA").unwrap().as_dict().unwrap();
+        assert_eq!(
+            actions.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
+            [b"K".to_vec()]
+        );
+        let kids = group.get(b"Kids").unwrap().as_array().unwrap();
+        for (index, kid) in kids.iter().enumerate() {
+            let widget = output.deref(kid).as_dict().unwrap();
+            for key in [b"T".as_slice(), b"FT", b"Ff", b"DA", b"TU"] {
+                assert!(!widget.has(key));
+            }
+            assert!(widget.has(b"AS"));
+            assert_eq!(widget.has(b"AA"), index == 0);
+        }
+
+        // Without the widget that is on, the value stays.
+        let out = merge(&[&data], &[part(0, &[0])], None);
+        let output = Output::new(&out);
+        assert_eq!(terminals(&output), [terminal("choice", name("b"), &[0, 0])]);
+
+        // A group with no widget on has the value `/Off`.
+        let off = String::from_utf8(data.clone())
+            .unwrap()
+            .replace("/AS /b", "/AS /Off");
+        let out = merge(&[off.as_bytes()], &[part(0, &[0, 1])], None);
+        let output = Output::new(&out);
+        assert_eq!(
+            terminals(&output),
+            [terminal("choice", name("Off"), &[0, 0, 1])]
+        );
+
+        // The base document keeps its flat group.
+        let out = select(&data, &[0, 1]);
+        let output = Output::new(&out);
+        let names: Vec<_> = terminals(&output).into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["choice", "choice", "choice"]);
+    }
+
+    #[test]
+    fn renames_flat_groups_as_one_field() {
+        let data = hyperref();
+        // A later occurrence of a page of the base document: both widgets
+        // get the same new name, so they stay one group.
+        let out = select(&data, &[0, 1, 0]);
+        let output = Output::new(&out);
+        let names: Vec<_> = terminals(&output)
+            .into_iter()
+            .map(|t| (t.name, t.pages))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("choice".to_owned(), vec![0]),
+                ("choice".to_owned(), vec![0]),
+                ("choice".to_owned(), vec![1]),
+                ("choice_2".to_owned(), vec![2]),
+                ("choice_2".to_owned(), vec![2]),
+            ]
+        );
+        // Two separate parts: two groups.
+        let parts = [
+            Part {
+                separate: true,
+                ..part(0, &[0, 1])
+            },
+            Part {
+                separate: true,
+                ..part(0, &[1])
+            },
+        ];
+        let out = merge(&[&data], &parts, None);
+        let output = Output::new(&out);
+        assert_eq!(
+            terminals(&output),
+            [
+                terminal("choice", name("b"), &[0, 0, 1]),
+                terminal("choice_2", name("b"), &[2]),
+            ]
+        );
+        // With 'join', the second group joins the first.
+        let out = join(&[&data], &parts, None);
+        let output = Output::new(&out);
+        assert_eq!(
+            terminals(&output),
+            [terminal("choice", name("b"), &[0, 0, 1, 2])]
         );
     }
 

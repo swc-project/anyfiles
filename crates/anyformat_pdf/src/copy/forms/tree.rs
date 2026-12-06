@@ -26,13 +26,36 @@
 //!   dictionary that is not on a page is a field without widgets.
 //!
 //! Each kid has a larger index than its parent in [`FieldTree::nodes`].
+//!
+//! The reader also finds the flat radio-button groups of the source
+//! ([`FieldTree::groups`]), as LaTeX hyperref writes them: top-level fields
+//! that are their own widget, without `/Parent` and kids, with `/FT /Btn`
+//! and the Radio flag (bit 16 of `/Ff`), two or more with the same `/T`.
+//! The engine joins each group into one field in the sources that are not
+//! the base document (see `forms`). The group field has `/T`, and each
+//! field entry of the first widget in page order that has it, and each
+//! field trigger of `/AA` (K, F, V, C) of the first widget in page order
+//! that has it. Its `/V` is the `/AS` of the first widget in page order
+//! whose `/AS` is not `/Off`, or `/Off` when no widget is on.
 
 use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
+use super::{FIELD_KEYS, FIELD_TRIGGERS};
 use crate::copy::analysis::annotations;
 use crate::tree::{PageRef, get, resolve};
+
+/// The Radio flag of `/Ff`: bit 16.
+const RADIO: i64 = 1 << 15;
+
+/// A flat radio-button group of a source.
+pub(crate) struct Group {
+    /// The members, top-level nodes, in page order.
+    pub(crate) members: Vec<usize>,
+    /// The dictionary of the field that the members become kids of.
+    pub(crate) dict: Dictionary,
+}
 
 /// A node of a field tree: a field, a widget, or both.
 pub(crate) struct Node<'a> {
@@ -79,6 +102,11 @@ pub(crate) struct FieldTree<'a> {
     pub(crate) roots: Vec<usize>,
     /// The index of each node.
     pub(crate) index: HashMap<ObjectId, usize>,
+    /// The flat radio-button groups, in the page order of their first
+    /// member.
+    pub(crate) groups: Vec<Group>,
+    /// The group of each member.
+    pub(crate) group_of: HashMap<usize, usize>,
 }
 
 impl<'a> FieldTree<'a> {
@@ -98,6 +126,16 @@ impl<'a> FieldTree<'a> {
                 (id, Object::Dictionary(dict)) => Some((id, dict)),
                 _ => None,
             });
+        // The position of each widget in page order.
+        let mut order: HashMap<ObjectId, usize> = HashMap::new();
+        for page in pages {
+            for (id, _) in annotations(doc, page.id) {
+                if let Some(id) = id {
+                    let next = order.len();
+                    order.entry(id).or_insert(next);
+                }
+            }
+        }
         let mut reader = Reader {
             doc,
             annots,
@@ -145,8 +183,111 @@ impl<'a> FieldTree<'a> {
                 None => index,
             };
         }
+        tree.find_groups(doc, &order);
         tree
     }
+
+    /// Finds the flat radio-button groups. `order` is the page order of
+    /// the widgets.
+    fn find_groups(&mut self, doc: &Document, order: &HashMap<ObjectId, usize>) {
+        let mut members: Vec<(usize, usize)> = self
+            .roots
+            .iter()
+            .filter(|&&root| is_flat_radio(doc, &self.nodes[root]))
+            .map(|&root| {
+                (
+                    order
+                        .get(&self.nodes[root].id)
+                        .copied()
+                        .unwrap_or(usize::MAX),
+                    root,
+                )
+            })
+            .collect();
+        members.sort_unstable();
+        let mut by_name: HashMap<Vec<u8>, usize> = HashMap::new();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for (_, root) in members {
+            let Some(title) = self.nodes[root].title(doc) else {
+                continue;
+            };
+            let group = *by_name.entry(title).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[group].push(root);
+        }
+        for members in groups.into_iter().filter(|members| members.len() > 1) {
+            let dicts: Vec<&Dictionary> = members.iter().map(|&m| self.nodes[m].dict).collect();
+            let index = self.groups.len();
+            for &member in &members {
+                self.group_of.insert(member, index);
+            }
+            self.groups.push(Group {
+                dict: group_dict(doc, &dicts),
+                members,
+            });
+        }
+    }
+}
+
+/// true for a top-level radio button that is its own widget, without
+/// `/Parent` and kids.
+fn is_flat_radio(doc: &Document, node: &Node<'_>) -> bool {
+    let dict = node.dict;
+    let button = matches!(get(doc, dict, b"FT"), Some(Object::Name(name)) if name == b"Btn");
+    let flags = match get(doc, dict, b"Ff") {
+        Some(Object::Integer(flags)) => *flags,
+        // Truncation is intended: a flag word written as a real.
+        Some(Object::Real(flags)) => *flags as i64,
+        _ => 0,
+    };
+    node.widget
+        && node.kids.is_empty()
+        && get(doc, dict, b"Parent").is_none()
+        && button
+        && flags & RADIO != 0
+}
+
+/// The dictionary of the field of a flat radio-button group with the
+/// widgets `members`, in page order.
+fn group_dict(doc: &Document, members: &[&Dictionary]) -> Dictionary {
+    let mut dict = Dictionary::new();
+    if let Some(title) = members.first().and_then(|first| first.get(b"T").ok()) {
+        dict.set("T", title.clone());
+    }
+    for key in FIELD_KEYS {
+        if key == b"V" {
+            // The value is the state of the widget that is on.
+            let on = members
+                .iter()
+                .find_map(|member| match get(doc, member, b"AS") {
+                    Some(Object::Name(state)) if state != b"Off" => Some(state.clone()),
+                    _ => None,
+                });
+            dict.set("V", Object::Name(on.unwrap_or_else(|| b"Off".to_vec())));
+            continue;
+        }
+        if let Some(value) = members.iter().find_map(|member| member.get(key).ok()) {
+            dict.set(key, value.clone());
+        }
+    }
+    let mut actions = Dictionary::new();
+    for key in FIELD_TRIGGERS {
+        let action = members
+            .iter()
+            .find_map(|member| match get(doc, member, b"AA") {
+                Some(Object::Dictionary(actions)) => actions.get(key).ok(),
+                _ => None,
+            });
+        if let Some(action) = action {
+            actions.set(key, action.clone());
+        }
+    }
+    if !actions.is_empty() {
+        dict.set("AA", actions);
+    }
+    dict
 }
 
 /// The state of [`FieldTree::read`].
