@@ -1546,7 +1546,7 @@ defaults of imagehash.
 | ----------------- | -------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `hashSize`        | `hash_size`          | `8`      | The number of rows and columns of the hash, an integer from 2 to 256. A power of 2 for `'whash'`.                                                                                          |
 | `highFreqFactor`  | `high_freq_factor`   | `4`      | `'phash'` and `'phash_simple'` resize the image to `hashSize * highFreqFactor` pixels on each side. 2 or more for `'phash_simple'`. See [Size limits](#size-limits).                       |
-| `imageScale`      | `image_scale`        | `null`   | The size that `'whash'` resizes the image to, a power of 2 from `hashSize` to 8192. `null` is the largest power of 2 that is not more than the shorter side, and not less than `hashSize`. |
+| `imageScale`      | `image_scale`        | `null`   | The size that `'whash'` resizes the image to, a power of 2 from `hashSize` to 4096. `null` is the largest power of 2 that is not more than the shorter side, and not less than `hashSize`. |
 | `wavelet`         | `wavelet`            | `'haar'` | The wavelet of `'whash'`: `'haar'` or `'db4'`. The `mode` argument of imagehash.                                                                                                           |
 | `removeMaxHaarLL` | `remove_max_haar_ll` | `true`   | `'whash'` removes the lowest Haar frequency first.                                                                                                                                         |
 | `binBits`         | `bin_bits`           | `3`      | The bits of each of the 14 bins of `'colorhash'`, from 1 to 16. The `binbits` argument of imagehash.                                                                                       |
@@ -1566,9 +1566,9 @@ option value cannot use too much memory:
   less, or 1024, and has no prime factor over 131. With the default factor
   4, every `hashSize` up to 250 and 256 is valid, except the prime numbers
   from 137 to 241.
-- For `'whash'`, the image scale is 8192 or less. Without `imageScale`, an
-  image with a shorter side of 16384 pixels or more fails. Set `imageScale`
-  for such an image.
+- For `'whash'`, the image scale is 4096 or less. At 4096, one call uses
+  about 700 MB of memory. Without `imageScale`, an image with a shorter side
+  of 8192 pixels or more fails. Set `imageScale` for such an image.
 
 ### Result
 

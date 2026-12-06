@@ -599,7 +599,7 @@ export type HashSpec =
       algorithm: 'whash'
       /**
        * The image size before the wavelet transform, a power of 2 from
-       * `hashSize` to 8192. Default: the largest power of 2 that is not more
+       * `hashSize` to 4096. Default: the largest power of 2 that is not more
        * than the shorter side, and not less than `hashSize`.
        */
       imageScale?: number | null | undefined

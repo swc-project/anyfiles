@@ -29,9 +29,9 @@ use wavelet::Array2;
 pub const MAX_HASH_SIZE: u32 = 256;
 
 /// The largest side of the image that a hash resizes the input to, for
-/// example `hash_size * high_freq_factor` of `phash`, or the image scale of
-/// `whash`.
-pub const MAX_HASH_IMAGE_SIZE: u32 = 8192;
+/// example the image scale of `whash`. At this scale, one `whash` uses
+/// about 700 MB of memory for its floating-point arrays.
+pub const MAX_HASH_IMAGE_SIZE: u32 = 4096;
 
 /// The largest `bin_bits` of `colorhash`.
 pub const MAX_BIN_BITS: u32 = 16;
@@ -796,6 +796,9 @@ mod tests {
         assert!(check(options).is_err());
         let mut options = HashOptions::new(HashAlgorithm::ColorHash);
         options.bin_bits = Some(0);
+        assert!(check(options).is_err());
+        let mut options = HashOptions::new(HashAlgorithm::WHash);
+        options.image_scale = Some(8192);
         assert!(check(options).is_err());
     }
 
