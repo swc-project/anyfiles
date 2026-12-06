@@ -650,6 +650,11 @@ The decoder does not give byte-identical pixels to libjpeg or a browser.
 Decoders use different IDCT and chroma upsampling, so a sample can differ
 by a few values.
 
+The decoder has a known bug: it gives wrong pixels for a baseline file with
+4:2:0 subsampling and a separate scan for each component. Most encoders
+write one scan for all the components of a baseline file. The JPEG encoder
+of this package does not write such a file.
+
 ### Decode options
 
 | Node.js        | Python                                | Default                         | Description                                                                                                                                        |
