@@ -329,6 +329,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let mut flac_pictures = Vec::new();
     let second = packets.get(1).map(Vec::as_slice);
     let comment: Option<&[u8]> = if first.starts_with(b"\x01vorbis") {
+        if first.len() < 30 {
+            return cx.invalid("the Vorbis identification header is too short");
+        }
         let mut reader = Reader::new(first.get(11..).unwrap_or(&[]));
         stream.codec = Some(Codec::Vorbis);
         stream.channels = reader.u8().map(u16::from);
@@ -338,6 +341,15 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         stream.bitrate = nominal.and_then(|b| bitrate(f64::from(b as i32)));
         second.and_then(|p| p.strip_prefix(b"\x03vorbis"))
     } else if first.starts_with(b"OpusHead") {
+        // The channel mapping table follows a mapping family other than 0.
+        let min_len = match first.get(18) {
+            Some(0) => 19,
+            Some(_) => 21 + usize::from(first[9]),
+            None => usize::MAX,
+        };
+        if first.len() < min_len {
+            return cx.invalid("the Opus identification header is too short");
+        }
         let mut reader = Reader::new(first.get(9..).unwrap_or(&[]));
         stream.codec = Some(Codec::Opus);
         stream.channels = reader.u8().map(u16::from);
@@ -368,6 +380,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             .find(|p| p.first().map(|b| b & 0x7f) == Some(4))
             .and_then(|p| p.get(4..))
     } else if first.starts_with(b"Speex   ") {
+        if first.len() < 80 {
+            return cx.invalid("the Speex header is too short");
+        }
         let mut reader = Reader::new(first.get(36..).unwrap_or(&[]));
         stream.codec = Some(Codec::Speex);
         stream.sample_rate = reader.u32_le();
@@ -533,6 +548,21 @@ mod tests {
         data.extend(page(0x04, 100, 5, &[&[0; 100]]));
         let error = read_info(&data, &ReadInfoOptions::default()).unwrap_err();
         assert_eq!(error.code(), "ERR_AUDIO_DECODE");
+    }
+
+    #[test]
+    fn rejects_short_identification_headers() {
+        for (head, len) in [
+            (&b"OpusHead\x01\x02\0\0\x44\xac\0\0\0\0"[..], 18),
+            // Mapping family 1 needs a mapping table.
+            (&b"OpusHead\x01\x02\0\0\x44\xac\0\0\0\0\x01"[..], 19),
+        ] {
+            assert_eq!(head.len(), len);
+            let mut data = page(0x02, 0, 7, &[head]);
+            data.extend(page(0x04, 48_000, 7, &[&[0; 100]]));
+            let error = read_info(&data, &ReadInfoOptions::default()).unwrap_err();
+            assert_eq!(error.code(), "ERR_AUDIO_DECODE");
+        }
     }
 
     #[test]
