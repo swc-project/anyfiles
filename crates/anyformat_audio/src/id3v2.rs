@@ -27,6 +27,17 @@ pub(crate) fn tag_len(header: &[u8]) -> Option<u64> {
     Some(HEADER_LEN + u64::from(size) + footer)
 }
 
+/// Returns the size of the ID3v2.4 tag whose footer is `footer`: a tag
+/// appended to the end of a file. The size includes the header and the
+/// footer.
+pub(crate) fn footer_tag_len(footer: &[u8]) -> Option<u64> {
+    let footer = footer.get(..10)?;
+    if !footer.starts_with(b"3DI") || footer[3] != 4 || footer[4] == 0xff || footer[5] & 0x10 == 0 {
+        return None;
+    }
+    Some(2 * HEADER_LEN + u64::from(synchsafe(&footer[6..10])?))
+}
+
 /// Decodes a 28-bit "synchsafe" integer: 4 bytes with 7 bits each.
 fn synchsafe(bytes: &[u8]) -> Option<u32> {
     if bytes.len() != 4 || bytes.iter().any(|b| b & 0x80 != 0) {

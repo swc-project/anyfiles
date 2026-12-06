@@ -1,12 +1,13 @@
 //! MPEG audio files: the frame headers, the Xing, Info, VBRI, and LAME
-//! headers, and the ID3v1 and APE tags at the end.
+//! headers, and the ID3v2, APE, and ID3v1 tags at the end.
 
 use crate::info::{
     ChannelMode, Codec, Context, DurationMode, FormatDetails, Mp3Details, MpegVersion, Stream,
     VbrHeader, bitrate,
 };
 use crate::input::{Reader, Result};
-use crate::{ape, id3v1};
+use crate::tags::ParsedBlock;
+use crate::{ape, id3v1, id3v2};
 
 /// The number of bytes after the ID3v2 tag in which the parser looks for the
 /// first frame, in three steps. Most files have the first frame at the
@@ -297,8 +298,40 @@ fn find_first_frame(
     None
 }
 
+/// Reads an ID3v2.4 tag that ends at `audio_end`, with a footer, and moves
+/// `audio_end` to its start. Puts its block first in `trailing`. Returns
+/// true when there is such a tag.
+fn read_appended_id3v2(
+    cx: &mut Context<'_, '_>,
+    start: u64,
+    audio_end: &mut u64,
+    trailing: &mut Vec<ParsedBlock>,
+) -> Result<bool> {
+    if *audio_end < start + 20 {
+        return Ok(false);
+    }
+    let footer = cx.input.peek(*audio_end - 10, 10)?;
+    let Some(len) = id3v2::footer_tag_len(footer) else {
+        return Ok(false);
+    };
+    let Some(tag_start) = audio_end.checked_sub(len).filter(|&s| s >= start) else {
+        return Ok(false);
+    };
+    // The header must give the same size.
+    if id3v2::tag_len(cx.input.peek(tag_start, 10)?) != Some(len) {
+        return Ok(false);
+    }
+    let before = cx.blocks.len();
+    cx.read_id3v2(tag_start, len)?;
+    let blocks: Vec<ParsedBlock> = cx.blocks.drain(before..).collect();
+    trailing.splice(0..0, blocks);
+    *audio_end = tag_start;
+    Ok(true)
+}
+
 pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
-    // The tags at the end: [audio][APE][ID3v1].
+    // The tags at the end: [audio][ID3v2][APE][ID3v1], where the ID3v2 tag
+    // can also come after the APE tag.
     let mut audio_end = cx.input.len();
     let mut trailing = Vec::new();
     let tags = cx.tags();
@@ -313,6 +346,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             audio_end -= id3v1::LEN;
         }
     }
+    // An ID3v2.4 tag with a footer can be appended after the audio, before
+    // or after an APE tag.
+    let appended_id3 = read_appended_id3v2(cx, start, &mut audio_end, &mut trailing)?;
     if audio_end >= start + ape::FOOTER_LEN {
         let data = cx
             .input
@@ -324,6 +360,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             }
             audio_end = footer.start;
         }
+    }
+    if !appended_id3 {
+        read_appended_id3v2(cx, start, &mut audio_end, &mut trailing)?;
     }
 
     let mut found = None;
@@ -748,6 +787,30 @@ pub(crate) mod tests {
                 read_info(&data, &options).unwrap_err().code(),
                 "ERR_AUDIO_DECODE"
             );
+        }
+    }
+
+    #[test]
+    fn reads_appended_id3v2_tags() {
+        // An ID3v2.4 tag with a footer after the audio, then an ID3v1 tag.
+        let mut tag = id3::tag(4, &[id3::text_frame(4, "TIT2", "End")], 0);
+        tag[5] |= 0x10;
+        let mut footer = tag[..10].to_vec();
+        footer[..3].copy_from_slice(b"3DI");
+        tag.extend(footer);
+        for id3v1 in [false, true] {
+            let mut data = frames(100);
+            data.extend(&tag);
+            if id3v1 {
+                data.extend(crate::id3v1::tests::tag("Old", 1, 0));
+            }
+            let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+            assert_eq!(info.tags[&TagKey::Title], ["End"]);
+            assert_eq!(info.tag_blocks[0].kind, crate::TagBlockKind::Id3v2);
+            assert_eq!(info.tag_blocks.len(), 1 + usize::from(id3v1));
+            // The audio does not include the tag.
+            let expected = 41_700.0 * 8.0 / 128_000.0;
+            assert!((info.duration.unwrap() - expected).abs() < 1e-9);
         }
     }
 

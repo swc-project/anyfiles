@@ -27,8 +27,9 @@ audio. For this task, it replaces pure-Python libraries such as tinytag. See
 | `amr`      | `audio/amr`  | Adaptive Multi-Rate audio                        | No        |
 
 `readAudioInfo` reads these tag formats: ID3v2.2, ID3v2.3, and ID3v2.4 (MP3
-files, and `id3 ` chunks of WAV and AIFF files), ID3v1 and APE (at the end of
-MP3 files), Vorbis comments (FLAC, Ogg Vorbis, Opus, Ogg FLAC, and Speex), the
+files, and `id3 ` chunks of WAV and AIFF files; in an MP3 file, also an
+ID3v2.4 tag with a footer at the end), ID3v1 and APE (at the end of MP3
+files), Vorbis comments (FLAC, Ogg Vorbis, Opus, Ogg FLAC, and Speex), the
 `ilst` box of MP4 files, the `LIST` `INFO` chunk of WAV files, and the text
 chunks of AIFF files.
 
