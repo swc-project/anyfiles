@@ -57,6 +57,13 @@ See the migration guides:
 - Python: [Migrate from tinytag](./python/migrate-from-tinytag) and
   [Migrate from mutagen](./python/migrate-from-mutagen).
 
+The PDF family also merges, splits, selects, removes, reorders, duplicates,
+and rotates the pages of PDF files, and reads the page count, the page
+boxes, and the page rotations. It keeps the outlines, links, page labels,
+and form fields of the copied pages, and it opens encrypted files. It
+replaces the page operations of pdf-lib in Node.js and of pypdf in Python.
+See [Page functions](../api/pdf#page-functions).
+
 Decoding, encoding, and conversion will be added to the other families.
 
 ## One API for Node.js and Python

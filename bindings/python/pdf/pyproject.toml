@@ -4,12 +4,16 @@ build-backend = "maturin"
 
 [project]
 name = "anyformat-pdf"
-description = "PDF detection for Python, written in Rust: checks PDF files and reads the PDF version"
+description = "PDF page operations for Python, written in Rust: merge, split, select, remove, reorder, and rotate pages, read page boxes, and detect PDF files"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 keywords = [
     "pdf",
+    "merge-pdf",
+    "split-pdf",
+    "rotate-pdf",
+    "pdf-pages",
     "pdf-version",
     "mime-type",
     "format-detection",

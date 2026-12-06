@@ -12,7 +12,7 @@ Python).
 | [Audio](./audio)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readAudioInfo`, `readAudioInfoFile`                                                                       | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_audio_info`, `read_audio_info_file`                                                                         |
 | [Video](./video)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
 | [Font](./font)     | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
-| [PDF](./pdf)       | `isPdf`, `detectVersion`, `isPdfFile`, `detectVersionFile`, `isPdfStream`                                                                                                                 | `is_pdf`, `detect_version`, `is_pdf_file`, `detect_version_file`, `is_pdf_stream`                                                                                                                     |
+| [PDF](./pdf)       | `isPdf`, `detectVersion`, `isPdfFile`, `detectVersionFile`, `isPdfStream`, `readPdfInfo`, `mergePdfs`, `selectPages`, `removePages`, `splitPdf`, `rotatePages`, `parsePageRanges`             | `is_pdf`, `detect_version`, `is_pdf_file`, `detect_version_file`, `is_pdf_stream`, `read_pdf_info`, `merge_pdfs`, `select_pages`, `remove_pages`, `split_pdf`, `rotate_pages`, `parse_page_ranges` |
 | [Office](./office) | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
 
 The `anyformat` package detects the format of a file of any family. It is one
@@ -28,7 +28,9 @@ The functions take the bytes of a file: a `Uint8Array` in Node.js, for
 example a `Buffer`, and `bytes` in Python. Some families also accept other
 inputs; the image family, for example, accepts any object with the buffer
 protocol in Python, and raw images in `encode`, `compareImages`, `ssim`,
-`resize`, `crop`, `alphaBounds`, and `hashImage`. The
+`resize`, `crop`, `alphaBounds`, and `hashImage`. The page functions of
+the PDF family also take an `ArrayBuffer` or a path in Node.js, and any
+object with the buffer protocol or a path in Python. The
 detection functions read only the leading bytes, so you can give them the
 start of a file and not the whole file. The page of each family tells how
 many bytes it needs. The functions that decode a file, for example `decode`
@@ -41,7 +43,9 @@ The functions whose names end with `File` (Python: `_file`), for example
 the byte ranges that they need. To get the format of a 2 GB video, they read
 less than 1 KB and not the whole file. A function that decodes a file, for
 example `decodeFile` of the image family, reads the whole file, but it
-checks the format in the leading bytes first. The path is a `string` or a `file:`
+checks the format in the leading bytes first. The page functions of the
+PDF family, for example `mergePdfs`, take a path in place of the bytes and
+read the whole file. The path is a `string` or a `file:`
 `URL` in Node.js, and a `str` or an `os.PathLike` object in Python.
 
 - In Node.js, each file function has an asynchronous form, which reads the

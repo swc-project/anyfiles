@@ -1,15 +1,84 @@
 # anyformat-pdf
 
-PDF detection for Python, written in Rust. `anyformat-pdf` checks if a file is
-a PDF file and reads the PDF version from the file header.
+PDF page operations for Python, written in Rust. `anyformat-pdf` merges,
+splits, selects, removes, reorders, duplicates, and rotates the pages of PDF
+files, and reads the page count, the page boxes, and the page rotations. It
+also checks if a file is a PDF file and reads the PDF version from the file
+header.
 
-Today the package only identifies PDF files. More PDF processing will come
-later.
+- It replaces the page operations of pypdf, for example
+  `PdfWriter.append` and `PageObject.rotate`.
+- It keeps the content of each page unchanged, and it keeps the document
+  data that belongs to the copied pages: outlines, links, named
+  destinations, page labels, form fields, optional content, and article
+  threads.
+- It opens encrypted files with the user or the owner password, and it
+  writes unencrypted files.
+- It releases the GIL, so Python threads process files in parallel.
+
+The package has no Python dependencies.
 
 ## Install
 
 ```sh
 pip install anyformat-pdf
+```
+
+## Merge files
+
+```python
+from pathlib import Path
+
+import anyformat_pdf
+
+Path("merged.pdf").write_bytes(anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
+```
+
+The inputs can be paths or bytes. To copy only some pages of an input, or
+to add a bookmark for it, pass a `PdfPart`:
+
+```python
+from anyformat_pdf import PdfPart
+
+out = anyformat_pdf.merge_pdfs([
+    PdfPart("a.pdf", pages=slice(0, 3), outline="Chapter 1"),
+    PdfPart("b.pdf", outline="Chapter 2"),
+])
+```
+
+## Select, remove, split, and rotate pages
+
+Page indices are 0-based, and a negative index counts from the end.
+
+```python
+import anyformat_pdf
+
+# Pages 1 to 3 and the last page, with all document data.
+out = anyformat_pdf.select_pages("in.pdf", [slice(0, 3), -1])
+
+# The same pages, from text that a person typed.
+n = anyformat_pdf.read_pdf_info("in.pdf").page_count
+out = anyformat_pdf.select_pages("in.pdf", anyformat_pdf.parse_page_ranges("1-3, z", page_count=n))
+
+# Remove the last page.
+out = anyformat_pdf.remove_pages("in.pdf", -1)
+
+# One file for each page.
+files = anyformat_pdf.split_pdf("in.pdf")
+
+# Rotate all pages by 90 degrees clockwise.
+out = anyformat_pdf.rotate_pages("in.pdf", 90)
+```
+
+## Read the pages
+
+```python
+import anyformat_pdf
+
+info = anyformat_pdf.read_pdf_info("paper.pdf")
+info.page_count  # => 12
+info.pages[0].width  # => 612.0
+info.pages[0].rotation  # => 0
 ```
 
 ## Check a file
@@ -24,8 +93,8 @@ anyformat_pdf.detect_version_file("paper.pdf")
 # => '1.7'
 ```
 
-The functions read only the leading bytes of the file. When the file is not a
-PDF file, `detect_version_file` returns `None`.
+These functions read only the leading bytes of the file. When the file is
+not a PDF file, `detect_version_file` returns `None`.
 
 ## Documentation
 

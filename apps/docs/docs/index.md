@@ -33,7 +33,7 @@ features:
     details: Coming soon.
     link: /api/font
   - title: PDF
-    details: Coming soon.
+    details: Merges, splits, selects, removes, reorders, and rotates the pages of PDF files, and reads the page count, page boxes, and rotations. Keeps outlines, links, page labels, and form fields.
     link: /api/pdf
   - title: Office
     details: Coming soon.

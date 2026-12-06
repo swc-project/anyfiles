@@ -48,6 +48,14 @@ Python threads read files in parallel. See the [audio API reference](https://any
 [Migrate from tinytag](https://anyformat.swc.rs/guide/python/migrate-from-tinytag),
 and [Migrate from mutagen](https://anyformat.swc.rs/guide/python/migrate-from-mutagen).
 
+The PDF family also merges, splits, selects, removes, reorders, duplicates,
+and rotates the pages of PDF files, and reads the page count, the page boxes,
+and the page rotations. It keeps the outlines, links, page labels, and form
+fields of the copied pages, and it opens encrypted files. It replaces the
+page operations of pdf-lib in Node.js and of pypdf in Python, and it releases
+the GIL, so Python threads process files in parallel. See the
+[PDF API reference](https://anyformat.swc.rs/api/pdf).
+
 The Rust crates are not published to crates.io yet.
 
 ## Repository layout
@@ -91,6 +99,15 @@ await detect(await readFile('upload.bin'))
 // => { family: 'video', format: 'mp4', mimeType: 'video/mp4', extensions: ['mp4', 'm4v'] }
 ```
 
+Merge two PDF files, off the main thread:
+
+```js
+import { writeFile } from 'node:fs/promises'
+import { mergePdfs } from '@swc/anyformat-pdf'
+
+await writeFile('merged.pdf', await mergePdfs(['a.pdf', 'b.pdf']))
+```
+
 Compare two screenshots and write a diff image, off the main thread:
 
 ```js
@@ -112,6 +129,7 @@ from pathlib import Path
 
 import anyformat_core
 import anyformat_image
+import anyformat_pdf
 
 # Reads only the leading bytes of the file.
 anyformat_image.detect_file("photo.avif")
@@ -128,6 +146,8 @@ result = anyformat_image.compare_images(
 )
 if result.diff_pixels > 0 and result.diff_encoded is not None:
     Path("diff.png").write_bytes(result.diff_encoded)
+
+Path("merged.pdf").write_bytes(anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
 ```
 
 ## Documentation
