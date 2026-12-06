@@ -42,7 +42,9 @@ fn box_header(cx: &mut Context<'_, '_>, offset: u64, parent_end: u64) -> Result<
         },
         size => (u64::from(size), 8),
     };
-    if size < header_len {
+    // The header must fit in the parent, so that the body starts before
+    // the end of the box.
+    if size < header_len || offset + header_len > parent_end {
         return Ok(None);
     }
     Ok(Some(BoxHeader {
@@ -1124,6 +1126,23 @@ mod tests {
         for len in 0..data.len() {
             let _ = read_info(&data[..len], &ReadInfoOptions::default());
         }
+    }
+
+    #[test]
+    fn rejects_box_headers_past_the_parent() {
+        // A box with a 64-bit size whose header goes past the end of its
+        // parent, then more data.
+        let mut mvhd = 1u32.to_be_bytes().to_vec();
+        mvhd.extend(b"mvhd");
+        mvhd.extend(100u64.to_be_bytes());
+        let mut moov = 20u32.to_be_bytes().to_vec();
+        moov.extend(b"moov");
+        moov.extend(&mvhd);
+        let mut data = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
+        data.extend(moov);
+        data.extend([0; 100]);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.duration, None);
     }
 
     #[test]
