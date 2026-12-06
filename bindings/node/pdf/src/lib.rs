@@ -3,7 +3,8 @@
 #![deny(clippy::all)]
 
 use std::borrow::Cow;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 
 use anyformat::source::errno_name;
 use anyformat_napi::{PanicSafe, async_task};
@@ -275,7 +276,8 @@ fn to_js_error(env: &Env, error: BindingError) -> Error {
 
 /// A PDF file from `index.js`: its bytes, or the path of the file.
 /// `index.js` checks the strings, makes a `Uint8Array` of an `ArrayBuffer`,
-/// and converts a file URL to a path.
+/// and converts a file URL to a path. The `#[napi]` functions spell the type
+/// out, because the generated `binding.d.ts` does not know the alias.
 type SourceArg = Either<Uint8Array, String>;
 
 /// A password: a string, encoded as the security handler requires, or bytes
@@ -365,6 +367,32 @@ impl OwnedSource {
     }
 }
 
+/// Reads the whole file at `path`, as `std::fs::read` does, and closes it.
+/// Gives the errors of Node.js also on WASI: ENOENT for an empty path, and
+/// EISDIR for a directory, which WASI opens and then fails to read with
+/// EBADF.
+fn read_file(path: &str) -> io::Result<Vec<u8>> {
+    if path.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "No such file or directory",
+        ));
+    }
+    let mut file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if metadata.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::IsADirectory,
+            "Is a directory",
+        ));
+    }
+    let mut data = Vec::new();
+    // The length is a hint: a pipe has no length, and a file can grow.
+    let _ = data.try_reserve_exact(usize::try_from(metadata.len()).unwrap_or(0));
+    file.read_to_end(&mut data)?;
+    Ok(data)
+}
+
 /// Reads the path sources. Each file is read completely and closed before
 /// the next one is opened; no file is mapped, so a file that another process
 /// changes cannot crash the process. `inputs` gives, for each source, the
@@ -379,7 +407,7 @@ fn read_sources<'a>(
         .map(|(index, source)| match source {
             SourceRef::Bytes(bytes) => Ok(Cow::Borrowed(bytes)),
             SourceRef::Path(path) => {
-                std::fs::read(path)
+                read_file(path)
                     .map(Cow::Owned)
                     .map_err(|error| BindingError::Io {
                         error,
@@ -582,7 +610,7 @@ impl From<pdf::PdfInfo> for PdfInfo {
 #[napi(catch_unwind)]
 pub fn read_pdf_info_sync(
     env: Env,
-    data: SourceArg,
+    data: Either<Uint8Array, String>,
     options: Option<PageOptions>,
 ) -> Result<PdfInfo> {
     let password = options.unwrap_or_default().password();
@@ -595,7 +623,7 @@ pub fn read_pdf_info_sync(
 /// pages, on the thread pool.
 #[napi(catch_unwind, ts_return_type = "Promise<PdfInfo>")]
 pub fn read_pdf_info(
-    data: SourceArg,
+    data: Either<Uint8Array, String>,
     options: Option<PageOptions>,
 ) -> AsyncTask<PanicSafe<PdfTask<pdf::PdfInfo>>> {
     let password = options.unwrap_or_default().password();

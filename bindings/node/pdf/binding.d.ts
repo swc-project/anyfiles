@@ -144,10 +144,10 @@ export interface PdfRect {
  * Reads the version, the page count, and the boxes and rotations of the
  * pages, on the thread pool.
  */
-export declare function readPdfInfo(data: SourceArg, options?: PageOptions | undefined | null): Promise<PdfInfo>
+export declare function readPdfInfo(data: Uint8Array | string, options?: PageOptions | undefined | null): Promise<PdfInfo>
 
 /**
  * Reads the version, the page count, and the boxes and rotations of the
  * pages.
  */
-export declare function readPdfInfoSync(data: SourceArg, options?: PageOptions | undefined | null): PdfInfo
+export declare function readPdfInfoSync(data: Uint8Array | string, options?: PageOptions | undefined | null): PdfInfo
