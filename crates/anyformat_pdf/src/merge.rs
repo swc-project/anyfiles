@@ -66,10 +66,13 @@ pub struct Part {
     /// or the empty password.
     pub password: Option<Password>,
     /// Add an outline item with this title that points at the first copied
-    /// page of this part.
+    /// page of this part. The outline items of the source that are copied
+    /// with this part become its children. A part that copies no pages gets
+    /// the item, without a destination, only when it has such children.
     pub outline: Option<String>,
     /// Copy the outline items of the source with this part. `None`:
-    /// [`CopyOptions::outlines`].
+    /// [`CopyOptions::outlines`]. For the base document, only the value of
+    /// `parts[base]` counts.
     pub outlines: Option<bool>,
     /// true: this part is a separate copy of its source, as if it came from
     /// another file.
