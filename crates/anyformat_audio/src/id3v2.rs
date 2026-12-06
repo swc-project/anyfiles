@@ -57,10 +57,32 @@ pub(crate) struct ParseOptions {
     pub(crate) max_tag_bytes: u64,
 }
 
+/// The error of [`parse`]: the decompressed data of a frame is larger than
+/// [`ParseOptions::max_tag_bytes`]. Has the size of the data that the
+/// parser decompressed before it stopped.
+#[derive(Debug, PartialEq)]
+pub(crate) struct TooLarge(pub(crate) u64);
+
 /// Parses a whole ID3v2 tag, from its header to its end. Returns `None` when
 /// `data` is not an ID3v2 tag or its version is not 2, 3, or 4. A frame that
 /// is not valid ends the tag; the frames before it are kept.
-pub(crate) fn parse(data: &[u8], options: ParseOptions) -> Option<ParsedBlock> {
+pub(crate) fn parse(
+    data: &[u8],
+    options: ParseOptions,
+) -> std::result::Result<Option<ParsedBlock>, TooLarge> {
+    let mut too_large = None;
+    let parsed = parse_frames(data, options, &mut too_large);
+    match too_large {
+        Some(size) => Err(TooLarge(size)),
+        None => Ok(parsed),
+    }
+}
+
+fn parse_frames(
+    data: &[u8],
+    options: ParseOptions,
+    too_large: &mut Option<u64>,
+) -> Option<ParsedBlock> {
     tag_len(data)?;
     let major = data[3];
     let flags = data[5];
@@ -120,7 +142,10 @@ pub(crate) fn parse(data: &[u8], options: ParseOptions) -> Option<ParsedBlock> {
         } else {
             [header[8], header[9]]
         };
-        let Some(frame) = frame_data(major, flags, tag_unsync, frame, options) else {
+        let Some(frame) = frame_data(major, flags, tag_unsync, frame, options, too_large) else {
+            if too_large.is_some() {
+                return None;
+            }
             continue;
         };
         let native = std::str::from_utf8(id).ok()?;
@@ -160,13 +185,15 @@ fn frame_size_v4(body: &[u8], pos: usize) -> Option<usize> {
 
 /// Removes the extra data of the frame flags and reverses the
 /// unsynchronisation and the compression. Returns `None` for an encrypted
-/// frame or data that is not valid.
+/// frame or data that is not valid, and sets `too_large` when the
+/// decompressed data is larger than the limit.
 fn frame_data<'a>(
     major: u8,
     flags: [u8; 2],
     tag_unsync: bool,
     frame: &'a [u8],
     options: ParseOptions,
+    too_large: &mut Option<u64>,
 ) -> Option<Cow<'a, [u8]>> {
     let format = flags[1];
     let (compressed, encrypted, mut skip, unsync) = match major {
@@ -202,9 +229,13 @@ fn frame_data<'a>(
     if compressed {
         let mut out = Vec::new();
         flate2::read::ZlibDecoder::new(&data[..])
-            .take(options.max_tag_bytes)
+            .take(options.max_tag_bytes.saturating_add(1))
             .read_to_end(&mut out)
             .ok()?;
+        if out.len() as u64 > options.max_tag_bytes {
+            *too_large = Some(out.len() as u64);
+            return None;
+        }
         data = Cow::Owned(out);
     }
     Some(data)
@@ -530,7 +561,7 @@ pub(crate) mod tests {
             ],
             100,
         );
-        let parsed = parse(&data, OPTIONS).unwrap();
+        let parsed = parse(&data, OPTIONS).unwrap().unwrap();
         let tags = &parsed.tags;
         assert_eq!(parsed.block.version.as_deref(), Some("2.4"));
         assert_eq!(tags[&TagKey::Title], ["Title"]);
@@ -592,7 +623,7 @@ pub(crate) mod tests {
         body = unsync;
         let mut data = tag(3, &[body], 0);
         data[5] = 0x80;
-        let parsed = parse(&data, OPTIONS).unwrap();
+        let parsed = parse(&data, OPTIONS).unwrap().unwrap();
         let tags = &parsed.tags;
         assert_eq!(tags[&TagKey::Title], ["Tï"]);
         assert_eq!(tags[&TagKey::Date], ["1999-12-31"]);
@@ -606,7 +637,7 @@ pub(crate) mod tests {
         let mut pic = vec![0];
         pic.extend(b"JPG\x03\0\xff\xd8\xff\xe0");
         let data = tag(2, &[text_frame(2, "TT2", "Old"), frame(2, "PIC", &pic)], 0);
-        let parsed = parse(&data, OPTIONS).unwrap();
+        let parsed = parse(&data, OPTIONS).unwrap().unwrap();
         assert_eq!(parsed.tags[&TagKey::Title], ["Old"]);
         assert_eq!(parsed.block.entries[0].key, "TT2");
         assert_eq!(parsed.pictures[0].mime_type, "image/jpeg");
@@ -620,7 +651,7 @@ pub(crate) mod tests {
         let mut first = text_frame(4, "TIT2", &title);
         first[4..8].copy_from_slice(&200u32.to_be_bytes());
         let data = tag(4, &[first, text_frame(4, "TALB", "Album")], 0);
-        let parsed = parse(&data, OPTIONS).unwrap();
+        let parsed = parse(&data, OPTIONS).unwrap().unwrap();
         assert_eq!(parsed.tags[&TagKey::Title], [title]);
         assert_eq!(parsed.tags[&TagKey::Album], ["Album"]);
     }
@@ -641,8 +672,21 @@ pub(crate) mod tests {
         data.extend(&compressed);
         let mut f = frame(4, "TIT2", &data);
         f[9] = 0x08 | 0x01;
-        let parsed = parse(&tag(4, &[f], 0), OPTIONS).unwrap();
+        let data = tag(4, &[f], 0);
+        let parsed = parse(&data, OPTIONS).unwrap().unwrap();
         assert_eq!(parsed.tags[&TagKey::Title], ["Compressed title"]);
+
+        // The decompressed data is larger than the limit.
+        let small = ParseOptions {
+            max_tag_bytes: 10,
+            ..OPTIONS
+        };
+        assert_eq!(parse(&data, small).unwrap_err(), TooLarge(11));
+        let exact = ParseOptions {
+            max_tag_bytes: text.len() as u64,
+            ..OPTIONS
+        };
+        assert!(parse(&data, exact).is_ok());
     }
 
     #[test]
@@ -654,12 +698,12 @@ pub(crate) mod tests {
             pictures: PictureMode::Info,
             ..OPTIONS
         };
-        assert_eq!(parse(&data, info).unwrap().pictures[0].data, None);
+        assert_eq!(parse(&data, info).unwrap().unwrap().pictures[0].data, None);
         let none = ParseOptions {
             pictures: PictureMode::None,
             ..OPTIONS
         };
-        assert!(parse(&data, none).unwrap().pictures.is_empty());
+        assert!(parse(&data, none).unwrap().unwrap().pictures.is_empty());
     }
 
     #[test]

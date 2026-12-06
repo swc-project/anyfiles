@@ -426,8 +426,10 @@ impl Context<'_, '_> {
             return Ok(());
         }
         let data = self.read_tag(offset, len)?;
-        if let Some(parsed) = id3v2::parse(&data, self.id3v2_options()) {
-            self.blocks.push(parsed);
+        match id3v2::parse(&data, self.id3v2_options()) {
+            Ok(Some(parsed)) => self.blocks.push(parsed),
+            Ok(None) => {}
+            Err(id3v2::TooLarge(size)) => self.check_limit(size)?,
         }
         Ok(())
     }
