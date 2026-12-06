@@ -564,6 +564,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let mut edits = Vec::new();
     let mut id = None;
     let mut has_sound = false;
+    let mut stbl = Vec::new();
     for trak in moov.iter().filter(|b| &b.kind == b"trak") {
         let trak = children(cx, trak.body, trak.end)?;
         let Some(mdia) = find(&trak, b"mdia") else {
@@ -588,17 +589,12 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         if let Some(mdhd) = find(&mdia, b"mdhd") {
             duration = media_duration(&read_body(cx, &mdhd)?);
         }
-        let stsd = match find(&mdia, b"minf") {
-            Some(minf) => {
-                let minf = children(cx, minf.body, minf.end)?;
-                match find(&minf, b"stbl") {
-                    Some(stbl) => find(&children(cx, stbl.body, stbl.end)?, b"stsd"),
-                    None => None,
-                }
-            }
-            None => None,
-        };
-        if let Some(stsd) = stsd {
+        if let Some(minf) = find(&mdia, b"minf")
+            && let Some(b) = find(&children(cx, minf.body, minf.end)?, b"stbl")
+        {
+            stbl = children(cx, b.body, b.end)?;
+        }
+        if let Some(stsd) = find(&stbl, b"stsd") {
             entry = sample_entry(&read_body(cx, &stsd)?);
         }
         break;
@@ -651,15 +647,24 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             _ => stream.set_estimated_duration(units as f64 / f64::from(timescale)),
         }
     }
-    if stream.codec == Some(Codec::Alac) && mdat_len > 0 {
+    // The size of the audio data. The mdat boxes of a movie with other
+    // tracks also have the samples of those tracks, so count the samples of
+    // the sound track.
+    let tracks = moov.iter().filter(|b| &b.kind == b"trak").count();
+    let audio_len = if tracks > 1 {
+        sample_bytes(cx, &stbl)?
+    } else {
+        mdat_len
+    };
+    if stream.codec == Some(Codec::Alac) && audio_len > 0 {
         // Encoders such as FFmpeg write the PCM bitrate to the average
         // bitrate field of the ALAC configuration. Use it only when the
         // file has no audio data to count.
         let nominal = stream.bitrate.take();
-        stream.set_bitrate_from_size(mdat_len);
+        stream.set_bitrate_from_size(audio_len);
         stream.bitrate = stream.bitrate.or(nominal);
     } else {
-        stream.set_bitrate_from_size(mdat_len);
+        stream.set_bitrate_from_size(audio_len);
     }
 
     if cx.tags() {
@@ -678,6 +683,46 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         }
     }
     Ok(stream)
+}
+
+/// Returns the size of the samples that the `stsz` box of a sample table
+/// lists, or 0 when the table has no `stsz` box.
+fn sample_bytes(cx: &mut Context<'_, '_>, stbl: &[BoxHeader]) -> Result<u64> {
+    let Some(stsz) = find(stbl, b"stsz") else {
+        return Ok(0);
+    };
+    // Version and flags, the size of every sample (0 when the sizes are
+    // different), and the sample count.
+    let mut reader = Reader::new(cx.input.peek(stsz.body, 12)?);
+    let Some((size, count)) = reader
+        .skip(4)
+        .and_then(|()| Some((reader.u32_be()?, reader.u32_be()?)))
+    else {
+        return Ok(0);
+    };
+    if size > 0 {
+        return Ok(u64::from(size) * u64::from(count));
+    }
+    // A table of a size for each sample. Read it in parts.
+    const PART: u64 = 64 * 1024;
+    let mut total = 0u64;
+    let mut offset = stsz.body + 12;
+    let end = offset.saturating_add(4 * u64::from(count)).min(stsz.end);
+    while offset < end {
+        let len = (end - offset).min(PART);
+        let data = cx.input.read(offset, len)?;
+        total += data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| u64::from(u32::from_be_bytes(b)))
+            .sum::<u64>();
+        if (data.len() as u64) < len {
+            break;
+        }
+        offset += len;
+    }
+    Ok(total)
 }
 
 fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader) -> Result<ParsedBlock> {
@@ -892,9 +937,21 @@ mod tests {
     }
 
     fn file_with_entry(entry: Vec<u8>, items: &[Vec<u8>], full_meta: bool) -> Vec<u8> {
+        file_with(entry, &[], &[], items, full_meta)
+    }
+
+    /// Makes a file with a sound track that has `entry` and the boxes
+    /// `stbl_extra` in its sample table, after the tracks `other_tracks`.
+    fn file_with(
+        entry: Vec<u8>,
+        stbl_extra: &[u8],
+        other_tracks: &[u8],
+        items: &[Vec<u8>],
+        full_meta: bool,
+    ) -> Vec<u8> {
         let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
         stsd.extend(entry);
-        let stbl = mp4_box(b"stbl", &mp4_box(b"stsd", &stsd));
+        let stbl = mp4_box(b"stbl", &[&mp4_box(b"stsd", &stsd), stbl_extra].concat());
         let minf = mp4_box(b"minf", &stbl);
         let mut hdlr = vec![0; 8];
         hdlr.extend(b"soun");
@@ -912,7 +969,7 @@ mod tests {
         meta.extend(mp4_box(b"hdlr", &meta_hdlr));
         meta.extend(ilst);
         let udta = mp4_box(b"udta", &mp4_box(b"meta", &meta));
-        let moov = mp4_box(b"moov", &[trak, udta].concat());
+        let moov = mp4_box(b"moov", &[other_tracks, &trak, &udta].concat());
         let mut data = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
         data.extend(mp4_box(b"mdat", &[0; 1000]));
         data.extend(moov);
@@ -1002,10 +1059,9 @@ mod tests {
         assert_eq!(err.code(), "ERR_AUDIO_LIMIT");
     }
 
-    #[test]
-    fn counts_the_alac_bitrate() {
-        // The ALAC configuration: 16 bits, 2 channels, and the PCM bitrate
-        // in the average bitrate field.
+    /// An ALAC sample entry with the PCM bitrate in the average bitrate
+    /// field of its configuration: 16 bits, 2 channels.
+    fn alac() -> Vec<u8> {
         let mut config = vec![0; 9];
         config.push(16);
         config.extend([0; 3]);
@@ -1019,12 +1075,47 @@ mod tests {
         entry.extend([0; 4]);
         entry.extend((44100u32 << 16).to_be_bytes());
         entry.extend(mp4_box(b"alac", &config));
-        let data = file_with_entry(mp4_box(b"alac", &entry), &[], true);
+        mp4_box(b"alac", &entry)
+    }
+
+    #[test]
+    fn counts_the_alac_bitrate() {
+        let data = file_with_entry(alac(), &[], true);
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.codec, Some(Codec::Alac));
         assert_eq!(info.bits_per_sample, Some(16));
         // 1000 bytes of audio data in 10 seconds.
         assert_eq!(info.bitrate, Some(800));
+    }
+
+    #[test]
+    fn counts_the_samples_of_the_sound_track() {
+        // A video track before the sound track. The mdat box has the
+        // samples of both tracks.
+        let mut hdlr = vec![0; 8];
+        hdlr.extend(b"vide");
+        hdlr.extend([0; 12]);
+        let video = mp4_box(b"trak", &mp4_box(b"mdia", &mp4_box(b"hdlr", &hdlr)));
+        let stsz = |size: u32, sizes: &[u32]| {
+            let mut body = vec![0; 4];
+            body.extend(size.to_be_bytes());
+            body.extend(if size > 0 { 10 } else { sizes.len() as u32 }.to_be_bytes());
+            for s in sizes {
+                body.extend(s.to_be_bytes());
+            }
+            mp4_box(b"stsz", &body)
+        };
+        // 500 bytes of audio samples in 10 seconds: 400 bit/s.
+        for table in [stsz(50, &[]), stsz(0, &[100, 200, 200])] {
+            let data = file_with(alac(), &table, &video, &[], true);
+            let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+            assert_eq!(info.codec, Some(Codec::Alac));
+            assert_eq!(info.bitrate, Some(400));
+        }
+        // Without a sample size table, use the nominal bitrate.
+        let data = file_with(alac(), &[], &video, &[], true);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.bitrate, Some(1_411_200));
     }
 
     #[test]
