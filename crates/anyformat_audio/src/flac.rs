@@ -62,6 +62,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let mut info = None;
     let mut comment: Option<ParsedBlock> = None;
     let mut pictures = Vec::new();
+    // The number of PICTURE blocks before the VORBIS_COMMENT block. The
+    // pictures of the comment go after them.
+    let mut pictures_before_comment = 0;
     loop {
         let header = cx.input.peek(pos, 4)?;
         let &[kind, a, b, c] = header else {
@@ -80,6 +83,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             4 if cx.tags() && comment.is_none() => {
                 let data = cx.read_tag(body, len)?;
                 comment = Some(vorbis::parse(&data, cx.pictures()));
+                pictures_before_comment = pictures.len();
             }
             6 if cx.pictures() != PictureMode::None => {
                 if let Some(picture) = read_picture(cx, body, len)? {
@@ -110,7 +114,10 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     if comment.is_some() || !pictures.is_empty() {
         let mut block =
             comment.unwrap_or_else(|| ParsedBlock::new(TagBlockKind::VorbisComment, None));
-        block.pictures.extend(pictures);
+        // Keep the pictures in the order of the file.
+        let after = pictures.split_off(pictures_before_comment);
+        block.pictures.splice(0..0, pictures);
+        block.pictures.extend(after);
         cx.blocks.push(block);
     }
     Ok(stream)
@@ -247,6 +254,26 @@ pub(crate) mod tests {
         };
         let info = read_info(&data, &no_tags).unwrap();
         assert!(info.tags.is_empty() && info.pictures.is_empty() && info.tag_blocks.is_empty());
+    }
+
+    #[test]
+    fn keeps_the_pictures_in_the_order_of_the_file() {
+        // A PICTURE block, then a comment with a picture, then another
+        // PICTURE block.
+        let in_comment = vorbis::tests::encode_base64(&picture("image/gif", b"GIF"));
+        let mut data = b"fLaC".to_vec();
+        data.extend(block(0, false, &stream_info(441_000, 0)));
+        data.extend(block(6, false, &picture("image/png", b"PNG")));
+        data.extend(block(
+            4,
+            false,
+            &comment(&[&format!("METADATA_BLOCK_PICTURE={in_comment}")]),
+        ));
+        data.extend(block(6, true, &picture("image/jpeg", b"JPEG")));
+        data.extend([0; 1000]);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        let types: Vec<&str> = info.pictures.iter().map(|p| p.mime_type.as_str()).collect();
+        assert_eq!(types, ["image/png", "image/gif", "image/jpeg"]);
     }
 
     #[test]
