@@ -183,6 +183,7 @@ pub fn merge_pdfs(sources: &[&[u8]], parts: &[Part], options: &MergeOptions) -> 
                 rotate: part.rotate,
                 rotate_mode: part.rotate_mode,
                 separate: part.separate,
+                outline: part.outline.clone(),
                 outlines: part.outlines.unwrap_or(options.copy.outlines),
             });
         }
@@ -307,6 +308,7 @@ pub(crate) fn copy_one(
         rotate: 0,
         rotate_mode: RotateMode::Add,
         separate: false,
+        outline: None,
         outlines: options.outlines,
     }];
     let plan = Plan {

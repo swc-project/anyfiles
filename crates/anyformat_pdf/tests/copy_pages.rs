@@ -176,6 +176,34 @@ impl Output {
         self.page_ids.iter().position(|&page| page == target)
     }
 
+    /// The title and the output page index of each top-level outline item.
+    fn outline(&self) -> Vec<(String, Option<usize>)> {
+        let Ok(root) = self.catalog().get(b"Outlines") else {
+            return Vec::new();
+        };
+        let root = self
+            .doc
+            .get_dictionary(root.as_reference().unwrap())
+            .unwrap();
+        let mut items = Vec::new();
+        let mut current = root.get(b"First").ok();
+        while let Some(item) = current {
+            let item = self
+                .doc
+                .get_dictionary(item.as_reference().unwrap())
+                .unwrap();
+            let title = item.get(b"Title").unwrap().as_str().unwrap();
+            let page = item
+                .get(b"Dest")
+                .ok()
+                .and_then(|dest| dest.as_array().ok()?.first()?.as_reference().ok())
+                .and_then(|target| self.page_ids.iter().position(|&page| page == target));
+            items.push((String::from_utf8_lossy(title).into_owned(), page));
+            current = item.get(b"Next").ok();
+        }
+        items
+    }
+
     fn first_id(&self) -> Vec<u8> {
         let id = self.doc.trailer.get(b"ID").unwrap().as_array().unwrap();
         id[0].as_str().unwrap().to_vec()
@@ -391,7 +419,6 @@ fn collates_front_and_back_scans() {
 
 #[test]
 fn merges_with_an_outline_title_for_each_file() {
-    // TODO(layer 4b): check the outline items.
     let (a, b) = (pdf("a", 1), pdf("b", 1));
     let parts = [
         Part {
@@ -405,6 +432,10 @@ fn merges_with_an_outline_title_for_each_file() {
     ];
     let output = Output::new(&merge(&[&a, &b], &parts, None));
     assert_eq!(output.pages, ["a-0", "b-0"]);
+    assert_eq!(
+        output.outline(),
+        [("A".to_owned(), Some(0)), ("B".to_owned(), Some(1))]
+    );
 }
 
 #[test]

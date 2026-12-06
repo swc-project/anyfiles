@@ -43,14 +43,27 @@
 //! - **The base document.** With a base document, the output catalog is a
 //!   copy of the base catalog in the scope of `inputs[base]`, so it keeps
 //!   all of its document-level data. Without one, the output catalog is new.
+//! - **Rebuilt document-level data.** The engine builds some structures of
+//!   the catalog again for each output ([`DocumentData`]): it removes their
+//!   entries from the copy of the base catalog, and sets the new ones
+//!   afterwards (`set_document_data`). A rule that writes an object itself
+//!   registers its id in the scope ([`Scope::objects`]), so that the other
+//!   references to it map to the new object; an object that a rule removes
+//!   is in [`Scope::removed`], and references to it become null.
+//! - **Outlines.** The outline items of each scope are copied once, at
+//!   their part, without the items of pages that are not in the output, and
+//!   each part with `outline` gets an item (see `outlines`).
 //!
 //! The document-level structures of the later layers plug in at the places
-//! marked `TODO(layer 4b)` (outlines, page labels, article threads,
-//! optional content, the structure tree) and `TODO(layer 5)` (form fields).
+//! marked `TODO(layer 4b)` (page labels, article threads, optional content,
+//! the structure tree) and `TODO(layer 5)` (form fields).
 
 mod actions;
 mod analysis;
 mod names;
+mod outlines;
+#[cfg(test)]
+mod testing;
 
 use std::collections::{HashMap, HashSet};
 
@@ -80,8 +93,9 @@ pub(crate) struct PartPlan {
     pub(crate) rotate_mode: RotateMode,
     /// The part is a separate copy of its source, with its own scope.
     pub(crate) separate: bool,
+    /// The title of the outline item of the part.
+    pub(crate) outline: Option<String>,
     /// The `outlines` value of the part: its own value, or else the option.
-    // TODO(layer 4b): the `outline` item of the part.
     pub(crate) outlines: bool,
 }
 
@@ -172,6 +186,9 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
         copier.plan_annotations(occurrence)?;
     }
     let names = copier.assign_names();
+    let data = DocumentData {
+        outline: copier.outline(plan, &scope_of_part, &occurrences)?,
+    };
 
     let mut page_ids = Vec::with_capacity(occurrences.len());
     for occurrence in &occurrences {
@@ -191,16 +208,23 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
                 .get(base)
                 .and_then(|part| sources.get(part.source))
                 .is_some_and(|source| source.pages.len() == occurrences.len());
-            copier.base_catalog(plan, base, root, unchanged)?;
+            copier.base_catalog(plan, root, unchanged)?;
         }
         None => copier.new_catalog(root),
     }
+    copier.set_document_data(data);
     copier.set_names(dests, tree);
     copier.page_tree(root, &page_ids)?;
     copier.drain()?;
     let catalog = copier.catalog;
     copier.out.trailer.set("Root", catalog);
     Ok(copier.out)
+}
+
+/// The document-level data that the engine builds again for each output.
+struct DocumentData {
+    /// The root of the outline.
+    outline: Option<ObjectId>,
 }
 
 /// The two kinds of copies of an object.
@@ -227,6 +251,10 @@ struct Scope {
     /// The named destinations of the source that have a new name in the
     /// output: the index of the entry in [`Source::names`] and the name.
     renames: HashMap<usize, Vec<u8>>,
+    /// The objects of the source that the rules of the document-level data
+    /// remove in the scope, for example the outline items of pages that are
+    /// not in the output. A reference to one becomes null.
+    removed: HashSet<ObjectId>,
 }
 
 /// A named destination of the output.
@@ -297,6 +325,7 @@ impl<'s, 'a> Copier<'s, 'a> {
             annots: HashMap::new(),
             objects: HashMap::new(),
             renames: HashMap::new(),
+            removed: HashSet::new(),
         });
         self.scopes.len() - 1
     }
@@ -537,8 +566,6 @@ impl<'s, 'a> Copier<'s, 'a> {
     /// Writes the catalog of an output without a base document. It holds
     /// only the data that belongs to the copied pages.
     fn new_catalog(&mut self, root: ObjectId) {
-        // TODO(layer 4b): outlines, page labels, article threads, and
-        // optional content of the copied pages.
         // TODO(layer 5): the form fields of the copied pages.
         let mut catalog = Dictionary::new();
         catalog.set("Type", "Catalog");
@@ -550,13 +577,7 @@ impl<'s, 'a> Copier<'s, 'a> {
 
     /// Writes the catalog of an output with a base document: a copy of the
     /// base catalog, and of its document information dictionary.
-    fn base_catalog(
-        &mut self,
-        plan: Plan<'_>,
-        base: usize,
-        root: ObjectId,
-        unchanged: bool,
-    ) -> Result<()> {
+    fn base_catalog(&mut self, plan: Plan<'_>, root: ObjectId, unchanged: bool) -> Result<()> {
         let Some(scope) = self.base else {
             return Ok(());
         };
@@ -579,15 +600,12 @@ impl<'s, 'a> Copier<'s, 'a> {
             remove_key(&mut catalog, b"PageLabels");
         }
         // TODO(layer 4b): map the page labels of the copied pages.
-        if !plan.parts.get(base).is_some_and(|part| part.outlines) {
-            remove_key(&mut catalog, b"Outlines");
-        }
-        // TODO(layer 4b): outlines (items of pages that are not in the
-        // output, the outlines of the other sources), article threads (beads
-        // of pages that are not in the output), optional content, and the
-        // structure tree (elements of pages that are not in the output). Until
-        // then, the references to pages that are not in the output in these
-        // structures are null.
+        // The engine builds these again (see `set_document_data`).
+        remove_key(&mut catalog, b"Outlines");
+        // TODO(layer 4b): article threads (beads of pages that are not in
+        // the output), optional content, and the structure tree (elements of
+        // pages that are not in the output). Until then, the references to
+        // pages that are not in the output in these structures are null.
         // TODO(layer 5): the form fields of the base document and of the
         // other sources.
         if !unchanged
@@ -623,6 +641,17 @@ impl<'s, 'a> Copier<'s, 'a> {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Sets the document-level data that the engine builds again in the
+    /// output catalog.
+    fn set_document_data(&mut self, data: DocumentData) {
+        let Ok(catalog) = self.out.get_dictionary_mut(self.catalog) else {
+            return;
+        };
+        if let Some(outline) = data.outline {
+            catalog.set("Outlines", outline);
+        }
     }
 
     /// Writes the output page tree: `root` and, for more than
@@ -753,14 +782,16 @@ impl<'s, 'a> Copier<'s, 'a> {
                 .or_else(|| self.scopes[scope].annots.get(&id))
                 .copied());
         }
-        if !source.doc.objects.contains_key(&id) {
+        if !source.doc.objects.contains_key(&id) || self.scopes[scope].removed.contains(&id) {
             return Ok(None);
+        }
+        // The objects of the scope, also the objects that the rules of the
+        // document-level data write themselves.
+        if let Some(&out) = self.scopes[scope].objects.get(&id) {
+            return Ok(Some(out));
         }
         if !source.dependent.contains(&id) {
             return self.map_shared(source_index, id);
-        }
-        if let Some(&out) = self.scopes[scope].objects.get(&id) {
-            return Ok(Some(out));
         }
         let out = self.alloc()?;
         self.scopes[scope].objects.insert(id, out);
@@ -818,10 +849,9 @@ pub(crate) fn remove_key(dict: &mut Dictionary, key: &[u8]) -> Option<Object> {
 mod tests {
     use lopdf::Document;
 
+    use super::testing::{Output, contains, merge, part, select};
     use super::*;
-    use crate::load::load;
-    use crate::merge::{CopyOptions, MergeOptions, Part, merge_pdfs, select_pages};
-    use crate::selection::SelectionItem;
+    use crate::merge::Part;
     use crate::test_pdf::PdfBuilder;
 
     /// Three pages below one node that defines the media box, the rotation
@@ -859,76 +889,6 @@ mod tests {
             .object(9, "<< /ProcSet [/PDF] >>")
             .object(10, "<< /Title (Doc) >>")
             .build("/Root 1 0 R /Info 10 0 R")
-    }
-
-    fn select(data: &[u8], pages: &[i64]) -> Vec<u8> {
-        let pages: Vec<_> = pages.iter().map(|&i| SelectionItem::Index(i)).collect();
-        select_pages(data, &pages, None, &CopyOptions::default()).unwrap()
-    }
-
-    fn merge(sources: &[&[u8]], parts: &[Part], base: Option<i64>) -> Vec<u8> {
-        let options = MergeOptions {
-            base,
-            ..MergeOptions::default()
-        };
-        merge_pdfs(sources, parts, &options).unwrap()
-    }
-
-    fn part(source: usize, pages: &[i64]) -> Part {
-        Part {
-            source,
-            pages: Some(pages.iter().map(|&i| SelectionItem::Index(i)).collect()),
-            ..Part::default()
-        }
-    }
-
-    /// The output document and its page dictionaries in page order.
-    struct Output {
-        doc: Document,
-        pages: Vec<ObjectId>,
-    }
-
-    impl Output {
-        fn new(data: &[u8]) -> Self {
-            // The output loads cleanly in lopdf and in our loader.
-            Document::load_mem(data).unwrap();
-            let loaded = load(data, None).unwrap();
-            assert!(!loaded.repaired);
-            Self {
-                pages: loaded.pages.iter().map(|page| page.id).collect(),
-                doc: loaded.document,
-            }
-        }
-
-        fn page(&self, index: usize) -> &Dictionary {
-            self.doc.get_dictionary(self.pages[index]).unwrap()
-        }
-
-        fn deref<'a>(&'a self, object: &'a Object) -> &'a Object {
-            self.doc.dereference(object).unwrap().1
-        }
-
-        fn entry(&self, index: usize, key: &[u8]) -> Option<&Object> {
-            self.page(index)
-                .get(key)
-                .ok()
-                .map(|object| self.deref(object))
-        }
-
-        fn content(&self, index: usize) -> Vec<u8> {
-            match self.entry(index, b"Contents") {
-                Some(Object::Stream(stream)) => stream.content.clone(),
-                other => panic!("no content stream: {other:?}"),
-            }
-        }
-
-        fn catalog(&self) -> &Dictionary {
-            self.doc.catalog().unwrap()
-        }
-    }
-
-    fn contains(data: &[u8], needle: &[u8]) -> bool {
-        data.windows(needle.len()).any(|window| window == needle)
     }
 
     #[test]

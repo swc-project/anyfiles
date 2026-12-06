@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::names::Names;
+use super::outlines::Outline;
 use crate::load::Loaded;
 use crate::tree::{PageRef, get, resolve};
 
@@ -36,6 +37,8 @@ pub(crate) struct Source<'a> {
     pub(crate) dependent: HashSet<ObjectId>,
     /// The named destinations.
     pub(crate) names: Names,
+    /// The outline.
+    pub(crate) outline: Outline<'a>,
 }
 
 impl<'a> Source<'a> {
@@ -68,6 +71,10 @@ impl<'a> Source<'a> {
             .collect();
         let dependent = dependent(doc, seeds);
         let names = Names::read(doc, catalog, &page_ids);
+        let catalog_dict = catalog.and_then(|id| doc.get_dictionary(id).ok());
+        let outline = Outline::read(doc, catalog_dict, |id| {
+            page_ids.contains(&id) || nodes.contains(&id) || Some(id) == catalog
+        });
         Self {
             doc,
             pages: &loaded.pages,
@@ -77,6 +84,7 @@ impl<'a> Source<'a> {
             annots,
             dependent,
             names,
+            outline,
         }
     }
 }

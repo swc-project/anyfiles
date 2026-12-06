@@ -673,7 +673,7 @@ fn pdf_doc_byte(c: char) -> Option<u8> {
 
 /// Encodes `text` in PDFDocEncoding, or returns `None` when a character is
 /// not in PDFDocEncoding.
-fn pdf_doc_encode(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn pdf_doc_encode(text: &str) -> Option<Vec<u8>> {
     text.chars().map(pdf_doc_byte).collect()
 }
 
