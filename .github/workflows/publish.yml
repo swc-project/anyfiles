@@ -284,10 +284,26 @@ jobs:
         run: |
           # The zig extra installs the Zig compiler that the Linux targets use
           # to link against old glibc and musl versions.
-          for manifest in bindings/python/*/Cargo.toml; do
+          build() {
             uvx --from 'maturin[zig]>=1.16,<2' maturin build --release --locked \
               --manifest-path "$manifest" --out dist \
-              --target ${{ matrix.target }} ${{ matrix.flags }}
+              --target ${{ matrix.target }} ${{ matrix.flags }} "$@"
+          }
+          for manifest in bindings/python/*/Cargo.toml; do
+            # The abi3 wheel, for the Python builds with the GIL.
+            build
+            # A wheel for each free-threaded Python. abi3 does not support
+            # free-threaded builds, so each wheel is version-specific.
+            #
+            # The job does not install these Pythons, so maturin uses its
+            # built-in sysconfig of the target. Do not install them: when
+            # maturin cross-compiles with the abi3 feature and finds a Python
+            # of the runner, it uses the extension suffix and the PyO3
+            # configuration of that Python, and the module does not import
+            # on the target.
+            for python in 3.14t 3.15t; do
+              build --interpreter "python$python"
+            done
           done
       - uses: actions/upload-artifact@v7
         with:
