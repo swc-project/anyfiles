@@ -58,9 +58,11 @@
 //!   a page from a source without labels gets its page number (see
 //!   `labels`).
 //!
+//! - **Article threads.** The threads of each scope keep the beads of the
+//!   pages in the output, linked again (see `threads`).
+//!
 //! The document-level structures of the later layers plug in at the places
-//! marked `TODO(layer 4b)` (article threads, optional content, the
-//! structure tree) and `TODO(layer 5)` (form fields).
+//! marked `TODO(layer 4b)` (optional content, the structure tree) and `TODO(layer 5)` (form fields).
 
 mod actions;
 mod analysis;
@@ -69,6 +71,7 @@ mod names;
 mod outlines;
 #[cfg(test)]
 mod testing;
+mod threads;
 mod trees;
 
 use std::collections::{HashMap, HashSet};
@@ -193,6 +196,7 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
     }
     let names = copier.assign_names();
     let data = DocumentData {
+        threads: copier.threads()?,
         outline: copier.outline(plan, &scope_of_part, &occurrences)?,
         labels: plan
             .page_labels
@@ -237,6 +241,8 @@ struct DocumentData {
     outline: Option<ObjectId>,
     /// The page labels.
     labels: Option<Dictionary>,
+    /// The article threads.
+    threads: Vec<ObjectId>,
 }
 
 /// The two kinds of copies of an object.
@@ -267,6 +273,8 @@ struct Scope {
     /// remove in the scope, for example the outline items of pages that are
     /// not in the output. A reference to one becomes null.
     removed: HashSet<ObjectId>,
+    /// The beads of the source that stay in the scope.
+    beads: HashSet<ObjectId>,
 }
 
 /// A named destination of the output.
@@ -338,6 +346,7 @@ impl<'s, 'a> Copier<'s, 'a> {
             objects: HashMap::new(),
             renames: HashMap::new(),
             removed: HashSet::new(),
+            beads: HashSet::new(),
         });
         self.scopes.len() - 1
     }
@@ -353,6 +362,14 @@ impl<'s, 'a> Copier<'s, 'a> {
     fn source(&self, scope: usize) -> &'s Source<'a> {
         let sources = self.sources;
         &sources[self.scopes[scope].source]
+    }
+
+    /// The scopes in the order of their document-level data in the output:
+    /// the base document first, then the other scopes in output order.
+    fn scope_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = self.base.into_iter().collect();
+        order.extend((0..self.scopes.len()).filter(|&scope| Some(scope) != self.base));
+        order
     }
 
     /// Decides which annotations of a page an occurrence copies, and gives
@@ -396,15 +413,13 @@ impl<'s, 'a> Copier<'s, 'a> {
     /// then the other scopes in output order. A name that is already in
     /// the output gets the suffix `_2`, `_3`, and so on.
     fn assign_names(&mut self) -> Vec<OutputName> {
-        let mut order: Vec<usize> = self.base.into_iter().collect();
-        order.extend((0..self.scopes.len()).filter(|&scope| Some(scope) != self.base));
         let mut used: HashSet<(Namespace, Vec<u8>)> = HashSet::new();
         // The next suffix number to try for each name. Every smaller number
         // is in use, so the search gives the same result as a search from
         // `_2`, and the work stays linear in the number of names.
         let mut next: HashMap<(Namespace, Vec<u8>), usize> = HashMap::new();
         let mut names = Vec::new();
-        for scope in order {
+        for scope in self.scope_order() {
             let source = self.source(scope);
             for (entry, name) in source.names.entries.iter().enumerate() {
                 let copied = name
@@ -526,10 +541,22 @@ impl<'s, 'a> Copier<'s, 'a> {
         if !from_base {
             remove_key(&mut page, b"StructParents");
         }
-        if !(from_base && first) {
-            // TODO(layer 4b): copy the beads of the copied threads to the
-            // first occurrence of each page, also without a base document.
+        // The beads of the threads that stay, on the first occurrence of
+        // the page (see `threads`).
+        let beads = match get(doc, &page, b"B") {
+            Some(Object::Array(beads)) if first => beads
+                .iter()
+                .filter(|bead| {
+                    matches!(bead, Object::Reference(id) if self.scopes[scope].beads.contains(id))
+                })
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        if beads.is_empty() {
             remove_key(&mut page, b"B");
+        } else {
+            page.set("B", Object::Array(beads));
         }
 
         let mut page = Object::Dictionary(page);
@@ -611,9 +638,9 @@ impl<'s, 'a> Copier<'s, 'a> {
         // The engine builds these again (see `set_document_data`).
         remove_key(&mut catalog, b"Outlines");
         remove_key(&mut catalog, b"PageLabels");
-        // TODO(layer 4b): article threads (beads of pages that are not in
-        // the output), optional content, and the structure tree (elements of
-        // pages that are not in the output). Until then, the references to
+        remove_key(&mut catalog, b"Threads");
+        // TODO(layer 4b): optional content, and the structure tree (elements
+        // of pages that are not in the output). Until then, the references to
         // pages that are not in the output in these structures are null.
         // TODO(layer 5): the form fields of the base document and of the
         // other sources.
@@ -663,6 +690,10 @@ impl<'s, 'a> Copier<'s, 'a> {
         }
         if let Some(labels) = data.labels {
             catalog.set("PageLabels", labels);
+        }
+        if !data.threads.is_empty() {
+            let threads = data.threads.into_iter().map(Object::Reference).collect();
+            catalog.set("Threads", Object::Array(threads));
         }
     }
 

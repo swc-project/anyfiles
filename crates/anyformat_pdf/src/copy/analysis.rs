@@ -9,6 +9,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use super::labels::PageLabels;
 use super::names::Names;
 use super::outlines::Outline;
+use super::threads::{Thread, read_threads};
 use crate::load::Loaded;
 use crate::tree::{PageRef, get, resolve};
 
@@ -42,6 +43,8 @@ pub(crate) struct Source<'a> {
     pub(crate) outline: Outline<'a>,
     /// The page labels, or `None` when the document has none.
     pub(crate) labels: Option<PageLabels>,
+    /// The article threads.
+    pub(crate) threads: Vec<Thread<'a>>,
 }
 
 impl<'a> Source<'a> {
@@ -79,6 +82,7 @@ impl<'a> Source<'a> {
             page_ids.contains(&id) || nodes.contains(&id) || Some(id) == catalog
         });
         let labels = PageLabels::read(doc, catalog_dict);
+        let threads = read_threads(doc, catalog_dict, |id| page_ids.contains(&id));
         Self {
             doc,
             pages: &loaded.pages,
@@ -90,6 +94,7 @@ impl<'a> Source<'a> {
             names,
             outline,
             labels,
+            threads,
         }
     }
 }
