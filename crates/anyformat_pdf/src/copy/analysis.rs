@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
+use super::labels::PageLabels;
 use super::names::Names;
 use super::outlines::Outline;
 use crate::load::Loaded;
@@ -39,6 +40,8 @@ pub(crate) struct Source<'a> {
     pub(crate) names: Names,
     /// The outline.
     pub(crate) outline: Outline<'a>,
+    /// The page labels, or `None` when the document has none.
+    pub(crate) labels: Option<PageLabels>,
 }
 
 impl<'a> Source<'a> {
@@ -75,6 +78,7 @@ impl<'a> Source<'a> {
         let outline = Outline::read(doc, catalog_dict, |id| {
             page_ids.contains(&id) || nodes.contains(&id) || Some(id) == catalog
         });
+        let labels = PageLabels::read(doc, catalog_dict);
         Self {
             doc,
             pages: &loaded.pages,
@@ -85,6 +89,7 @@ impl<'a> Source<'a> {
             dependent,
             names,
             outline,
+            labels,
         }
     }
 }

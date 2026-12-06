@@ -54,16 +54,22 @@
 //!   their part, without the items of pages that are not in the output, and
 //!   each part with `outline` gets an item (see `outlines`).
 //!
+//! - **Page labels.** Each copied page keeps the label of its source, and
+//!   a page from a source without labels gets its page number (see
+//!   `labels`).
+//!
 //! The document-level structures of the later layers plug in at the places
-//! marked `TODO(layer 4b)` (page labels, article threads, optional content,
-//! the structure tree) and `TODO(layer 5)` (form fields).
+//! marked `TODO(layer 4b)` (article threads, optional content, the
+//! structure tree) and `TODO(layer 5)` (form fields).
 
 mod actions;
 mod analysis;
+mod labels;
 mod names;
 mod outlines;
 #[cfg(test)]
 mod testing;
+mod trees;
 
 use std::collections::{HashMap, HashSet};
 
@@ -188,6 +194,10 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
     let names = copier.assign_names();
     let data = DocumentData {
         outline: copier.outline(plan, &scope_of_part, &occurrences)?,
+        labels: plan
+            .page_labels
+            .then(|| copier.page_labels(&occurrences))
+            .flatten(),
     };
 
     let mut page_ids = Vec::with_capacity(occurrences.len());
@@ -208,7 +218,7 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
                 .get(base)
                 .and_then(|part| sources.get(part.source))
                 .is_some_and(|source| source.pages.len() == occurrences.len());
-            copier.base_catalog(plan, root, unchanged)?;
+            copier.base_catalog(root, unchanged)?;
         }
         None => copier.new_catalog(root),
     }
@@ -225,6 +235,8 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
 struct DocumentData {
     /// The root of the outline.
     outline: Option<ObjectId>,
+    /// The page labels.
+    labels: Option<Dictionary>,
 }
 
 /// The two kinds of copies of an object.
@@ -577,7 +589,7 @@ impl<'s, 'a> Copier<'s, 'a> {
 
     /// Writes the catalog of an output with a base document: a copy of the
     /// base catalog, and of its document information dictionary.
-    fn base_catalog(&mut self, plan: Plan<'_>, root: ObjectId, unchanged: bool) -> Result<()> {
+    fn base_catalog(&mut self, root: ObjectId, unchanged: bool) -> Result<()> {
         let Some(scope) = self.base else {
             return Ok(());
         };
@@ -596,12 +608,9 @@ impl<'s, 'a> Copier<'s, 'a> {
             remove_key(&mut names, b"Dests");
             catalog.set("Names", names);
         }
-        if !plan.page_labels {
-            remove_key(&mut catalog, b"PageLabels");
-        }
-        // TODO(layer 4b): map the page labels of the copied pages.
         // The engine builds these again (see `set_document_data`).
         remove_key(&mut catalog, b"Outlines");
+        remove_key(&mut catalog, b"PageLabels");
         // TODO(layer 4b): article threads (beads of pages that are not in
         // the output), optional content, and the structure tree (elements of
         // pages that are not in the output). Until then, the references to
@@ -651,6 +660,9 @@ impl<'s, 'a> Copier<'s, 'a> {
         };
         if let Some(outline) = data.outline {
             catalog.set("Outlines", outline);
+        }
+        if let Some(labels) = data.labels {
+            catalog.set("PageLabels", labels);
         }
     }
 
