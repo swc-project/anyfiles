@@ -258,8 +258,15 @@ fn free_len(data: &[u8], at: usize, header: &FrameHeader) -> Option<u32> {
 }
 
 /// Finds the first frame: a valid header followed by a header of the same
-/// stream, or by the end of the audio.
-fn find_first_frame(data: &[u8], data_offset: u64, audio_end: u64) -> Option<(usize, FrameHeader)> {
+/// stream, or by the end of the audio. When `guess` is true, the format is
+/// a guess, so a header at the end, which random data often has, is not
+/// enough.
+fn find_first_frame(
+    data: &[u8],
+    data_offset: u64,
+    audio_end: u64,
+    guess: bool,
+) -> Option<(usize, FrameHeader)> {
     let mut pos = 0;
     while let Some(i) = data.get(pos..)?.iter().position(|&b| b == 0xff) {
         let at = pos + i;
@@ -276,6 +283,9 @@ fn find_first_frame(data: &[u8], data_offset: u64, audio_end: u64) -> Option<(us
         }
         let next = at + header.frame_len as usize;
         if data_offset + next as u64 >= audio_end {
+            if guess {
+                continue;
+            }
             return Some((at, header));
         }
         if let Some(next_header) = data.get(next..).and_then(FrameHeader::parse)
@@ -320,7 +330,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     for search_len in SYNC_SEARCH_LENS {
         let search_len = search_len.min(audio_end.saturating_sub(start));
         let data = cx.input.read(start, search_len)?;
-        found = find_first_frame(&data, start, audio_end);
+        found = find_first_frame(&data, start, audio_end, cx.guess);
         if found.is_some() || start + search_len >= audio_end {
             break;
         }
@@ -568,6 +578,12 @@ pub(crate) mod tests {
             let err = read_info(&data, &options).unwrap_err();
             assert_eq!(err.code(), "ERR_UNSUPPORTED_FORMAT");
         }
+        // A lone frame header at the end, which random data can have, is
+        // not enough for a guess.
+        let mut lone = data.clone();
+        lone.extend(HEADER);
+        let err = read_info(&lone, &ReadInfoOptions::default()).unwrap_err();
+        assert_eq!(err.code(), "ERR_UNSUPPORTED_FORMAT");
         // The format is a guess, so the formats option without mp3 makes
         // the format unknown.
         let options = ReadInfoOptions {

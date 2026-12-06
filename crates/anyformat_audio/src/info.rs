@@ -353,6 +353,7 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         input,
         options,
         format,
+        guess,
         blocks: Vec::new(),
     };
     if guess && format == AudioFormat::M4a && !crate::mp4::has_only_audio(&mut cx, id3_len)? {
@@ -417,6 +418,8 @@ pub(crate) struct Context<'i, 'a> {
     pub(crate) input: &'i mut Input<'a>,
     pub(crate) options: &'i ReadInfoOptions,
     pub(crate) format: AudioFormat,
+    /// The format is a guess, because detection did not find it.
+    pub(crate) guess: bool,
     /// The parsed tag blocks, in the order of the file.
     pub(crate) blocks: Vec<ParsedBlock>,
 }
