@@ -20,25 +20,22 @@ hero:
       link: https://github.com/swc-project/anyformat
 
 features:
-  - title: Any format
-    details: Detects the format of a file of any family with one package. Returns the family, the MIME type, and the file extensions.
-    link: /api/anyformat
   - title: Image
-    details: Detects PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, and QOI. Decodes, encodes, and compares PNG. Calculates SSIM. Resizes and crops images.
+    details: Decodes, encodes, and compares PNG. Calculates SSIM. Resizes and crops images.
     link: /api/image
   - title: Audio
-    details: MP3, AAC (ADTS), M4A, FLAC, WAV, AIFF, Opus, Ogg, MIDI, and AMR.
+    details: Coming soon.
     link: /api/audio
   - title: Video
-    details: MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, and MPEG-PS.
+    details: Coming soon.
     link: /api/video
   - title: Font
-    details: TTF, OTF, TTC, WOFF, WOFF2, and EOT.
+    details: Coming soon.
     link: /api/font
   - title: PDF
-    details: The PDF header and its version.
+    details: Coming soon.
     link: /api/pdf
   - title: Office
-    details: DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC, XLS, PPT), and RTF.
+    details: Coming soon.
     link: /api/office
 ---

@@ -117,9 +117,11 @@ Copy the structure of an existing family, for example image. Then:
    variant, the detection order, and its samples to the cross-family test in
    `crates/anyformat/src/lib.rs`.
 5. Add a page for the family in `apps/docs/docs/api`, and add the family to
-   the sidebar in `apps/docs/rspress.config.ts`, the home page, and the
-   tables in `apps/docs/docs/guide/introduction.md` and
-   `apps/docs/docs/api/index.md`.
+   the sidebar in `apps/docs/rspress.config.ts` and the tables in
+   `apps/docs/docs/guide/introduction.md` and `apps/docs/docs/api/index.md`.
+   Add the family to the home page. The home page shows what the family
+   processes, not the formats that `detect` identifies. When the family
+   only detects formats, write `Coming soon.` as its details.
 
 The pnpm workspace (`pnpm-workspace.yaml`) and the uv workspace
 (`pyproject.toml`) use globs, so they need no change.
