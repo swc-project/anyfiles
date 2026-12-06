@@ -8,8 +8,9 @@ pub(super) fn to_int32(x: f64) -> i32 {
     }
     // Every finite f64 of 2^63 or more is a multiple of 2^32, so the
     // saturating cast to i64 keeps the low 32 bits correct for this range
-    // only. pixelmatch uses values far below 2^53.
-    (x.trunc() as i64) as i32
+    // only. pixelmatch uses values far below 2^53. The cast truncates
+    // toward zero, as JavaScript does.
+    (x as i64) as i32
 }
 
 /// The conversion of a JavaScript number to a `Uint8Array` element:
@@ -18,7 +19,7 @@ pub(super) fn to_uint8(x: f64) -> u8 {
     if !x.is_finite() {
         return 0;
     }
-    (x.trunc() as i64).rem_euclid(256) as u8
+    (x as i64).rem_euclid(256) as u8
 }
 
 #[cfg(test)]
