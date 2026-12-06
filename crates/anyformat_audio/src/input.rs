@@ -44,7 +44,9 @@ pub(crate) fn invalid<T>(format: AudioFormat, message: &str) -> Result<T> {
 /// buffer, so a parser can read headers one by one. The buffer starts at
 /// 4 KiB and doubles at each refill up to 64 KiB, so a parser that reads
 /// only a few headers reads little, and a parser that reads on reads in
-/// large blocks.
+/// large blocks. A read that skips over data starts again at 4 KiB, so a
+/// parser that reads headers far apart, for example the fragments of an
+/// MP4 file, does not read the data between them.
 pub(crate) struct Input<'a> {
     source: &'a mut dyn ByteSource,
     len: u64,
@@ -77,6 +79,9 @@ impl<'a> Input<'a> {
         let window_end = self.window_start + self.window.len() as u64;
         let end = offset.saturating_add(len as u64).min(self.len);
         if offset < self.window_start || end > window_end {
+            if offset < self.window_start || offset > window_end {
+                self.next_window = FIRST_WINDOW;
+            }
             self.window.resize(len.max(self.next_window), 0);
             self.next_window = (self.next_window * 2).min(WINDOW);
             let n = fill(self.source, offset, &mut self.window)?;
@@ -222,6 +227,10 @@ mod tests {
             input.peek(offset, 4).unwrap();
         }
         assert_eq!(input.window.len(), WINDOW);
+
+        // A read after a gap starts again with a small buffer.
+        input.peek(offset + 200_000, 4).unwrap();
+        assert_eq!(input.window.len(), FIRST_WINDOW);
     }
 
     #[test]

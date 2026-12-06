@@ -1103,6 +1103,12 @@ mod tests {
     /// Makes a fragmented file with one sound track (ID 1) and a video
     /// track (ID 2): 1024 samples of each track in the moof boxes.
     fn fragmented_file() -> Vec<u8> {
+        fragmented_file_with(0, 0)
+    }
+
+    /// A fragmented file, then `extra` fragments of 40 samples with
+    /// `extra_len` bytes of audio data each.
+    fn fragmented_file_with(extra: usize, extra_len: usize) -> Vec<u8> {
         let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
         stsd.extend(mp4a());
         let stbl = mp4_box(b"stbl", &mp4_box(b"stsd", &stsd));
@@ -1169,6 +1175,12 @@ mod tests {
             data.extend(mp4_box(b"moof", &moof));
             data.extend(mp4_box(b"mdat", &[0; 100]));
         }
+        let moof = mp4_box(b"moof", &traf(1, None, None, 40));
+        let mdat = mp4_box(b"mdat", &vec![0; extra_len]);
+        for _ in 0..extra {
+            data.extend(&moof);
+            data.extend(&mdat);
+        }
         data
     }
 
@@ -1181,6 +1193,22 @@ mod tests {
         for len in 0..data.len() {
             let _ = read_info(&data[..len], &ReadInfoOptions::default());
         }
+
+        // The reader reads the headers of the fragments, not their data.
+        let data = fragmented_file_with(200, 40_000);
+        let mut source = anyformat::source::CountingSource::new(data.as_slice());
+        let info = crate::read_info_source(&mut source, &ReadInfoOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            info.sample_frames,
+            Some(2560 + 40 * 1024 + 2 * 2048 + 200 * 40 * 1024)
+        );
+        assert!(
+            source.bytes_read() < data.len() as u64 / 4,
+            "{}",
+            source.bytes_read()
+        );
     }
 
     #[test]
