@@ -25,12 +25,20 @@ pub(crate) struct FrameHeader {
     pub(crate) frame_len: u32,
     /// The number of samples in each channel.
     pub(crate) samples: u32,
+    /// The size of the padding of this frame in bytes.
+    padding: u32,
 }
 
 impl FrameHeader {
     /// Parses a 4-byte frame header. Returns `None` for a header that is not
     /// valid or that uses the free bitrate.
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
+        Self::parse_any(bytes).filter(|header| header.bitrate > 0)
+    }
+
+    /// Parses a 4-byte frame header. A header with the free bitrate has a
+    /// bitrate and a frame size of 0; see [`Self::with_free_len`].
+    fn parse_any(bytes: &[u8]) -> Option<Self> {
         let &[b0, b1, b2, b3, ..] = bytes else {
             return None;
         };
@@ -51,10 +59,11 @@ impl FrameHeader {
         };
         let bitrate_index = usize::from(b2 >> 4);
         let rate_index = usize::from((b2 >> 2) & 0b11);
-        if bitrate_index == 0 || bitrate_index == 15 || rate_index == 3 {
+        if bitrate_index == 15 || rate_index == 3 {
             return None;
         }
-        let padding = u32::from((b2 >> 1) & 1);
+        // A padding slot has 4 bytes in Layer I and 1 byte in the others.
+        let padding = u32::from((b2 >> 1) & 1) * if layer == 1 { 4 } else { 1 };
         let channel_mode = match b3 >> 6 {
             0 => ChannelMode::Stereo,
             1 => ChannelMode::JointStereo,
@@ -78,8 +87,9 @@ impl FrameHeader {
             ],
             [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
         ];
-        let kbps = match version {
-            MpegVersion::V1 => V1[usize::from(layer - 1)][bitrate_index - 1],
+        let kbps = match (bitrate_index, version) {
+            (0, _) => 0,
+            (_, MpegVersion::V1) => V1[usize::from(layer - 1)][bitrate_index - 1],
             _ => V2[usize::from(layer != 1)][bitrate_index - 1],
         };
         let base_rate = [44100, 48000, 32000][rate_index];
@@ -94,10 +104,10 @@ impl FrameHeader {
             (2, _) | (3, MpegVersion::V1) => 1152,
             _ => 576,
         };
-        let frame_len = if layer == 1 {
-            (12 * bitrate / sample_rate + padding) * 4
-        } else {
-            samples / 8 * bitrate / sample_rate + padding
+        let frame_len = match (bitrate, layer) {
+            (0, _) => 0,
+            (_, 1) => 12 * bitrate / sample_rate * 4 + padding,
+            _ => samples / 8 * bitrate / sample_rate + padding,
         };
         Some(Self {
             version,
@@ -107,7 +117,19 @@ impl FrameHeader {
             channel_mode,
             frame_len,
             samples,
+            padding,
         })
+    }
+
+    /// Sets the frame size and the bitrate of a header with the free
+    /// bitrate from `base`, the frame size without padding.
+    fn with_free_len(self, base: u32) -> Self {
+        let bitrate = u64::from(base) * 8 * u64::from(self.sample_rate) / u64::from(self.samples);
+        Self {
+            bitrate: u32::try_from(bitrate).unwrap_or(u32::MAX),
+            frame_len: base + self.padding,
+            ..self
+        }
     }
 
     /// Returns true when `other` can be the next frame of the same stream.
@@ -212,6 +234,26 @@ fn xing(frame: &[u8], offset: usize, vbr: bool) -> Option<VbrInfo> {
     Some(info)
 }
 
+/// The largest frame size without padding with the free bitrate. The
+/// largest bitrate of Layer III, 640 kbit/s, at 8 kHz gives 5760 bytes.
+const MAX_FREE_LEN: usize = 8 * 1024;
+
+/// Returns the frame size without padding of the free-bitrate frame
+/// `header` at `at`: the distance to the next header of the same stream,
+/// without the padding of the frame.
+fn free_len(data: &[u8], at: usize, header: &FrameHeader) -> Option<u32> {
+    let end = data.len().min(at + 4 + MAX_FREE_LEN);
+    let next = (at + 4..end).find(|&i| {
+        data[i] == 0xff
+            && FrameHeader::parse_any(&data[i..]).is_some_and(|next| {
+                next.bitrate == 0
+                    && header.matches(&next)
+                    && next.channel_mode == header.channel_mode
+            })
+    })?;
+    u32::try_from(next - at).ok()?.checked_sub(header.padding)
+}
+
 /// Finds the first frame: a valid header followed by a header of the same
 /// stream, or by the end of the audio.
 fn find_first_frame(data: &[u8], data_offset: u64, audio_end: u64) -> Option<(usize, FrameHeader)> {
@@ -219,9 +261,16 @@ fn find_first_frame(data: &[u8], data_offset: u64, audio_end: u64) -> Option<(us
     while let Some(i) = data.get(pos..)?.iter().position(|&b| b == 0xff) {
         let at = pos + i;
         pos = at + 1;
-        let Some(header) = FrameHeader::parse(&data[at..]) else {
+        let Some(header) = FrameHeader::parse_any(&data[at..]) else {
             continue;
         };
+        if header.bitrate == 0 {
+            // The free bitrate: the next header gives the frame size.
+            if let Some(base) = free_len(data, at, &header) {
+                return Some((at, header.with_free_len(base)));
+            }
+            continue;
+        }
         let next = at + header.frame_len as usize;
         if data_offset + next as u64 >= audio_end {
             return Some((at, header));
@@ -348,12 +397,17 @@ fn count_frames(
 ) -> Result<u64> {
     let mut pos = start;
     let mut frames = 0;
+    // The frame size without padding of a stream with the free bitrate.
+    let free_base = first.frame_len - first.padding;
     while pos + 4 <= end {
-        let Some(header) = FrameHeader::parse(cx.input.peek(pos, 4)?) else {
+        let Some(mut header) = FrameHeader::parse_any(cx.input.peek(pos, 4)?) else {
             break;
         };
         if !first.matches(&header) {
             break;
+        }
+        if header.bitrate == 0 {
+            header = header.with_free_len(free_base);
         }
         frames += 1;
         pos += u64::from(header.frame_len);
@@ -419,6 +473,30 @@ pub(crate) mod tests {
         ] {
             assert_eq!(FrameHeader::parse(&bytes), None);
         }
+    }
+
+    #[test]
+    fn reads_free_bitrate_streams() {
+        // MPEG-1 Layer III, the free bitrate, 44.1 kHz, joint stereo, with
+        // 500 bytes in each frame and 501 bytes with padding.
+        let mut data = Vec::new();
+        for i in 0..100 {
+            let padded = i % 3 == 0;
+            let mut frame = vec![0xff, 0xfb, if padded { 0x02 } else { 0 }, 0x44];
+            frame.resize(if padded { 501 } else { 500 }, 0);
+            data.extend(frame);
+        }
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.codec, Some(Codec::Mp3));
+        // 500 bytes of 1152 samples at 44.1 kHz.
+        assert_eq!(info.bitrate, Some(153_125));
+        assert!(!info.duration_exact);
+        let exact = ReadInfoOptions {
+            duration: DurationMode::Exact,
+            ..ReadInfoOptions::default()
+        };
+        let info = read_info(&data, &exact).unwrap();
+        assert_eq!(info.sample_frames, Some(100 * 1152));
     }
 
     #[test]
