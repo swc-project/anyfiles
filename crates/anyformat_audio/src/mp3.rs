@@ -243,7 +243,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     if audio_end >= start + id3v1::LEN {
         let tag = cx.input.peek(audio_end - id3v1::LEN, id3v1::LEN as usize)?;
         if id3v1::is_tag(tag) {
-            if tags && let Some(parsed) = id3v1::parse(tag) {
+            let parsed = if tags { id3v1::parse(tag) } else { None };
+            if let Some(parsed) = parsed {
+                cx.check_limit(id3v1::LEN)?;
                 trailing.push(parsed);
             }
             audio_end -= id3v1::LEN;
@@ -437,6 +439,23 @@ pub(crate) mod tests {
         assert_eq!(info.tags[&TagKey::Title], ["Song"]);
         assert_eq!(info.tags[&TagKey::TrackNumber], ["1"]);
         assert_eq!(info.tag_blocks.len(), 2);
+
+        // The ID3v1 tag has 128 bytes. Without tags, the limit is not used.
+        let mut data = frames(100);
+        data.extend(crate::id3v1::tests::tag("Old", 1, 0));
+        let small = ReadInfoOptions {
+            max_tag_bytes: 100,
+            ..ReadInfoOptions::default()
+        };
+        assert_eq!(
+            read_info(&data, &small).unwrap_err().code(),
+            "ERR_AUDIO_LIMIT"
+        );
+        let no_tags = ReadInfoOptions {
+            tags: false,
+            ..small
+        };
+        assert!(read_info(&data, &no_tags).is_ok());
 
         let exact = ReadInfoOptions {
             duration: DurationMode::Exact,
