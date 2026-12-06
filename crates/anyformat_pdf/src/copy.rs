@@ -46,13 +46,15 @@
 
 mod actions;
 mod analysis;
+mod names;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use self::actions::Targets;
 pub(crate) use self::analysis::Source;
+use self::names::{Namespace, suffixed};
 use crate::error::{Error, Result};
 use crate::info::read_rotation;
 use crate::rotate::{RotateMode, rotated};
@@ -165,6 +167,7 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
     for occurrence in &mut occurrences {
         copier.plan_annotations(occurrence)?;
     }
+    let names = copier.assign_names();
 
     let mut page_ids = Vec::with_capacity(occurrences.len());
     for occurrence in &occurrences {
@@ -174,6 +177,7 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
         }
     }
 
+    let (dests, tree) = copier.copy_names(names)?;
     match plan.base {
         Some(base) => {
             let unchanged = occurrences.iter().enumerate().all(|(i, occurrence)| {
@@ -187,6 +191,7 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
         }
         None => copier.new_catalog(root),
     }
+    copier.set_names(dests, tree);
     copier.page_tree(root, &page_ids)?;
     copier.drain()?;
     let catalog = copier.catalog;
@@ -215,6 +220,18 @@ struct Scope {
     annots: HashMap<ObjectId, ObjectId>,
     /// The copies of the objects that depend on pages.
     objects: HashMap<ObjectId, ObjectId>,
+    /// The named destinations of the source that have a new name in the
+    /// output: the index of the entry in [`Source::names`] and the name.
+    renames: HashMap<usize, Vec<u8>>,
+}
+
+/// A named destination of the output.
+struct OutputName {
+    namespace: Namespace,
+    key: Vec<u8>,
+    scope: usize,
+    /// The index of the entry in [`Source::names`].
+    entry: usize,
 }
 
 /// One page of the output.
@@ -275,6 +292,7 @@ impl<'s, 'a> Copier<'s, 'a> {
             pages: HashMap::new(),
             annots: HashMap::new(),
             objects: HashMap::new(),
+            renames: HashMap::new(),
         });
         self.scopes.len() - 1
     }
@@ -326,6 +344,101 @@ impl<'s, 'a> Copier<'s, 'a> {
             occurrence.builds.push((id, dict, out));
         }
         Ok(())
+    }
+
+    /// Decides the named destinations of the output: the names of each
+    /// scope that point at pages in the scope, the base document first,
+    /// then the other scopes in output order. A name that is already in
+    /// the output gets the suffix `_2`, `_3`, and so on.
+    fn assign_names(&mut self) -> Vec<OutputName> {
+        let mut order: Vec<usize> = self.base.into_iter().collect();
+        order.extend((0..self.scopes.len()).filter(|&scope| Some(scope) != self.base));
+        let mut used: HashSet<(Namespace, Vec<u8>)> = HashSet::new();
+        // The next suffix number to try for each name. Every smaller number
+        // is in use, so the search gives the same result as a search from
+        // `_2`, and the work stays linear in the number of names.
+        let mut next: HashMap<(Namespace, Vec<u8>), usize> = HashMap::new();
+        let mut names = Vec::new();
+        for scope in order {
+            let source = self.source(scope);
+            for (entry, name) in source.names.entries.iter().enumerate() {
+                let copied = name
+                    .target
+                    .is_some_and(|page| self.scopes[scope].pages.contains_key(&page));
+                if !copied {
+                    continue;
+                }
+                let mut key = name.key.clone();
+                if used.contains(&(name.namespace, key.clone())) {
+                    let n = next.entry((name.namespace, name.key.clone())).or_insert(2);
+                    key = suffixed(&name.key, *n);
+                    while used.contains(&(name.namespace, key.clone())) {
+                        *n += 1;
+                        key = suffixed(&name.key, *n);
+                    }
+                    *n += 1;
+                    self.scopes[scope].renames.insert(entry, key.clone());
+                }
+                used.insert((name.namespace, key.clone()));
+                names.push(OutputName {
+                    namespace: name.namespace,
+                    key,
+                    scope,
+                    entry,
+                });
+            }
+        }
+        names
+    }
+
+    /// Copies the destinations of the named destinations of the output, and
+    /// returns the output `/Dests` dictionary and the items of the `/Names`
+    /// array of the output name tree, both sorted by name.
+    fn copy_names(&mut self, mut names: Vec<OutputName>) -> Result<(Dictionary, Vec<Object>)> {
+        names.sort_by(|a, b| a.key.cmp(&b.key));
+        let mut dests = Dictionary::new();
+        let mut tree = Vec::new();
+        for name in names {
+            let source = self.source(name.scope);
+            let Some(entry) = source.names.entries.get(name.entry) else {
+                continue;
+            };
+            let mut value = entry.value.clone();
+            self.transform(&mut value, name.scope, None)?;
+            match name.namespace {
+                Namespace::Dests => dests.set(name.key, value),
+                Namespace::Tree => {
+                    tree.push(Object::String(name.key, lopdf::StringFormat::Literal));
+                    tree.push(value);
+                }
+            }
+        }
+        Ok((dests, tree))
+    }
+
+    /// Sets the named destinations of the output catalog.
+    fn set_names(&mut self, dests: Dictionary, tree: Vec<Object>) {
+        let Ok(catalog) = self.out.get_dictionary_mut(self.catalog) else {
+            return;
+        };
+        if !dests.is_empty() {
+            catalog.set("Dests", dests);
+        }
+        if !tree.is_empty() {
+            let mut root = Dictionary::new();
+            root.set("Names", Object::Array(tree));
+            match catalog.get_mut(b"Names") {
+                Ok(Object::Dictionary(names)) => names.set("Dests", root),
+                _ => {
+                    let mut names = Dictionary::new();
+                    names.set("Dests", root);
+                    catalog.set("Names", names);
+                }
+            }
+        }
+        if matches!(catalog.get(b"Names"), Ok(Object::Dictionary(names)) if names.is_empty()) {
+            remove_key(catalog, b"Names");
+        }
     }
 
     /// Writes the page object of an occurrence and its annotations.
@@ -451,6 +564,13 @@ impl<'s, 'a> Copier<'s, 'a> {
             .cloned()
             .unwrap_or_default();
         remove_key(&mut catalog, b"Pages");
+        // The output has its own named destinations.
+        remove_key(&mut catalog, b"Dests");
+        if let Some(Object::Dictionary(names)) = get(doc, &catalog, b"Names") {
+            let mut names = names.clone();
+            remove_key(&mut names, b"Dests");
+            catalog.set("Names", names);
+        }
         if !plan.page_labels {
             remove_key(&mut catalog, b"PageLabels");
         }
@@ -568,6 +688,7 @@ impl<'s, 'a> Copier<'s, 'a> {
         Targets {
             source: self.source(scope),
             pages: &state.pages,
+            renames: &state.renames,
         }
     }
 
@@ -1209,6 +1330,191 @@ mod tests {
         assert_eq!(first.len(), 4);
         let dest = first[0].get(b"Dest").unwrap().as_array().unwrap();
         assert_eq!(dest[0], Object::Reference(output.pages[1]));
+    }
+
+    /// Two pages with named destinations: `/intro` (in `/Dests`) points at
+    /// page 0, `(chap)` (in the name tree) at page 1, and `(\376\377...)`, a
+    /// UTF-16 name, at page 0. Page 0 has a link to `(chap)`, and a widget
+    /// with a GoTo action to `/intro`.
+    fn named() -> Vec<u8> {
+        PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /Dests << /intro [3 0 R /Fit] >> \
+                 /Names << /Dests 6 0 R /JavaScript 7 0 R >> >>",
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R /Annots [5 0 R 8 0 R] >>")
+            .object(4, "<< /Type /Page /Parent 2 0 R >>")
+            .object(5, "<< /Subtype /Link /Dest (chap) >>")
+            .object(
+                6,
+                "<< /Names [(chap) [4 0 R /Fit] <FEFF0041> [3 0 R /Fit]] >>",
+            )
+            .object(7, "<< /Names [(js) << /S /JavaScript /JS (1) >>] >>")
+            .object(
+                8,
+                "<< /Subtype /Widget /T (w) /A << /S /GoTo /D /intro >> >>",
+            )
+            .build("/Root 1 0 R")
+    }
+
+    /// The named destinations of an output: the keys of `/Dests`, and the
+    /// keys and the first item of the destination of the name tree.
+    type OutputNames = (Vec<Vec<u8>>, Vec<(Vec<u8>, Object)>);
+
+    fn names(output: &Output) -> OutputNames {
+        let catalog = output.catalog();
+        let dests = catalog
+            .get(b"Dests")
+            .map(|dests| {
+                output
+                    .deref(dests)
+                    .as_dict()
+                    .unwrap()
+                    .iter()
+                    .map(|(key, _)| key.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let tree = catalog
+            .get(b"Names")
+            .ok()
+            .and_then(|names| output.deref(names).as_dict().unwrap().get(b"Dests").ok())
+            .map(|tree| {
+                let tree = output.deref(tree).as_dict().unwrap();
+                let items = tree.get(b"Names").unwrap().as_array().unwrap();
+                items
+                    .chunks(2)
+                    .map(|pair| {
+                        let dest = output.deref(&pair[1]).as_array().unwrap();
+                        (pair[0].as_str().unwrap().to_vec(), dest[0].clone())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        (dests, tree)
+    }
+
+    #[test]
+    fn copies_named_destinations() {
+        let data = named();
+        let out = select(&data, &[1, 0]);
+        let output = Output::new(&out);
+        let (dests, tree) = names(&output);
+        assert_eq!(dests, [b"intro".to_vec()]);
+        let page = |index: usize| Object::Reference(output.pages[index]);
+        assert_eq!(
+            tree,
+            [
+                (b"chap".to_vec(), page(0)),
+                (vec![0xFE, 0xFF, 0, b'A'], page(1)),
+            ]
+        );
+        // The other name trees of the base document stay.
+        let catalog_names = output.deref(output.catalog().get(b"Names").unwrap());
+        assert!(catalog_names.as_dict().unwrap().has(b"JavaScript"));
+        let annots = annotation_dicts(&output, 1);
+        assert_eq!(annots.len(), 2);
+
+        // Without page 1, `(chap)` is not copied, and the link to it goes.
+        let out = select(&data, &[0]);
+        let output = Output::new(&out);
+        let (dests, tree) = names(&output);
+        assert_eq!(dests, [b"intro".to_vec()]);
+        assert_eq!(
+            tree,
+            [(
+                vec![0xFE, 0xFF, 0, b'A'],
+                Object::Reference(output.pages[0])
+            )]
+        );
+        let annots = annotation_dicts(&output, 0);
+        assert_eq!(annots.len(), 1);
+        assert_eq!(subtype(&annots[0]), b"Widget");
+        assert!(annots[0].has(b"A"));
+
+        // Without page 0, the widget loses its action to `/intro`.
+        let parts = [part(0, &[1]), part(0, &[])];
+        let out = merge(&[&data], &parts, None);
+        let output = Output::new(&out);
+        let (dests, tree) = names(&output);
+        assert!(dests.is_empty());
+        assert_eq!(
+            tree,
+            [(b"chap".to_vec(), Object::Reference(output.pages[0]))]
+        );
+    }
+
+    #[test]
+    fn renames_conflicting_names() {
+        let data = named();
+        let parts = [
+            part(0, &[0, 1]),
+            Part {
+                separate: true,
+                ..part(0, &[1, 0])
+            },
+        ];
+        let out = merge(&[&data], &parts, None);
+        let output = Output::new(&out);
+        assert!(!output.catalog().has(b"OpenAction"));
+        let (dests, tree) = names(&output);
+        assert_eq!(dests, [b"intro".to_vec(), b"intro_2".to_vec()]);
+        let page = |index: usize| Object::Reference(output.pages[index]);
+        assert_eq!(
+            tree,
+            [
+                (b"chap".to_vec(), page(1)),
+                (b"chap_2".to_vec(), page(2)),
+                (vec![0xFE, 0xFF, 0, b'A'], page(0)),
+                (vec![0xFE, 0xFF, 0, b'A', 0, b'_', 0, b'2'], page(3)),
+            ]
+        );
+        // The links and actions of the separate part use the new names.
+        let first = annotation_dicts(&output, 0);
+        assert_eq!(first[0].get(b"Dest").unwrap().as_str().unwrap(), b"chap");
+        let second = annotation_dicts(&output, 3);
+        assert_eq!(second[0].get(b"Dest").unwrap().as_str().unwrap(), b"chap_2");
+        let action = output
+            .deref(second[1].get(b"A").unwrap())
+            .as_dict()
+            .unwrap();
+        assert_eq!(action.get(b"D").unwrap().as_name().unwrap(), b"intro_2");
+
+        // Another source with the same names: the later source renames.
+        let other = named();
+        let parts = [part(1, &[0, 1]), part(0, &[0, 1])];
+        let out = merge(&[&data, &other], &parts, Some(1));
+        let output = Output::new(&out);
+        let (dests, _) = names(&output);
+        assert_eq!(dests, [b"intro".to_vec(), b"intro_2".to_vec()]);
+        // The base document (part 1, source 0) keeps its names.
+        let base = annotation_dicts(&output, 2);
+        assert_eq!(base[0].get(b"Dest").unwrap().as_str().unwrap(), b"chap");
+        let inserted = annotation_dicts(&output, 0);
+        assert_eq!(
+            inserted[0].get(b"Dest").unwrap().as_str().unwrap(),
+            b"chap_2"
+        );
+    }
+
+    #[test]
+    fn renames_the_names_of_many_separate_parts() {
+        let data = named();
+        let parts: Vec<Part> = (0..300)
+            .map(|_| Part {
+                separate: true,
+                ..part(0, &[0])
+            })
+            .collect();
+        let out = merge(&[&data], &parts, None);
+        let output = Output::new(&out);
+        let (dests, _) = names(&output);
+        let mut expected = vec![b"intro".to_vec()];
+        expected.extend((2..=300).map(|n| format!("intro_{n}").into_bytes()));
+        expected.sort();
+        assert_eq!(dests, expected);
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
+use super::names::Names;
 use crate::load::Loaded;
 use crate::tree::{PageRef, get, resolve};
 
@@ -33,6 +34,8 @@ pub(crate) struct Source<'a> {
     /// for example content streams, fonts, and images, once for each
     /// source.
     pub(crate) dependent: HashSet<ObjectId>,
+    /// The named destinations.
+    pub(crate) names: Names,
 }
 
 impl<'a> Source<'a> {
@@ -64,6 +67,7 @@ impl<'a> Source<'a> {
             .copied()
             .collect();
         let dependent = dependent(doc, seeds);
+        let names = Names::read(doc, catalog, &page_ids);
         Self {
             doc,
             pages: &loaded.pages,
@@ -72,6 +76,7 @@ impl<'a> Source<'a> {
             nodes,
             annots,
             dependent,
+            names,
         }
     }
 }

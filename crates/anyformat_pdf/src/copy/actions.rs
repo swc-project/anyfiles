@@ -15,6 +15,11 @@
 //! - A dead GoTo action in a `/Next` chain is removed from the chain; the
 //!   actions after it take its place.
 //!
+//! A named destination is live when the name is copied, which is when it
+//! points at a page in the output, and dead when the name is not copied. A
+//! renamed destination name is changed to its new name in every `/Dest`
+//! and GoTo action of the scope.
+//!
 //! Remote GoTo (GoToR), URI, and the other actions do not change.
 
 use std::collections::{HashMap, HashSet};
@@ -22,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use lopdf::{Dictionary, Object, ObjectId};
 
 use super::analysis::{Source, is_goto};
+use super::names::renamed_object;
 use super::remove_key;
 use crate::tree::resolve;
 
@@ -42,6 +48,9 @@ pub(super) struct Targets<'x, 'a> {
     pub(super) source: &'x Source<'a>,
     /// The pages of the source in the output, and their first occurrence.
     pub(super) pages: &'x HashMap<ObjectId, ObjectId>,
+    /// The new names of the named destinations of the scope: the index of
+    /// the entry in [`Source::names`], and its name in the output.
+    pub(super) renames: &'x HashMap<usize, Vec<u8>>,
 }
 
 impl Targets<'_, '_> {
@@ -62,8 +71,28 @@ impl Targets<'_, '_> {
                 Some(Object::Reference(page)) => self.page(*page),
                 _ => Status::Unknown,
             },
+            Object::Name(_) | Object::String(..) => match self.source.names.lookup(dest) {
+                Some(entry) => {
+                    let target = self.source.names.entries.get(entry).and_then(|e| e.target);
+                    match target {
+                        Some(page) if self.pages.contains_key(&page) => Status::Live,
+                        // A name that is not copied.
+                        _ => Status::Dead,
+                    }
+                }
+                None => Status::Unknown,
+            },
             _ => Status::Unknown,
         }
+    }
+
+    /// The new name of a named destination, or `None` when it keeps its
+    /// name.
+    fn renamed(&self, dest: &Object) -> Option<Object> {
+        let dest = resolve(self.source.doc, dest).1;
+        let entry = self.source.names.lookup(dest)?;
+        let key = self.renames.get(&entry)?;
+        Some(renamed_object(dest, key.clone()))
     }
 
     /// The status of a page of the source.
@@ -107,7 +136,7 @@ impl Targets<'_, '_> {
 
     /// Applies the rules to one dictionary of a copy: removes the entries
     /// whose destination or GoTo action is dead, and the dead GoTo actions
-    /// of a `/Next` chain.
+    /// of a `/Next` chain, and renames named destinations.
     pub(super) fn apply(&self, dict: &mut Dictionary) {
         if dict
             .get(b"A")
@@ -147,6 +176,10 @@ impl Targets<'_, '_> {
                 1 => dict.set("Next", next.remove(0)),
                 _ => dict.set("Next", Object::Array(next)),
             }
+        }
+        let key: &[u8] = if is_goto(dict) { b"D" } else { b"Dest" };
+        if let Some(renamed) = dict.get(key).ok().and_then(|dest| self.renamed(dest)) {
+            dict.set(key, renamed);
         }
     }
 
@@ -241,6 +274,7 @@ mod tests {
         check(&Targets {
             source: &source,
             pages: &pages,
+            renames: &HashMap::new(),
         });
     }
 
