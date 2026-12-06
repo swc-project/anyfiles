@@ -1,0 +1,372 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
+# Migrate from imagehash
+
+[imagehash](https://github.com/JohannesBuchner/imagehash) computes perceptual
+hashes of Pillow images with NumPy, SciPy, and PyWavelets.
+[`hash_image`](../../api/image#hashimage) of `anyformat-image` computes the
+same hashes:
+
+- For a raw image and for most PNG files, the bits are the bits of
+  imagehash 4.3.2. For JPEG files and some PNG files, some hashes have
+  different bits. See [Compatibility](#compatibility).
+- It decodes PNG and JPEG files itself. You do not need Pillow, NumPy, SciPy,
+  or PyWavelets.
+- One call computes several hashes from one decode. See
+  [Compute several hashes](#compute-several-hashes).
+- It releases the GIL, so Python threads hash files in parallel.
+- In the [measurement below](#performance), `hash_image` was faster than
+  imagehash for a PNG file. For a JPEG file, it was faster only for
+  `colorhash`, and `phash` took about two times the time of imagehash.
+
+See [`hash_image`](../../api/image#hashimage) and
+[`hash_distance`](../../api/image#hashdistancesync) in the image API reference
+for the full API.
+
+## Before you migrate
+
+`anyformat-image` does not do all of the tasks of imagehash. Keep imagehash
+for these tasks:
+
+- **Crop-resistant hashes.** `crop_resistant_hash`, `ImageMultiHash`, and
+  `hex_to_multihash` have no replacement.
+- **A custom mean.** `average_hash` of imagehash takes a `mean` function, for
+  example `numpy.median`. `hash_image` always uses the mean.
+- **A hash size of 1.** `hash_size` is from 2 to 256. See
+  [Size limits](../../api/image#size-limits) for the other limits.
+- **Hashes from imagehash 3.7 or earlier.** `old_hex_to_hash` has no
+  replacement.
+
+`hash_image` decodes only PNG and JPEG files. For other formats, for example
+GIF, WebP, or TIFF, decode the file with Pillow and give the pixels as a raw
+image. See [Hash a Pillow image](#hash-a-pillow-image).
+
+Install the package:
+
+```sh
+pip install anyformat-image
+```
+
+## Hash a file
+
+With imagehash:
+
+```python
+import imagehash
+from PIL import Image
+
+a = imagehash.phash(Image.open("a.png"))
+b = imagehash.phash(Image.open("b.png"))
+if a - b <= 8:
+    print("similar images")
+print(str(a))
+```
+
+With `anyformat-image`:
+
+```python
+from pathlib import Path
+
+import anyformat_image
+
+a = anyformat_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
+b = anyformat_image.hash_image(Path("b.png").read_bytes(), algorithm="phash")
+if a - b <= 8:
+    print("similar images")
+print(str(a))
+```
+
+`algorithm` is the name of the imagehash function. The options have the
+names of the imagehash arguments, except these:
+
+| imagehash                    | `hash_image`       |
+| ---------------------------- | ------------------ |
+| `highfreq_factor` of `phash` | `high_freq_factor` |
+| `mode` of `whash`            | `wavelet`          |
+| `binbits` of `colorhash`     | `bin_bits`         |
+
+The defaults are the defaults of imagehash. An option that the algorithm
+does not use raises `ValueError`, for example `high_freq_factor` with
+`"dhash"`. imagehash raises `TypeError` for an unknown argument.
+
+## Hash a Pillow image
+
+`hash_image` accepts an encoded file or a `RawImage`. It does not accept a
+Pillow image. Convert the image to RGBA and give its pixels:
+
+```python
+import anyformat_image
+from anyformat_image import RawImage
+from PIL import Image
+
+
+def to_raw(image: Image.Image) -> RawImage:
+    rgba = image.convert("RGBA")
+    return RawImage(rgba.width, rgba.height, rgba.tobytes())
+
+
+h = anyformat_image.hash_image(to_raw(Image.open("a.gif")), algorithm="dhash")
+```
+
+For a raw image, the bits are the bits of imagehash for the same Pillow
+image. Use `to_raw` also when you must have the bits of imagehash exactly for
+a JPEG file or a 16-bit PNG file. See [Compatibility](#compatibility).
+
+## Compute several hashes
+
+With imagehash, each function converts and resizes the image again:
+
+```python
+image = Image.open("a.png")
+ahash = imagehash.average_hash(image)
+phash = imagehash.phash(image)
+dhash = imagehash.dhash(image, hash_size=16)
+```
+
+With `hashes`, `hash_image` decodes the file and converts it to grayscale one
+time, and resizes it one time for each size. The result is a list in the
+order of `hashes`:
+
+```python
+from anyformat_image import HashSpec
+
+ahash, phash, dhash = anyformat_image.hash_image(
+    Path("a.png").read_bytes(),
+    hashes=[HashSpec("average_hash"), HashSpec("phash"), HashSpec("dhash", hash_size=16)],
+)
+```
+
+`HashSpec` takes the algorithm and its options. With `hashes`, the options of
+each hash go in its `HashSpec`, not in the `hash_image` call.
+
+## Hash many files
+
+`hash_image` releases the GIL while it decodes and hashes. Use a thread pool
+to hash many files in parallel:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+
+def phash_file(path: Path) -> anyformat_image.ImageHash:
+    return anyformat_image.hash_image(path.read_bytes(), algorithm="phash")
+
+
+paths = sorted(Path("photos").glob("*.png"))
+with ThreadPoolExecutor() as pool:
+    hashes = dict(zip(paths, pool.map(phash_file, paths)))
+```
+
+`ImageHash` objects can be pickled, so a process pool can also return them.
+
+## Store and load hashes
+
+`str(h)` and `h.hex` give the hexadecimal form, the same string as `str()` of
+imagehash. A hash that imagehash stored loads with the `ImageHash`
+constructor:
+
+| imagehash                       | `anyformat-image`                     |
+| ------------------------------- | ------------------------------------- |
+| `hex_to_hash(s)`                | `ImageHash(s)`                        |
+| `hex_to_flathash(s, binbits)`   | `ImageHash(s, algorithm="colorhash")` |
+| `old_hex_to_hash(s, hash_size)` | No replacement                        |
+| `hex_to_multihash(s)`           | No replacement                        |
+| A hash that is not square       | `ImageHash(s, rows=..., columns=...)` |
+
+`hash_distance` and `a - b` also accept a string, so you can compare a new
+hash with a stored string directly:
+
+```python
+from anyformat_image import ImageHash, hash_distance
+
+stored = "c3c3a7a5c3b3b9a1"
+h = anyformat_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
+assert h - stored == hash_distance(h, stored) == h - ImageHash(stored)
+```
+
+An imagehash `ImageHash` and an `anyformat-image` `ImageHash` are different
+classes. `a - b` of one of each fails with `TypeError` or `AttributeError`.
+Convert with `str()`, for example `ImageHash(str(old_hash))`.
+
+## API mapping
+
+| imagehash                           | `anyformat-image`                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------------------- |
+| `average_hash(image, ...)`          | `hash_image(data, algorithm="average_hash", ...)`                                     |
+| `average_hash(image, mean=...)`     | No replacement                                                                        |
+| `phash(image, ...)`                 | `hash_image(data, algorithm="phash", ...)`                                            |
+| `phash_simple(image, ...)`          | `hash_image(data, algorithm="phash_simple", ...)`                                     |
+| `dhash(image, ...)`                 | `hash_image(data, algorithm="dhash", ...)`                                            |
+| `dhash_vertical(image, ...)`        | `hash_image(data, algorithm="dhash_vertical", ...)`                                   |
+| `whash(image, ...)`                 | `hash_image(data, algorithm="whash", ...)`                                            |
+| `colorhash(image, ...)`             | `hash_image(data, algorithm="colorhash", ...)`                                        |
+| The arguments of the hash functions | The same names, except three; see [Hash a file](#hash-a-file)                         |
+| `crop_resistant_hash(...)`          | No replacement                                                                        |
+| `Image.open(path)`                  | `Path(path).read_bytes()`, or `to_raw` of [Hash a Pillow image](#hash-a-pillow-image) |
+| `str(h)`                            | `str(h)` or `h.hex`                                                                   |
+| `a - b`                             | `a - b`, `a.distance(b)`, or `hash_distance(a, b)`                                    |
+| `a == b`                            | `a == b`                                                                              |
+| `len(h)`                            | `h.rows * h.columns`                                                                  |
+| `h.hash`, a NumPy array of `bool`   | `h.rows`, `h.columns`, and `h.hex`; see [The bit array](#the-bit-array)               |
+| `hash(h)`                           | `hash(h)`, with other values; see [Differences](#differences)                         |
+
+## The bit array
+
+imagehash keeps the bits in `h.hash`, a NumPy array of `bool`.
+`anyformat-image` keeps the shape in `rows` and `columns` and the bits in
+`hex`, in row order. This function makes the array of imagehash:
+
+```python
+import numpy as np
+
+
+def to_bits(h: anyformat_image.ImageHash) -> np.ndarray:
+    n = h.rows * h.columns
+    value = int(h.hex, 16)
+    bits = [(value >> (n - 1 - i)) & 1 for i in range(n)]
+    return np.array(bits, dtype=bool).reshape(h.rows, h.columns)
+```
+
+The shapes are the shapes of imagehash. For example, a `colorhash` with
+`bin_bits=3` has 14 rows and 3 columns, and a `whash` with `wavelet="db4"`
+can have more rows and columns than `hash_size`.
+
+## Compatibility
+
+These are the reasons for different bits:
+
+- **JPEG files.** `hash_image` decodes JPEG files with another decoder than
+  the libjpeg-turbo of Pillow. Some pixel values differ by a few levels, so
+  some hashes have a few different bits. To get the bits of imagehash, give
+  the pixels that Pillow decodes. See
+  [Hash a Pillow image](#hash-a-pillow-image).
+- **EXIF orientation.** `hash_image` rotates an image that has an EXIF
+  orientation, as `ImageOps.exif_transpose` does. Pillow does not rotate it,
+  so imagehash hashes the image as it is stored. To get the bits of
+  imagehash, give `decode=DecodeOptions(orientation="ignore")`.
+- **16-bit PNG files.** The decoder rounds each 16-bit sample to 8 bits.
+  Pillow converts some 16-bit files to 8 bits in another way. For example,
+  `convert("L")` clips a 16-bit gray value to 255.
+- **Transparent colors in gray and RGB PNG files.** When a `tRNS` chunk
+  makes a gray or RGB color transparent, the decoder makes these pixels
+  `0, 0, 0, 0`. Pillow keeps the color, and `convert("L")` uses it. Indexed
+  PNG files are not affected.
+- **Other versions of the dependencies.** The reference is imagehash 4.3.2
+  with Pillow 13.0, SciPy 1.18, PyWavelets 1.10, and NumPy 2.5 on x86-64
+  Linux. Other versions of these libraries can give other bits for some
+  images. `hash_image` gives the same bits on every platform. See
+  [Compatibility with imagehash](../../api/image#compatibility-with-imagehash).
+
+These results were measured with `anyformat-image` 0.2.1 and the versions of
+the reference. For the PNG files and the JPEG photos, each file had 9
+hashes: the 7 algorithms with the default options, `whash` with `"db4"`, and
+`phash` with `hash_size=16`.
+
+- 21 PNG files with 8-bit samples: the sample images of the tests, the
+  pixelmatch test images, and 4 photos that Pillow saved as PNG. All
+  189 hashes had the same bits.
+- 7 JPEG photos from 1000 × 872 to 10000 × 5622 pixels: 3 of 63 hashes had
+  2 different bits. With the pixels from Pillow as a raw image, all 63
+  hashes had the same bits.
+- The 162 valid files of PngSuite, with only `average_hash`, `phash`,
+  `dhash`, and `colorhash`: 70 of 648 hashes had different bits. These
+  hashes were of 28 of the 33 16-bit files and of the 2 gray and RGB files
+  with a `tRNS` chunk. With the pixels from Pillow as a raw image, all 648
+  hashes had the same bits.
+
+## Differences
+
+These behaviors are different from imagehash:
+
+- **Different shapes.** `a - b` of hashes with different shapes raises
+  `ValueError`. imagehash raises `TypeError`.
+- **Different algorithms.** `a - b` of hashes from different algorithms
+  raises `ValueError`, also when the shapes are the same. imagehash returns
+  the distance. A hash that was made from a string without `algorithm`
+  matches any algorithm.
+- **`hash(h)`.** `hash(h)` uses all the bits. In imagehash, `hash(h)` is a
+  sum that repeats every 8 bits, so many different hashes have the same
+  value. Both classes can be keys of a `dict`. Do not store the values of
+  `hash(h)`, because they are different from imagehash.
+- **Errors.** A file that is not PNG or JPEG raises `UnsupportedFormatError`,
+  and a damaged file raises `ImageDecodeError`. Both are subclasses of
+  `ValueError`. Pillow raises `UnidentifiedImageError` and `OSError`. See
+  [Errors](../../api/image#errors).
+- **Large images.** `hash_image` rejects an image with more than
+  268,435,456 pixels with `ImageLimitError`. Change the limit with
+  `decode=DecodeOptions(max_pixels=...)`. Pillow warns at 89,478,485 pixels
+  and raises `DecompressionBombError` at two times this number.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Python 3.12, `anyformat-image` 0.2.1, imagehash 4.3.2, and the
+versions of the reference. The inputs were a 1920 × 1080 photo, saved as a
+PNG file (2.0 MiB) and as a JPEG file at quality 90 (184 KiB). Each time
+includes the decode: `Image.open` and the imagehash function, against
+`read_bytes` and `hash_image`. Each value is the median of 15 calls.
+
+<BenchmarkBars
+  title="Time to hash a 1920 × 1080 image"
+  legend={{ highlight: 'anyformat-image', other: 'imagehash and Pillow' }}
+  groups={[
+    {
+      label: 'PNG file, phash',
+      bars: [
+        { label: 'imagehash', value: 47.3 },
+        { label: 'anyformat-image', value: 31.2, highlight: true },
+      ],
+    },
+    {
+      label: 'PNG file, colorhash',
+      bars: [
+        { label: 'imagehash', value: 85.2 },
+        { label: 'anyformat-image', value: 37.7, highlight: true },
+      ],
+    },
+    {
+      label: 'PNG file, 5 hashes',
+      bars: [
+        { label: 'imagehash, one Image.open', value: 147.8 },
+        { label: 'anyformat-image, hashes', value: 130.4, highlight: true },
+      ],
+    },
+    {
+      label: 'JPEG file, phash',
+      bars: [
+        { label: 'imagehash', value: 9.5 },
+        { label: 'anyformat-image', value: 17.6, highlight: true },
+      ],
+    },
+    {
+      label: 'JPEG file, colorhash',
+      bars: [
+        { label: 'imagehash', value: 44.6 },
+        { label: 'anyformat-image', value: 26.7, highlight: true },
+      ],
+    },
+    {
+      label: 'JPEG file, 5 hashes',
+      bars: [
+        { label: 'imagehash, one Image.open', value: 108.0 },
+        { label: 'anyformat-image, hashes', value: 122.0, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+The 5 hashes were `average_hash`, `phash`, `dhash`, `whash`, and
+`colorhash`. These are the causes of the differences:
+
+- For the PNG file, most of the time of imagehash is the PNG decode of
+  Pillow: 43 ms. The decoder of `anyformat-image` took 21 ms.
+- For the JPEG file, the libjpeg-turbo decoder of Pillow is faster: 4.7 ms
+  against 9.1 ms.
+- The `phash` of decoded pixels took 13.3 ms with `hash_image` and 7.2 ms
+  with imagehash.
+- `colorhash` was faster for both files.
+
+With a thread pool of 24 threads, the `phash` of 96 copies of the PNG file
+took 199 ms with `hash_image` and 361 ms with imagehash. For the JPEG file,
+it took 190 ms and 169 ms. These values are the median of 3 runs. Measure
+with your own images if the time matters.

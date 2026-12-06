@@ -37,15 +37,16 @@ The image family also decodes and encodes PNG and JPEG files, compares two
 images pixel by pixel with the same results as pixelmatch, calculates the
 structural similarity (SSIM) of two images, resizes and crops images, and
 computes perceptual hashes with the same results as imagehash. It replaces
-pngjs, jpeg-js, pixelmatch, and ssim.js in Node.js, and pixelmatch-py and the
-SSIM of scikit-image in Python. See the migration guides:
+pngjs, jpeg-js, pixelmatch, and ssim.js in Node.js, and pixelmatch-py,
+imagehash, and the SSIM of scikit-image in Python. See the migration guides:
 
 - Node.js:
   [Migrate from pngjs and pixelmatch](./node/migrate-from-pngjs-and-pixelmatch),
   [Migrate from jpeg-js](./node/migrate-from-jpeg-js), and
   [Migrate from ssim.js](./node/migrate-from-ssim-js).
-- Python: [Migrate from pixelmatch-py](./python/migrate-from-pixelmatch-py)
-  and [Migrate SSIM from scikit-image](./python/migrate-from-scikit-image).
+- Python: [Migrate from pixelmatch-py](./python/migrate-from-pixelmatch-py),
+  [Migrate SSIM from scikit-image](./python/migrate-from-scikit-image), and
+  [Migrate from imagehash](./python/migrate-from-imagehash).
 
 The audio family also reads the stream properties, the tags, and the
 pictures of audio files without decoding the audio. It replaces the read

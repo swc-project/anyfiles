@@ -68,4 +68,6 @@ if result.diff_pixels > 0 and result.diff_encoded is not None:
   [Migrate from pixelmatch-py](./migrate-from-pixelmatch-py).
 - If you calculate SSIM with scikit-image, read
   [Migrate SSIM from scikit-image](./migrate-from-scikit-image).
+- If you compute perceptual hashes with imagehash, read
+  [Migrate from imagehash](./migrate-from-imagehash).
 - Read [Development](../development) to build anyformat from source.

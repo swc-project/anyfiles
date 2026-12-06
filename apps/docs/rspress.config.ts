@@ -58,6 +58,10 @@ export default defineConfig({
               link: '/guide/python/migrate-from-scikit-image',
             },
             {
+              text: 'Migrate from imagehash',
+              link: '/guide/python/migrate-from-imagehash',
+            },
+            {
               text: 'Migrate from tinytag',
               link: '/guide/python/migrate-from-tinytag',
             },

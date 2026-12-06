@@ -33,10 +33,11 @@ pixel by pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or
 5.3.0, calculates the structural similarity (SSIM) of images, resizes and
 crops images, and computes perceptual hashes with the same results as
 imagehash 4.3.2. It replaces pngjs, jpeg-js, and pixelmatch in Node.js and
-pixelmatch-py in Python. See the [image API reference](https://anyformat.swc.rs/api/image),
+pixelmatch-py and imagehash in Python. See the [image API reference](https://anyformat.swc.rs/api/image),
 [Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/node/migrate-from-pngjs-and-pixelmatch),
 [Migrate from jpeg-js](https://anyformat.swc.rs/guide/node/migrate-from-jpeg-js),
-and [Migrate from pixelmatch-py](https://anyformat.swc.rs/guide/python/migrate-from-pixelmatch-py).
+[Migrate from pixelmatch-py](https://anyformat.swc.rs/guide/python/migrate-from-pixelmatch-py),
+and [Migrate from imagehash](https://anyformat.swc.rs/guide/python/migrate-from-imagehash).
 
 The audio family also reads the codec, the duration, the sample rate, the
 channels, the bitrate, the tags, and the pictures of MP3, M4A, FLAC, WAV,

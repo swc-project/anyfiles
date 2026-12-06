@@ -1510,6 +1510,7 @@ Computes a perceptual hash of an image with the same result as the Python
 package [imagehash](https://github.com/JohannesBuchner/imagehash) 4.3.2. With
 `hashes`, one call computes several hashes. It decodes the input and
 converts it to grayscale once. The input is a raw image or an encoded file.
+See [Migrate from imagehash](../guide/python/migrate-from-imagehash).
 
 ### Node.js
 
