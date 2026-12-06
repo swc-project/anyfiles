@@ -1,4 +1,5 @@
-from typing import Final, Literal, Sequence, final
+import os
+from typing import BinaryIO, Final, Literal, Sequence, final
 
 # Any object that supports the buffer protocol: bytes, bytearray, memoryview,
 # or an array, for example a NumPy array.
@@ -31,6 +32,34 @@ def detect(data: Buffer, *, families: Sequence[Family] | None = None) -> Detecte
     """Identifies the format of `data` from its leading bytes. Tries the
     families in the order image, video, audio, font, pdf, office, and returns
     the first match.
+
+    `families` limits the detection to these families. Returns `None` when
+    the format is not recognized.
+    """
+
+def detect_prefix_len(data: Buffer, *, families: Sequence[Family] | None = None) -> int:
+    """The number of leading bytes that `detect` needs to give its final result
+    for this input: the largest value of the families. The value can grow
+    when more bytes are available. The maximum value is 16 MiB.
+
+    `families` limits the count to these families. The value is 0 when
+    `families` is empty.
+    """
+
+def detect_file(
+    path: str | os.PathLike[str], *, families: Sequence[Family] | None = None
+) -> DetectedFile | None:
+    """Identifies the format of the file at `path`. Reads only the leading bytes
+    that `detect_prefix_len` asks for.
+
+    `families` limits the detection to these families. Returns `None` when
+    the format is not recognized.
+    """
+
+def detect_stream(f: BinaryIO, *, families: Sequence[Family] | None = None) -> DetectedFile | None:
+    """Identifies the format of the seekable binary file object `f`. Reads the
+    bytes that `detect_prefix_len` asks for from the position of `f`, and then
+    seeks back to that position.
 
     `families` limits the detection to these families. Returns `None` when
     the format is not recognized.

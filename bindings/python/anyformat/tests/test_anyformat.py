@@ -1,4 +1,8 @@
+import errno
+import io
 import random
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -117,3 +121,92 @@ def test_returns_an_entry_of_supported_formats() -> None:
     for data in (PNG, M4A, MP4, PDF):
         result = anyformat_core.detect(data)
         assert result in anyformat_core.SUPPORTED_FORMATS
+
+
+# An MP3 file that starts with an ID3v2 tag: a header of 10 bytes and a body of
+# 100000 bytes. The audio family needs the whole tag and 4096 more bytes.
+ID3_LEN = 10 + 100_000
+MP3 = b"ID3\x04\0\0\x00\x06\x0d\x20" + bytes(ID3_LEN - 10) + b"\xff\xfb\x90\x00" + bytes(8192)
+
+SAMPLES = [PNG, M4A, MP4, PDF, MP3, b"plain text", b""]
+FAMILY_LISTS = [None, ["image"], ["audio", "pdf"], []]
+
+
+def test_detect_prefix_len_gives_the_largest_prefix_of_the_families() -> None:
+    assert anyformat_core.detect_prefix_len(MP3) == ID3_LEN + 4096
+    assert anyformat_core.detect_prefix_len(MP3, families=["image"]) < 1024
+    assert anyformat_core.detect_prefix_len(MP3, families=[]) == 0
+    prefix = MP3[: anyformat_core.detect_prefix_len(MP3)]
+    result = anyformat_core.detect(prefix)
+    assert result is not None
+    assert result.format == "mp3"
+    with pytest.raises(ValueError):
+        anyformat_core.detect_prefix_len(PNG, families=["zip"])
+
+
+def test_detect_file_gives_the_result_of_detect(tmp_path: Path) -> None:
+    for index, data in enumerate(SAMPLES):
+        path = tmp_path / f"sample-{index}"
+        path.write_bytes(data)
+        for families in FAMILY_LISTS:
+            expected = anyformat_core.detect(data, families=families)
+            assert anyformat_core.detect_file(path, families=families) == expected, index
+            assert anyformat_core.detect_file(str(path), families=families) == expected, index
+
+
+def test_detect_file_reports_errors(tmp_path: Path) -> None:
+    path = tmp_path / "missing"
+    with pytest.raises(FileNotFoundError) as info:
+        anyformat_core.detect_file(path)
+    assert info.value.filename == path
+    assert info.value.errno == errno.ENOENT
+    with pytest.raises(TypeError):
+        anyformat_core.detect_file(42)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        anyformat_core.detect_file(path, families="image")  # type: ignore[arg-type]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot open a directory as a file")
+def test_detect_file_reports_a_directory(tmp_path: Path) -> None:
+    with pytest.raises(IsADirectoryError):
+        anyformat_core.detect_file(tmp_path)
+
+
+class _CountingReader(io.BytesIO):
+    """A binary file object that counts the bytes that `read` returns."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.bytes_read = 0
+
+    def read(self, size: "int | None" = -1) -> bytes:
+        chunk = super().read(size)
+        self.bytes_read += len(chunk)
+        return chunk
+
+
+def test_detect_stream_gives_the_result_of_detect() -> None:
+    for index, data in enumerate(SAMPLES):
+        for families in FAMILY_LISTS:
+            f = io.BytesIO(b"junk" + data)
+            f.seek(4)
+            expected = anyformat_core.detect(data, families=families)
+            assert anyformat_core.detect_stream(f, families=families) == expected, index
+            assert f.tell() == 4
+
+
+def test_detect_stream_reads_only_the_prefix() -> None:
+    for families in FAMILY_LISTS:
+        f = _CountingReader(MP3)
+        anyformat_core.detect_stream(f, families=families)
+        assert f.bytes_read == anyformat_core.detect_prefix_len(MP3, families=families)
+        assert f.tell() == 0
+
+
+def test_detect_stream_requires_a_seekable_file() -> None:
+    class Unseekable(io.BytesIO):
+        def seekable(self) -> bool:
+            return False
+
+    with pytest.raises(io.UnsupportedOperation):
+        anyformat_core.detect_stream(Unseekable(PNG))
