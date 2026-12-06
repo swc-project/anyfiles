@@ -36,9 +36,14 @@ use the file name or the file extension.
 The image family also decodes and encodes PNG files, compares two images
 pixel by pixel with the same results as pixelmatch, calculates the
 structural similarity (SSIM) of two images, and resizes and crops images. It
-replaces pngjs and pixelmatch in Node.js and pixelmatch-py in Python. See
-[Migrate from pngjs and pixelmatch](./node/migrate-from-pngjs-and-pixelmatch) and
-[Migrate from pixelmatch-py](./python/migrate-from-pixelmatch-py).
+replaces pngjs, pixelmatch, and ssim.js in Node.js, and pixelmatch-py and the
+SSIM of scikit-image in Python. See the migration guides:
+
+- Node.js:
+  [Migrate from pngjs and pixelmatch](./node/migrate-from-pngjs-and-pixelmatch)
+  and [Migrate from ssim.js](./node/migrate-from-ssim-js).
+- Python: [Migrate from pixelmatch-py](./python/migrate-from-pixelmatch-py)
+  and [Migrate SSIM from scikit-image](./python/migrate-from-scikit-image).
 
 Decoding, encoding, and conversion will be added to the other families.
 

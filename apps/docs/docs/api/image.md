@@ -1086,6 +1086,9 @@ raw image or an encoded file. The result is one score from -1 to 1. Images
 with identical luma give 1, and images with a very small difference in luma
 can also round to 1. Use it to test image codecs and rendering, with a pass
 threshold that is less sensitive to noise than a count of different pixels.
+To migrate from ssim.js or scikit-image, read
+[Migrate from ssim.js](../guide/node/migrate-from-ssim-js) or
+[Migrate SSIM from scikit-image](../guide/python/migrate-from-scikit-image).
 
 ### Node.js
 

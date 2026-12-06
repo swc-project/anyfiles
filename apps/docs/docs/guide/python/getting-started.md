@@ -66,4 +66,6 @@ if result.diff_pixels > 0 and result.diff_encoded is not None:
 - Read the [API reference](../../api/) of each format family.
 - If you use pixelmatch-py, read
   [Migrate from pixelmatch-py](./migrate-from-pixelmatch-py).
+- If you calculate SSIM with scikit-image, read
+  [Migrate SSIM from scikit-image](./migrate-from-scikit-image).
 - Read [Development](../development) to build anyformat from source.

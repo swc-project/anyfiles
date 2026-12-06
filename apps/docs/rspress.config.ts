@@ -31,6 +31,10 @@ export default defineConfig({
               text: 'Migrate from pngjs and pixelmatch',
               link: '/guide/node/migrate-from-pngjs-and-pixelmatch',
             },
+            {
+              text: 'Migrate from ssim.js',
+              link: '/guide/node/migrate-from-ssim-js',
+            },
           ],
         },
         {
@@ -40,6 +44,10 @@ export default defineConfig({
             {
               text: 'Migrate from pixelmatch-py',
               link: '/guide/python/migrate-from-pixelmatch-py',
+            },
+            {
+              text: 'Migrate SSIM from scikit-image',
+              link: '/guide/python/migrate-from-scikit-image',
             },
           ],
         },
