@@ -198,6 +198,8 @@ fn last_granule(cx: &mut Context<'_, '_>, serial: u32) -> Result<(Option<u64>, O
 /// streams that begin together; the links follow each other.
 #[derive(Debug)]
 struct Link {
+    /// The offset of the first beginning-of-stream page of the link.
+    start: u64,
     serial: u32,
     sample_rate: u32,
     pre_skip: u64,
@@ -243,8 +245,10 @@ fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
     let mut links: Vec<Link> = Vec::new();
     let mut offset = start;
     let mut in_group = false;
+    let mut group_start = start;
     let mut group_has_audio = false;
     while let Some(page) = read_page(cx, offset)? {
+        let page_start = offset;
         let size = page.end() - offset;
         offset = page.end();
         if page.header_type & 0x02 != 0 {
@@ -252,12 +256,14 @@ fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
             // starts a new link.
             if !in_group {
                 in_group = true;
+                group_start = page_start;
                 group_has_audio = false;
             }
             if !group_has_audio
                 && let Some((sample_rate, pre_skip)) = link_header(cx.input.peek(page.body, 64)?)
             {
                 links.push(Link {
+                    start: group_start,
                     serial: page.serial,
                     sample_rate,
                     pre_skip,
@@ -287,18 +293,15 @@ fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
     Ok(links)
 }
 
-pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
-    let tags = cx.tags();
-    let pictures = cx.pictures();
+/// Returns the filter of [`read_packets`] that goes through the header
+/// packets of a stream and keeps the ones that the options need: the
+/// identification header, and the comment and picture packets when the
+/// options ask for tags.
+fn header_packets(tags: bool, pictures: PictureMode) -> impl FnMut(usize, u8) -> Option<bool> {
     let mut is_flac = false;
     let mut last_block = false;
     let mut header_count = 1;
-    // Go through all the header packets, so that the bitrate does not
-    // count them. Skip the packets that the options do not need.
-    let (Some(serial), multiplexed) = audio_serial(cx, start)? else {
-        return cx.invalid("the file has no Vorbis, Opus, FLAC, or Speex stream");
-    };
-    let (packets, headers_end) = read_packets(cx, start, serial, |index, first| {
+    move |index, first| {
         if index == 0 {
             is_flac = first == 0x7f;
             header_count = match first {
@@ -327,15 +330,65 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         }
         // Keep the comment header when the options ask for tags.
         (index < header_count).then_some(tags && index == 1)
-    })?;
+    }
+}
+
+/// Returns the tag block of the header packets of a stream: its comment
+/// header, and the picture blocks of Ogg FLAC.
+fn tag_block(packets: &[Vec<u8>], pictures: PictureMode) -> Option<ParsedBlock> {
+    let first = packets.first()?;
+    let second = packets.get(1).map(Vec::as_slice);
+    let mut flac_pictures = Vec::new();
+    let comment = if first.starts_with(b"\x01vorbis") {
+        second.and_then(|p| p.strip_prefix(b"\x03vorbis"))
+    } else if first.starts_with(b"OpusHead") {
+        second.and_then(|p| p.strip_prefix(b"OpusTags"))
+    } else if first.starts_with(b"\x7fFLAC") {
+        for packet in &packets[1..] {
+            if packet.first().map(|b| b & 0x7f) == Some(6)
+                && let Some(picture) = packet
+                    .get(4..)
+                    .and_then(|block| vorbis::picture_block(block, pictures))
+            {
+                flac_pictures.push(picture);
+            }
+        }
+        // The VORBIS_COMMENT metadata block.
+        packets[1..]
+            .iter()
+            .find(|p| p.first().map(|b| b & 0x7f) == Some(4))
+            .and_then(|p| p.get(4..))
+    } else if first.starts_with(b"Speex   ") {
+        second
+    } else {
+        None
+    };
+    if comment.is_none() && flac_pictures.is_empty() {
+        return None;
+    }
+    let mut block = match comment {
+        Some(comment) => vorbis::parse(comment, pictures),
+        None => ParsedBlock::new(TagBlockKind::VorbisComment, None),
+    };
+    block.pictures.extend(flac_pictures);
+    Some(block)
+}
+
+pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
+    let tags = cx.tags();
+    let pictures = cx.pictures();
+    let (Some(serial), multiplexed) = audio_serial(cx, start)? else {
+        return cx.invalid("the file has no Vorbis, Opus, FLAC, or Speex stream");
+    };
+    // Go through all the header packets, so that the bitrate does not
+    // count them. Skip the packets that the options do not need.
+    let (packets, headers_end) = read_packets(cx, start, serial, header_packets(tags, pictures))?;
     let Some(first) = packets.first() else {
         return cx.invalid("the identification header is not complete");
     };
     let mut stream = Stream::default();
     let mut pre_skip = 0;
-    let mut flac_pictures = Vec::new();
-    let second = packets.get(1).map(Vec::as_slice);
-    let comment: Option<&[u8]> = if first.starts_with(b"\x01vorbis") {
+    if first.starts_with(b"\x01vorbis") {
         if first.len() < 30 {
             return cx.invalid("the Vorbis identification header is too short");
         }
@@ -346,7 +399,6 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         // The maximum and nominal bitrates.
         let nominal = reader.skip(4).and_then(|()| reader.u32_le());
         stream.bitrate = nominal.and_then(|b| bitrate(f64::from(b as i32)));
-        second.and_then(|p| p.strip_prefix(b"\x03vorbis"))
     } else if first.starts_with(b"OpusHead") {
         // The channel mapping table follows a mapping family other than 0.
         let min_len = match first.get(18) {
@@ -363,7 +415,6 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         pre_skip = reader.u16_le().map_or(0, u64::from);
         // Opus always decodes at 48 kHz.
         stream.sample_rate = Some(48_000);
-        second.and_then(|p| p.strip_prefix(b"OpusTags"))
     } else if first.starts_with(b"\x7fFLAC") {
         let Some(info) = first.get(17..).and_then(flac::StreamInfo::parse) else {
             return cx.invalid("the FLAC header packet is too short");
@@ -372,20 +423,6 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         stream.sample_frames = None;
         stream.duration = None;
         stream.duration_exact = false;
-        for packet in &packets[1..] {
-            if packet.first().map(|b| b & 0x7f) == Some(6)
-                && let Some(picture) = packet
-                    .get(4..)
-                    .and_then(|block| vorbis::picture_block(block, cx.pictures()))
-            {
-                flac_pictures.push(picture);
-            }
-        }
-        // The VORBIS_COMMENT metadata block.
-        packets[1..]
-            .iter()
-            .find(|p| p.first().map(|b| b & 0x7f) == Some(4))
-            .and_then(|p| p.get(4..))
     } else if first.starts_with(b"Speex   ") {
         if first.len() < 80 {
             return cx.invalid("the Speex header is too short");
@@ -397,22 +434,14 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             .skip(8)
             .and_then(|()| reader.u32_le())
             .and_then(|c| u16::try_from(c).ok());
-        second
-    } else {
-        None
-    };
+    }
     if stream.codec.is_some()
         && (stream.sample_rate.is_none_or(|r| r == 0) || stream.channels.is_none_or(|c| c == 0))
     {
         return cx.invalid("the identification header has no valid sample rate or channels");
     }
 
-    if cx.tags() && (comment.is_some() || !flac_pictures.is_empty()) {
-        let mut block = match comment {
-            Some(comment) => vorbis::parse(comment, cx.pictures()),
-            None => ParsedBlock::new(TagBlockKind::VorbisComment, None),
-        };
-        block.pictures.extend(flac_pictures);
+    if tags && let Some(block) = tag_block(&packets, pictures) {
         cx.blocks.push(block);
     }
 
@@ -425,6 +454,16 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         // stream can be far from the end.
         if multiplexed || last_serial.is_some_and(|s| s != serial) {
             links = chain_links(cx, start)?;
+        }
+        if tags {
+            // The tags of each later link.
+            for link in links.iter().skip(1) {
+                let (packets, _) =
+                    read_packets(cx, link.start, link.serial, header_packets(tags, pictures))?;
+                if let Some(block) = tag_block(&packets, pictures) {
+                    cx.blocks.push(block);
+                }
+            }
         }
         if !links.is_empty() {
             if links
@@ -647,7 +686,9 @@ mod tests {
         head.extend(100u16.to_le_bytes());
         head.extend([0; 7]);
         data.extend(page(0x02, 0, 9, &[&head]));
-        data.extend(page(0, 0, 9, &[b"OpusTags\0\0\0\0\0\0\0\0"]));
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend(comment(&["TITLE=Second"]));
+        data.extend(page(0, 0, 9, &[&tags]));
         data.extend(page(0x04, 48_000 * 2 + 100, 9, &[&[0; 100]]));
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.sample_frames, Some(48_000 * 5));
@@ -657,8 +698,12 @@ mod tests {
         let first_audio = page_offset(&data, 5) - page_offset(&data, 3);
         let audio = first_audio + data.len() - page_offset(&data, 7);
         assert_eq!(info.bitrate, bitrate(audio as f64 * 8.0 / 5.0));
-        // The tags of the first link.
+        // The normalized tags come from the first link. Each link has a
+        // tag block.
         assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
+        assert_eq!(info.tag_blocks.len(), 2);
+        assert_eq!(info.tag_blocks[1].entries[0].key, "TITLE");
+        assert_eq!(info.tag_blocks[1].entries[0].values, ["Second"]);
 
         // A Vorbis link at another sample rate: the duration is exact, but
         // there is no one number of samples.

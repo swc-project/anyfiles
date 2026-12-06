@@ -390,9 +390,10 @@ without a Xing or VBRI header when `duration` is `'exact'`, for a chained
 Ogg file: a file with streams one after the other, and for an Ogg file with
 more than one stream at the start, for example a video stream. A Skeleton
 stream does not count. The duration of a chained file is the sum of the
-durations of its streams. In a file with more than one stream at the start,
-the function reads the first audio stream, and the bitrate counts only its
-pages.
+durations of its streams, and each stream has a tag block. The normalized
+tags come from the first stream. In a file with more than one stream at the
+start, the function reads the first audio stream, and the bitrate counts
+only its pages.
 
 When `pictures` is not `'data'`, the function does not read the picture data
 of FLAC and M4A files, or of an ID3v2 tag that is larger than 64 KiB. An ID3v2
