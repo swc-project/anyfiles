@@ -316,9 +316,9 @@ impl ImageHash {
     /// Makes a hash from its hexadecimal form, for example a hash that a
     /// database stores.
     ///
-    /// Without `rows` and `columns`, the shape is the shape that imagehash
-    /// gives: 14 rows for `colorhash`, and a square for the other
-    /// algorithms. Give both or neither.
+    /// Without `rows` and `columns`, the shape is a square, as `hex_to_hash`
+    /// of imagehash gives, or 14 rows for `colorhash`, the shape of a
+    /// colorhash. Give both or neither.
     pub fn from_hex(
         hex: &str,
         rows: Option<u32>,

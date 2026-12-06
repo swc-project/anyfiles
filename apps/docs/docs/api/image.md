@@ -1588,9 +1588,11 @@ In Python, the result is an `ImageHash` object. `str(hash)` is `hash.hex`,
 and `a - b` is the Hamming distance, as in imagehash. Two hashes are equal
 when they have the same shape and bits. To make a hash from a stored string,
 use `ImageHash(hex, rows=None, columns=None, algorithm=None)`. Without `rows`
-and `columns`, the shape is square, or 14 rows for `algorithm="colorhash"`,
-as `hex_to_hash` of imagehash assumes. `hash(h)` uses all the bits, not 8
-bits as in imagehash.
+and `columns`, the shape is square, as `hex_to_hash` of imagehash gives. With
+`algorithm="colorhash"`, the shape has 14 rows, the shape of a colorhash.
+`hash(h)` uses all the bits. In imagehash, `hash(h)` adds a weight for each
+set bit, and the weights repeat every 8 bits, so many different hashes have
+the same `hash(h)`.
 
 ### Compatibility with imagehash
 
