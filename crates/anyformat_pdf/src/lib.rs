@@ -13,6 +13,7 @@ mod ranges;
 mod selection;
 #[cfg(test)]
 mod test_pdf;
+mod tree;
 
 pub use error::{Error, ErrorKind, Result};
 pub use load::Password;

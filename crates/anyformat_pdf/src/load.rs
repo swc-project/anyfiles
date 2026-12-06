@@ -28,6 +28,7 @@ use lopdf::{
     ObjectStream,
 };
 
+use crate::tree::{PageRef, walk};
 use crate::{Error, Result};
 
 /// The password of an encrypted PDF file.
@@ -71,12 +72,17 @@ pub(crate) struct Loaded {
     pub(crate) version: String,
     /// true when the file has an encryption dictionary.
     pub(crate) encrypted: bool,
-    /// true when the cross-reference data of the file was corrected, or an
-    /// object that it lists did not load.
+    /// true when the cross-reference data of the file was corrected, an
+    /// object that it lists did not load, or the walk corrected the page
+    /// tree.
     pub(crate) repaired: bool,
+    /// The pages, from a walk of the page tree.
+    pub(crate) pages: Vec<PageRef>,
 }
 
 /// Loads and decrypts a PDF file.
+///
+/// The page tree is walked as [`walk`] describes.
 ///
 /// Errors: [`Error::password`] when the password (or the empty password,
 /// without `password`) does not open an encrypted file,
@@ -192,12 +198,14 @@ fn load_unguarded(data: &[u8], password: Option<&Password>) -> Result<Loaded> {
     document.trailer.remove(b"Encrypt");
     document.encryption_state = None;
     repaired |= !listed_objects_loaded(&document, encrypt_id);
+    let tree = walk(&mut document)?;
 
     Ok(Loaded {
         version: document.version.clone(),
         document,
         encrypted,
-        repaired,
+        repaired: repaired || tree.repaired,
+        pages: tree.pages,
     })
 }
 
@@ -839,7 +847,7 @@ mod tests {
 
     fn content(loaded: &Loaded) -> Vec<u8> {
         let document = &loaded.document;
-        let page = document.page_iter().next().unwrap();
+        let page = loaded.pages[0].id;
         let page = document.get_dictionary(page).unwrap();
         let id = page.get(b"Contents").unwrap().as_reference().unwrap();
         document
@@ -875,7 +883,7 @@ mod tests {
         assert_eq!(loaded.version, "1.7");
         assert!(!loaded.encrypted);
         assert!(!loaded.repaired);
-        assert_eq!(loaded.document.page_iter().count(), 1);
+        assert_eq!(loaded.pages.len(), 1);
     }
 
     #[test]
@@ -899,7 +907,27 @@ mod tests {
         let loaded = load(&data, None).unwrap();
         assert!(!loaded.repaired);
         assert_eq!(loaded.version, "1.5");
-        assert_eq!(loaded.document.page_iter().count(), 1);
+        assert_eq!(loaded.pages.len(), 1);
+    }
+
+    #[test]
+    fn walks_the_page_tree() {
+        let data = PdfBuilder::new("1.7")
+            .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .object(2, "<< /Type /Pages /Kids [3 0 R 2 0 R 3 0 R] /Count 1 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R >>")
+            .build("/Root 1 0 R");
+        let loaded = load(&data, None).unwrap();
+        assert!(loaded.repaired);
+        assert_eq!(loaded.pages.len(), 2);
+
+        let data = PdfBuilder::new("1.7")
+            .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .object(2, "<< /Type /Pages /Kids [] /Count 0 >>")
+            .build("/Root 1 0 R");
+        let loaded = load(&data, None).unwrap();
+        assert!(!loaded.repaired);
+        assert!(loaded.pages.is_empty());
     }
 
     #[test]
@@ -927,7 +955,7 @@ mod tests {
         damaged.extend_from_slice(&data[end..]);
         let loaded = load(&damaged, None).unwrap();
         assert!(loaded.repaired);
-        assert_eq!(loaded.document.page_iter().count(), 1);
+        assert_eq!(loaded.pages.len(), 1);
     }
 
     #[test]
@@ -970,7 +998,7 @@ mod tests {
         assert_ne!(text, damaged);
         let loaded = load(damaged.as_bytes(), None).unwrap();
         assert!(loaded.repaired);
-        assert_eq!(loaded.document.page_iter().count(), 1);
+        assert_eq!(loaded.pages.len(), 1);
     }
 
     #[test]
@@ -984,7 +1012,7 @@ mod tests {
         let loaded = load(&data, None).unwrap();
         assert!(loaded.repaired);
         assert!(!loaded.document.objects.contains_key(&(4, 0)));
-        assert_eq!(loaded.document.page_iter().count(), 1);
+        assert_eq!(loaded.pages.len(), 1);
     }
 
     #[test]
@@ -1352,7 +1380,7 @@ mod tests {
         let loaded = load(&data, None).unwrap();
         assert!(!loaded.encrypted);
         assert!(!loaded.repaired);
-        assert_eq!(loaded.document.page_iter().count(), 1);
+        assert_eq!(loaded.pages.len(), 1);
         assert!(!loaded.document.trailer.has(b"Encrypt"));
     }
 
