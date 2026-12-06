@@ -10,7 +10,9 @@ const { resolve } = require('node:path')
 
 const binding = require('./binding.js')
 const {
+  BOOLEAN,
   NUMBER,
+  STRING,
   fileFunction,
   fileFunctionSync,
   invalidType,
@@ -117,8 +119,279 @@ const PASSWORD = {
   test: (value) => typeof value === 'string' || isUint8Array(value),
 }
 
+// A value that a function checks itself after `normalizeOptions` copied it.
+const ANY = { name: 'a value', test: () => true }
+
 const READ_INFO_OPTIONS = { password: PASSWORD }
 const PARSE_PAGE_RANGES_OPTIONS = { pageCount: NUMBER }
+const WRITE_OPTIONS = { objectStreams: BOOLEAN, version: STRING }
+const COPY_OPTIONS = { ...WRITE_OPTIONS, outlines: BOOLEAN, pageLabels: BOOLEAN, formFields: STRING }
+const MERGE_OPTIONS = { ...COPY_OPTIONS, base: NUMBER }
+const SELECT_OPTIONS = { ...COPY_OPTIONS, password: PASSWORD }
+const REMOVE_OPTIONS = { ...WRITE_OPTIONS, password: PASSWORD }
+const SPLIT_OPTIONS = {
+  ...COPY_OPTIONS,
+  ranges: { name: 'an array of page selections', test: Array.isArray },
+  every: NUMBER,
+  password: PASSWORD,
+  documentData: BOOLEAN,
+}
+const ROTATE_OPTIONS = { ...WRITE_OPTIONS, pages: ANY, mode: STRING, password: PASSWORD }
+// The properties of a PdfPart other than `data` and `pages`.
+const PART_OPTIONS = {
+  rotate: NUMBER,
+  rotateMode: STRING,
+  password: PASSWORD,
+  outline: STRING,
+  outlines: BOOLEAN,
+  separate: BOOLEAN,
+}
+
+// Checks that an angle is an integer. The native code checks that it is a
+// multiple of 90.
+function checkAngle(angle, name) {
+  if (!Number.isInteger(angle)) {
+    throw invalidValue(`The ${label(name)} must be a multiple of 90. Received ${angle}`)
+  }
+  return angle
+}
+
+// Returns true for an object that a selection reads as a PageRange. An
+// iterable, for example a Set or a typed array, is not a PageRange.
+function isPageRange(value) {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !isArrayBuffer(value) &&
+    !ArrayBuffer.isView(value) &&
+    typeof value[Symbol.iterator] !== 'function'
+  )
+}
+
+// Reads a bound of a PageRange: an integer or ±Infinity, or NaN for the
+// default value.
+function rangeBound(value, name) {
+  if (value === undefined || value === null) return NaN
+  if (typeof value !== 'number') throw invalidType(label(name), 'a number', value)
+  if (Number.isInteger(value) || value === Infinity || value === -Infinity) return value
+  throw invalidValue(`The ${label(name)} must be an integer, Infinity, or -Infinity. Received ${value}`)
+}
+
+function pushIndex(out, value, name) {
+  if (!Number.isInteger(value)) {
+    throw invalidValue(`The ${label(name)} must be an integer page index. Received ${value}`)
+  }
+  out.push(0, value, 0, 0)
+}
+
+function pushRange(out, value, name) {
+  const { start, end, step } = value
+  const bounds = [rangeBound(start, `${name}.start`), rangeBound(end, `${name}.end`)]
+  let stepValue = NaN
+  if (step !== undefined && step !== null) {
+    if (typeof step !== 'number') throw invalidType(label(`${name}.step`), 'a number', step)
+    if (!Number.isInteger(step) || step === 0) {
+      throw invalidValue(`The ${label(`${name}.step`)} must be a non-zero integer. Received ${step}`)
+    }
+    stepValue = step
+  }
+  out.push(1, bounds[0], bounds[1], stepValue)
+}
+
+// Checks a page selection and encodes it for the native code, as
+// `decodeSelection` reads it.
+function encodeSelection(value, name) {
+  const out = []
+  if (typeof value === 'number') {
+    pushIndex(out, value, name)
+  } else if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) {
+      const item = value[index]
+      const itemName = `${name}[${index}]`
+      if (typeof item === 'number') pushIndex(out, item, itemName)
+      else if (isPageRange(item)) pushRange(out, item, itemName)
+      else throw invalidType(label(itemName), 'a number or a PageRange object', item)
+    }
+  } else if (isPageRange(value)) {
+    pushRange(out, value, name)
+  } else {
+    throw invalidType(label(name), 'a number, a PageRange object, or an array of them', value)
+  }
+  return new Float64Array(out)
+}
+
+// Checks the options of a function that writes a PDF file. `pages` and
+// `ranges` become encoded selections.
+function normalizeWriteOptions(options, schema) {
+  const copy = normalizeOptions(options, schema, 'options')
+  if (copy === undefined) return undefined
+  if (copy.base !== undefined && !Number.isInteger(copy.base)) {
+    throw invalidValue(`The "options.base" property must be an integer. Received ${copy.base}`)
+  }
+  if (copy.every !== undefined && !(Number.isInteger(copy.every) && copy.every > 0)) {
+    throw invalidValue(`The "options.every" property must be a positive integer. Received ${copy.every}`)
+  }
+  if (copy.ranges !== undefined) {
+    if (copy.every !== undefined) {
+      throw invalidValue('The "options.ranges" and "options.every" properties must not be set together')
+    }
+    // Read the items by index into a plain array, so that a `map` method or
+    // the species of an array subclass has no effect.
+    const ranges = []
+    for (let index = 0; index < copy.ranges.length; index++) {
+      ranges.push(encodeSelection(copy.ranges[index], `options.ranges[${index}]`))
+    }
+    copy.ranges = ranges
+  }
+  return copy
+}
+
+// Checks an input of `mergePdfs` and returns its part for the native code.
+// `sources` collects the distinct sources, and `indices` maps the key of
+// each source to its index.
+function normalizeInput(value, index, sources, indices) {
+  const name = `inputs[${index}]`
+  let data = value
+  let part = { source: 0 }
+  const isPart =
+    value !== null &&
+    typeof value === 'object' &&
+    !isUint8Array(value) &&
+    !isArrayBuffer(value) &&
+    !(value instanceof URL) &&
+    !ArrayBuffer.isView(value) &&
+    !Array.isArray(value)
+  if (isPart) {
+    part = { ...normalizeOptions(value, PART_OPTIONS, name), source: 0 }
+    data = value.data
+    const pages = value.pages
+    if (pages !== undefined && pages !== null) part.pages = encodeSelection(pages, `${name}.pages`)
+    if (part.rotate !== undefined) checkAngle(part.rotate, `${name}.rotate`)
+    if (data === undefined || data === null) {
+      throw invalidType(label(`${name}.data`), 'a Uint8Array, an ArrayBuffer, a path string, or a file URL', data)
+    }
+  }
+  const source = normalizeSource(data, isPart ? `${name}.data` : name)
+  let sourceIndex = indices.get(source.key)
+  if (sourceIndex === undefined) {
+    sourceIndex = sources.length
+    sources.push(source.native)
+    indices.set(source.key, sourceIndex)
+  }
+  part.source = sourceIndex
+  return part
+}
+
+// Checks the arguments of `mergePdfs`: `(inputs, options)` becomes
+// `(sources, parts, options)`.
+const prepareMerge = (args) => {
+  const [inputs, options] = args
+  if (!Array.isArray(inputs)) throw invalidType(label('inputs'), 'an array', inputs)
+  const sources = []
+  const indices = new Map()
+  const parts = []
+  for (let index = 0; index < inputs.length; index++) {
+    try {
+      parts.push(normalizeInput(inputs[index], index, sources, indices))
+    } catch (error) {
+      if (error !== null && typeof error === 'object' && error.input === undefined) error.input = index
+      throw error
+    }
+  }
+  args[0] = sources
+  args[1] = parts
+  args[2] = normalizeWriteOptions(options, MERGE_OPTIONS)
+  args.length = 3
+}
+
+const prepareSelect = (schema) => (args) => {
+  args[0] = normalizeSource(args[0], 'data').native
+  args[1] = encodeSelection(args[1], 'pages')
+  args[2] = normalizeWriteOptions(args[2], schema)
+  args.length = 3
+}
+
+const prepareSplit = (args) => {
+  args[0] = normalizeSource(args[0], 'data').native
+  args[1] = normalizeWriteOptions(args[1], SPLIT_OPTIONS)
+  args.length = 2
+}
+
+// A key of a Record of angles: an integer, also a negative one.
+const INTEGER_KEY = /^-?(0|[1-9][0-9]*)$/
+
+function mapAngle(angle, name) {
+  if (typeof angle !== 'number') throw invalidType(label(name), 'a number', angle)
+  return checkAngle(angle, name)
+}
+
+// Checks the angles of `rotatePages` and encodes them for the native code.
+function normalizeAngles(angles, pages) {
+  if (typeof angles === 'number') {
+    const result = { kind: 'number', angle: checkAngle(angles, 'angles') }
+    if (pages !== undefined) result.values = encodeSelection(pages, 'options.pages')
+    return result
+  }
+  const isMap = angles instanceof Map
+  const isArray = Array.isArray(angles)
+  const isRecord =
+    !isMap &&
+    !isArray &&
+    angles !== null &&
+    typeof angles === 'object' &&
+    !ArrayBuffer.isView(angles) &&
+    !isArrayBuffer(angles)
+  if (!isMap && !isArray && !isRecord) {
+    throw invalidType(label('angles'), 'a number, an array, a Map, or an object', angles)
+  }
+  if (pages !== undefined) {
+    throw invalidValue(
+      'The "options.pages" property must not be set when "angles" is an array or a map: the map or the array gives the pages',
+    )
+  }
+  const values = []
+  if (isArray) {
+    for (let index = 0; index < angles.length; index++) {
+      const angle = angles[index]
+      values.push(angle === undefined || angle === null ? NaN : mapAngle(angle, `angles[${index}]`))
+    }
+    return { kind: 'list', values: new Float64Array(values) }
+  }
+  if (isMap) {
+    for (const [key, angle] of angles) {
+      if (typeof key !== 'number') throw invalidType('keys of the "angles" map', 'numbers', key)
+      if (!Number.isInteger(key)) {
+        throw invalidValue(`The keys of the "angles" map must be integer page indices. Received ${key}`)
+      }
+      values.push(key, mapAngle(angle, `angles[${key}]`))
+    }
+    return { kind: 'map', values: new Float64Array(values) }
+  }
+  for (const key of Object.keys(angles)) {
+    if (!INTEGER_KEY.test(key)) {
+      const angle = angles.angle
+      const hint =
+        typeof angle === 'number' && 'type' in angles
+          ? `; for a degrees() object of pdf-lib, pass its angle: rotatePages(data, ${angle})`
+          : ''
+      throw invalidValue(
+        `The keys of the "angles" object must be integer page indices. Received "${key}"${hint}`,
+      )
+    }
+    values.push(Number(key), mapAngle(angles[key], `angles[${key}]`))
+  }
+  return { kind: 'map', values: new Float64Array(values) }
+}
+
+const prepareRotate = (args) => {
+  args[0] = normalizeSource(args[0], 'data').native
+  const options = normalizeWriteOptions(args[2], ROTATE_OPTIONS)
+  const pages = options === undefined ? undefined : options.pages
+  if (options !== undefined) delete options.pages
+  args[1] = normalizeAngles(args[1], pages)
+  args[2] = options
+  args.length = 3
+}
 
 // Makes the JavaScript selection of the encoded selection of the native
 // code: four numbers for each item, `[0, index, 0, 0]` for a page index and
@@ -167,3 +440,14 @@ module.exports.parsePageRanges = wrap(
     args.length = 2
   },
 )
+
+module.exports.mergePdfs = wrap(binding.mergePdfs, true, prepareMerge)
+module.exports.mergePdfsSync = wrap(binding.mergePdfsSync, false, prepareMerge)
+module.exports.selectPages = wrap(binding.selectPages, true, prepareSelect(SELECT_OPTIONS))
+module.exports.selectPagesSync = wrap(binding.selectPagesSync, false, prepareSelect(SELECT_OPTIONS))
+module.exports.removePages = wrap(binding.removePages, true, prepareSelect(REMOVE_OPTIONS))
+module.exports.removePagesSync = wrap(binding.removePagesSync, false, prepareSelect(REMOVE_OPTIONS))
+module.exports.splitPdf = wrap(binding.splitPdf, true, prepareSplit)
+module.exports.splitPdfSync = wrap(binding.splitPdfSync, false, prepareSplit)
+module.exports.rotatePages = wrap(binding.rotatePages, true, prepareRotate)
+module.exports.rotatePagesSync = wrap(binding.rotatePagesSync, false, prepareRotate)

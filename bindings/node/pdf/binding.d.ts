@@ -9,6 +9,20 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+/** The angles of `rotatePages`, after `index.js` checked them. */
+export interface AnglesInput {
+  /**
+   * 'number': one angle for the pages of `values` (an encoded selection),
+   * or for all pages when `values` is not set. 'map': pairs of a page
+   * index and an angle. 'list': the angle of each page, NaN for no change.
+   */
+  kind: string
+  /** The angle of 'number'. */
+  angle?: number
+  /** The values of the kind. */
+  values?: Float64Array
+}
+
 /**
  * Reads the version, for example `"1.7"`, from the PDF header of `data`, on
  * the thread pool. Copies only the first 1031 bytes, so the caller can
@@ -74,6 +88,19 @@ export declare function isPdfFileSync(path: string): boolean
 export declare function isPdfSync(data: Uint8Array): boolean
 
 /**
+ * Copies the pages of the parts, in order, to a new PDF file, on the
+ * thread pool. Copies each source buffer once before it returns.
+ */
+export declare function mergePdfs(sources: Array<Uint8Array | string>, parts: Array<PartInput>, options?: PageOptions | undefined | null): Promise<Buffer>
+
+/**
+ * Copies the pages of the parts, in order, to a new PDF file. `sources`
+ * are the distinct PDF files, and each part refers to one of them by its
+ * index.
+ */
+export declare function mergePdfsSync(sources: Array<Uint8Array | string>, parts: Array<PartInput>, options?: PageOptions | undefined | null): Buffer
+
+/**
  * The options of the page functions, after `index.js` checked their types.
  * Each function reads only its own options.
  */
@@ -108,6 +135,26 @@ export interface PageOptions {
  * values.
  */
 export declare function parsePageRanges(text: string, pageCount?: number | undefined | null): Float64Array
+
+/** An input of `mergePdfs`, after `index.js` checked it. */
+export interface PartInput {
+  /** The index of the PDF file in the sources. */
+  source: number
+  /** The encoded selection of the pages to copy. Default: all pages. */
+  pages?: Float64Array
+  /** An angle in degrees, a multiple of 90. */
+  rotate?: number
+  /** 'add' or 'set'. */
+  rotateMode?: string
+  /** The password of the source. */
+  password?: string | Uint8Array
+  /** The title of an outline item for the part. */
+  outline?: string
+  /** Copy the outline items of the source with this part. */
+  outlines?: boolean
+  /** The part is a separate copy of its source. */
+  separate?: boolean
+}
 
 /** The result of `readPdfInfo`. */
 export interface PdfInfo {
@@ -151,3 +198,33 @@ export declare function readPdfInfo(data: Uint8Array | string, options?: PageOpt
  * pages.
  */
 export declare function readPdfInfoSync(data: Uint8Array | string, options?: PageOptions | undefined | null): PdfInfo
+
+/** Removes the selected pages, on the thread pool. */
+export declare function removePages(data: Uint8Array | string, pages: Float64Array, options?: PageOptions | undefined | null): Promise<Buffer>
+
+/** Removes the selected pages. */
+export declare function removePagesSync(data: Uint8Array | string, pages: Float64Array, options?: PageOptions | undefined | null): Buffer
+
+/** Rotates pages clockwise, on the thread pool. */
+export declare function rotatePages(data: Uint8Array | string, angles: AnglesInput, options?: PageOptions | undefined | null): Promise<Buffer>
+
+/** Rotates pages clockwise. */
+export declare function rotatePagesSync(data: Uint8Array | string, angles: AnglesInput, options?: PageOptions | undefined | null): Buffer
+
+/**
+ * Makes a copy of the document with only the selected pages, on the
+ * thread pool.
+ */
+export declare function selectPages(data: Uint8Array | string, pages: Float64Array, options?: PageOptions | undefined | null): Promise<Buffer>
+
+/**
+ * Makes a copy of the document with only the selected pages, in the order
+ * of the selection.
+ */
+export declare function selectPagesSync(data: Uint8Array | string, pages: Float64Array, options?: PageOptions | undefined | null): Buffer
+
+/** Splits a PDF file into new PDF files, on the thread pool. */
+export declare function splitPdf(data: Uint8Array | string, options?: PageOptions | undefined | null): Promise<Buffer[]>
+
+/** Splits a PDF file into new PDF files. */
+export declare function splitPdfSync(data: Uint8Array | string, options?: PageOptions | undefined | null): Array<Buffer>
