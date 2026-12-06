@@ -1,7 +1,12 @@
 [env]
-# The Python binding crates are always built as abi3 extension modules. These
-# settings let plain `cargo build`, `cargo test`, and `cargo clippy` runs
-# build them without a Python interpreter and without linking libpython.
-# maturin overrides them with the configuration of the target interpreter.
+# The Python binding crates are extension modules. This setting lets plain
+# `cargo build`, `cargo test`, and `cargo clippy` runs build them without
+# linking libpython.
+#
+# Do not set `PYO3_NO_PYTHON` here. maturin does not override it, and with it
+# PyO3 ignores the target interpreter and always uses the default abi3
+# configuration. A module built that way for a free-threaded interpreter
+# (for example 3.14t) fails to import. Without a Python interpreter, PyO3
+# still falls back to the abi3 configuration, because the `abi3-py310`
+# feature is enabled.
 PYO3_BUILD_EXTENSION_MODULE = "1"
-PYO3_NO_PYTHON = "1"
