@@ -1,7 +1,7 @@
 //! ID3v1 and ID3v1.1 tags: the last 128 bytes of a file.
 
 use crate::tags::{ParsedBlock, TagBlockKind, TagKey, push};
-use crate::text::{genre_name, utf8_or_latin1};
+use crate::text::{genre_name, latin1};
 
 /// The size of an ID3v1 tag.
 pub(crate) const LEN: u64 = 128;
@@ -22,7 +22,7 @@ pub(crate) fn parse(data: &[u8]) -> Option<ParsedBlock> {
     let field = |start: usize, len: usize| {
         let bytes = &data[start..start + len];
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(len);
-        utf8_or_latin1(&bytes[..end])
+        decode(&bytes[..end])
     };
     // ID3v1.1: a zero byte before the last byte of the comment, and a track
     // number in the last byte.
@@ -48,6 +48,24 @@ pub(crate) fn parse(data: &[u8]) -> Option<ParsedBlock> {
         text("genre", TagKey::Genre, name.to_owned());
     }
     Some(parsed)
+}
+
+/// Decodes a field as UTF-8 when it is UTF-8, and as ISO-8859-1 otherwise.
+/// A writer that stores UTF-8 cuts the text at the size of the field, which
+/// can be inside a character. Text with a character of more than one byte
+/// before such a cut is UTF-8, and the cut character is removed.
+fn decode(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(error) => {
+            let valid = &bytes[..error.valid_up_to()];
+            if error.error_len().is_none() && !valid.is_ascii() {
+                String::from_utf8_lossy(valid).into_owned()
+            } else {
+                latin1(bytes)
+            }
+        }
+    }
 }
 
 /// Removes the NUL padding and the space padding of a field. A field ends at
@@ -94,6 +112,19 @@ pub(crate) mod tests {
         assert_eq!(parse(&data).unwrap().tags[&TagKey::Title], ["Café"]);
         data[6] = 0xe9;
         data[7] = 0;
+        assert_eq!(parse(&data).unwrap().tags[&TagKey::Title], ["Café"]);
+
+        // UTF-8 text that the field size cuts inside a character.
+        let title = "a".to_owned() + &"가".repeat(10);
+        let data = tag(&title, 1, 0);
+        assert_eq!(
+            parse(&data).unwrap().tags[&TagKey::Title],
+            ["a가가가가가가가가가"]
+        );
+        // ISO-8859-1 text that ends with a byte that starts a UTF-8
+        // sequence.
+        let mut data = tag("", 1, 0);
+        data[3..7].copy_from_slice(b"Caf\xe9");
         assert_eq!(parse(&data).unwrap().tags[&TagKey::Title], ["Café"]);
     }
 
