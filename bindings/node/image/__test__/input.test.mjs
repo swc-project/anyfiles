@@ -7,6 +7,9 @@ import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import {
+  decode,
+  decodeFile,
+  decodeFileSync,
   detect,
   detectFile,
   detectFileSync,
@@ -209,6 +212,44 @@ test('readImageInfoFile checks the options and reports I/O errors', async () => 
   const png = new URL('basn0g01.png', PNGSUITE)
   await assert.rejects(readImageInfoFile(png, { formats: ['jpeg'] }), { code: 'ERR_UNSUPPORTED_FORMAT' })
   await assert.rejects(readImageInfoFile(png, { formats: 'png' }), { code: 'ERR_INVALID_ARG_TYPE' })
+})
+
+test('decodeFile gives the result of decode for each PNG fixture', async () => {
+  const names = readdirSync(PNGSUITE).filter((name) => name.endsWith('.png'))
+  assert.ok(names.length > 100)
+  for (const name of names) {
+    const url = new URL(name, PNGSUITE)
+    const expected = await outcome(() => decode(readFileSync(url)))
+    assert.deepEqual(await outcome(() => decodeFile(url)), expected, name)
+    assert.deepEqual(await outcome(() => decodeFileSync(url)), expected, name)
+  }
+})
+
+test('decodeFile checks the options and reports I/O errors', async () => {
+  const path = join(dir, 'missing.png')
+  await assert.rejects(decodeFile(path), { code: 'ENOENT', path })
+  assert.throws(() => decodeFileSync(path), { code: 'ENOENT', path })
+  const png = new URL('basn0g01.png', PNGSUITE)
+  await assert.rejects(decodeFile(png, { formats: ['jpeg'] }), { code: 'ERR_UNSUPPORTED_FORMAT', format: 'png' })
+  assert.throws(() => decodeFileSync(png, { maxPixels: 1 }), { code: 'ERR_IMAGE_LIMIT' })
+  await assert.rejects(decodeFile(png, { formats: 'png' }), { code: 'ERR_INVALID_ARG_TYPE' })
+  await assert.rejects(decodeFile(42), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(() => decodeFileSync(null), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
+})
+
+test('decodeFile reports a directory', { skip: process.platform === 'win32' }, async () => {
+  await assert.rejects(decodeFile(dir), { code: 'EISDIR' })
+  assert.throws(() => decodeFileSync(dir), { code: 'EISDIR' })
+})
+
+test('decodeFile accepts a path relative to the working directory', async () => {
+  const data = readFileSync(new URL('basn0g01.png', PNGSUITE))
+  writeFileSync(join(dir, 'relative.png'), data)
+  const expected = await decode(data)
+  await inDirectory(dir, async () => {
+    assert.deepEqual(await decodeFile('relative.png'), expected)
+    assert.deepEqual(decodeFileSync('relative.png'), expected)
+  })
 })
 
 test('detectStream keeps the bytes of a chunk that the input reuses', async () => {

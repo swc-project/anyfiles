@@ -264,6 +264,18 @@ export interface DecodedImage extends RawImageBuffer {
 export declare function decode(data: Uint8Array, options?: DecodeOptions | null): Promise<DecodedImage>
 /** The synchronous form of `decode`. */
 export declare function decodeSync(data: Uint8Array, options?: DecodeOptions | null): DecodedImage
+/**
+ * Decodes the image in the file at `path` on the thread pool. Gives the
+ * result of `decode` on the bytes of the file. Reads the whole file only when
+ * the format has a decoder and is in `options.formats`.
+ *
+ * Rejects with an `Error` whose `code` is the errno name, for example
+ * `ENOENT`, when the file cannot be read, and with the error of `decode` for
+ * a format error.
+ */
+export declare function decodeFile(path: string | URL, options?: DecodeOptions | null): Promise<DecodedImage>
+/** The synchronous form of `decodeFile`. */
+export declare function decodeFileSync(path: string | URL, options?: DecodeOptions | null): DecodedImage
 
 interface EncodeOptionsBase {
   /**

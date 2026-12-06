@@ -820,6 +820,60 @@ pub fn decode(
     }))
 }
 
+/// Decodes the image in the file at `path`. Reads the whole file only when
+/// the format has a decoder and is in `options.formats`.
+#[napi]
+pub fn decode_file_sync(
+    env: Env,
+    path: String,
+    options: Option<DecodeOptions>,
+) -> Result<DecodedImage> {
+    let options = sync_result(&env, DecodeOptions::to_core(options))?;
+    match anyformat_image::decode_file(&path, &options) {
+        Ok(result) => {
+            DecodedImage::from_core(&env, sync_result(&env, result.map_err(BindingError::from))?)
+        }
+        Err(error) => Err(io_error(&env, error, &path)),
+    }
+}
+
+pub struct DecodeFileTask {
+    path: String,
+    options: anyformat_image::DecodeOptions,
+}
+
+impl Task for DecodeFileTask {
+    type Output = io::Result<std::result::Result<anyformat_image::DecodedImage, ImageError>>;
+    type JsValue = DecodedImage;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(anyformat_image::decode_file(&self.path, &self.options))
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        match output {
+            Ok(result) => {
+                let decoded = result.map_err(|error| to_js_error(&env, error.into()))?;
+                DecodedImage::from_core(&env, decoded)
+            }
+            Err(error) => Err(io_error(&env, error, &self.path)),
+        }
+    }
+}
+
+/// Decodes the image in the file at `path` on the thread pool. Reads the
+/// whole file only when the format has a decoder and is in
+/// `options.formats`.
+#[napi(ts_return_type = "Promise<DecodedImage>")]
+pub fn decode_file(
+    env: Env,
+    path: String,
+    options: Option<DecodeOptions>,
+) -> Result<AsyncTask<DecodeFileTask>> {
+    let options = sync_result(&env, DecodeOptions::to_core(options))?;
+    Ok(AsyncTask::new(DecodeFileTask { path, options }))
+}
+
 /// Encodes a raw image in the format that `options.format` selects.
 #[napi]
 pub fn encode_sync(env: Env, image: RawImageInput, options: EncodeOptions) -> Result<Buffer> {

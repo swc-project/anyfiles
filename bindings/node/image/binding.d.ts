@@ -119,6 +119,19 @@ export interface DecodedImage {
   info: ImageInfo
 }
 
+/**
+ * Decodes the image in the file at `path` on the thread pool. Reads the
+ * whole file only when the format has a decoder and is in
+ * `options.formats`.
+ */
+export declare function decodeFile(path: string, options?: DecodeOptions | undefined | null): Promise<DecodedImage>
+
+/**
+ * Decodes the image in the file at `path`. Reads the whole file only when
+ * the format has a decoder and is in `options.formats`.
+ */
+export declare function decodeFileSync(path: string, options?: DecodeOptions | undefined | null): DecodedImage
+
 /** Options of `decode`. */
 export interface DecodeOptions {
   /** Accept only these formats. */
