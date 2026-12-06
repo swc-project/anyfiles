@@ -505,15 +505,17 @@ const bytes = await rotatePages(removed, 90, { pages: 0 })
 ```
 
 To do the work in one pass, use `mergePdfs` with `base` and parts with
-`rotate`. The parts select the pages that stay, and `rotate` turns them:
+`rotate`. The parts select the pages that stay, and `rotate` turns them.
+`rotateMode: 'set'` sets the rotation, as `setRotation` does; without it,
+`rotate` adds to the current rotation:
 
 ```js
 // pdf-lib: removePage(0), then setRotation on the new pages 0 and 2.
 const bytes = await mergePdfs(
   [
-    { data, pages: 1, rotate: 90 },
+    { data, pages: 1, rotate: 90, rotateMode: 'set' },
     { data, pages: 2 },
-    { data, pages: 3, rotate: 180 },
+    { data, pages: 3, rotate: 180, rotateMode: 'set' },
     { data, pages: { start: 4 } },
   ],
   { base: 0 },
