@@ -4,19 +4,45 @@ build-backend = "maturin"
 
 [project]
 name = "anyformat-office"
-description = "High-performance office document processing for Python"
+description = "Office document detection for Python, written in Rust: DOCX, XLSX, PPTX, OpenDocument, legacy DOC/XLS/PPT, and RTF"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
+keywords = [
+    "office",
+    "docx",
+    "xlsx",
+    "pptx",
+    "opendocument",
+    "mime-type",
+    "format-detection",
+    "rust",
+]
 dynamic = ["version"]
 classifiers = [
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Rust",
+    "Topic :: Office/Business :: Office Suites",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
 ]
 
 [project.urls]
+Homepage = "https://anyformat.swc.rs"
+Documentation = "https://anyformat.swc.rs/api/office"
 Repository = "https://github.com/swc-project/anyformat"
+Issues = "https://github.com/swc-project/anyformat/issues"
 
 [tool.maturin]
 # The native extension module is private. The public API of the package is

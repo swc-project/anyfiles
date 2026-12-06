@@ -4,19 +4,45 @@ build-backend = "maturin"
 
 [project]
 name = "anyformat-font"
-description = "High-performance font processing for Python"
+description = "Font format detection for Python, written in Rust: TTF, OTF, TTC, WOFF, WOFF2, and EOT"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
+keywords = [
+    "font",
+    "ttf",
+    "otf",
+    "woff",
+    "woff2",
+    "mime-type",
+    "format-detection",
+    "rust",
+]
 dynamic = ["version"]
 classifiers = [
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Rust",
+    "Topic :: Text Processing :: Fonts",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
 ]
 
 [project.urls]
+Homepage = "https://anyformat.swc.rs"
+Documentation = "https://anyformat.swc.rs/api/font"
 Repository = "https://github.com/swc-project/anyformat"
+Issues = "https://github.com/swc-project/anyformat/issues"
 
 [tool.maturin]
 # The native extension module is private. The public API of the package is
