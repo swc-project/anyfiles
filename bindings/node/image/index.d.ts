@@ -598,8 +598,8 @@ interface NoHashOptions {
   binBits?: null | undefined
 }
 
-/** The algorithm and the options of one hash. */
-export type HashSpec =
+/** The algorithm and the options of one hash, without `decode`. */
+type HashAlgorithmOptions =
   | ({ algorithm: 'average_hash' | 'dhash' | 'dhash_vertical' } & HashSizeOption & Omit<NoHashOptions, 'hashSize'>)
   | ({
       algorithm: 'phash' | 'phash_simple'
@@ -635,8 +635,14 @@ interface HashDecodeOption {
   decode?: DecodeOptions | null | undefined
 }
 
+/**
+ * The algorithm and the options of one hash in `hashes`. The decode options
+ * are at the top level of `HashImageManyOptions`, not in each hash.
+ */
+export type HashSpec = HashAlgorithmOptions & { decode?: null | undefined }
+
 /** The options of `hashImage` for one hash. */
-export type HashImageOptions = HashSpec & HashDecodeOption & { hashes?: null | undefined }
+export type HashImageOptions = HashAlgorithmOptions & HashDecodeOption & { hashes?: null | undefined }
 
 /**
  * The options of `hashImage` for several hashes. The options of each hash

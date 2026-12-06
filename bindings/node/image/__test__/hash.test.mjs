@@ -87,6 +87,10 @@ test('hashImage checks the options', async () => {
   assert.throws(() => hashImageSync(image, { algorithm: 'phash', hashSize: 137 }), invalid(/prime factor/))
   assert.throws(() => hashImageSync(image, { algorithm: 'phash', hashSize: '8' }), { code: 'ERR_INVALID_ARG_TYPE' })
   assert.throws(() => hashImageSync(image, { hashes: [null] }), { code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(
+    () => hashImageSync(image, { hashes: [{ algorithm: 'dhash', decode: { maxPixels: 1 } }] }),
+    invalid(/options\.hashes\[0\]\.decode is not valid/),
+  )
   assert.throws(() => hashImageSync(image), { code: 'ERR_INVALID_ARG_TYPE' })
   await assert.rejects(hashImage(image, { algorithm: 'md5' }), invalid(/algorithm must be/))
   // The options are checked before the input is decoded.

@@ -173,6 +173,12 @@ function normalizeHashSpecs(name, value) {
     const item = value[index]
     const itemName = `${name}[${index}]`
     if (item === undefined || item === null) throw invalidType(`"${itemName}" property`, 'an object', item)
+    if (item.decode !== undefined && item.decode !== null) {
+      // The decode options apply to the input, so they are at the top level.
+      const error = new Error(`${itemName}.decode is not valid; give the decode options in options.decode`)
+      error.code = 'ERR_INVALID_ARG_VALUE'
+      throw error
+    }
     items.push(normalizeOptions(item, HASH_SPEC, itemName))
   }
   return items
