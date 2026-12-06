@@ -246,6 +246,10 @@ pub(crate) fn read_without_picture_data(
     }
 
     let mut pictures = Vec::new();
+    // The size of the picture fields that the result keeps: the encoding,
+    // the MIME type, the type, and the description. They count for the
+    // limit with the copied frames. The picture data does not.
+    let mut fields_len = 0u64;
     while pos + header_len <= body_end {
         let frame_header = input.peek(pos, header_len as usize)?;
         if frame_header.len() as u64 != header_len || !is_frame_id(&frame_header[..id_len]) {
@@ -294,6 +298,11 @@ pub(crate) fn read_without_picture_data(
                 match picture {
                     // The fields before the data are in `head`.
                     Some(mut picture) if picture.size > 0 || head.len() as u64 == size => {
+                        fields_len += head.len() as u64 - picture.size;
+                        let kept = out.len() as u64 + fields_len;
+                        if kept > max_tag_bytes {
+                            return Ok(Some(Skipped::TooLarge(kept)));
+                        }
                         picture.size += size - head.len() as u64;
                         pictures.push(picture);
                     }
@@ -302,7 +311,7 @@ pub(crate) fn read_without_picture_data(
                 }
             }
         } else {
-            let copy_len = out.len() as u64 + header_len + size;
+            let copy_len = out.len() as u64 + fields_len + header_len + size;
             if copy_len > max_tag_bytes {
                 return Ok(Some(Skipped::TooLarge(copy_len)));
             }

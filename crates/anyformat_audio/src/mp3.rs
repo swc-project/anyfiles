@@ -642,6 +642,22 @@ pub(crate) mod tests {
             assert_eq!(info.unwrap().tags[&TagKey::Artist], ["Artist"]);
             let (info, _) = read(PictureMode::Info, 10);
             assert_eq!(info.unwrap_err().code(), "ERR_AUDIO_LIMIT");
+            // The fields of the picture also count: the text frames with
+            // the tag header, and the fields before the image data.
+            let text_len = id3::tag(
+                major,
+                &[
+                    id3::text_frame(major, ids[0], "Song"),
+                    id3::text_frame(major, ids[2], "Artist"),
+                ],
+                0,
+            )
+            .len() as u64;
+            let fields_len = (apic.len() - image.len()) as u64;
+            let (info, _) = read(PictureMode::Info, text_len + fields_len);
+            assert!(info.is_ok());
+            let (info, _) = read(PictureMode::Info, text_len + fields_len - 1);
+            assert_eq!(info.unwrap_err().code(), "ERR_AUDIO_LIMIT");
             let (info, _) = read(PictureMode::Data, 1000);
             assert_eq!(info.unwrap_err().code(), "ERR_AUDIO_LIMIT");
 
