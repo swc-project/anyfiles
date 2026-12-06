@@ -132,11 +132,12 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
         let version = reader.u16_be()?;
         reader.skip(6)?;
         let channels = reader.u16_be()?;
-        reader.skip(6)?;
+        let sample_size = reader.u16_be()?;
+        reader.skip(4)?;
         let rate = reader.u32_be()? >> 16;
-        Some((version, channels, rate))
+        Some((version, channels, sample_size, rate))
     });
-    let Some((version, channels, rate)) = fields else {
+    let Some((version, channels, mut sample_size, rate)) = fields else {
         return entry;
     };
     entry.channels = Some(channels);
@@ -155,6 +156,10 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
                 }
                 entry.channels = u16::try_from(channels).ok();
             }
+            // The bits of each channel of uncompressed audio.
+            if let Some(bits) = reader.skip(4).and_then(|()| reader.u32_be()) {
+                sample_size = u16::try_from(bits).unwrap_or(0);
+            }
             children_offset += 36;
         }
         _ => {}
@@ -165,14 +170,24 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
         b"fLaC" => Some(Codec::Flac),
         b"Opus" => Some(Codec::Opus),
         b".mp3" => Some(Codec::Mp3),
-        b"lpcm" | b"sowt" | b"twos" => Some(Codec::Pcm),
-        b"fl32" | b"fl64" => Some(Codec::PcmFloat),
+        b"lpcm" | b"sowt" | b"twos" | b"ipcm" => Some(Codec::Pcm),
+        b"fl32" | b"fl64" | b"fpcm" => Some(Codec::PcmFloat),
         b"alaw" => Some(Codec::Alaw),
         b"ulaw" => Some(Codec::Ulaw),
         _ => None,
     };
+    if matches!(entry.codec, Some(Codec::Pcm | Codec::PcmFloat)) && sample_size > 0 {
+        entry.bits_per_sample = Some(sample_size);
+    }
     for (child, data) in inner_boxes(body.get(children_offset..).unwrap_or(&[])) {
         match &child {
+            // The PCM configuration of ipcm and fpcm (ISO/IEC 23003-5):
+            // version and flags, format flags, and the sample size.
+            b"pcmC" => {
+                if let Some(&bits) = data.get(5).filter(|&&b| b > 0) {
+                    entry.bits_per_sample = Some(u16::from(bits));
+                }
+            }
             b"esds" => esds(&mut entry, data.get(4..).unwrap_or(&[])),
             b"alac" => {
                 // Version and flags, frame length, compatible version, bit
@@ -914,6 +929,34 @@ mod tests {
             assert_eq!(info.pictures[0].mime_type, "image/jpeg");
             assert_eq!(info.pictures[0].size, 8);
         }
+    }
+
+    #[test]
+    fn reads_pcm_sample_entries() {
+        let entry = |kind: &[u8; 4], sample_size: u16, children: &[u8]| {
+            let mut body = vec![0; 16];
+            body.extend(2u16.to_be_bytes());
+            body.extend(sample_size.to_be_bytes());
+            body.extend([0; 4]);
+            body.extend((48_000u32 << 16).to_be_bytes());
+            body.extend(children);
+            let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+            stsd.extend(mp4_box(kind, &body));
+            sample_entry(&stsd)
+        };
+        let twos = entry(b"twos", 16, &[]);
+        assert_eq!(twos.codec, Some(Codec::Pcm));
+        assert_eq!(twos.bits_per_sample, Some(16));
+        // The sample size of pcmC replaces the one of the sample entry.
+        let ipcm = entry(b"ipcm", 16, &mp4_box(b"pcmC", &[0, 0, 0, 0, 1, 24]));
+        assert_eq!(ipcm.codec, Some(Codec::Pcm));
+        assert_eq!(ipcm.bits_per_sample, Some(24));
+        assert_eq!(ipcm.sample_rate, Some(48_000));
+        let fpcm = entry(b"fpcm", 32, &[]);
+        assert_eq!(fpcm.codec, Some(Codec::PcmFloat));
+        assert_eq!(fpcm.bits_per_sample, Some(32));
+        // AAC has no bit depth.
+        assert_eq!(entry(b"mp4a", 16, &[]).bits_per_sample, None);
     }
 
     #[test]
