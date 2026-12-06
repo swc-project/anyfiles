@@ -575,7 +575,8 @@ Some results differ from tinytag:
 
 - For an MP3 file with a LAME tag and for an M4A file with an edit list, the
   duration does not include the encoder delay and padding.
-- For Ogg Vorbis, `bitrate` is the average bitrate of the file, not the
-  nominal bitrate of the header.
+- For Ogg Vorbis, `bitrate` is the average bitrate of the audio pages, not
+  the nominal bitrate of the header. The header pages, for example a cover
+  picture in the comments, are not counted.
 - An unknown format raises `UnsupportedFormatError`, and a file that is not
   valid raises `AudioDecodeError`. Both are subclasses of `ValueError`.

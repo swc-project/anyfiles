@@ -71,8 +71,9 @@ const FIRST_PACKET_MAX: usize = 64 * 1024;
 /// Reads the header packets of the logical stream of the first page. For
 /// each packet, `want` gets the index and the first byte of the packet, and
 /// returns `Some(true)` to keep the packet, `Some(false)` to skip it, or
-/// `None` to stop. Returns the serial number and the kept packets. Stops
-/// early at the end of the file or at a page that is not valid.
+/// `None` to stop. Returns the serial number, the kept packets, and the
+/// offset after the page where the last packet ends. Stops early at the end
+/// of the file or at a page that is not valid.
 ///
 /// The tag limit applies to each kept packet after the first: they are
 /// comment and picture packets. The first packet is the identification
@@ -81,8 +82,9 @@ fn read_packets(
     cx: &mut Context<'_, '_>,
     start: u64,
     mut want: impl FnMut(usize, u8) -> Option<bool>,
-) -> Result<(u32, Vec<Vec<u8>>)> {
+) -> Result<(u32, Vec<Vec<u8>>, u64)> {
     let mut packets = Vec::new();
+    let mut packets_end = start;
     // The current packet, when it is kept.
     let mut current: Option<Vec<u8>> = None;
     let mut index = 0;
@@ -129,13 +131,14 @@ fn read_packets(
                 packets.extend(current.take());
                 index += 1;
                 in_packet = false;
+                packets_end = offset;
             }
         }
         if page.header_type & 0x04 != 0 {
             break;
         }
     }
-    Ok((serial.unwrap_or(0), packets))
+    Ok((serial.unwrap_or(0), packets, packets_end))
 }
 
 /// Returns the granule position of the last page of the stream `serial`,
@@ -246,26 +249,38 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let pictures = cx.pictures();
     let mut is_flac = false;
     let mut last_block = false;
-    let (serial, packets) = read_packets(cx, start, |index, first| {
+    let mut header_count = 1;
+    // Go through all the header packets, so that the bitrate does not
+    // count them. Skip the packets that the options do not need.
+    let (serial, packets, headers_end) = read_packets(cx, start, |index, first| {
         if index == 0 {
             is_flac = first == 0x7f;
+            header_count = match first {
+                // Vorbis: identification, comment, and setup headers.
+                0x01 => 3,
+                // Opus and Speex: identification and comment headers.
+                b'O' | b'S' => 2,
+                _ => 1,
+            };
             return Some(true);
         }
-        if !tags || last_block {
-            return None;
+        if is_flac {
+            // Ogg FLAC: one metadata block in each packet, up to the block
+            // with the last-block flag.
+            if last_block {
+                return None;
+            }
+            last_block = first & 0x80 != 0;
+            return Some(
+                tags && match first & 0x7f {
+                    4 => true,
+                    6 => pictures != PictureMode::None,
+                    _ => false,
+                },
+            );
         }
-        if !is_flac {
-            // The identification header, then the comment header.
-            return (index == 1).then_some(true);
-        }
-        // Ogg FLAC: one metadata block in each packet, up to the block with
-        // the last-block flag.
-        last_block = first & 0x80 != 0;
-        Some(match first & 0x7f {
-            4 => true,
-            6 => pictures != PictureMode::None,
-            _ => false,
-        })
+        // Keep the comment header when the options ask for tags.
+        (index < header_count).then_some(tags && index == 1)
     })?;
     let Some(first) = packets.first() else {
         return cx.invalid("the first page is not valid");
@@ -367,9 +382,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         }
     }
     if stream.duration.is_some() {
-        // The average bitrate of the whole file.
+        // The average bitrate of the pages after the headers.
         let nominal = stream.bitrate.take();
-        stream.set_bitrate_from_size(cx.input.len().saturating_sub(start));
+        stream.set_bitrate_from_size(cx.input.len().saturating_sub(headers_end));
         stream.bitrate = stream.bitrate.or(nominal);
     }
     Ok(stream)
@@ -407,6 +422,16 @@ mod tests {
         out
     }
 
+    /// Returns the offset of page `n` of `data`.
+    fn page_offset(data: &[u8], n: usize) -> usize {
+        data.windows(4)
+            .enumerate()
+            .filter(|(_, w)| w == b"OggS")
+            .nth(n)
+            .unwrap()
+            .0
+    }
+
     fn opus_file() -> Vec<u8> {
         let mut head = b"OpusHead\x01\x02".to_vec();
         head.extend(312u16.to_le_bytes());
@@ -436,7 +461,14 @@ mod tests {
         assert_eq!(info.channels, Some(2));
         assert_eq!(info.sample_frames, Some(144_000));
         assert_eq!(info.duration, Some(3.0));
-        assert_eq!(info.bitrate, bitrate(data.len() as f64 * 8.0 / 3.0));
+        // The bitrate does not count the two header pages.
+        let audio = data.len() - page_offset(&data, 2);
+        assert_eq!(info.bitrate, bitrate(audio as f64 * 8.0 / 3.0));
+        let no_tags = ReadInfoOptions {
+            tags: false,
+            ..ReadInfoOptions::default()
+        };
+        assert_eq!(read_info(&data, &no_tags).unwrap().bitrate, info.bitrate);
         assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
         assert_eq!(info.tags[&TagKey::Comment][0].len(), 300);
     }
@@ -519,7 +551,8 @@ mod tests {
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.sample_frames, Some(48_000 * 5));
         assert_eq!(info.duration, Some(5.0));
-        assert_eq!(info.bitrate, bitrate(data.len() as f64 * 8.0 / 5.0));
+        let audio = data.len() - page_offset(&data, 2);
+        assert_eq!(info.bitrate, bitrate(audio as f64 * 8.0 / 5.0));
         // The tags of the first link.
         assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
 
