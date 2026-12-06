@@ -18,7 +18,8 @@ on this page use Node.js. In Python, use `decode`, `encode`, and
 `compare_images`. The options have the same names in snake case. Give encode
 options as `PngEncodeOptions(...)`, PNG decode options as
 `PngDecodeOptions(...)`, and the `decode` option of `compare_images` as
-`DecodeOptions(...)`, not as dictionaries.
+`DecodeOptions(...)`, not as dictionaries. To migrate from pixelmatch-py,
+read [Migrate from pixelmatch-py](./migrate-from-pixelmatch-py).
 
 ## Compare two PNG files
 
