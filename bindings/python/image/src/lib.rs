@@ -1650,13 +1650,14 @@ impl HashOperand {
     }
 }
 
+/// Counts the bits that differ. Releases the GIL while it compares.
 fn distance(py: Python<'_>, a: &HashOperand, b: &HashOperand) -> PyResult<u32> {
-    let result = match (a, b) {
+    let result = py.detach(|| match (a, b) {
         (HashOperand::Hash(a), HashOperand::Hash(b)) => a.distance(b),
         (HashOperand::Hash(a), HashOperand::Hex(b)) => a.distance_to_hex(b),
         (HashOperand::Hex(a), HashOperand::Hash(b)) => b.distance_to_hex(a),
         (HashOperand::Hex(a), HashOperand::Hex(b)) => anyformat_image::hash::hex_distance(a, b),
-    };
+    });
     result.map_err(|error| to_py_err(py, error))
 }
 
