@@ -35,6 +35,10 @@ export default defineConfig({
               text: 'Migrate from ssim.js',
               link: '/guide/node/migrate-from-ssim-js',
             },
+            {
+              text: 'Migrate from music-metadata',
+              link: '/guide/node/migrate-from-music-metadata',
+            },
           ],
         },
         {
@@ -48,6 +52,14 @@ export default defineConfig({
             {
               text: 'Migrate SSIM from scikit-image',
               link: '/guide/python/migrate-from-scikit-image',
+            },
+            {
+              text: 'Migrate from tinytag',
+              link: '/guide/python/migrate-from-tinytag',
+            },
+            {
+              text: 'Migrate from mutagen',
+              link: '/guide/python/migrate-from-mutagen',
             },
           ],
         },

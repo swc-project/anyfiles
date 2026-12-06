@@ -581,35 +581,11 @@ normalized keys.
 | `version` | `version` | `string \| null` | The version of the tag format, for example `'2.4'` for ID3v2.4.                                                              |
 | `entries` | `entries` | `TagEntry[]`     | The text entries: `{ key, values }` with the native key. Binary entries, for example pictures, are not in this list.        |
 
-## Migrate from tinytag
+## Migration guides
 
-`read_audio_info_file` replaces `TinyTag.get`. The table maps the attributes
-of tinytag 2 to the fields of `AudioInfo`.
+The guides map the API of other packages to this API and list the
+differences in the results:
 
-| tinytag                         | anyformat-audio                                         |
-| ------------------------------- | ------------------------------------------------------- |
-| `TinyTag.get(path)`             | `read_audio_info_file(path)`                            |
-| `TinyTag.get(path, tags=False)` | `read_audio_info_file(path, tags=False)`                |
-| `TinyTag.get(path, image=True)` | `read_audio_info_file(path, pictures="data")`           |
-| `tag.title`, `tag.artist`, ...  | `info.common.title`, `info.common.artist`, ...          |
-| `tag.albumartist`               | `info.common.album_artist`                              |
-| `tag.track`, `tag.track_total`  | `info.common.track_number`, `info.common.track_total`   |
-| `tag.disc`, `tag.disc_total`    | `info.common.disc_number`, `info.common.disc_total`     |
-| `tag.year`                      | `info.common.date` (as stored) or `info.common.year`    |
-| `tag.other`                     | `info.tags` and `info.tag_blocks`                       |
-| `tag.images.front_cover`        | the `Picture` in `info.pictures` with `picture_type == "front-cover"` |
-| `tag.duration`                  | `info.duration`                                         |
-| `tag.samplerate`                | `info.sample_rate`                                      |
-| `tag.channels`                  | `info.channels`                                         |
-| `tag.bitdepth`                  | `info.bits_per_sample`                                  |
-| `tag.bitrate` (kbit/s)          | `info.bitrate / 1000` (`bitrate` is in bit/s)           |
-
-Some results differ from tinytag:
-
-- For an MP3 file with a LAME tag and for an M4A file with an edit list, the
-  duration does not include the encoder delay and padding.
-- For Ogg Vorbis, `bitrate` is the average bitrate of the audio pages, not
-  the nominal bitrate of the header. The header pages, for example a cover
-  picture in the comments, are not counted.
-- An unknown format raises `UnsupportedFormatError`, and a file that is not
-  valid raises `AudioDecodeError`. Both are subclasses of `ValueError`.
+- Node.js: [Migrate from music-metadata](../guide/node/migrate-from-music-metadata).
+- Python: [Migrate from tinytag](../guide/python/migrate-from-tinytag) and
+  [Migrate from mutagen](../guide/python/migrate-from-mutagen).

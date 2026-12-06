@@ -45,6 +45,15 @@ SSIM of scikit-image in Python. See the migration guides:
 - Python: [Migrate from pixelmatch-py](./python/migrate-from-pixelmatch-py)
   and [Migrate SSIM from scikit-image](./python/migrate-from-scikit-image).
 
+The audio family also reads the stream properties, the tags, and the
+pictures of audio files without decoding the audio. It replaces the read
+functions of music-metadata in Node.js, and tinytag and mutagen in Python.
+See the migration guides:
+
+- Node.js: [Migrate from music-metadata](./node/migrate-from-music-metadata).
+- Python: [Migrate from tinytag](./python/migrate-from-tinytag) and
+  [Migrate from mutagen](./python/migrate-from-mutagen).
+
 Decoding, encoding, and conversion will be added to the other families.
 
 ## One API for Node.js and Python

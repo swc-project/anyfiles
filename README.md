@@ -40,7 +40,10 @@ The audio family also reads the codec, the duration, the sample rate, the
 channels, the bitrate, the tags, and the pictures of MP3, M4A, FLAC, WAV,
 AIFF, Ogg Vorbis, Opus, and Ogg FLAC files, without decoding the audio. It
 replaces pure-Python tag readers such as tinytag, and it releases the GIL, so
-Python threads read files in parallel. See the [audio API reference](https://anyformat.swc.rs/api/audio).
+Python threads read files in parallel. See the [audio API reference](https://anyformat.swc.rs/api/audio),
+[Migrate from music-metadata](https://anyformat.swc.rs/guide/node/migrate-from-music-metadata),
+[Migrate from tinytag](https://anyformat.swc.rs/guide/python/migrate-from-tinytag),
+and [Migrate from mutagen](https://anyformat.swc.rs/guide/python/migrate-from-mutagen).
 
 The Rust crates are not published to crates.io yet.
 
