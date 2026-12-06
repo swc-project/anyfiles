@@ -175,6 +175,11 @@ struct Link {
     pre_skip: u64,
     /// The granule position of the last page of the stream.
     granule: u64,
+    /// The size of the header pages of the stream: the pages before the
+    /// first page with a granule position. The header pages of the first
+    /// link are not used.
+    header_bytes: u64,
+    in_headers: bool,
 }
 
 impl Link {
@@ -212,6 +217,7 @@ fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
     let mut in_group = false;
     let mut group_has_audio = false;
     while let Some(page) = read_page(cx, offset)? {
+        let size = page.end() - offset;
         offset = page.end();
         if page.header_type & 0x02 != 0 {
             // A beginning-of-stream page. The first one after other pages
@@ -228,16 +234,25 @@ fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
                     sample_rate,
                     pre_skip,
                     granule: 0,
+                    header_bytes: size,
+                    in_headers: true,
                 });
                 group_has_audio = true;
             }
             continue;
         }
         in_group = false;
-        if let Some(link) = links.last_mut()
-            && link.serial == page.serial
-            && page.granule != u64::MAX
-        {
+        let Some(link) = links.last_mut().filter(|l| l.serial == page.serial) else {
+            continue;
+        };
+        // The header pages have the granule position 0. A page in which
+        // no packet ends has none (all bits set).
+        if link.in_headers && (page.granule == 0 || page.granule == u64::MAX) {
+            link.header_bytes += size;
+            continue;
+        }
+        link.in_headers = false;
+        if page.granule != u64::MAX {
             link.granule = page.granule;
         }
     }
@@ -355,15 +370,14 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         cx.blocks.push(block);
     }
 
+    let mut links = Vec::new();
     if stream.codec.is_some() {
         let (granule, last_serial) = last_granule(cx, serial)?;
         // The last page of a chained file is in another stream. The last
         // page of a file with a video stream can also be in another stream.
-        let links = if last_serial.is_some_and(|s| s != serial) {
-            chain_links(cx, start)?
-        } else {
-            Vec::new()
-        };
+        if last_serial.is_some_and(|s| s != serial) {
+            links = chain_links(cx, start)?;
+        }
         if links.len() > 1 {
             if links
                 .iter()
@@ -382,9 +396,16 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         }
     }
     if stream.duration.is_some() {
-        // The average bitrate of the pages after the headers.
+        // The average bitrate of the pages after the headers. The header
+        // pages of the other links can have pictures too.
+        let later_headers: u64 = links.iter().skip(1).map(|l| l.header_bytes).sum();
         let nominal = stream.bitrate.take();
-        stream.set_bitrate_from_size(cx.input.len().saturating_sub(headers_end));
+        stream.set_bitrate_from_size(
+            cx.input
+                .len()
+                .saturating_sub(headers_end)
+                .saturating_sub(later_headers),
+        );
         stream.bitrate = stream.bitrate.or(nominal);
     }
     Ok(stream)
@@ -551,7 +572,9 @@ mod tests {
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.sample_frames, Some(48_000 * 5));
         assert_eq!(info.duration, Some(5.0));
-        let audio = data.len() - page_offset(&data, 2);
+        // The bitrate does not count the header pages of either link.
+        let first_audio = page_offset(&data, 5) - page_offset(&data, 2);
+        let audio = first_audio + data.len() - page_offset(&data, 7);
         assert_eq!(info.bitrate, bitrate(audio as f64 * 8.0 / 5.0));
         // The tags of the first link.
         assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
