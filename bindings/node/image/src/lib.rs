@@ -1998,6 +1998,7 @@ impl Task for HashTask {
 /// imagehash, or several hashes with `hashes`. The input is a raw image or
 /// an encoded file.
 #[napi(
+    catch_unwind,
     ts_args_type = "image: Uint8Array | RawImageInput, options: HashImageOptions",
     ts_return_type = "ImageHash | Array<ImageHash>"
 )]
@@ -2013,6 +2014,7 @@ pub fn hash_image_sync(
 
 /// Computes perceptual hashes on the thread pool.
 #[napi(
+    catch_unwind,
     ts_args_type = "image: Uint8Array | RawImageInput, options: HashImageOptions",
     ts_return_type = "Promise<ImageHash | Array<ImageHash>>"
 )]
@@ -2020,9 +2022,9 @@ pub fn hash_image(
     env: Env,
     image: ImageInput,
     options: HashImageOptions,
-) -> Result<AsyncTask<HashTask>> {
+) -> Result<AsyncTask<PanicSafe<HashTask>>> {
     let job = sync_result(&env, HashJob::new(image, options))?;
-    Ok(AsyncTask::new(HashTask {
+    Ok(async_task(HashTask {
         job: HashJob {
             input: job.input.into_owned(),
             ..job
@@ -2035,7 +2037,10 @@ type HashOperand = Either<String, ImageHashInput>;
 
 /// Returns the number of bits that differ between two hashes. Each hash is
 /// an `ImageHash` or its hexadecimal form.
-#[napi(ts_args_type = "a: string | ImageHashInput, b: string | ImageHashInput")]
+#[napi(
+    catch_unwind,
+    ts_args_type = "a: string | ImageHashInput, b: string | ImageHashInput"
+)]
 pub fn hash_distance_sync(env: Env, a: HashOperand, b: HashOperand) -> Result<u32> {
     let run = || -> BindingResult<u32> {
         Ok(match (a, b) {
