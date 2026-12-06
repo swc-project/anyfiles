@@ -60,6 +60,7 @@ pub(crate) fn luma_of(r: u8, g: u8, b: u8) -> u8 {
 /// `rgb2hsv_row` of Pillow: the hue, the saturation, and the value of a
 /// color. The function mixes `float` and `double` arithmetic as the C code
 /// does.
+#[cfg(test)]
 pub(crate) fn hsv_of(r: u8, g: u8, b: u8) -> (u8, u8, u8) {
     let maxc = r.max(g).max(b);
     let minc = r.min(g).min(b);

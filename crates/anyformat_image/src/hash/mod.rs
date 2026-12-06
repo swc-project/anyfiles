@@ -22,10 +22,14 @@ use std::fmt;
 
 pub use wavelet::Wavelet;
 
+use fearless_simd::{Level, Simd, dispatch};
+
 use crate::error::ImageError;
 use crate::raw::RawImageRef;
 use dct::Dct2;
-use pillow::{Gray, hsv_of, luma, resize_lanczos};
+#[cfg(test)]
+use pillow::hsv_of;
+use pillow::{Gray, luma, resize_lanczos};
 use wavelet::Array2;
 
 /// The largest `hash_size`.
@@ -715,6 +719,87 @@ fn perceptual_simple(pixels: &[u8], size: usize, n: usize) -> Vec<bool> {
     low.iter().map(|&value| value > mean).collect()
 }
 
+const CLASS_BLACK: usize = 0;
+const CLASS_GRAY: usize = 1;
+const CLASS_FAINT: usize = 2;
+const CLASS_BRIGHT: usize = 8;
+/// A color pixel with a saturation of exactly 170, which is in no bin.
+const CLASS_NONE: usize = 14;
+const CLASSES: usize = 15;
+
+/// Counts the class of each pixel of `rgba` in `classes`.
+#[inline(always)]
+fn count_classes<S: Simd>(_simd: S, rgba: &[u8], luma: &[u8], classes: &mut [u64; CLASSES]) {
+    // Classify the pixels in blocks without branches, so that the compiler
+    // vectorizes the conversion to HSV, then count the classes.
+    const BLOCK: usize = 256;
+    let mut block = [0u8; BLOCK];
+    for (pixels, luma) in rgba.chunks(BLOCK * 4).zip(luma.chunks(BLOCK)) {
+        let block = &mut block[..luma.len()];
+        for ((class, &[r, g, b, _]), &intensity) in
+            block.iter_mut().zip(pixels.as_chunks::<4>().0).zip(luma)
+        {
+            *class = color_class(r, g, b, intensity);
+        }
+        for &class in &*block {
+            classes[usize::from(class)] += 1;
+        }
+    }
+}
+
+/// The class of a pixel in [`ColorCounts`]. The same as [`hsv_of`] and the
+/// checks of `colorhash`, without branches.
+#[inline(always)]
+fn color_class(r: u8, g: u8, b: u8, intensity: u8) -> u8 {
+    let maxc = r.max(g).max(b);
+    let minc = r.min(g).min(b);
+    let cr = f32::from(maxc - minc);
+    // For a gray pixel, `cr` is 0 and the values below are not used.
+    let s = cr / f32::from(maxc);
+    let rc = f32::from(maxc - r) / cr;
+    let gc = f32::from(maxc - g) / cr;
+    let bc = f32::from(maxc - b) / cr;
+    let h_r = bc - gc;
+    let h_g = (2.0 + f64::from(rc) - f64::from(bc)) as f32;
+    let h_b = (4.0 + f64::from(gc) - f64::from(rc)) as f32;
+    let h = if r == maxc {
+        h_r
+    } else if g == maxc {
+        h_g
+    } else {
+        h_b
+    };
+    // `(h / 6.0 + 1.0) % 1.0`. The value is from 5/6 to 11/6, and `x - 1.0`
+    // is exact for `x` from 1 to 2, so the result is the same as `fmod`,
+    // which is slow.
+    let x = f64::from(h) / 6.0 + 1.0;
+    let h = (if x >= 1.0 { x - 1.0 } else { x }) as f32;
+    let h = ((f64::from(h) * 255.0) as i32).clamp(0, 255);
+    let s = if minc == maxc {
+        0
+    } else {
+        ((f64::from(s) * 255.0) as i32).clamp(0, 255)
+    };
+    let bin = u8::from(h > 42)
+        + u8::from(h > 84)
+        + u8::from(h > 127)
+        + u8::from(h > 169)
+        + u8::from(h > 212);
+    let class = if s < 256 * 2 / 3 {
+        CLASS_FAINT as u8 + bin
+    } else if s > 256 * 2 / 3 {
+        CLASS_BRIGHT as u8 + bin
+    } else {
+        CLASS_NONE as u8
+    };
+    let class = if s < 256 / 3 { CLASS_GRAY as u8 } else { class };
+    if u32::from(intensity) < 256 / 8 {
+        CLASS_BLACK as u8
+    } else {
+        class
+    }
+}
+
 /// The pixel counts of `colorhash`, which do not depend on `bin_bits`.
 struct ColorCounts {
     pixels: u64,
@@ -736,34 +821,17 @@ impl ColorCounts {
             faint: [0; 6],
             bright: [0; 6],
         };
-        for (&[r, g, b, _], &intensity) in image.data().as_chunks::<4>().0.iter().zip(luma) {
-            if u32::from(intensity) < 256 / 8 {
-                counts.black += 1;
-                continue;
-            }
-            let (h, s, _) = hsv_of(r, g, b);
-            if u32::from(s) < 256 / 3 {
-                counts.gray += 1;
-                continue;
-            }
-            counts.colors += 1;
-            // The bins of `numpy.histogram` with the edges
-            // `numpy.linspace(0, 255, 7)`: 0, 42.5, 85, 127.5, 170, 212.5, 255.
-            let bin = match h {
-                0..=42 => 0,
-                43..=84 => 1,
-                85..=127 => 2,
-                128..=169 => 3,
-                170..=212 => 4,
-                _ => 5,
-            };
-            // A saturation of exactly 170 is in neither bin, as in imagehash.
-            if u32::from(s) < 256 * 2 / 3 {
-                counts.faint[bin] += 1;
-            } else if u32::from(s) > 256 * 2 / 3 {
-                counts.bright[bin] += 1;
-            }
-        }
+        let mut classes = [0u64; CLASSES];
+        dispatch!(Level::new(), simd => count_classes(simd, image.data(), luma, &mut classes));
+        counts.black = classes[CLASS_BLACK];
+        counts.gray = classes[CLASS_GRAY];
+        counts
+            .faint
+            .copy_from_slice(&classes[CLASS_FAINT..CLASS_FAINT + 6]);
+        counts
+            .bright
+            .copy_from_slice(&classes[CLASS_BRIGHT..CLASS_BRIGHT + 6]);
+        counts.colors = counts.pixels - counts.black - counts.gray;
         counts
     }
 
@@ -796,6 +864,48 @@ impl ColorCounts {
 mod tests {
     use super::*;
     use crate::raw::PixelFormat;
+
+    /// The class of a pixel, with the branches of imagehash.
+    fn reference_class(r: u8, g: u8, b: u8, intensity: u8) -> u8 {
+        if u32::from(intensity) < 256 / 8 {
+            return CLASS_BLACK as u8;
+        }
+        let (h, s, _) = hsv_of(r, g, b);
+        if u32::from(s) < 256 / 3 {
+            return CLASS_GRAY as u8;
+        }
+        let bin = match h {
+            0..=42 => 0,
+            43..=84 => 1,
+            85..=127 => 2,
+            128..=169 => 3,
+            170..=212 => 4,
+            _ => 5,
+        };
+        if u32::from(s) < 256 * 2 / 3 {
+            CLASS_FAINT as u8 + bin
+        } else if u32::from(s) > 256 * 2 / 3 {
+            CLASS_BRIGHT as u8 + bin
+        } else {
+            CLASS_NONE as u8
+        }
+    }
+
+    #[test]
+    fn color_class_matches_the_reference_for_every_color() {
+        for r in 0..=255 {
+            for g in 0..=255 {
+                for b in 0..=255 {
+                    let intensity = pillow::luma_of(r, g, b);
+                    assert_eq!(
+                        color_class(r, g, b, intensity),
+                        reference_class(r, g, b, intensity),
+                        "{r} {g} {b}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn writes_hex_like_imagehash() {
