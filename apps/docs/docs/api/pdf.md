@@ -1433,3 +1433,13 @@ from pathlib import Path
 
 out = anyformat_pdf.merge_pdfs([PdfPart(p, outline=Path(p).stem) for p in paths])
 ```
+
+## Migration guides
+
+The guides map the API of other packages to this API and list the
+differences in the results:
+
+- Node.js: [Migrate from pdf-lib](../guide/node/migrate-from-pdf-lib) and
+  [Migrate from pdf-merger-js](../guide/node/migrate-from-pdf-merger-js).
+- Python: [Migrate from pypdf](../guide/python/migrate-from-pypdf) and
+  [Migrate from PyMuPDF](../guide/python/migrate-from-pymupdf).

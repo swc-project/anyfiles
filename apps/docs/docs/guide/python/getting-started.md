@@ -72,4 +72,7 @@ if result.diff_pixels > 0 and result.diff_encoded is not None:
   [Migrate SSIM from scikit-image](./migrate-from-scikit-image).
 - If you compute perceptual hashes with imagehash, read
   [Migrate from imagehash](./migrate-from-imagehash).
+- If you merge, split, or rotate PDF pages with pypdf or PyMuPDF, read
+  [Migrate from pypdf](./migrate-from-pypdf) or
+  [Migrate from PyMuPDF](./migrate-from-pymupdf).
 - Read [Development](../development) to build anyformat from source.

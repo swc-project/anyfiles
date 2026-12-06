@@ -54,7 +54,11 @@ and the page rotations. It keeps the outlines, links, page labels, and form
 fields of the copied pages, and it opens encrypted files. It replaces the
 page operations of pdf-lib in Node.js and of pypdf in Python, and it releases
 the GIL, so Python threads process files in parallel. See the
-[PDF API reference](https://anyformat.swc.rs/api/pdf).
+[PDF API reference](https://anyformat.swc.rs/api/pdf),
+[Migrate from pdf-lib](https://anyformat.swc.rs/guide/node/migrate-from-pdf-lib),
+[Migrate from pdf-merger-js](https://anyformat.swc.rs/guide/node/migrate-from-pdf-merger-js),
+[Migrate from pypdf](https://anyformat.swc.rs/guide/python/migrate-from-pypdf),
+and [Migrate from PyMuPDF](https://anyformat.swc.rs/guide/python/migrate-from-pymupdf).
 
 The Rust crates are not published to crates.io yet.
 

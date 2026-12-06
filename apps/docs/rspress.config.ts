@@ -43,6 +43,14 @@ export default defineConfig({
               text: 'Migrate from music-metadata',
               link: '/guide/node/migrate-from-music-metadata',
             },
+            {
+              text: 'Migrate from pdf-lib',
+              link: '/guide/node/migrate-from-pdf-lib',
+            },
+            {
+              text: 'Migrate from pdf-merger-js',
+              link: '/guide/node/migrate-from-pdf-merger-js',
+            },
           ],
         },
         {
@@ -68,6 +76,14 @@ export default defineConfig({
             {
               text: 'Migrate from mutagen',
               link: '/guide/python/migrate-from-mutagen',
+            },
+            {
+              text: 'Migrate from pypdf',
+              link: '/guide/python/migrate-from-pypdf',
+            },
+            {
+              text: 'Migrate from PyMuPDF',
+              link: '/guide/python/migrate-from-pymupdf',
             },
           ],
         },

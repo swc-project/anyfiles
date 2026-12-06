@@ -62,7 +62,12 @@ and rotates the pages of PDF files, and reads the page count, the page
 boxes, and the page rotations. It keeps the outlines, links, page labels,
 and form fields of the copied pages, and it opens encrypted files. It
 replaces the page operations of pdf-lib in Node.js and of pypdf in Python.
-See [Page functions](../api/pdf#page-functions).
+See [Page functions](../api/pdf#page-functions) and the migration guides:
+
+- Node.js: [Migrate from pdf-lib](./node/migrate-from-pdf-lib) and
+  [Migrate from pdf-merger-js](./node/migrate-from-pdf-merger-js).
+- Python: [Migrate from pypdf](./python/migrate-from-pypdf) and
+  [Migrate from PyMuPDF](./python/migrate-from-pymupdf).
 
 Decoding, encoding, and conversion will be added to the other families.
 
