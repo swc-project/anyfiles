@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyformat_pdf::{
     CopyOptions, ErrorKind, FormFields, MergeOptions, PageAngles, PageRange, Part, Password,
@@ -641,6 +641,42 @@ const NOT_A_PATH: &[(&str, &str)] = &[
     ),
 ];
 
+/// Tells if `text` starts with `prefix`. The URL schemes (`data:`,
+/// `http://`, `https://`) are compared without regard to ASCII case, as
+/// URLs compare them and as the Node.js binding does.
+fn has_prefix(text: &str, prefix: &str) -> bool {
+    if prefix.ends_with(':') || prefix.ends_with("//") {
+        text.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    } else {
+        text.starts_with(prefix)
+    }
+}
+
+/// Makes `path` absolute and removes `.` and `..` components without
+/// reading the file system, as `os.path.abspath` does, so that `in.pdf`,
+/// `./in.pdf`, and `dir/../in.pdf` are the same source. Symbolic links are
+/// not resolved.
+fn source_key(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut key = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(
+                    key.components().next_back(),
+                    None | Some(Component::RootDir | Component::Prefix(_))
+                ) {
+                    key.pop();
+                }
+            }
+            component => key.push(component),
+        }
+    }
+    key
+}
+
 static MEMORYVIEW: PyOnceLock<Py<PyType>> = PyOnceLock::new();
 
 /// Returns a `memoryview` of `data`, or `None` when `data` does not support
@@ -684,7 +720,7 @@ fn source<'py>(
         let text = text.to_string_lossy();
         if let Some((prefix, hint)) = NOT_A_PATH
             .iter()
-            .find(|(prefix, _)| text.starts_with(prefix))
+            .find(|(prefix, _)| has_prefix(&text, prefix))
         {
             return Err(SourceError::Value(format!(
                 "a str is a file path, and this str starts with '{prefix}': {hint}. To pass a path that starts with '{prefix}', pass a pathlib.Path or write './' in front of it"
@@ -1307,7 +1343,7 @@ fn merge_pdfs<'py>(
                 sources.len() - 1
             }
             Source::Path(path) => {
-                let key = std::path::absolute(&path).unwrap_or_else(|_| path.clone());
+                let key = source_key(&path);
                 *by_path.entry(key).or_insert_with(|| {
                     sources.push(MergeSource::Path {
                         path,

@@ -250,8 +250,7 @@ message tells what to pass:
 
 To pass a path that starts with one of these prefixes, write `./` in front of
 it, or pass `pathToFileURL(path)` in Node.js or a `pathlib.Path` in Python.
-In Node.js, the `data:`, `http://`, and `https://` prefixes are not
-case-sensitive. In Python, they are case-sensitive.
+The `data:`, `http://`, and `https://` prefixes are not case-sensitive.
 
 A call reads each path completely into memory, as `fs.readFile` and
 `open().read()` do, and closes the file before it opens the next path. It
@@ -733,11 +732,10 @@ out = anyformat_pdf.merge_pdfs([PdfPart(data, pages=[]), other, PdfPart(data, pa
 The functions read and parse each source once. Two parts have the same
 source when their `data` is the same object (Node.js: the same `Uint8Array`
 or `ArrayBuffer`; Python: `is`), or the same path after it is made absolute.
-Symbolic links are not resolved, so `in.pdf` and `./in.pdf` are the same
-source. Node.js removes `..` segments from a path before the comparison
-(`path.resolve`). Python keeps them on Linux and macOS, so `dir/../in.pdf`
-and `in.pdf` are two sources there. Different buffer objects are different
-sources, also when their bytes are equal.
+The `.` and `..` segments are removed, as `path.resolve` and
+`os.path.abspath` do, but symbolic links are not resolved, so `in.pdf`,
+`./in.pdf`, and `dir/../in.pdf` are the same source. Different buffer
+objects are different sources, also when their bytes are equal.
 
 The copies of the pages of one source share their content streams and
 resources in the output.

@@ -446,6 +446,8 @@ def test_directory_path(tmp_path: Path) -> None:
         ("data:application/pdf;base64,JVBERi0x", 'base64.b64decode(text.partition(",")[2])'),
         ("http://example.com/a.pdf", "urllib.request.urlopen(url).read()"),
         ("https://example.com/a.pdf", "urllib.request.urlopen(url).read()"),
+        ("HTTPS://example.com/a.pdf", "urllib.request.urlopen(url).read()"),
+        ("Data:application/pdf;base64,JVBERi0x", 'base64.b64decode(text.partition(",")[2])'),
     ],
 )
 def test_strings_that_are_not_paths(text: str, hint: str) -> None:
@@ -861,8 +863,12 @@ def test_source_identity_by_object() -> None:
 def test_source_identity_by_absolute_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     Path("in.pdf").write_bytes(make_pdf(((612, 792),), tag="path"))
-    out = anyformat_pdf.merge_pdfs(["in.pdf", "./in.pdf", Path("in.pdf"), tmp_path / "in.pdf"], object_streams=False)
-    assert page_count(out) == 4
+    Path("dir").mkdir()
+    out = anyformat_pdf.merge_pdfs(
+        ["in.pdf", "./in.pdf", Path("in.pdf"), tmp_path / "in.pdf", "dir/../in.pdf"],
+        object_streams=False,
+    )
+    assert page_count(out) == 5
     assert count_streams(out, "path") == 1
 
 
