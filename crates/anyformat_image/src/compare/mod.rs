@@ -761,10 +761,7 @@ pub fn compare_images(
         });
     }
 
-    // Decode the two inputs in parallel.
-    let (a, b) = rayon::join(|| a.load(&options.decode), || b.load(&options.decode));
-    let a = a.map_err(|error| error.in_input(CompareInput::A))?;
-    let b = b.map_err(|error| error.in_input(CompareInput::B))?;
+    let (a, b) = ImageInput::load_pair(a, b, &options.decode)?;
     let mut diff = match options.diff {
         DiffOutput::None => None,
         DiffOutput::Raw | DiffOutput::Encoded(_) => {

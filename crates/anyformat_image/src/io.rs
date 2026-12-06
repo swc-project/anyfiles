@@ -2,7 +2,7 @@
 //! image: a raw image or an encoded file.
 
 use crate::codec::{DecodeOptions, EncodeOptions, decode, encode};
-use crate::error::ImageError;
+use crate::error::{CompareInput, ImageError};
 use crate::raw::{RawImage, RawImageRef};
 
 /// An input image: a raw image or an encoded file.
@@ -22,6 +22,20 @@ impl<'a> ImageInput<'a> {
             Self::Raw(image) => Ok(LoadedImage::Borrowed(image)),
             Self::Encoded(data) => Ok(LoadedImage::Owned(decode(data, options)?.image)),
         }
+    }
+
+    /// Returns the pixels of the two inputs of a comparison, `a` and `b`.
+    /// Decodes the encoded files in parallel. An error says which input it
+    /// comes from.
+    pub fn load_pair(
+        a: Self,
+        b: Self,
+        options: &DecodeOptions,
+    ) -> Result<(LoadedImage<'a>, LoadedImage<'a>), ImageError> {
+        let (a, b) = rayon::join(|| a.load(options), || b.load(options));
+        let a = a.map_err(|error| error.in_input(CompareInput::A))?;
+        let b = b.map_err(|error| error.in_input(CompareInput::B))?;
+        Ok((a, b))
     }
 }
 

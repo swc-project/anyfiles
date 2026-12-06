@@ -21,7 +21,7 @@ use fearless_simd::{Level, Simd, dispatch};
 use rayon::prelude::*;
 
 use crate::codec::DecodeOptions;
-use crate::error::{CompareInput, ImageError};
+use crate::error::ImageError;
 use crate::io::ImageInput;
 use crate::raw::{PixelFormat, RawImage, RawImageRef, alloc_data};
 
@@ -176,9 +176,7 @@ pub fn ssim_images(
     b: ImageInput<'_>,
     options: &SsimOptions,
 ) -> Result<SsimResult, ImageError> {
-    let (a, b) = rayon::join(|| a.load(&options.decode), || b.load(&options.decode));
-    let a = a.map_err(|error| error.in_input(CompareInput::A))?;
-    let b = b.map_err(|error| error.in_input(CompareInput::B))?;
+    let (a, b) = ImageInput::load_pair(a, b, &options.decode)?;
     ssim(a.image(), b.image(), options.map)
 }
 
@@ -438,7 +436,7 @@ impl Filter<'_> {
 mod tests {
     use super::*;
     use crate::codec::{EncodeOptions, encode};
-    use crate::error::Dimensions;
+    use crate::error::{CompareInput, Dimensions};
 
     /// A random number generator with a fixed seed.
     struct Lcg(u64);
