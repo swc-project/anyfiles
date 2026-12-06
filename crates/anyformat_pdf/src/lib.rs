@@ -15,9 +15,11 @@ mod selection;
 #[cfg(test)]
 mod test_pdf;
 mod tree;
+mod write;
 
 pub use error::{Error, ErrorKind, Result};
 pub use info::{PageBox, PageInfo, PdfInfo, Rect, read_pdf_info};
 pub use load::Password;
 pub use ranges::{MAX_PAGE_COUNT, parse_page_ranges};
 pub use selection::{PageRange, SelectionItem, has_page_index, resolve_selection};
+pub use write::WriteOptions;
