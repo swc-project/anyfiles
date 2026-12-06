@@ -20,10 +20,24 @@
 //!   first page of the output with one of its widgets, in the order of the
 //!   page's `/Annots`.
 //! - **Name conflicts.** A top-level field of an instance whose name a
-//!   field of another instance already has in the output is renamed: its
-//!   `/T` gets the suffix `_2`, or the next free number. All top-level
-//!   fields with one name in one instance get the same new name, and the
+//!   field of another instance already has in the output conflicts. The
 //!   fields of one instance never conflict with each other.
+//! - **`'rename'`.** The `/T` of the later top-level field gets the suffix
+//!   `_2`, or the next free number. All top-level fields with one name in
+//!   one instance get the same new name, so a flat radio-button group stays
+//!   one group.
+//! - **`'join'`.** The later field joins the first field with the name,
+//!   which keeps its value and its entries. When both are terminal fields
+//!   (fields whose kids are widgets, or that are their own widget), the
+//!   widgets of the later field become kids of the first field; a widget
+//!   that was its own field loses its field entries. When the first field
+//!   is its own widget, it is split first: a new field object takes the
+//!   field entries, and the widget becomes its first kid, also in a base
+//!   document. When both are parent fields, each kid of the later field
+//!   joins the kid of the first field with the same name, or becomes a new
+//!   kid of the first field. When the shapes differ (a terminal field
+//!   against a parent field, at any level), the fields cannot be one field,
+//!   and the later field is renamed as with `'rename'`.
 //! - **Output objects.** The engine writes each field that is not a widget
 //!   itself, with new `/Parent` and `/Kids`. The main instance of a scope
 //!   registers its fields in the scope ([`Scope::objects`]), so that other
@@ -31,7 +45,9 @@
 //!   tree are in [`Scope::removed`]. The widgets are annotations of the
 //!   pages: `copy_page` applies a [`WidgetEdit`] to each widget copy, which
 //!   sets its `/Parent` (and `/T`, for a renamed field that is its own
-//!   widget).
+//!   widget), and removes the field entries of a widget that joins another
+//!   field. A field that joins another field is not written; the main
+//!   instance maps its id to the field that it joins.
 //! - **The form.** The output `/AcroForm` is a copy of the base form (its
 //!   settings, for example `/SigFlags`), or a new dictionary, with the new
 //!   `/Fields`. The output has no `/AcroForm` when it has no fields and the
@@ -50,11 +66,64 @@ pub(crate) use self::tree::FieldTree;
 use super::names::suffixed;
 use super::{Copier, Occurrence, remove_key};
 use crate::error::Result;
+use crate::merge::FormFields;
+use crate::tree::resolve;
+
+/// The entries of a field dictionary that a widget does not have: the
+/// entries of all fields, of variable-text fields, of choice fields, of
+/// text fields, and of signature fields (ISO 32000-2, 12.7.4). `/T`,
+/// `/Parent`, `/Kids`, and `/AA` are handled on their own.
+const FIELD_KEYS: [&[u8]; 16] = [
+    b"FT", b"Ff", b"V", b"DV", b"DA", b"DR", b"Q", b"DS", b"RV", b"Opt", b"TI", b"TU", b"TM",
+    b"MaxLen", b"Lock", b"SV",
+];
+
+/// The triggers of a field's `/AA`: keystroke, format, validate, and
+/// calculate. The other triggers belong to the widget annotation.
+const FIELD_TRIGGERS: [&[u8]; 4] = [b"K", b"F", b"V", b"C"];
+
+/// Splits a field dictionary that is also a widget (or a widget that joins
+/// another field) into its field entries, which the function returns, and
+/// its widget entries, which stay in `dict`. `/AA` is resolved in `doc`
+/// and split by trigger.
+fn split_field_entries(dict: &mut Dictionary, doc: &lopdf::Document) -> Dictionary {
+    let mut field = Dictionary::new();
+    if let Some(title) = remove_key(dict, b"T") {
+        field.set("T", title);
+    }
+    for key in FIELD_KEYS {
+        if let Some(value) = remove_key(dict, key) {
+            field.set(key, value);
+        }
+    }
+    if let Ok(actions) = dict.get(b"AA")
+        && let Object::Dictionary(actions) = resolve(doc, actions).1
+    {
+        let mut widget = actions.clone();
+        let mut own = Dictionary::new();
+        for key in FIELD_TRIGGERS {
+            if let Some(action) = remove_key(&mut widget, key) {
+                own.set(key, action);
+            }
+        }
+        if !own.is_empty() {
+            field.set("AA", own);
+            if widget.is_empty() {
+                remove_key(dict, b"AA");
+            } else {
+                dict.set("AA", widget);
+            }
+        }
+    }
+    field
+}
 
 /// What the form step changes on the copy of a widget annotation (see
 /// `copy_page`).
 #[derive(Debug, Default)]
 pub(super) struct WidgetEdit {
+    /// Remove the field entries: the widget is now a kid of another field.
+    pub(super) strip: bool,
     /// The parent field, or `None` for a top-level field.
     pub(super) parent: Option<ObjectId>,
     /// The new partial name of a renamed field.
@@ -64,8 +133,16 @@ pub(super) struct WidgetEdit {
 }
 
 impl WidgetEdit {
-    /// Applies the edit to the copy of a widget, after its references are
-    /// mapped.
+    /// Applies the first part of the edit to the copy of a widget, before
+    /// its references are mapped. `doc` is the source.
+    pub(super) fn prepare(&self, annot: &mut Dictionary, doc: &lopdf::Document) {
+        if self.strip {
+            split_field_entries(annot, doc);
+        }
+    }
+
+    /// Applies the rest of the edit to the copy of a widget, after its
+    /// references are mapped.
     pub(super) fn apply(self, annot: &mut Dictionary) {
         match self.parent {
             Some(parent) => annot.set("Parent", parent),
@@ -105,8 +182,19 @@ struct Instance {
 enum OutKid {
     /// Another output field.
     Field(usize),
-    /// The copy of a widget.
-    Widget(ObjectId),
+    /// The copy of a widget, and whether it loses its field entries.
+    Widget(ObjectId, bool),
+}
+
+/// The shape of an output field, for `'join'`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    /// Its kids are widgets, or it is its own widget, or it has no kids.
+    Terminal,
+    /// Its kids are fields.
+    Parent,
+    /// Both.
+    Mixed,
 }
 
 /// A field of the output.
@@ -120,12 +208,17 @@ struct OutField {
     kids: Vec<OutKid>,
     /// The copy of the widget of a field that is its own widget.
     widget: Option<ObjectId>,
+    /// true when `'join'` splits the field from its own widget.
+    split: bool,
+    /// The field that this field joins.
+    joined: Option<usize>,
     /// The id of the field in the output.
     id: ObjectId,
 }
 
 /// The output form while the engine builds it.
 struct Form<'s, 'a> {
+    mode: FormFields,
     trees: Vec<&'s FieldTree<'a>>,
     docs: Vec<&'a lopdf::Document>,
     instances: Vec<Instance>,
@@ -193,8 +286,7 @@ impl Form<'_, '_> {
         let Some(name) = self.trees[scope].nodes[root].title(self.docs[scope]) else {
             return;
         };
-        let state = &mut self.instances[instance];
-        if let Some(new) = state.renames.get(&name) {
+        if let Some(new) = self.instances[instance].renames.get(&name) {
             self.fields[field].title = Some(new.clone());
             return;
         }
@@ -203,7 +295,11 @@ impl Form<'_, '_> {
                 self.used.insert(name, (instance, field));
             }
             Some(&(owner, _)) if owner == instance => {}
+            Some(&(_, first)) if self.mode == FormFields::Join && self.joinable(first, field) => {
+                self.join(first, field);
+            }
             Some(_) => {
+                let state = &mut self.instances[instance];
                 let new = (2..)
                     .map(|n| suffixed(&name, n))
                     .find(|new| !self.used.contains_key(new) && !state.names.contains(new))
@@ -213,6 +309,113 @@ impl Form<'_, '_> {
                 self.fields[field].title = Some(new);
             }
         }
+    }
+
+    /// The partial name of an output field.
+    fn title(&self, field: usize) -> Option<Vec<u8>> {
+        let field = &self.fields[field];
+        let scope = self.instances[field.instance].scope;
+        field
+            .title
+            .clone()
+            .or_else(|| self.trees[scope].nodes[field.node].title(self.docs[scope]))
+    }
+
+    /// The kid of an output field with the partial name `name`.
+    fn kid_named(&self, field: usize, name: &[u8]) -> Option<usize> {
+        self.fields[field].kids.iter().find_map(|&kid| match kid {
+            OutKid::Field(kid) if self.title(kid).as_deref() == Some(name) => Some(kid),
+            _ => None,
+        })
+    }
+
+    fn shape(&self, field: usize) -> Shape {
+        let field = &self.fields[field];
+        let fields = field.kids.iter().any(|kid| matches!(kid, OutKid::Field(_)));
+        let widgets = field.widget.is_some()
+            || field
+                .kids
+                .iter()
+                .any(|kid| matches!(kid, OutKid::Widget(..)));
+        match (fields, widgets) {
+            (false, _) => Shape::Terminal,
+            (true, false) => Shape::Parent,
+            (true, true) => Shape::Mixed,
+        }
+    }
+
+    /// true when the field `later` can join the field `first`: the fields
+    /// and their kids with the same names have the same shapes.
+    fn joinable(&self, first: usize, later: usize) -> bool {
+        let mut stack = vec![(first, later)];
+        while let Some((first, later)) = stack.pop() {
+            let shape = self.shape(later);
+            if shape != self.shape(first) || shape == Shape::Mixed {
+                return false;
+            }
+            for &kid in &self.fields[later].kids {
+                if let OutKid::Field(kid) = kid
+                    && let Some(name) = self.title(kid)
+                    && let Some(match_) = self.kid_named(first, &name)
+                {
+                    stack.push((match_, kid));
+                }
+            }
+        }
+        true
+    }
+
+    /// Joins the field `later` to the field `first` (see [`joinable`]).
+    ///
+    /// [`joinable`]: Self::joinable
+    fn join(&mut self, first: usize, later: usize) {
+        let mut stack = vec![(first, later)];
+        while let Some((first, later)) = stack.pop() {
+            self.fields[later].joined = Some(first);
+            if self.shape(later) == Shape::Terminal {
+                let target = &mut self.fields[first];
+                if let Some(widget) = target.widget
+                    && !target.split
+                {
+                    // The first field becomes a parent of its own widget.
+                    target.split = true;
+                    target.kids.insert(0, OutKid::Widget(widget, true));
+                }
+                let mut widgets: Vec<OutKid> = self.fields[later]
+                    .widget
+                    .map(|widget| OutKid::Widget(widget, true))
+                    .into_iter()
+                    .collect();
+                widgets.extend(self.fields[later].kids.iter().copied());
+                self.fields[first].kids.extend(widgets);
+                continue;
+            }
+            let kids = self.fields[later].kids.clone();
+            for kid in kids {
+                let OutKid::Field(kid) = kid else {
+                    continue;
+                };
+                match self
+                    .title(kid)
+                    .and_then(|name| self.kid_named(first, &name))
+                {
+                    Some(match_) => stack.push((match_, kid)),
+                    None => {
+                        self.fields[kid].parent = Some(first);
+                        self.fields[first].kids.push(OutKid::Field(kid));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The field that `field` is in the output: itself, or the field that
+    /// it joins.
+    fn target(&self, mut field: usize) -> usize {
+        while let Some(first) = self.fields[field].joined {
+            field = first;
+        }
+        field
     }
 
     /// Adds the output fields of the kept nodes of `root` and below, and
@@ -235,6 +438,8 @@ impl Form<'_, '_> {
                     parent,
                     kids: Vec::new(),
                     widget,
+                    split: false,
+                    joined: None,
                     id: (0, 0),
                 });
                 if let Some(parent) = parent {
@@ -250,7 +455,7 @@ impl Form<'_, '_> {
                 );
                 self.instances[instance].out.insert(node, index);
             } else if let (Some(parent), Some(widget)) = (parent, widget) {
-                self.fields[parent].kids.push(OutKid::Widget(widget));
+                self.fields[parent].kids.push(OutKid::Widget(widget, false));
             }
         }
         first
@@ -263,9 +468,14 @@ impl<'s, 'a> Copier<'s, 'a> {
     /// annotations of the occurrences are planned and before the pages are
     /// copied: it registers the fields in the scopes, and the edits of the
     /// widget copies.
-    pub(super) fn forms(&mut self, occurrences: &[Occurrence<'a>]) -> Result<Option<ObjectId>> {
+    pub(super) fn forms(
+        &mut self,
+        occurrences: &[Occurrence<'a>],
+        mode: FormFields,
+    ) -> Result<Option<ObjectId>> {
         let scope_count = self.scopes.len();
         let mut form = Form {
+            mode,
             trees: (0..scope_count)
                 .map(|scope| &self.source(scope).fields)
                 .collect(),
@@ -347,9 +557,11 @@ impl<'s, 'a> Copier<'s, 'a> {
     /// the widgets.
     fn write_fields(&mut self, form: &mut Form<'s, 'a>, main: &[usize]) -> Result<()> {
         for index in 0..form.fields.len() {
-            form.fields[index].id = match form.fields[index].widget {
-                Some(widget) => widget,
-                None => self.alloc()?,
+            let field = &form.fields[index];
+            form.fields[index].id = match field.widget {
+                _ if field.joined.is_some() => (0, 0),
+                Some(widget) if !field.split => widget,
+                _ => self.alloc()?,
             };
         }
         for (scope, &instance) in main.iter().enumerate() {
@@ -361,9 +573,8 @@ impl<'s, 'a> Copier<'s, 'a> {
                 }
                 match state.out.get(&index) {
                     Some(&field) => {
-                        self.scopes[scope]
-                            .objects
-                            .insert(node.id, form.fields[field].id);
+                        let id = form.fields[form.target(field)].id;
+                        self.scopes[scope].objects.insert(node.id, id);
                     }
                     None => {
                         self.scopes[scope].removed.insert(node.id);
@@ -373,17 +584,21 @@ impl<'s, 'a> Copier<'s, 'a> {
         }
         for index in 0..form.fields.len() {
             let field = &form.fields[index];
+            if field.joined.is_some() {
+                continue;
+            }
             let id = field.id;
             let parent = field.parent.map(|parent| form.fields[parent].id);
             let mut kids = Vec::with_capacity(field.kids.len());
             for &kid in &field.kids {
                 match kid {
                     OutKid::Field(kid) => kids.push(form.fields[kid].id),
-                    OutKid::Widget(widget) => {
+                    OutKid::Widget(widget, strip) => {
                         kids.push(widget);
                         self.widget_edits.insert(
                             widget,
                             WidgetEdit {
+                                strip,
                                 parent: Some(id),
                                 ..WidgetEdit::default()
                             },
@@ -392,17 +607,22 @@ impl<'s, 'a> Copier<'s, 'a> {
                 }
             }
             let title = field.title.clone();
-            if field.widget.is_some() {
+            if field.widget.is_some() && !field.split {
                 let edit = WidgetEdit {
                     parent,
                     title,
                     kids: (!kids.is_empty()).then_some(kids),
+                    ..WidgetEdit::default()
                 };
                 self.widget_edits.insert(id, edit);
                 continue;
             }
             let scope = form.instances[field.instance].scope;
             let mut dict = form.trees[scope].nodes[field.node].dict.clone();
+            if field.split {
+                // The field entries of a field that was its own widget.
+                dict = split_field_entries(&mut dict, form.docs[scope]);
+            }
             remove_key(&mut dict, b"Parent");
             remove_key(&mut dict, b"Kids");
             let mut object = Object::Dictionary(dict);
@@ -452,6 +672,7 @@ impl<'s, 'a> Copier<'s, 'a> {
             let fields = form
                 .top
                 .iter()
+                .filter(|&&field| form.fields[field].joined.is_none())
                 .map(|&field| Object::Reference(form.fields[field].id))
                 .collect();
             dict.set("Fields", Object::Array(fields));
@@ -466,7 +687,7 @@ mod tests {
     use lopdf::{Document, Object, ObjectId};
 
     use super::super::testing::{Output, merge, part, select};
-    use crate::merge::Part;
+    use crate::merge::{CopyOptions, FormFields, MergeOptions, Part, merge_pdfs};
     use crate::test_pdf::PdfBuilder;
 
     /// A terminal field of an output: its full name, its value, and the
@@ -873,6 +1094,215 @@ mod tests {
         // lopdf reads the same tree.
         let doc = Document::load_mem(&out).unwrap();
         assert_eq!(doc.get_pages().len(), 2);
+    }
+
+    /// `merge_pdfs` with `formFields: 'join'`.
+    pub(crate) fn join(sources: &[&[u8]], parts: &[Part], base: Option<i64>) -> Vec<u8> {
+        let options = MergeOptions {
+            base,
+            copy: CopyOptions {
+                form_fields: FormFields::Join,
+                ..CopyOptions::default()
+            },
+        };
+        merge_pdfs(sources, parts, &options).unwrap()
+    }
+
+    /// The field dictionary with the full name `name` (dot-separated).
+    pub(crate) fn field<'o>(output: &'o Output, name: &str) -> &'o lopdf::Dictionary {
+        let mut items: &[Object] = acroform(output).get(b"Fields").unwrap().as_array().unwrap();
+        let mut found = None;
+        for part in name.split('.') {
+            let dict = items
+                .iter()
+                .map(|item| output.deref(item).as_dict().unwrap())
+                .find(|dict| {
+                    dict.get(b"T").ok().and_then(|t| t.as_str().ok()) == Some(part.as_bytes())
+                })
+                .unwrap_or_else(|| panic!("no field {name}"));
+            found = Some(dict);
+            items = dict
+                .get(b"Kids")
+                .map_or(&[][..], |kids| kids.as_array().unwrap().as_slice());
+        }
+        found.unwrap()
+    }
+
+    #[test]
+    fn joins_fields_with_the_same_name() {
+        let data = form();
+        let other = form();
+        let out = join(
+            &[&data, &other],
+            &[part(0, &[0, 1]), part(1, &[0, 1])],
+            None,
+        );
+        let output = Output::new(&out);
+        assert_eq!(
+            terminals(&output),
+            [
+                terminal("name", text("Ann"), &[0, 2]),
+                terminal("check", name("Yes"), &[0, 1, 2, 3]),
+                terminal("group.a", text("x"), &[1, 3]),
+            ]
+        );
+        assert_eq!(
+            acroform(&output)
+                .get(b"Fields")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        // `name` was its own widget: the field took its field entries, and
+        // the widgets keep their widget entries.
+        let name_field = field(&output, "name");
+        assert!(!name_field.has(b"Subtype"));
+        assert!(name_field.has(b"FT"));
+        for kid in name_field.get(b"Kids").unwrap().as_array().unwrap() {
+            let widget = output.deref(kid).as_dict().unwrap();
+            assert!(widget.has(b"Rect"));
+            for key in [b"T".as_slice(), b"FT", b"V"] {
+                assert!(!widget.has(key));
+            }
+        }
+        // `group.a` was split too. Its action to page 0 of each source is a
+        // widget trigger, so it stays on each widget.
+        let a = field(&output, "group.a");
+        assert!(!a.has(b"AA"));
+        let kids = a.get(b"Kids").unwrap().as_array().unwrap();
+        let pages: Vec<_> = kids
+            .iter()
+            .map(|kid| {
+                let widget = output.deref(kid).as_dict().unwrap();
+                let actions = widget.get(b"AA").unwrap().as_dict().unwrap();
+                let action = actions.get(b"U").unwrap().as_dict().unwrap();
+                let dest = action.get(b"D").unwrap().as_array().unwrap();
+                output.page_index(&dest[0]).unwrap()
+            })
+            .collect();
+        assert_eq!(pages, [0, 2]);
+
+        // A repeated page of a base document: the base field is split too.
+        let out = join(&[&data], &[part(0, &[0, 0])], Some(0));
+        let output = Output::new(&out);
+        assert_eq!(
+            terminals(&output),
+            [
+                terminal("name", text("Ann"), &[0, 1]),
+                terminal("check", name("Yes"), &[0, 1]),
+                terminal("hidden", text("h"), &[]),
+            ]
+        );
+    }
+
+    /// One page with the text field `group` (its own widget) and the field
+    /// `other.b` with the trigger `/K` and the widget trigger `/E`.
+    fn other_shapes() -> Vec<u8> {
+        PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R 11 0 R] >> >>",
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R /Annots [10 0 R 12 0 R] >>")
+            .object(
+                10,
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (group) /V (t) /P 3 0 R >>",
+            )
+            .object(11, "<< /T (other) /Kids [12 0 R] >>")
+            .object(
+                12,
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (b) /Parent 11 0 R /P 3 0 R \
+                 /AA << /K << /S /JavaScript /JS (k) >> /E << /S /JavaScript /JS (e) >> >> >>",
+            )
+            .build("/Root 1 0 R")
+    }
+
+    #[test]
+    fn renames_fields_that_cannot_join() {
+        let data = form();
+        let other = other_shapes();
+        let out = join(
+            &[&data, &other],
+            &[part(0, &[1]), part(1, &[0]), part(1, &[0])],
+            None,
+        );
+        let output = Output::new(&out);
+        assert_eq!(
+            terminals(&output),
+            [
+                terminal("check", name("Yes"), &[0]),
+                terminal("group.a", text("x"), &[0]),
+                // A text field cannot join a parent field.
+                terminal("group_2", text("t"), &[1]),
+                // The later occurrence joins `other`, but not `group`.
+                terminal("other.b", None, &[1, 2]),
+                terminal("group_3", text("t"), &[2]),
+            ]
+        );
+        // The split field takes the field trigger, and the widgets keep
+        // the annotation trigger.
+        let b = field(&output, "other.b");
+        let actions = b.get(b"AA").unwrap().as_dict().unwrap();
+        assert_eq!(
+            actions.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
+            [b"K".to_vec()]
+        );
+        for kid in b.get(b"Kids").unwrap().as_array().unwrap() {
+            let widget = output.deref(kid).as_dict().unwrap();
+            let actions = widget.get(b"AA").unwrap().as_dict().unwrap();
+            let keys: Vec<_> = actions.iter().map(|(k, _)| k.clone()).collect();
+            assert_eq!(keys, [b"E".to_vec()]);
+        }
+        // `group_2` got the next free name, as with 'rename'.
+        let renamed = field(&output, "group_2");
+        assert!(renamed.has(b"Subtype"));
+    }
+
+    #[test]
+    fn moves_new_kids_into_the_first_field() {
+        // `group` of the first source has the kid `a`; the second has `a`
+        // and `c`.
+        let first = form();
+        let second = PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R] >> >>",
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R /Annots [11 0 R 12 0 R] >>")
+            .object(10, "<< /T (group) /Kids [11 0 R 12 0 R] >>")
+            .object(
+                11,
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (c) /V (y) /Parent 10 0 R /P 3 0 R >>",
+            )
+            .object(
+                12,
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /V (z) /Parent 10 0 R /P 3 0 R >>",
+            )
+            .build("/Root 1 0 R");
+        let out = join(&[&first, &second], &[part(0, &[1]), part(1, &[0])], Some(0));
+        let output = Output::new(&out);
+        assert_eq!(
+            terminals(&output),
+            [
+                terminal("check", name("Yes"), &[0]),
+                terminal("group.a", text("x"), &[0, 1]),
+                terminal("group.c", text("y"), &[1]),
+                terminal("hidden", text("h"), &[]),
+            ]
+        );
+        assert_eq!(
+            acroform(&output)
+                .get(b"Fields")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
     }
 
     #[test]

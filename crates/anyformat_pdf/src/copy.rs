@@ -72,10 +72,9 @@
 //! - **Form fields.** The form is built first, before the other
 //!   structures: the fields whose widgets are on pages in the output are
 //!   copied, the widgets of each later occurrence of a page get their own
-//!   fields, and fields whose names conflict are renamed (see `forms`).
-//!   `copy_page` applies the edits of the form step to each widget copy.
-//!
-//! The `formFields` option is still to come (`TODO(layer 5)`).
+//!   fields, and fields whose names conflict are renamed or joined, as the
+//!   `formFields` option says (see `forms`). `copy_page` applies the edits
+//!   of the form step to each widget copy.
 
 mod actions;
 mod analysis;
@@ -100,6 +99,7 @@ use self::forms::WidgetEdit;
 use self::names::{Namespace, suffixed};
 use crate::error::{Error, Result};
 use crate::info::read_rotation;
+use crate::merge::FormFields;
 use crate::rotate::{RotateMode, rotated};
 use crate::tree::{Inheritable, PageRef, get};
 use crate::write::{
@@ -133,8 +133,9 @@ pub(crate) struct Plan<'p> {
     /// The part of the base document.
     pub(crate) base: Option<usize>,
     /// Keep the page labels.
-    // TODO(layer 5): the `formFields` option.
     pub(crate) page_labels: bool,
+    /// What to do with form fields whose names conflict.
+    pub(crate) form_fields: FormFields,
 }
 
 /// Copies the pages of `plan` and writes the output file with `options`.
@@ -219,7 +220,7 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
     let data = DocumentData {
         // The form first: it registers its fields, which other structures
         // can refer to.
-        form: copier.forms(&occurrences)?,
+        form: copier.forms(&occurrences, plan.form_fields)?,
         // The structure tree first: the outline needs its removed elements.
         structure: copier.structure()?,
         threads: copier.threads()?,
@@ -617,6 +618,9 @@ impl<'s, 'a> Copier<'s, 'a> {
             // The form step decides the field of each widget copy.
             let edit = self.widget_edits.remove(&out);
             let mut annot = dict.clone();
+            if let Some(edit) = &edit {
+                edit.prepare(&mut annot, doc);
+            }
             let had_page = annot.has(b"P");
             if !tagged {
                 remove_key(&mut annot, b"StructParent");

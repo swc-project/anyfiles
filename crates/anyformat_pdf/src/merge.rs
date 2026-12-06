@@ -198,6 +198,7 @@ pub fn merge_pdfs(sources: &[&[u8]], parts: &[Part], options: &MergeOptions) -> 
             parts: &plans,
             base,
             page_labels: options.copy.page_labels,
+            form_fields: options.copy.form_fields,
         };
         copy_and_write(&sources, plan, &options.copy.write)
     })
@@ -318,6 +319,7 @@ pub(crate) fn copy_one(
         parts: &parts,
         base: base.then_some(0),
         page_labels: options.page_labels,
+        form_fields: options.form_fields,
     };
     copy_and_write(std::slice::from_ref(source), plan, &options.write)
 }
