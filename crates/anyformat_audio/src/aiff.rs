@@ -51,6 +51,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let mut common = None;
     let mut sound_len = None;
     let mut text = ParsedBlock::new(TagBlockKind::AiffText, None);
+    // The index of the text block in the blocks of the file: the place of
+    // the first text chunk.
+    let mut text_index = None;
     while let Some(&[a, b, c, d, s0, s1, s2, s3]) = cx.input.peek(pos, 8)?.get(..8) {
         let id = [a, b, c, d];
         let size = u64::from(u32::from_be_bytes([s0, s1, s2, s3]));
@@ -68,6 +71,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
                     b"(c) " => TagKey::Copyright,
                     _ => TagKey::Comment,
                 };
+                text_index.get_or_insert(cx.blocks.len());
                 push(&mut text.tags, tag_key, &value);
                 text.push_entry(&key, [value]);
             }
@@ -76,8 +80,8 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         }
         pos = body + size + (size & 1);
     }
-    if !text.block.entries.is_empty() {
-        cx.blocks.push(text);
+    if let Some(index) = text_index {
+        cx.blocks.insert(index, text);
     }
     let Some(common) = common else {
         return cx.invalid("the file has no COMM chunk");
@@ -184,6 +188,23 @@ mod tests {
         assert_eq!(info.tags[&TagKey::Title], ["Aiff song"]);
         assert_eq!(info.tags[&TagKey::Comment], ["note"]);
         assert_eq!(info.tag_blocks[0].kind, TagBlockKind::AiffText);
+
+        // The blocks are in the order of the file.
+        let id3 =
+            crate::id3v2::tests::tag(4, &[crate::id3v2::tests::text_frame(4, "TIT2", "Id3")], 0);
+        let data = file(
+            b"AIFF",
+            &comm,
+            &[
+                chunk(b"NAME", b"Aiff song"),
+                chunk(b"ID3 ", &id3),
+                chunk(b"ANNO", b"note"),
+            ],
+        );
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        let kinds: Vec<_> = info.tag_blocks.iter().map(|b| b.kind).collect();
+        assert_eq!(kinds, [TagBlockKind::AiffText, TagBlockKind::Id3v2]);
+        assert_eq!(info.tag_blocks[0].entries.len(), 2);
     }
 
     #[test]
