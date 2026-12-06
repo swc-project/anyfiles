@@ -28,6 +28,7 @@ version = "0.2.0"
 [workspace.dependencies]
 anyformat = { path = "crates/anyformat" }
 anyformat_image = { path = "crates/anyformat_image" }
+anyformat_napi = { path = "crates/anyformat_napi" }
 
 crc32fast = "1.4"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

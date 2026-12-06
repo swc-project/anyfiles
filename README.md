@@ -45,6 +45,7 @@ apps/
 crates/
   anyformat/          Format detection of every family
   anyformat_<family>/ One crate per format family, for processing
+  anyformat_napi/     Shared Rust helpers of the Node.js bindings
 bindings/
   node/<family>/      napi-rs binding, published as @swc/anyformat-<family>
   node/anyformat/     napi-rs binding, published as @swc/anyformat

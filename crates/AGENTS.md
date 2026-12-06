@@ -19,6 +19,11 @@ Instructions for the crates in `crates/`. Also read the
   decoding and encoding. It does not detect formats. Today only
   `anyformat_image` has code; the other family crates are empty. A family
   crate that needs the format enum depends on `anyformat`.
+- `anyformat_napi` holds the Rust helpers that every Node.js binding shares,
+  for example the panic handling. It is not a format family. It depends on
+  napi, so it sets `test = false` like the binding crates: a test binary
+  cannot link without Node.js. Test it through the tests of the Node.js
+  packages. See [`../bindings/node/AGENTS.md`](../bindings/node/AGENTS.md).
 
 ## Rules
 

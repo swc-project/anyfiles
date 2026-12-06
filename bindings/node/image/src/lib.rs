@@ -16,6 +16,7 @@ use anyformat_image::{
     CompareInput, FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat,
     ResizeFilter, ResizeFit,
 };
+use anyformat_napi::{PanicSafe, async_task};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -40,7 +41,7 @@ impl From<ImageFormat> for DetectedFormat {
 /// Identifies the image format of `data` from its leading bytes.
 ///
 /// Returns `null` when the format is not recognized.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
     anyformat::image::detect(data).map(DetectedFormat::from)
 }
@@ -67,16 +68,16 @@ impl Task for DetectTask {
 /// for, so the caller can change `data` after the call.
 ///
 /// Returns `null` when the format is not recognized.
-#[napi(ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect(data: &[u8]) -> AsyncTask<DetectTask> {
+#[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
+pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe<DetectTask>> {
     let len = anyformat::image::detect_prefix_len(data).min(data.len());
-    AsyncTask::new(DetectTask {
+    async_task(DetectTask {
         prefix: data[..len].to_vec(),
     })
 }
 
 /// Returns the identifiers of every format that `detect` can return.
-#[napi]
+#[napi(catch_unwind)]
 pub fn supported_formats() -> Vec<&'static str> {
     ImageFormat::ALL
         .iter()
@@ -88,7 +89,7 @@ pub fn supported_formats() -> Vec<&'static str> {
 /// The number of leading bytes that `detect` needs to give its final result
 /// for this input. The value can grow when more bytes are available. The
 /// maximum value is 16 MiB.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_prefix_len_sync(data: &[u8]) -> u32 {
     u32::try_from(anyformat::image::detect_prefix_len(data)).unwrap_or(u32::MAX)
 }
@@ -97,7 +98,7 @@ pub fn detect_prefix_len_sync(data: &[u8]) -> u32 {
 /// bytes that `detectPrefixLenSync` asks for.
 ///
 /// Returns `null` when the format is not recognized.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_file_sync(env: Env, path: String) -> Result<Option<DetectedFormat>> {
     anyformat::image::detect_file(&path)
         .map(|format| format.map(DetectedFormat::from))
@@ -127,9 +128,9 @@ impl Task for DetectFileTask {
 /// Reads only the leading bytes that `detectPrefixLenSync` asks for.
 ///
 /// Returns `null` when the format is not recognized.
-#[napi(ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect_file(path: String) -> AsyncTask<DetectFileTask> {
-    AsyncTask::new(DetectFileTask { path })
+#[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
+pub fn detect_file(path: String) -> AsyncTask<PanicSafe<DetectFileTask>> {
+    async_task(DetectFileTask { path })
 }
 
 // ---------------------------------------------------------------------------
@@ -651,7 +652,7 @@ pub struct FormatSupport {
 
 /// Returns the operations that are available for each format. The public
 /// API exposes the result as the `formatSupport` constant.
-#[napi]
+#[napi(catch_unwind)]
 pub fn list_format_support() -> Vec<FormatSupport> {
     ImageFormat::ALL
         .iter()
@@ -673,7 +674,7 @@ pub fn list_format_support() -> Vec<FormatSupport> {
 // ---------------------------------------------------------------------------
 
 /// Reads the header and the metadata of an encoded image.
-#[napi]
+#[napi(catch_unwind)]
 pub fn read_image_info_sync(
     env: Env,
     data: &[u8],
@@ -711,14 +712,14 @@ impl Task for ReadImageInfoTask {
 }
 
 /// Reads the header and the metadata of an encoded image on the thread pool.
-#[napi(ts_return_type = "Promise<ImageInfo>")]
+#[napi(catch_unwind, ts_return_type = "Promise<ImageInfo>")]
 pub fn read_image_info(
     env: Env,
     data: Uint8Array,
     options: Option<ReadImageInfoOptions>,
-) -> Result<AsyncTask<ReadImageInfoTask>> {
+) -> Result<AsyncTask<PanicSafe<ReadImageInfoTask>>> {
     let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
-    Ok(AsyncTask::new(ReadImageInfoTask {
+    Ok(async_task(ReadImageInfoTask {
         data: data.to_vec(),
         options,
     }))
@@ -727,7 +728,7 @@ pub fn read_image_info(
 /// Reads the header and the metadata of the image in the file at `path`.
 /// Reads only the byte ranges that it needs. For PNG, it stops at the first
 /// `IDAT` chunk.
-#[napi]
+#[napi(catch_unwind)]
 pub fn read_image_info_file_sync(
     env: Env,
     path: String,
@@ -769,18 +770,18 @@ impl Task for ReadImageInfoFileTask {
 /// Reads the header and the metadata of the image in the file at `path` on
 /// the thread pool. Reads only the byte ranges that it needs. For PNG, it
 /// stops at the first `IDAT` chunk.
-#[napi(ts_return_type = "Promise<ImageInfo>")]
+#[napi(catch_unwind, ts_return_type = "Promise<ImageInfo>")]
 pub fn read_image_info_file(
     env: Env,
     path: String,
     options: Option<ReadImageInfoOptions>,
-) -> Result<AsyncTask<ReadImageInfoFileTask>> {
+) -> Result<AsyncTask<PanicSafe<ReadImageInfoFileTask>>> {
     let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
-    Ok(AsyncTask::new(ReadImageInfoFileTask { path, options }))
+    Ok(async_task(ReadImageInfoFileTask { path, options }))
 }
 
 /// Decodes an encoded image.
-#[napi]
+#[napi(catch_unwind)]
 pub fn decode_sync(env: Env, data: &[u8], options: Option<DecodeOptions>) -> Result<DecodedImage> {
     let result = DecodeOptions::to_core(options)
         .and_then(|options| Ok(anyformat_image::decode(data, &options)?));
@@ -807,14 +808,14 @@ impl Task for DecodeTask {
 }
 
 /// Decodes an encoded image on the thread pool.
-#[napi(ts_return_type = "Promise<DecodedImage>")]
+#[napi(catch_unwind, ts_return_type = "Promise<DecodedImage>")]
 pub fn decode(
     env: Env,
     data: Uint8Array,
     options: Option<DecodeOptions>,
-) -> Result<AsyncTask<DecodeTask>> {
+) -> Result<AsyncTask<PanicSafe<DecodeTask>>> {
     let options = sync_result(&env, DecodeOptions::to_core(options))?;
-    Ok(AsyncTask::new(DecodeTask {
+    Ok(async_task(DecodeTask {
         data: data.to_vec(),
         options,
     }))
@@ -822,7 +823,7 @@ pub fn decode(
 
 /// Decodes the image in the file at `path`. Reads the whole file only when
 /// the format has a decoder and is in `options.formats`.
-#[napi]
+#[napi(catch_unwind)]
 pub fn decode_file_sync(
     env: Env,
     path: String,
@@ -864,18 +865,18 @@ impl Task for DecodeFileTask {
 /// Decodes the image in the file at `path` on the thread pool. Reads the
 /// whole file only when the format has a decoder and is in
 /// `options.formats`.
-#[napi(ts_return_type = "Promise<DecodedImage>")]
+#[napi(catch_unwind, ts_return_type = "Promise<DecodedImage>")]
 pub fn decode_file(
     env: Env,
     path: String,
     options: Option<DecodeOptions>,
-) -> Result<AsyncTask<DecodeFileTask>> {
+) -> Result<AsyncTask<PanicSafe<DecodeFileTask>>> {
     let options = sync_result(&env, DecodeOptions::to_core(options))?;
-    Ok(AsyncTask::new(DecodeFileTask { path, options }))
+    Ok(async_task(DecodeFileTask { path, options }))
 }
 
 /// Encodes a raw image in the format that `options.format` selects.
-#[napi]
+#[napi(catch_unwind)]
 pub fn encode_sync(env: Env, image: RawImageInput, options: EncodeOptions) -> Result<Buffer> {
     let result = (|| {
         let image = RawImageHandle::new(image)?;
@@ -908,19 +909,19 @@ impl Task for EncodeTask {
 }
 
 /// Encodes a raw image on the thread pool.
-#[napi(ts_return_type = "Promise<Buffer>")]
+#[napi(catch_unwind, ts_return_type = "Promise<Buffer>")]
 pub fn encode(
     env: Env,
     image: RawImageInput,
     options: EncodeOptions,
-) -> Result<AsyncTask<EncodeTask>> {
+) -> Result<AsyncTask<PanicSafe<EncodeTask>>> {
     let result = (|| {
         Ok(EncodeTask {
             image: RawImageHandle::new(image)?.into_owned(),
             options: options.into_core()?,
         })
     })();
-    Ok(AsyncTask::new(sync_result(&env, result)?))
+    Ok(async_task(sync_result(&env, result)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -1206,6 +1207,7 @@ impl CompareJob {
 
 /// Compares two images that are raw images or encoded files.
 #[napi(
+    catch_unwind,
     ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: CompareOptions | undefined | null"
 )]
 pub fn compare_images_sync(
@@ -1238,6 +1240,7 @@ impl Task for CompareTask {
 
 /// Compares two images on the thread pool.
 #[napi(
+    catch_unwind,
     ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: CompareOptions | undefined | null",
     ts_return_type = "Promise<CompareResult>"
 )]
@@ -1246,9 +1249,9 @@ pub fn compare_images(
     a: ImageInput,
     b: ImageInput,
     options: Option<CompareOptions>,
-) -> Result<AsyncTask<CompareTask>> {
+) -> Result<AsyncTask<PanicSafe<CompareTask>>> {
     let job = sync_result(&env, CompareJob::new(a, b, options))?.into_owned();
-    Ok(AsyncTask::new(CompareTask { job }))
+    Ok(async_task(CompareTask { job }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1330,6 +1333,7 @@ impl SsimJob {
 /// Each input is a raw image or an encoded file. The images must have the
 /// same size, and each side must be 11 pixels or more.
 #[napi(
+    catch_unwind,
     ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null"
 )]
 pub fn ssim_sync(
@@ -1362,6 +1366,7 @@ impl Task for SsimTask {
 
 /// Calculates the SSIM of two images on the thread pool.
 #[napi(
+    catch_unwind,
     ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null",
     ts_return_type = "Promise<SsimResult>"
 )]
@@ -1370,9 +1375,9 @@ pub fn ssim(
     a: ImageInput,
     b: ImageInput,
     options: Option<SsimOptions>,
-) -> Result<AsyncTask<SsimTask>> {
+) -> Result<AsyncTask<PanicSafe<SsimTask>>> {
     let job = sync_result(&env, SsimJob::new(a, b, options))?.into_owned();
-    Ok(AsyncTask::new(SsimTask { job }))
+    Ok(async_task(SsimTask { job }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1592,13 +1597,14 @@ fn run_transform_sync(env: &Env, job: BindingResult<TransformJob>) -> Result<Ima
 fn start_transform(
     env: &Env,
     job: BindingResult<TransformJob>,
-) -> Result<AsyncTask<TransformTask>> {
+) -> Result<AsyncTask<PanicSafe<TransformTask>>> {
     let job = sync_result(env, job)?.into_owned();
-    Ok(AsyncTask::new(TransformTask { job }))
+    Ok(async_task(TransformTask { job }))
 }
 
 /// Resizes an image that is a raw image or an encoded file.
 #[napi(
+    catch_unwind,
     ts_args_type = "image: Uint8Array | RawImageInput, options: ResizeOptions",
     ts_return_type = "RawImage | Buffer"
 )]
@@ -1608,6 +1614,7 @@ pub fn resize_sync(env: Env, image: ImageInput, options: ResizeOptions) -> Resul
 
 /// Resizes an image on the thread pool.
 #[napi(
+    catch_unwind,
     ts_args_type = "image: Uint8Array | RawImageInput, options: ResizeOptions",
     ts_return_type = "Promise<RawImage | Buffer>"
 )]
@@ -1615,12 +1622,13 @@ pub fn resize(
     env: Env,
     image: ImageInput,
     options: ResizeOptions,
-) -> Result<AsyncTask<TransformTask>> {
+) -> Result<AsyncTask<PanicSafe<TransformTask>>> {
     start_transform(&env, TransformJob::resize(image, options))
 }
 
 /// Copies a rectangle of an image that is a raw image or an encoded file.
 #[napi(
+    catch_unwind,
     ts_args_type = "image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null",
     ts_return_type = "RawImage | Buffer"
 )]
@@ -1635,6 +1643,7 @@ pub fn crop_sync(
 
 /// Copies a rectangle of an image on the thread pool.
 #[napi(
+    catch_unwind,
     ts_args_type = "image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null",
     ts_return_type = "Promise<RawImage | Buffer>"
 )]
@@ -1643,7 +1652,7 @@ pub fn crop(
     image: ImageInput,
     rect: RectInput,
     options: Option<CropOptions>,
-) -> Result<AsyncTask<TransformTask>> {
+) -> Result<AsyncTask<PanicSafe<TransformTask>>> {
     start_transform(&env, TransformJob::crop(image, rect, options))
 }
 
@@ -1701,6 +1710,7 @@ impl Task for AlphaBoundsTask {
 /// Returns the smallest rectangle that contains every pixel whose alpha is
 /// `minAlpha` or more. Returns `null` when there is no such pixel.
 #[napi(
+    catch_unwind,
     ts_args_type = "image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null"
 )]
 pub fn alpha_bounds_sync(
@@ -1717,6 +1727,7 @@ pub fn alpha_bounds_sync(
 
 /// Returns the bounds of the pixels with a minimum alpha on the thread pool.
 #[napi(
+    catch_unwind,
     ts_args_type = "image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null",
     ts_return_type = "Promise<Rect | null>"
 )]
@@ -1724,9 +1735,9 @@ pub fn alpha_bounds(
     env: Env,
     image: ImageInput,
     options: Option<AlphaBoundsOptions>,
-) -> Result<AsyncTask<AlphaBoundsTask>> {
+) -> Result<AsyncTask<PanicSafe<AlphaBoundsTask>>> {
     let job = sync_result(&env, AlphaBoundsJob::new(image, options))?;
-    Ok(AsyncTask::new(AlphaBoundsTask {
+    Ok(async_task(AlphaBoundsTask {
         job: AlphaBoundsJob {
             input: job.input.into_owned(),
             ..job

@@ -6,6 +6,7 @@ use std::io;
 
 use anyformat::audio::AudioFormat;
 use anyformat::source::errno_name;
+use anyformat_napi::{PanicSafe, async_task};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -30,7 +31,7 @@ impl From<AudioFormat> for DetectedFormat {
 /// Identifies the audio format of `data` from its leading bytes.
 ///
 /// Returns `null` when the format is not recognized.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
     anyformat::audio::detect(data).map(DetectedFormat::from)
 }
@@ -57,16 +58,16 @@ impl Task for DetectTask {
 /// for, so the caller can change `data` after the call.
 ///
 /// Returns `null` when the format is not recognized.
-#[napi(ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect(data: &[u8]) -> AsyncTask<DetectTask> {
+#[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
+pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe<DetectTask>> {
     let len = anyformat::audio::detect_prefix_len(data).min(data.len());
-    AsyncTask::new(DetectTask {
+    async_task(DetectTask {
         prefix: data[..len].to_vec(),
     })
 }
 
 /// Returns the identifiers of every format that `detect` can return.
-#[napi]
+#[napi(catch_unwind)]
 pub fn supported_formats() -> Vec<&'static str> {
     AudioFormat::ALL
         .iter()
@@ -78,7 +79,7 @@ pub fn supported_formats() -> Vec<&'static str> {
 /// The number of leading bytes that `detect` needs to give its final result
 /// for this input. The value can grow when more bytes are available. The
 /// maximum value is 16 MiB.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_prefix_len_sync(data: &[u8]) -> u32 {
     u32::try_from(anyformat::audio::detect_prefix_len(data)).unwrap_or(u32::MAX)
 }
@@ -105,7 +106,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
 /// bytes that `detectPrefixLenSync` asks for.
 ///
 /// Returns `null` when the format is not recognized.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_file_sync(env: Env, path: String) -> Result<Option<DetectedFormat>> {
     anyformat::audio::detect_file(&path)
         .map(|format| format.map(DetectedFormat::from))
@@ -135,7 +136,7 @@ impl Task for DetectFileTask {
 /// Reads only the leading bytes that `detectPrefixLenSync` asks for.
 ///
 /// Returns `null` when the format is not recognized.
-#[napi(ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect_file(path: String) -> AsyncTask<DetectFileTask> {
-    AsyncTask::new(DetectFileTask { path })
+#[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
+pub fn detect_file(path: String) -> AsyncTask<PanicSafe<DetectFileTask>> {
+    async_task(DetectFileTask { path })
 }
