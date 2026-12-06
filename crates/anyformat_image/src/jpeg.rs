@@ -263,30 +263,36 @@ fn image_info(decoder: &JpegDecoder<ZCursor<&[u8]>>) -> Result<ImageInfo, ImageE
     })
 }
 
-/// Reads the byte at `offset` of `source` into `data`. Returns `None` at the
-/// end of the input or at [`MAX_PREFIX_LEN`].
+/// Reads the byte at `offset` of `source`, and at most `len - 1` bytes after
+/// it, into `data`. Returns `None` at the end of the input or at
+/// [`MAX_PREFIX_LEN`].
 fn byte_at<S: ByteSource + ?Sized>(
     source: &mut S,
     data: &mut Vec<u8>,
     offset: usize,
+    len: usize,
 ) -> io::Result<Option<u8>> {
     if offset >= data.len() {
-        // Read ahead, so that a scan for a marker does not read byte by byte.
-        let len = offset.saturating_add(READ_AHEAD).min(MAX_PREFIX_LEN);
-        if offset >= len {
+        let end = offset.saturating_add(len).min(MAX_PREFIX_LEN);
+        if offset >= end {
             return Ok(None);
         }
-        read_to(source, data, len)?;
+        read_to(source, data, end)?;
     }
     Ok(data.get(offset).copied())
 }
 
-/// The number of bytes that [`byte_at`] reads after the byte it needs.
+/// The bytes at the start of a segment: `0xFF`, the marker, and the length.
+const SEGMENT_START_LEN: usize = 4;
+
+/// The number of bytes that [`read_to_scan`] reads at a time when it skips
+/// bytes that are not a segment, so that it does not read byte by byte.
 const READ_AHEAD: usize = 4096;
 
 /// Extends `data`, the leading bytes of `source`, to the end of the header of
 /// the first scan (the `SOS` segment), or to the end of the input. These are
-/// the bytes that [`read_info`] parses.
+/// the bytes that [`read_info`] parses. For a file without bytes between the
+/// segments, it reads no further.
 ///
 /// `data` does not grow past [`MAX_PREFIX_LEN`] (16 MiB). When the segments
 /// before the first scan are longer, [`read_info`] gives a decode error.
@@ -297,22 +303,25 @@ pub(crate) fn read_to_scan<S: ByteSource + ?Sized>(
     // The segments start after the 2-byte SOI marker. The loop skips bytes
     // between segments and fill bytes before a marker, as the decoder does.
     let mut offset = 2usize;
+    let mut read_len = SEGMENT_START_LEN;
     loop {
-        let Some(byte) = byte_at(source, data, offset)? else {
+        let Some(byte) = byte_at(source, data, offset, read_len)? else {
             return Ok(());
         };
         offset += 1;
         if byte != 0xff {
+            read_len = READ_AHEAD;
             continue;
         }
         let marker = loop {
-            let Some(byte) = byte_at(source, data, offset)? else {
+            let Some(byte) = byte_at(source, data, offset, read_len)? else {
                 return Ok(());
             };
             offset += 1;
             if byte != 0xff && byte != 0 {
                 break byte;
             }
+            read_len = READ_AHEAD;
         };
         match marker {
             // Markers without a length: TEM, RST0 to RST7, and SOI.
@@ -322,8 +331,8 @@ pub(crate) fn read_to_scan<S: ByteSource + ?Sized>(
             _ => {}
         }
         let (Some(high), Some(low)) = (
-            byte_at(source, data, offset)?,
-            byte_at(source, data, offset + 1)?,
+            byte_at(source, data, offset, 2)?,
+            byte_at(source, data, offset + 1, 1)?,
         ) else {
             return Ok(());
         };
@@ -337,6 +346,7 @@ pub(crate) fn read_to_scan<S: ByteSource + ?Sized>(
             return Ok(());
         }
         offset = end;
+        read_len = SEGMENT_START_LEN;
     }
 }
 
@@ -734,12 +744,7 @@ mod tests {
         let mut source = CountingSource::new(jpeg.as_slice());
         let actual = read_info_source(&mut source, &ReadInfoOptions::default()).unwrap();
         assert_eq!(actual, Ok(info));
-        assert!(source.end() >= sos_end as u64);
-        assert!(
-            source.end() <= (sos_end + READ_AHEAD) as u64,
-            "{}",
-            source.end()
-        );
+        assert_eq!(source.end(), sos_end as u64);
 
         // A format that the options exclude needs only the leading bytes.
         let mut source = CountingSource::new(jpeg.as_slice());
