@@ -1044,6 +1044,13 @@ def test_image_hash_measures_the_distance() -> None:
         ImageHash("07000000000")
     with pytest.raises(ValueError, match="hexadecimal"):
         ImageHash("xyz")
+    # A 3x3 hash has 3 padding bits. A string with other padding is not a 3x3 hash.
+    odd = ImageHash("000", rows=3, columns=3)
+    assert hash_distance(odd, "001") == 1
+    with pytest.raises(ValueError, match="zero bits"):
+        hash_distance(odd, "e00")
+    with pytest.raises(ValueError, match="zero bits"):
+        odd.distance("e00")
 
 
 def test_the_package_publishes_the_third_party_notices_of_the_hash_code() -> None:

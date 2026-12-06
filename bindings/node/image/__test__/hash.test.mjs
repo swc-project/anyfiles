@@ -91,6 +91,11 @@ test('hashDistanceSync counts the bits that differ', () => {
   assert.throws(() => hashDistanceSync(a, { ...a, algorithm: 'dhash' }), invalid(/different algorithms/))
   assert.throws(() => hashDistanceSync(a, { ...a, rows: 2, columns: 8 }), invalid(/different shapes/))
   assert.throws(() => hashDistanceSync('xyz', 'abc'), invalid(/hexadecimal/))
+  // A 3x3 hash has 3 padding bits. A string with other padding is not a 3x3 hash.
+  const odd = { rows: 3, columns: 3, hex: '000' }
+  assert.equal(hashDistanceSync(odd, '001'), 1)
+  assert.throws(() => hashDistanceSync(odd, 'e00'), invalid(/zero bits/))
+  assert.throws(() => hashDistanceSync('e00', odd), invalid(/zero bits/))
   assert.throws(() => hashDistanceSync(a, 1), { code: 'ERR_INVALID_ARG_TYPE' })
 })
 

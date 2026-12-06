@@ -428,6 +428,14 @@ impl ImageHash {
         }
         hex_distance(&self.hex, &other.hex)
     }
+
+    /// The number of bits that differ from a hash in hexadecimal form with
+    /// the shape of this hash. The padding bits of `hex` must be zero, as in
+    /// [`from_hex`](Self::from_hex).
+    pub fn distance_to_hex(&self, hex: &str) -> Result<u32, ImageError> {
+        let other = Self::from_hex(hex, Some(self.rows), Some(self.columns), None)?;
+        hex_distance(&self.hex, &other.hex)
+    }
 }
 
 impl fmt::Display for ImageHash {
@@ -809,6 +817,11 @@ mod tests {
         let c = ImageHash::from_hex("ff01", None, None, Some(HashAlgorithm::DHash)).unwrap();
         assert_eq!(a.distance(&b).unwrap(), 1);
         assert!(a.distance(&c).is_err());
+        assert_eq!(a.distance_to_hex("FF03").unwrap(), 2);
+        // A 3x3 hash has 3 padding bits, which must be zero.
+        let odd = ImageHash::from_hex("000", Some(3), Some(3), None).unwrap();
+        assert_eq!(odd.distance_to_hex("001").unwrap(), 1);
+        assert!(odd.distance_to_hex("e00").is_err());
     }
 
     #[test]

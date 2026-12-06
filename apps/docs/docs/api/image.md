@@ -1647,6 +1647,8 @@ these cases:
 - Two hash objects have different `rows` or `columns`.
 - Two hash objects have different algorithms. A hash without `algorithm`
   matches any algorithm.
+- A string does not have the length or the zero padding bits of the hash
+  object that it is compared with.
 - A string is not a hexadecimal number. Upper case and lower case digits are
   equal.
 

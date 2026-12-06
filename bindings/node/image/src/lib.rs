@@ -2038,12 +2038,8 @@ pub fn hash_distance_sync(env: Env, a: HashOperand, b: HashOperand) -> Result<u3
         Ok(match (a, b) {
             (Either::B(a), Either::B(b)) => a.into_core()?.distance(&b.into_core()?)?,
             (Either::A(a), Either::A(b)) => anyformat_image::hash::hex_distance(&a, &b)?,
-            (Either::A(a), Either::B(b)) => {
-                anyformat_image::hash::hex_distance(&a, b.into_core()?.hex())?
-            }
-            (Either::B(a), Either::A(b)) => {
-                anyformat_image::hash::hex_distance(a.into_core()?.hex(), &b)?
-            }
+            (Either::A(a), Either::B(b)) => b.into_core()?.distance_to_hex(&a)?,
+            (Either::B(a), Either::A(b)) => a.into_core()?.distance_to_hex(&b)?,
         })
     };
     sync_result(&env, run())

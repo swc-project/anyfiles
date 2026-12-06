@@ -1653,12 +1653,8 @@ impl HashOperand {
 fn distance(py: Python<'_>, a: &HashOperand, b: &HashOperand) -> PyResult<u32> {
     let result = match (a, b) {
         (HashOperand::Hash(a), HashOperand::Hash(b)) => a.distance(b),
-        (HashOperand::Hash(a), HashOperand::Hex(b)) => {
-            anyformat_image::hash::hex_distance(a.hex(), b)
-        }
-        (HashOperand::Hex(a), HashOperand::Hash(b)) => {
-            anyformat_image::hash::hex_distance(a, b.hex())
-        }
+        (HashOperand::Hash(a), HashOperand::Hex(b)) => a.distance_to_hex(b),
+        (HashOperand::Hex(a), HashOperand::Hash(b)) => b.distance_to_hex(a),
         (HashOperand::Hex(a), HashOperand::Hex(b)) => anyformat_image::hash::hex_distance(a, b),
     };
     result.map_err(|error| to_py_err(py, error))
