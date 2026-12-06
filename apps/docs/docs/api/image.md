@@ -1604,6 +1604,9 @@ SciPy 1.18, PyWavelets 1.10, and NumPy 2.5 on x86-64 Linux.
   exactly equal to the median. Other versions of Pillow and SciPy can give
   other bits for some images, because their arithmetic can change between
   versions. SciPy on other platforms can also round differently.
+- The function gives the same bits on every platform, also in the
+  WebAssembly build. It does not use the `sin` and `cos` of the platform,
+  which round differently on different platforms.
 - The alpha channel has no effect, as in `convert("L")` of Pillow. The RGB
   values of transparent pixels count.
 - An encoded file goes through `decode`, which applies the EXIF orientation.

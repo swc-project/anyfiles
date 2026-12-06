@@ -87,7 +87,7 @@ fn sinc(x: f64) -> f64 {
         return 1.0;
     }
     let x = x * PI;
-    x.sin() / x
+    super::trig::sin(x) / x
 }
 
 fn lanczos(x: f64) -> f64 {

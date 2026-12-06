@@ -6,7 +6,8 @@
 //! backward FFT `pocketfft_r`, with the radix-2, 3, 4, and 5 passes and the
 //! generic pass for other prime factors. Each operation is in the order of the
 //! C++ code, so that the results are the same, bit for bit, as on x86-64.
-//! This matters for images with flat areas: there, most coefficients are
+//! The twiddles use the `sin` and `cos` of [`super::trig`], which give the
+//! results of glibc on every target. This matters for images with flat areas: there, most coefficients are
 //! exactly zero, and the hash compares them with their median.
 
 /// The largest length of [`Dct2`].
@@ -155,32 +156,33 @@ impl UnityRoots {
 /// an angle in the first octant.
 fn calc(x: usize, n: usize, ang: f64) -> (f64, f64) {
     let at = |x: usize| x as f64 * ang;
+    let (sin, cos) = (super::trig::sin, super::trig::cos);
     let mut x = x << 3;
     if x < 4 * n {
         if x < 2 * n {
             if x < n {
-                return (at(x).cos(), at(x).sin());
+                return (cos(at(x)), sin(at(x)));
             }
-            return (at(2 * n - x).sin(), at(2 * n - x).cos());
+            return (sin(at(2 * n - x)), cos(at(2 * n - x)));
         }
         x -= 2 * n;
         if x < n {
-            return (-at(x).sin(), at(x).cos());
+            return (-sin(at(x)), cos(at(x)));
         }
-        return (-at(2 * n - x).cos(), at(2 * n - x).sin());
+        return (-cos(at(2 * n - x)), sin(at(2 * n - x)));
     }
     x = 8 * n - x;
     if x < 2 * n {
         if x < n {
-            return (at(x).cos(), -at(x).sin());
+            return (cos(at(x)), -sin(at(x)));
         }
-        return (at(2 * n - x).sin(), -at(2 * n - x).cos());
+        return (sin(at(2 * n - x)), -cos(at(2 * n - x)));
     }
     x -= 2 * n;
     if x < n {
-        return (-at(x).sin(), -at(x).cos());
+        return (-sin(at(x)), -cos(at(x)));
     }
-    (-at(2 * n - x).cos(), -at(2 * n - x).sin())
+    (-cos(at(2 * n - x)), -sin(at(2 * n - x)))
 }
 
 /// One pass of the backward real FFT.

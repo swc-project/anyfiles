@@ -12,6 +12,7 @@
 mod dct;
 mod numpy;
 mod pillow;
+mod trig;
 mod wavelet;
 
 use std::fmt;
