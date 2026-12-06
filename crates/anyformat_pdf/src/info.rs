@@ -238,7 +238,7 @@ fn read_rect(document: &Document, object: &Object) -> Option<Rect> {
 
 /// Reads `/Rotate`: the value divided by 90 with truncation toward zero, as
 /// PDFium does, normalized to 0, 90, 180, or 270.
-fn read_rotation(object: &Object) -> u16 {
+pub(crate) fn read_rotation(object: &Object) -> u16 {
     let quarters = match object {
         Object::Integer(value) => value / 90,
         // `as` saturates, and reads NaN as 0.

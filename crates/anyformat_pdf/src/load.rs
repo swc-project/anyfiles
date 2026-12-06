@@ -28,7 +28,7 @@ use lopdf::{
     ObjectStream,
 };
 
-use crate::tree::{PageRef, walk};
+use crate::tree::{PageNodes, PageRef, walk};
 use crate::{Error, Result};
 
 /// The password of an encrypted PDF file.
@@ -76,6 +76,8 @@ pub(crate) struct Loaded {
     pub(crate) repaired: bool,
     /// The pages, from a walk of the page tree.
     pub(crate) pages: Vec<PageRef>,
+    /// The root and the `/Pages` nodes that the walk read.
+    pub(crate) nodes: PageNodes,
 }
 
 /// Loads and decrypts a PDF file.
@@ -203,6 +205,7 @@ fn load_unguarded(data: &[u8], password: Option<&Password>) -> Result<Loaded> {
         encrypted,
         repaired: repaired || tree.repaired,
         pages: tree.pages,
+        nodes: tree.nodes,
     })
 }
 

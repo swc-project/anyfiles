@@ -1,9 +1,6 @@
 //! The writer of the output file, its options, and the rules that resolve
 //! them.
 
-// Only the tests call the writer until layer 3's `rotate_pages` uses it.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Write as _;

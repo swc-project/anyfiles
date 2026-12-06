@@ -11,6 +11,7 @@ mod error;
 mod info;
 mod load;
 mod ranges;
+mod rotate;
 mod selection;
 #[cfg(test)]
 mod test_pdf;
@@ -21,5 +22,6 @@ pub use error::{Error, ErrorKind, Result};
 pub use info::{PageBox, PageInfo, PdfInfo, Rect, read_pdf_info};
 pub use load::Password;
 pub use ranges::{MAX_PAGE_COUNT, parse_page_ranges};
+pub use rotate::{PageAngles, RotateMode, check_angle, rotate_pages};
 pub use selection::{PageRange, SelectionItem, has_page_index, resolve_selection};
 pub use write::WriteOptions;

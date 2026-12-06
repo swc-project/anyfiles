@@ -152,6 +152,50 @@ pub(crate) struct PageTree {
     pub(crate) pages: Vec<PageRef>,
     /// true when the walk corrected the page tree.
     pub(crate) repaired: bool,
+    /// The root and the `/Pages` nodes that the walk read.
+    pub(crate) nodes: PageNodes,
+}
+
+/// The `/Pages` nodes that the walk read. An output that keeps the page tree
+/// of its input uses them to make the tree agree with the walk.
+#[derive(Debug, Default)]
+pub(crate) struct PageNodes {
+    /// The dictionary where the walk started: the catalog `/Pages`, or the
+    /// topmost `/Pages` node above it. `None` when the file has no page
+    /// tree.
+    root: Option<ObjectId>,
+    /// Each `/Pages` node and the number of pages that the walk found below
+    /// it on its first visit, in the order in which the visits ended.
+    counts: Vec<(ObjectId, usize)>,
+}
+
+impl PageNodes {
+    /// Points the catalog `/Pages` at the root of the walk, and sets the
+    /// `/Count` of each `/Pages` node to the number of pages that the walk
+    /// found below it, so that a reader that uses `/Count` or does not
+    /// follow `/Parent` up from the catalog finds the same pages.
+    ///
+    /// A node that the walk visits more than once has the count of its
+    /// first visit. The counts of the visits differ only when a cycle,
+    /// which the walk skips, is on some of the paths.
+    pub(crate) fn correct(&self, document: &mut Document) {
+        if let Some(root) = self.root {
+            let catalog = match document.trailer.get(b"Root") {
+                Ok(catalog) => resolve(document, catalog).0,
+                Err(_) => None,
+            };
+            if let Some(catalog) = catalog
+                && let Ok(catalog) = document.get_dictionary_mut(catalog)
+            {
+                catalog.set("Pages", Object::Reference(root));
+            }
+        }
+        for &(node, count) in &self.counts {
+            if let Ok(node) = document.get_dictionary_mut(node) {
+                node.set("Count", Object::Integer(count as i64));
+            }
+        }
+    }
 }
 
 static NULL: Object = Object::Null;
@@ -247,6 +291,7 @@ pub(crate) fn walk(document: &mut Document) -> Result<PageTree> {
     };
 
     let top = climb(document, root, &mut tree.repaired);
+    tree.nodes.root = Some(top);
     let top_dictionary = document
         .get_dictionary(top)
         .map_err(|_| Error::parse("the PDF file cannot be read"))?;
@@ -297,15 +342,19 @@ struct Frame {
     id: ObjectId,
     /// The index of the next item of `/Kids`.
     next: usize,
+    /// The number of pages that the walk had found when it entered the node.
+    start: usize,
     /// The entries that the kids inherit.
     inherited: Inherited,
 }
 
 fn walk_from(document: &mut Document, top: ObjectId, tree: &mut PageTree) -> Result<()> {
     let mut path = HashSet::from([top]);
+    let mut counted = HashSet::new();
     let mut stack = vec![Frame {
         id: top,
         next: 0,
+        start: 0,
         inherited: Inherited::default().below(document, top),
     }];
     let mut nodes = 1usize;
@@ -314,6 +363,10 @@ fn walk_from(document: &mut Document, top: ObjectId, tree: &mut PageTree) -> Res
     while let Some(frame) = stack.last_mut() {
         let index = frame.next;
         let Some(item) = kid(document, frame.id, index) else {
+            if counted.insert(frame.id) {
+                let count = tree.pages.len() - frame.start;
+                tree.nodes.counts.push((frame.id, count));
+            }
             path.remove(&frame.id);
             stack.pop();
             continue;
@@ -376,6 +429,7 @@ fn walk_from(document: &mut Document, top: ObjectId, tree: &mut PageTree) -> Res
             stack.push(Frame {
                 id,
                 next: 0,
+                start: tree.pages.len(),
                 inherited: inherited.below(document, id),
             });
         } else {
@@ -566,6 +620,78 @@ mod tests {
             ]),
             (vec![3, 3], false)
         );
+    }
+
+    /// The `/Count` of each `/Pages` node and the catalog `/Pages` after
+    /// [`PageNodes::correct`].
+    fn corrected(objects: &[(u32, &str)]) -> (Vec<(u32, i64)>, u32) {
+        let mut document = document(objects);
+        let tree = walk(&mut document).unwrap();
+        tree.nodes.correct(&mut document);
+        let counts = tree
+            .nodes
+            .counts
+            .iter()
+            .map(|&(id, _)| {
+                let node = document.get_dictionary(id).unwrap();
+                (id.0, node.get(b"Count").unwrap().as_i64().unwrap())
+            })
+            .collect();
+        let catalog = document.catalog().unwrap();
+        (
+            counts,
+            catalog.get(b"Pages").unwrap().as_reference().unwrap().0,
+        )
+    }
+
+    #[test]
+    fn corrects_counts() {
+        // Wrong, missing, and indirect counts, and a node with no kids.
+        assert_eq!(
+            corrected(&[
+                CATALOG,
+                (2, "<< /Type /Pages /Kids [3 0 R 6 0 R 7 0 R] /Count 1 >>"),
+                (3, "<< /Type /Pages /Kids [4 0 R 5 0 R] /Count 9 0 R >>"),
+                (4, "<< /Type /Page >>"),
+                (5, "<< /Type /Page >>"),
+                (6, "<< /Type /Page >>"),
+                (7, "<< /Type /Pages /Kids [] >>"),
+                (9, "7"),
+            ]),
+            (vec![(3, 2), (7, 0), (2, 3)], 2)
+        );
+        // A shared node counts its own pages; its parent counts each visit.
+        assert_eq!(
+            corrected(&[
+                CATALOG,
+                (2, "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>"),
+                (3, "<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+                (4, "<< /Type /Page >>"),
+            ]),
+            (vec![(3, 1), (2, 2)], 2)
+        );
+    }
+
+    #[test]
+    fn corrects_the_root() {
+        // The catalog points at a page of the tree: the walk climbs to the
+        // top node.
+        let objects = [
+            (1, "<< /Type /Catalog /Pages 5 0 R >>"),
+            (2, "<< /Type /Pages /Kids [3 0 R 6 0 R] >>"),
+            (3, "<< /Type /Pages /Kids [4 0 R 5 0 R] /Parent 2 0 R >>"),
+            (4, "<< /Type /Page /Parent 3 0 R >>"),
+            (5, "<< /Type /Page /Parent 3 0 R >>"),
+            (6, "<< /Type /Page /Parent 2 0 R >>"),
+        ];
+        assert_eq!(corrected(&objects), (vec![(3, 2), (2, 3)], 2));
+        // A root that is a page stays.
+        assert_eq!(corrected(&[CATALOG, (2, "<< /Type /Page >>")]), (vec![], 2));
+        // No page tree: nothing changes.
+        let mut document = document(&[(1, "<< /Type /Catalog >>")]);
+        let tree = walk(&mut document).unwrap();
+        tree.nodes.correct(&mut document);
+        assert!(!document.catalog().unwrap().has(b"Pages"));
     }
 
     #[test]
