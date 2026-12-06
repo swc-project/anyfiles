@@ -1,0 +1,718 @@
+//! MPEG-4 audio files (`.m4a`): the sound track of the `moov` box and the
+//! iTunes-style metadata in its `ilst` box.
+
+use crate::PictureMode;
+use crate::flac::StreamInfo;
+use crate::info::{Codec, Context, Stream};
+use crate::input::{Reader, Result};
+use crate::tags::{ParsedBlock, Picture, PictureType, TagBlockKind, TagKey, push, push_pair};
+use crate::text::{genre_name, latin1, utf8, utf16};
+
+/// The maximum size of a box that the parser reads whole, except `ilst`
+/// items: `mvhd`, `mdhd`, `hdlr`, and `stsd`.
+const SMALL_BOX_MAX: u64 = 1024 * 1024;
+
+/// The maximum number of children of a box that the parser visits.
+const MAX_CHILDREN: usize = 100_000;
+
+/// The location of a box.
+#[derive(Clone, Copy, Debug)]
+struct BoxHeader {
+    kind: [u8; 4],
+    /// The offset of the box body.
+    body: u64,
+    /// The offset after the box.
+    end: u64,
+}
+
+fn box_header(cx: &mut Context<'_, '_>, offset: u64, parent_end: u64) -> Result<Option<BoxHeader>> {
+    if offset.saturating_add(8) > parent_end {
+        return Ok(None);
+    }
+    let data = cx.input.peek(offset, 16)?;
+    let mut reader = Reader::new(data);
+    let (Some(size), Some(kind)) = (reader.u32_be(), reader.array()) else {
+        return Ok(None);
+    };
+    let (size, header_len) = match size {
+        0 => (parent_end - offset, 8),
+        1 => match reader.u64_be() {
+            Some(size) => (size, 16),
+            None => return Ok(None),
+        },
+        size => (u64::from(size), 8),
+    };
+    if size < header_len {
+        return Ok(None);
+    }
+    Ok(Some(BoxHeader {
+        kind,
+        body: offset + header_len,
+        // A box of a truncated file ends at the end of its parent.
+        end: offset.saturating_add(size).min(parent_end),
+    }))
+}
+
+/// Returns the children of the range from `start` to `end`.
+fn children(cx: &mut Context<'_, '_>, start: u64, end: u64) -> Result<Vec<BoxHeader>> {
+    let mut boxes = Vec::new();
+    let mut offset = start;
+    while boxes.len() < MAX_CHILDREN
+        && let Some(header) = box_header(cx, offset, end)?
+    {
+        boxes.push(header);
+        offset = header.end;
+    }
+    Ok(boxes)
+}
+
+fn find(boxes: &[BoxHeader], kind: &[u8; 4]) -> Option<BoxHeader> {
+    boxes.iter().find(|b| &b.kind == kind).copied()
+}
+
+fn read_body(cx: &mut Context<'_, '_>, header: &BoxHeader) -> Result<Vec<u8>> {
+    Ok(cx
+        .input
+        .read(header.body, (header.end - header.body).min(SMALL_BOX_MAX))?)
+}
+
+/// Iterates over the boxes in a byte slice.
+fn inner_boxes(data: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+    let mut reader = Reader::new(data);
+    std::iter::from_fn(move || {
+        let size = reader.u32_be()? as usize;
+        let kind = reader.array()?;
+        let body = reader.bytes(size.checked_sub(8)?)?;
+        Some((kind, body))
+    })
+}
+
+/// Parses the time scale and the duration of an `mvhd` or `mdhd` box.
+fn media_duration(body: &[u8]) -> Option<(u32, u64)> {
+    let mut reader = Reader::new(body);
+    let version = reader.u8()?;
+    reader.skip(3)?;
+    if version == 1 {
+        reader.skip(16)?;
+        let timescale = reader.u32_be()?;
+        Some((timescale, reader.u64_be()?))
+    } else {
+        reader.skip(8)?;
+        let timescale = reader.u32_be()?;
+        let duration = reader.u32_be()?;
+        Some((
+            timescale,
+            if duration == u32::MAX {
+                u64::MAX
+            } else {
+                u64::from(duration)
+            },
+        ))
+    }
+}
+
+/// The fields of the sample entry of the sound track.
+#[derive(Debug, Default)]
+struct SampleEntry {
+    codec: Option<Codec>,
+    sample_rate: Option<u32>,
+    channels: Option<u16>,
+    bits_per_sample: Option<u16>,
+    bitrate: Option<u32>,
+}
+
+/// Parses the first sample entry of an `stsd` box.
+fn sample_entry(stsd: &[u8]) -> SampleEntry {
+    let mut entry = SampleEntry::default();
+    let Some((kind, body)) = stsd.get(8..).and_then(|d| inner_boxes(d).next()) else {
+        return entry;
+    };
+    let mut reader = Reader::new(body);
+    let fields = reader.skip(8).and_then(|()| {
+        let version = reader.u16_be()?;
+        reader.skip(6)?;
+        let channels = reader.u16_be()?;
+        reader.skip(6)?;
+        let rate = reader.u32_be()? >> 16;
+        Some((version, channels, rate))
+    });
+    let Some((version, channels, rate)) = fields else {
+        return entry;
+    };
+    entry.channels = Some(channels);
+    entry.sample_rate = Some(rate).filter(|&r| r > 0);
+    let mut children_offset = 28;
+    match version {
+        1 => children_offset += 16,
+        2 => {
+            // QuickTime sound description version 2: a 64-bit floating-point
+            // sample rate and a 32-bit channel count.
+            let mut reader = Reader::new(body.get(32..).unwrap_or(&[]));
+            if let (Some(rate), Some(channels)) = (reader.u64_be(), reader.u32_be()) {
+                let rate = f64::from_bits(rate);
+                if rate.is_finite() && rate >= 1.0 && rate < f64::from(u32::MAX) {
+                    entry.sample_rate = Some(rate.round() as u32);
+                }
+                entry.channels = u16::try_from(channels).ok();
+            }
+            children_offset += 36;
+        }
+        _ => {}
+    }
+    entry.codec = match &kind {
+        b"mp4a" => Some(Codec::Aac),
+        b"alac" => Some(Codec::Alac),
+        b"fLaC" => Some(Codec::Flac),
+        b"Opus" => Some(Codec::Opus),
+        b".mp3" => Some(Codec::Mp3),
+        b"lpcm" | b"sowt" | b"twos" => Some(Codec::Pcm),
+        b"fl32" | b"fl64" => Some(Codec::PcmFloat),
+        b"alaw" => Some(Codec::Alaw),
+        b"ulaw" => Some(Codec::Ulaw),
+        _ => None,
+    };
+    for (child, data) in inner_boxes(body.get(children_offset..).unwrap_or(&[])) {
+        match &child {
+            b"esds" => esds(&mut entry, data.get(4..).unwrap_or(&[])),
+            b"alac" => {
+                // Version and flags, frame length, compatible version, bit
+                // depth, three tuning values, channels, maximum run, maximum
+                // frame size, average bitrate, sample rate.
+                let mut reader = Reader::new(data);
+                let fields = reader.skip(9).and_then(|()| {
+                    let bits = reader.u8()?;
+                    reader.skip(3)?;
+                    let channels = reader.u8()?;
+                    reader.skip(6)?;
+                    Some((bits, channels, reader.u32_be()?, reader.u32_be()?))
+                });
+                if let Some((bits, channels, avg, rate)) = fields {
+                    entry.bits_per_sample = Some(u16::from(bits));
+                    entry.channels = Some(u16::from(channels));
+                    entry.bitrate = Some(avg).filter(|&b| b > 0);
+                    entry.sample_rate = Some(rate).filter(|&r| r > 0).or(entry.sample_rate);
+                }
+            }
+            b"dfLa" => {
+                // Version and flags, then FLAC metadata blocks. The first is
+                // STREAMINFO.
+                if let Some(info) = data.get(8..).and_then(StreamInfo::parse) {
+                    entry.sample_rate = Some(info.sample_rate);
+                    entry.channels = Some(info.channels);
+                    entry.bits_per_sample = Some(info.bits_per_sample);
+                }
+            }
+            b"dOps" => {
+                if let Some(&channels) = data.get(1) {
+                    entry.channels = Some(u16::from(channels));
+                }
+                entry.sample_rate = Some(48_000);
+            }
+            _ => {}
+        }
+    }
+    entry
+}
+
+/// Reads an MPEG-4 descriptor: a tag, a length of up to 4 bytes of 7 bits,
+/// and the body.
+fn descriptor<'a>(reader: &mut Reader<'a>) -> Option<(u8, &'a [u8])> {
+    let tag = reader.u8()?;
+    let mut len = 0usize;
+    for _ in 0..4 {
+        let b = reader.u8()?;
+        len = (len << 7) | usize::from(b & 0x7f);
+        if b & 0x80 == 0 {
+            break;
+        }
+    }
+    Some((tag, reader.bytes(len)?))
+}
+
+/// Parses an `esds` box body after its version and flags.
+fn esds(entry: &mut SampleEntry, data: &[u8]) {
+    let mut reader = Reader::new(data);
+    let Some((0x03, es)) = descriptor(&mut reader) else {
+        return;
+    };
+    let mut reader = Reader::new(es);
+    let Some(flags) = reader.skip(2).and_then(|()| reader.u8()) else {
+        return;
+    };
+    let skipped = (|| {
+        if flags & 0x80 != 0 {
+            reader.skip(2)?;
+        }
+        if flags & 0x40 != 0 {
+            let len = reader.u8()?;
+            reader.skip(usize::from(len))?;
+        }
+        if flags & 0x20 != 0 {
+            reader.skip(2)?;
+        }
+        Some(())
+    })();
+    if skipped.is_none() {
+        return;
+    }
+    while let Some((tag, body)) = descriptor(&mut reader) {
+        if tag != 0x04 {
+            continue;
+        }
+        let mut config = Reader::new(body);
+        let Some(object_type) = config.u8() else {
+            return;
+        };
+        if matches!(object_type, 0x69 | 0x6b) {
+            entry.codec = Some(Codec::Mp3);
+        }
+        // Stream type, buffer size, maximum bitrate.
+        if let Some(avg) = config.skip(8).and_then(|()| config.u32_be()) {
+            entry.bitrate = Some(avg).filter(|&b| b > 0);
+        }
+        if let Some((0x05, asc)) = descriptor(&mut config) {
+            audio_specific_config(entry, asc);
+        }
+        return;
+    }
+}
+
+/// Reads the sample rate and the channels of an AAC AudioSpecificConfig.
+fn audio_specific_config(entry: &mut SampleEntry, data: &[u8]) {
+    let mut bits = data
+        .iter()
+        .flat_map(|&byte| (0..8).rev().map(move |i| u32::from((byte >> i) & 1)));
+    let mut read = |n: u32| -> Option<u32> {
+        let mut value = 0;
+        for _ in 0..n {
+            value = (value << 1) | bits.next()?;
+        }
+        Some(value)
+    };
+    let parsed = (|| {
+        if read(5)? == 31 {
+            read(6)?;
+        }
+        let rate = match read(4)? {
+            15 => read(24)?,
+            index => *[
+                96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000,
+                7350,
+            ]
+            .get(index as usize)?,
+        };
+        Some((rate, read(4)?))
+    })();
+    if let Some((rate, channels)) = parsed {
+        if entry.sample_rate.is_none() && rate > 0 {
+            entry.sample_rate = Some(rate);
+        }
+        match channels {
+            1..=6 => entry.channels = Some(channels as u16),
+            7 => entry.channels = Some(8),
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
+    let len = cx.input.len();
+    let top = children(cx, 0, len)?;
+    let mdat_len: u64 = top
+        .iter()
+        .filter(|b| &b.kind == b"mdat")
+        .map(|b| b.end - b.body)
+        .sum();
+    let Some(moov) = find(&top, b"moov") else {
+        return cx.invalid("the file has no moov box");
+    };
+    let moov = children(cx, moov.body, moov.end)?;
+
+    let mut entry = SampleEntry::default();
+    let mut duration = None;
+    for trak in moov.iter().filter(|b| &b.kind == b"trak") {
+        let trak = children(cx, trak.body, trak.end)?;
+        let Some(mdia) = find(&trak, b"mdia") else {
+            continue;
+        };
+        let mdia = children(cx, mdia.body, mdia.end)?;
+        let Some(hdlr) = find(&mdia, b"hdlr") else {
+            continue;
+        };
+        if read_body(cx, &hdlr)?.get(8..12) != Some(b"soun") {
+            continue;
+        }
+        if let Some(mdhd) = find(&mdia, b"mdhd") {
+            duration = media_duration(&read_body(cx, &mdhd)?);
+        }
+        let stsd = match find(&mdia, b"minf") {
+            Some(minf) => {
+                let minf = children(cx, minf.body, minf.end)?;
+                match find(&minf, b"stbl") {
+                    Some(stbl) => find(&children(cx, stbl.body, stbl.end)?, b"stsd"),
+                    None => None,
+                }
+            }
+            None => None,
+        };
+        if let Some(stsd) = stsd {
+            entry = sample_entry(&read_body(cx, &stsd)?);
+        }
+        break;
+    }
+    let has_duration =
+        |d: &Option<(u32, u64)>| matches!(d, Some((t, n)) if *t > 0 && *n > 0 && *n != u64::MAX);
+    if !has_duration(&duration)
+        && let Some(mvhd) = find(&moov, b"mvhd")
+    {
+        duration = media_duration(&read_body(cx, &mvhd)?);
+    }
+
+    let mut stream = Stream {
+        codec: entry.codec,
+        sample_rate: entry.sample_rate,
+        channels: entry.channels,
+        bits_per_sample: entry.bits_per_sample,
+        bitrate: entry.bitrate,
+        ..Stream::default()
+    };
+    if let Some((timescale, units)) = duration.filter(|_| has_duration(&duration)) {
+        match stream.sample_rate {
+            Some(rate) if rate == timescale => stream.set_sample_frames(units),
+            Some(rate) if rate > 0 => {
+                let seconds = units as f64 / f64::from(timescale);
+                stream.set_sample_frames((seconds * f64::from(rate)).round() as u64);
+            }
+            _ => stream.set_estimated_duration(units as f64 / f64::from(timescale)),
+        }
+    }
+    stream.set_bitrate_from_size(mdat_len);
+
+    if cx.tags() {
+        let mut meta = find(&moov, b"meta");
+        if let Some(udta) = find(&moov, b"udta") {
+            meta = find(&children(cx, udta.body, udta.end)?, b"meta").or(meta);
+        }
+        if let Some(meta) = meta {
+            // The ISO meta box is a full box; the QuickTime meta box is not.
+            let is_full_box = cx.input.peek(meta.body + 4, 4)? != b"hdlr";
+            let start = meta.body + if is_full_box { 4 } else { 0 };
+            if let Some(ilst) = find(&children(cx, start, meta.end)?, b"ilst") {
+                let block = read_ilst(cx, &ilst)?;
+                cx.blocks.push(block);
+            }
+        }
+    }
+    Ok(stream)
+}
+
+fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader) -> Result<ParsedBlock> {
+    let mut parsed = ParsedBlock::new(TagBlockKind::Mp4Ilst, None);
+    for item in children(cx, ilst.body, ilst.end)? {
+        let boxes = children(cx, item.body, item.end)?;
+        let key = if &item.kind == b"----" {
+            let text = |cx: &mut Context<'_, '_>, kind: &[u8; 4]| -> Result<String> {
+                Ok(match find(&boxes, kind) {
+                    Some(b) => utf8(read_body(cx, &b)?.get(4..).unwrap_or(&[])),
+                    None => String::new(),
+                })
+            };
+            let mean = text(cx, b"mean")?;
+            let name = text(cx, b"name")?;
+            format!("----:{mean}:{name}")
+        } else {
+            latin1(&item.kind)
+        };
+        for data in boxes.iter().filter(|b| &b.kind == b"data") {
+            let value_start = data.body + 8;
+            let value_len = data.end.saturating_sub(value_start);
+            let head = cx.input.peek(data.body, 8)?;
+            let Some(type_code) = Reader::new(head).u32_be().map(|t| t & 0x00ff_ffff) else {
+                continue;
+            };
+            if &item.kind == b"covr" || matches!(type_code, 13 | 14 | 27) {
+                if cx.pictures() != PictureMode::None {
+                    let picture = read_cover(cx, type_code, value_start, value_len)?;
+                    parsed.pictures.push(picture);
+                }
+                continue;
+            }
+            let value = cx.read_tag(value_start, value_len)?;
+            if let Some(text) = decode_value(&item.kind, type_code, &value) {
+                map(&mut parsed, &key, &text);
+                parsed.block.push(&key, [text]);
+            }
+        }
+    }
+    Ok(parsed)
+}
+
+fn read_cover(cx: &mut Context<'_, '_>, type_code: u32, offset: u64, len: u64) -> Result<Picture> {
+    let mime_type = match type_code {
+        13 => "image/jpeg",
+        14 => "image/png",
+        27 => "image/bmp",
+        _ => "",
+    }
+    .to_owned();
+    let mode = cx.pictures();
+    let data = if mode == PictureMode::Data {
+        cx.read_tag(offset, len)?
+    } else {
+        cx.input.peek(offset, len.min(32) as usize)?.to_vec()
+    };
+    let mut picture = Picture::new(
+        PictureType::FrontCover,
+        mime_type,
+        String::new(),
+        &data,
+        mode == PictureMode::Data,
+    );
+    picture.size = len;
+    Ok(picture)
+}
+
+/// Decodes the value of a `data` box as text.
+fn decode_value(kind: &[u8; 4], type_code: u32, value: &[u8]) -> Option<String> {
+    match (kind, type_code) {
+        (b"trkn" | b"disk", _) => {
+            let mut reader = Reader::new(value);
+            reader.skip(2)?;
+            let number = reader.u16_be()?;
+            let total = reader.u16_be().unwrap_or(0);
+            Some(if total > 0 {
+                format!("{number}/{total}")
+            } else {
+                number.to_string()
+            })
+        }
+        (b"gnre", _) => {
+            let number = Reader::new(value).u16_be()?;
+            genre_name(u32::from(number).checked_sub(1)?).map(str::to_owned)
+        }
+        (_, 1) => Some(utf8(value)),
+        (_, 2) => Some(utf16(value, true)),
+        (_, 21) => {
+            let n: i64 = match value.len() {
+                1 => i64::from(value[0] as i8),
+                2 => i64::from(i16::from_be_bytes(value.try_into().ok()?)),
+                4 => i64::from(i32::from_be_bytes(value.try_into().ok()?)),
+                8 => i64::from_be_bytes(value.try_into().ok()?),
+                _ => return None,
+            };
+            Some(n.to_string())
+        }
+        (_, 0 | 22) => {
+            let n: u64 = match value.len() {
+                1 => u64::from(value[0]),
+                2 => u64::from(u16::from_be_bytes(value.try_into().ok()?)),
+                4 => u64::from(u32::from_be_bytes(value.try_into().ok()?)),
+                8 => u64::from_be_bytes(value.try_into().ok()?),
+                _ => return None,
+            };
+            Some(n.to_string())
+        }
+        _ => None,
+    }
+}
+
+fn map(parsed: &mut ParsedBlock, key: &str, value: &str) {
+    let tags = &mut parsed.tags;
+    let tag_key = match key {
+        "\u{a9}nam" => TagKey::Title,
+        "\u{a9}ART" => TagKey::Artist,
+        "\u{a9}alb" => TagKey::Album,
+        "aART" => TagKey::AlbumArtist,
+        "trkn" => {
+            push_pair(tags, TagKey::TrackNumber, TagKey::TrackTotal, value);
+            return;
+        }
+        "disk" => {
+            push_pair(tags, TagKey::DiscNumber, TagKey::DiscTotal, value);
+            return;
+        }
+        "\u{a9}day" => TagKey::Date,
+        "\u{a9}gen" | "gnre" => TagKey::Genre,
+        "\u{a9}wrt" => TagKey::Composer,
+        "\u{a9}cmt" => TagKey::Comment,
+        "\u{a9}lyr" => TagKey::Lyrics,
+        "cpil" => TagKey::Compilation,
+        "tmpo" => TagKey::Bpm,
+        "cprt" => TagKey::Copyright,
+        "\u{a9}too" => TagKey::Encoder,
+        "\u{a9}pub" => TagKey::Publisher,
+        _ => match key
+            .strip_prefix("----:com.apple.iTunes:")
+            .map(str::to_ascii_uppercase)
+            .as_deref()
+        {
+            Some("ISRC") => TagKey::Isrc,
+            Some("LABEL" | "PUBLISHER") => TagKey::Publisher,
+            _ => return,
+        },
+    };
+    push(tags, tag_key, value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AudioFormat, ReadInfoOptions, read_info};
+
+    fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend(kind);
+        out.extend(body);
+        out
+    }
+
+    fn data_box(type_code: u32, value: &[u8]) -> Vec<u8> {
+        let mut body = type_code.to_be_bytes().to_vec();
+        body.extend([0; 4]);
+        body.extend(value);
+        mp4_box(b"data", &body)
+    }
+
+    fn mdhd(timescale: u32, duration: u32) -> Vec<u8> {
+        let mut body = vec![0; 12];
+        body.extend(timescale.to_be_bytes());
+        body.extend(duration.to_be_bytes());
+        body.extend([0; 4]);
+        mp4_box(b"mdhd", &body)
+    }
+
+    fn mp4a() -> Vec<u8> {
+        let mut entry = vec![0; 8];
+        entry.extend([0; 8]);
+        entry.extend(2u16.to_be_bytes());
+        entry.extend(16u16.to_be_bytes());
+        entry.extend([0; 4]);
+        entry.extend((44100u32 << 16).to_be_bytes());
+        // An ES descriptor with a decoder config: AAC, 128 kbit/s average,
+        // and an AudioSpecificConfig of AAC LC, 44.1 kHz, 2 channels.
+        let mut config = vec![0x40, 0x15, 0, 0, 0];
+        config.extend(160_000u32.to_be_bytes());
+        config.extend(128_000u32.to_be_bytes());
+        config.extend([0x05, 0x80, 0x80, 0x80, 0x02, 0x12, 0x10]);
+        let mut es = vec![0, 1, 0, 0x04, config.len() as u8];
+        es.extend(config);
+        let mut esds = vec![0; 4];
+        esds.extend([0x03, es.len() as u8]);
+        esds.extend(es);
+        entry.extend(mp4_box(b"esds", &esds));
+        mp4_box(b"mp4a", &entry)
+    }
+
+    fn file(items: &[Vec<u8>], full_meta: bool) -> Vec<u8> {
+        let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        stsd.extend(mp4a());
+        let stbl = mp4_box(b"stbl", &mp4_box(b"stsd", &stsd));
+        let minf = mp4_box(b"minf", &stbl);
+        let mut hdlr = vec![0; 8];
+        hdlr.extend(b"soun");
+        hdlr.extend([0; 12]);
+        let mdia = mp4_box(
+            b"mdia",
+            &[mdhd(44100, 441_000), mp4_box(b"hdlr", &hdlr), minf].concat(),
+        );
+        let trak = mp4_box(b"trak", &mdia);
+        let ilst = mp4_box(b"ilst", &items.concat());
+        let mut meta = if full_meta { vec![0; 4] } else { Vec::new() };
+        let mut meta_hdlr = vec![0; 8];
+        meta_hdlr.extend(b"mdir");
+        meta_hdlr.extend([0; 12]);
+        meta.extend(mp4_box(b"hdlr", &meta_hdlr));
+        meta.extend(ilst);
+        let udta = mp4_box(b"udta", &mp4_box(b"meta", &meta));
+        let moov = mp4_box(b"moov", &[trak, udta].concat());
+        let mut data = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
+        data.extend(mp4_box(b"mdat", &[0; 1000]));
+        data.extend(moov);
+        data
+    }
+
+    fn items() -> Vec<Vec<u8>> {
+        let mut freeform = mp4_box(b"mean", b"\0\0\0\0com.apple.iTunes");
+        freeform.extend(mp4_box(b"name", b"\0\0\0\0ISRC"));
+        freeform.extend(data_box(1, b"USRC17607839"));
+        vec![
+            mp4_box(b"\xa9nam", &data_box(1, b"M4A song")),
+            mp4_box(b"\xa9ART", &data_box(1, b"Artist")),
+            mp4_box(b"trkn", &data_box(0, &[0, 0, 0, 5, 0, 12, 0, 0])),
+            mp4_box(b"gnre", &data_box(0, &[0, 18])),
+            mp4_box(b"cpil", &data_box(21, &[1])),
+            mp4_box(b"tmpo", &data_box(21, &[0, 120])),
+            mp4_box(b"covr", &data_box(13, b"\xff\xd8\xff\xe0JPEG")),
+            mp4_box(b"----", &freeform),
+        ]
+    }
+
+    #[test]
+    fn reads_files() {
+        for full_meta in [true, false] {
+            let data = file(&items(), full_meta);
+            let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+            assert_eq!(info.format, AudioFormat::M4a);
+            assert_eq!(info.codec, Some(Codec::Aac));
+            assert_eq!(info.sample_rate, Some(44100));
+            assert_eq!(info.channels, Some(2));
+            assert_eq!(info.sample_frames, Some(441_000));
+            assert_eq!(info.duration, Some(10.0));
+            assert_eq!(info.bitrate, Some(128_000));
+            let tags = &info.tags;
+            assert_eq!(tags[&TagKey::Title], ["M4A song"]);
+            assert_eq!(tags[&TagKey::TrackNumber], ["5"]);
+            assert_eq!(tags[&TagKey::TrackTotal], ["12"]);
+            assert_eq!(tags[&TagKey::Genre], ["Rock"]);
+            assert_eq!(tags[&TagKey::Compilation], ["1"]);
+            assert_eq!(tags[&TagKey::Bpm], ["120"]);
+            assert_eq!(tags[&TagKey::Isrc], ["USRC17607839"]);
+            let keys: Vec<&str> = info.tag_blocks[0]
+                .entries
+                .iter()
+                .map(|e| e.key.as_str())
+                .collect();
+            assert_eq!(
+                keys,
+                [
+                    "©nam",
+                    "©ART",
+                    "trkn",
+                    "gnre",
+                    "cpil",
+                    "tmpo",
+                    "----:com.apple.iTunes:ISRC"
+                ]
+            );
+            assert_eq!(info.tag_blocks[0].entries[2].values, ["5/12"]);
+            assert_eq!(info.pictures[0].mime_type, "image/jpeg");
+            assert_eq!(info.pictures[0].size, 8);
+        }
+    }
+
+    #[test]
+    fn parses_audio_specific_config() {
+        let mut entry = SampleEntry::default();
+        // AAC LC, sample rate index 12 (7350 Hz), 1 channel.
+        audio_specific_config(&mut entry, &[0x16, 0x08]);
+        assert_eq!(entry.sample_rate, Some(7350));
+        assert_eq!(entry.channels, Some(1));
+    }
+
+    #[test]
+    fn survives_truncation() {
+        let data = file(&items(), true);
+        for len in 0..data.len() {
+            let _ = read_info(&data[..len], &ReadInfoOptions::default());
+        }
+        // The ftyp and mdat boxes, without the moov box.
+        let mut data = file(&items(), true);
+        data.truncate(1036);
+        assert_eq!(
+            read_info(&data, &ReadInfoOptions::default())
+                .unwrap_err()
+                .code(),
+            "ERR_AUDIO_DECODE"
+        );
+    }
+}

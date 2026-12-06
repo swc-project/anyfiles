@@ -1,0 +1,95 @@
+//! ID3v1 and ID3v1.1 tags: the last 128 bytes of a file.
+
+use crate::tags::{ParsedBlock, TagBlockKind, TagKey, push};
+use crate::text::{genre_name, latin1};
+
+/// The size of an ID3v1 tag.
+pub(crate) const LEN: u64 = 128;
+
+/// Returns `true` when `data`, the last 128 bytes of a file, is an ID3v1 tag.
+pub(crate) fn is_tag(data: &[u8]) -> bool {
+    data.len() == LEN as usize && data.starts_with(b"TAG")
+}
+
+/// Parses an ID3v1 tag: the last 128 bytes of a file.
+pub(crate) fn parse(data: &[u8]) -> Option<ParsedBlock> {
+    if !is_tag(data) {
+        return None;
+    }
+    let field = |start: usize, len: usize| latin1(&data[start..start + len]);
+    // ID3v1.1: a zero byte before the last byte of the comment, and a track
+    // number in the last byte.
+    let track = (data[125] == 0 && data[126] != 0).then_some(data[126]);
+    let comment_len = if track.is_some() { 28 } else { 30 };
+    let version = if track.is_some() { "1.1" } else { "1.0" };
+
+    let mut parsed = ParsedBlock::new(TagBlockKind::Id3v1, Some(version.to_owned()));
+    let mut text = |key: &str, tag_key: TagKey, value: String| {
+        let value = trim(&value);
+        parsed.block.push(key, [value.to_owned()]);
+        push(&mut parsed.tags, tag_key, value);
+    };
+    text("title", TagKey::Title, field(3, 30));
+    text("artist", TagKey::Artist, field(33, 30));
+    text("album", TagKey::Album, field(63, 30));
+    text("year", TagKey::Date, field(93, 4));
+    text("comment", TagKey::Comment, field(97, comment_len));
+    if let Some(track) = track {
+        text("track", TagKey::TrackNumber, track.to_string());
+    }
+    if let Some(name) = genre_name(u32::from(data[127])) {
+        text("genre", TagKey::Genre, name.to_owned());
+    }
+    Some(parsed)
+}
+
+/// Removes the NUL padding and the space padding of a field. A field ends at
+/// its first NUL.
+fn trim(value: &str) -> &str {
+    value.split('\0').next().unwrap_or("").trim_end()
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Makes an ID3v1.1 tag.
+    pub(crate) fn tag(title: &str, track: u8, genre: u8) -> Vec<u8> {
+        let mut data = b"TAG".to_vec();
+        let mut field = |value: &str, len: usize| {
+            let mut bytes = value.as_bytes().to_vec();
+            bytes.resize(len, 0);
+            data.extend(bytes);
+        };
+        field(title, 30);
+        field("Artist", 30);
+        field("Album", 30);
+        field("1999", 4);
+        field("Comment", 28);
+        data.extend([0, track, genre]);
+        data
+    }
+
+    #[test]
+    fn parses_id3v11() {
+        let parsed = parse(&tag("Title", 7, 17)).unwrap();
+        assert_eq!(parsed.block.version.as_deref(), Some("1.1"));
+        assert_eq!(parsed.tags[&TagKey::Title], ["Title"]);
+        assert_eq!(parsed.tags[&TagKey::TrackNumber], ["7"]);
+        assert_eq!(parsed.tags[&TagKey::Genre], ["Rock"]);
+        assert_eq!(parsed.tags[&TagKey::Date], ["1999"]);
+        assert_eq!(parsed.block.entries[0].key, "title");
+    }
+
+    #[test]
+    fn parses_id3v10() {
+        let mut data = tag("Title", 0, 255);
+        data[97..127].copy_from_slice(&[b'c'; 30]);
+        let parsed = parse(&data).unwrap();
+        assert_eq!(parsed.block.version.as_deref(), Some("1.0"));
+        assert_eq!(parsed.tags[&TagKey::Comment], ["c".repeat(30)]);
+        assert!(!parsed.tags.contains_key(&TagKey::TrackNumber));
+        assert!(!parsed.tags.contains_key(&TagKey::Genre));
+        assert!(parse(&data[1..]).is_none());
+    }
+}

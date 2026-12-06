@@ -1,0 +1,203 @@
+//! AIFF and AIFF-C files: the `COMM` and `SSND` chunks, the text chunks, and
+//! the `ID3 ` chunk.
+
+use crate::info::{Codec, Context, Stream, bitrate};
+use crate::input::{Reader, Result};
+use crate::tags::{ParsedBlock, TagBlockKind, TagKey, push};
+use crate::text::utf8_or_latin1;
+
+/// The fields of a `COMM` chunk.
+#[derive(Debug)]
+struct Common {
+    channels: u16,
+    sample_frames: u32,
+    bits_per_sample: u16,
+    sample_rate: Option<u32>,
+    compression: Option<[u8; 4]>,
+}
+
+fn parse_common(data: &[u8], aifc: bool) -> Option<Common> {
+    let mut reader = Reader::new(data);
+    let channels = reader.u16_be()?;
+    let sample_frames = reader.u32_be()?;
+    let bits_per_sample = reader.u16_be()?;
+    let rate = reader.array::<10>()?;
+    let compression = if aifc { reader.array() } else { None };
+    Some(Common {
+        channels,
+        sample_frames,
+        bits_per_sample,
+        sample_rate: extended_to_u32(rate),
+        compression,
+    })
+}
+
+/// Converts an 80-bit IEEE 754 extended-precision number to an integer.
+fn extended_to_u32(bytes: [u8; 10]) -> Option<u32> {
+    let exponent = i32::from(u16::from_be_bytes([bytes[0], bytes[1]]) & 0x7fff);
+    let mantissa = u64::from_be_bytes(bytes[2..].try_into().ok()?);
+    if bytes[0] & 0x80 != 0 || mantissa == 0 {
+        return None;
+    }
+    let value = mantissa as f64 * 2f64.powi(exponent - 16383 - 63);
+    (value.is_finite() && value >= 1.0 && value < f64::from(u32::MAX)).then(|| value.round() as u32)
+}
+
+pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
+    let len = cx.input.len();
+    let aifc = cx.input.peek(8, 4)? == b"AIFC";
+    let mut pos = 12;
+    let mut common = None;
+    let mut sound_len = None;
+    let mut text = ParsedBlock::new(TagBlockKind::AiffText, None);
+    while let Some(&[a, b, c, d, s0, s1, s2, s3]) = cx.input.peek(pos, 8)?.get(..8) {
+        let id = [a, b, c, d];
+        let size = u64::from(u32::from_be_bytes([s0, s1, s2, s3]));
+        let body = pos + 8;
+        match &id {
+            b"COMM" => common = parse_common(&cx.input.read(body, size.min(64))?, aifc),
+            // The offset and the block size come before the sound data.
+            b"SSND" => sound_len = Some(size.min(len - body.min(len)).saturating_sub(8)),
+            b"NAME" | b"AUTH" | b"(c) " | b"ANNO" if cx.tags() => {
+                let key = String::from_utf8_lossy(&id).into_owned();
+                let value = utf8_or_latin1(&cx.read_tag(body, size)?);
+                let tag_key = match &id {
+                    b"NAME" => TagKey::Title,
+                    b"AUTH" => TagKey::Artist,
+                    b"(c) " => TagKey::Copyright,
+                    _ => TagKey::Comment,
+                };
+                push(&mut text.tags, tag_key, &value);
+                text.block.push(&key, [value]);
+            }
+            b"ID3 " | b"id3 " => cx.read_id3v2(body, size)?,
+            _ => {}
+        }
+        pos = body + size + (size & 1);
+    }
+    if !text.block.entries.is_empty() {
+        cx.blocks.push(text);
+    }
+    let Some(common) = common else {
+        return cx.invalid("the file has no COMM chunk");
+    };
+    let Some(sample_rate) = common.sample_rate else {
+        return cx.invalid("the sample rate is not valid");
+    };
+    let codec = match common.compression.as_ref() {
+        None | Some(b"NONE" | b"twos" | b"sowt" | b"raw ") => Some(Codec::Pcm),
+        Some(b"fl32" | b"FL32" | b"fl64" | b"FL64") => Some(Codec::PcmFloat),
+        Some(b"alaw" | b"ALAW") => Some(Codec::Alaw),
+        Some(b"ulaw" | b"ULAW") => Some(Codec::Ulaw),
+        _ => None,
+    };
+    let is_pcm = codec.is_some();
+    let mut stream = Stream {
+        codec,
+        sample_rate: Some(sample_rate),
+        channels: Some(common.channels),
+        bits_per_sample: (codec == Some(Codec::Pcm) || codec == Some(Codec::PcmFloat))
+            .then_some(common.bits_per_sample),
+        ..Stream::default()
+    };
+    stream.set_sample_frames(u64::from(common.sample_frames));
+    if is_pcm {
+        let bits = match codec {
+            Some(Codec::Alaw | Codec::Ulaw) => 8,
+            _ => common.bits_per_sample,
+        };
+        stream.bitrate =
+            bitrate(f64::from(sample_rate) * f64::from(common.channels) * f64::from(bits));
+    } else if let Some(sound_len) = sound_len {
+        stream.set_bitrate_from_size(sound_len);
+    }
+    Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AudioFormat, ReadInfoOptions, read_info};
+
+    fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = id.to_vec();
+        out.extend((body.len() as u32).to_be_bytes());
+        out.extend(body);
+        if body.len() % 2 == 1 {
+            out.push(0);
+        }
+        out
+    }
+
+    /// 44100 as an 80-bit extended number.
+    const RATE_44100: [u8; 10] = [0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0];
+
+    fn file(form: &[u8; 4], comm: &[u8], extra: &[Vec<u8>]) -> Vec<u8> {
+        let mut body = form.to_vec();
+        body.extend(chunk(b"COMM", comm));
+        body.extend(extra.concat());
+        let mut out = b"FORM".to_vec();
+        out.extend((body.len() as u32).to_be_bytes());
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn converts_extended_numbers() {
+        assert_eq!(extended_to_u32(RATE_44100), Some(44100));
+        assert_eq!(
+            extended_to_u32([0x40, 0x0e, 0xbb, 0x80, 0, 0, 0, 0, 0, 0]),
+            Some(48000)
+        );
+        assert_eq!(extended_to_u32([0; 10]), None);
+        assert_eq!(
+            extended_to_u32([0x7f, 0xff, 0x80, 0, 0, 0, 0, 0, 0, 0]),
+            None
+        );
+    }
+
+    #[test]
+    fn reads_aiff() {
+        let mut comm = 2u16.to_be_bytes().to_vec();
+        comm.extend(88_200u32.to_be_bytes());
+        comm.extend(16u16.to_be_bytes());
+        comm.extend(RATE_44100);
+        let data = file(
+            b"AIFF",
+            &comm,
+            &[
+                chunk(b"NAME", b"Aiff song"),
+                chunk(b"ANNO", b"note"),
+                chunk(b"SSND", &[0; 100]),
+            ],
+        );
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::Aiff);
+        assert_eq!(info.codec, Some(Codec::Pcm));
+        assert_eq!(info.duration, Some(2.0));
+        assert_eq!(info.bits_per_sample, Some(16));
+        assert_eq!(info.bitrate, Some(1_411_200));
+        assert_eq!(info.tags[&TagKey::Title], ["Aiff song"]);
+        assert_eq!(info.tags[&TagKey::Comment], ["note"]);
+        assert_eq!(info.tag_blocks[0].kind, TagBlockKind::AiffText);
+    }
+
+    #[test]
+    fn reads_aifc() {
+        let mut comm = 1u16.to_be_bytes().to_vec();
+        comm.extend(44_100u32.to_be_bytes());
+        comm.extend(16u16.to_be_bytes());
+        comm.extend(RATE_44100);
+        comm.extend(b"ima4\x0cIMA ADPCM 4:1\0");
+        let mut ssnd = vec![0; 8];
+        ssnd.extend([0; 1000]);
+        let data = file(b"AIFC", &comm, &[chunk(b"SSND", &ssnd)]);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.codec, None);
+        assert_eq!(info.bits_per_sample, None);
+        assert_eq!(info.bitrate, Some(8000));
+        for len in 0..data.len() {
+            let _ = read_info(&data[..len], &ReadInfoOptions::default());
+        }
+    }
+}

@@ -15,6 +15,10 @@ version = "0.2.0"
 [[package]]
 name = "anyformat_audio"
 version = "0.2.0"
+dependencies = [
+ "anyformat",
+ "flate2",
+]
 
 [[package]]
 name = "anyformat_audio_node"

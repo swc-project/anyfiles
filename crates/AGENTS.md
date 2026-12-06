@@ -16,9 +16,10 @@ Instructions for the crates in `crates/`. Also read the
   `define_formats!` macro (`macros`), ISO BMFF (`isobmff`), RIFF (`riff`), and
   the checked byte readers in `lib.rs`.
 - `anyformat_<family>` holds the processing code of one family, for example
-  decoding and encoding. It does not detect formats. Today only
-  `anyformat_image` has code; the other family crates are empty. A family
-  crate that needs the format enum depends on `anyformat`.
+  decoding and encoding. It does not detect formats. Today
+  `anyformat_image` and `anyformat_audio` have code; the other family crates
+  are empty. A family crate that needs the format enum depends on
+  `anyformat`.
 
 ## Rules
 

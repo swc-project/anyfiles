@@ -27,6 +27,7 @@ version = "0.2.0"
 
 [workspace.dependencies]
 anyformat = { path = "crates/anyformat" }
+anyformat_audio = { path = "crates/anyformat_audio" }
 anyformat_image = { path = "crates/anyformat_image" }
 
 crc32fast = "1.4"

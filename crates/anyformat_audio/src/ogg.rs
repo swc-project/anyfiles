@@ -1,0 +1,312 @@
+//! Ogg files with Vorbis, Opus, FLAC, or Speex: the header packets of the
+//! first logical stream, and the granule position of its last page.
+
+use crate::info::{Codec, Context, Stream, bitrate};
+use crate::input::{Reader, Result};
+use crate::{flac, vorbis};
+
+/// The size of an Ogg page header without its segment table.
+const PAGE_HEADER_LEN: usize = 27;
+
+/// The number of bytes at the end of the file in which to look for the last
+/// page, first and then on a second try.
+const TAIL_LENS: [u64; 2] = [64 * 1024, 1024 * 1024];
+
+/// The header of an Ogg page.
+#[derive(Debug)]
+struct Page {
+    header_type: u8,
+    serial: u32,
+    /// The lacing values.
+    segments: Vec<u8>,
+    /// The offset of the page body.
+    body: u64,
+}
+
+impl Page {
+    /// The offset after the page.
+    fn end(&self) -> u64 {
+        self.body + self.segments.iter().map(|&s| u64::from(s)).sum::<u64>()
+    }
+}
+
+fn parse_page_header(data: &[u8]) -> Option<(u8, u64, u32, usize)> {
+    let mut reader = Reader::new(data);
+    if reader.bytes(4)? != b"OggS" || reader.u8()? != 0 {
+        return None;
+    }
+    let header_type = reader.u8()?;
+    let granule = reader.u64_le()?;
+    let serial = reader.u32_le()?;
+    // The sequence number and the checksum.
+    reader.skip(8)?;
+    let segment_count = usize::from(reader.u8()?);
+    Some((header_type, granule, serial, segment_count))
+}
+
+fn read_page(cx: &mut Context<'_, '_>, offset: u64) -> Result<Option<Page>> {
+    let data = cx.input.peek(offset, PAGE_HEADER_LEN + 255)?;
+    let Some((header_type, _, serial, count)) = parse_page_header(data) else {
+        return Ok(None);
+    };
+    let Some(segments) = data.get(PAGE_HEADER_LEN..PAGE_HEADER_LEN + count) else {
+        return Ok(None);
+    };
+    Ok(Some(Page {
+        header_type,
+        serial,
+        segments: segments.to_vec(),
+        body: offset + (PAGE_HEADER_LEN + count) as u64,
+    }))
+}
+
+/// Reads the first `count` packets of the logical stream of the first page.
+/// Stops early at the end of the file or at a page that is not valid.
+fn read_packets(cx: &mut Context<'_, '_>, start: u64, count: usize) -> Result<(u32, Vec<Vec<u8>>)> {
+    let mut packets = Vec::new();
+    let mut current = Vec::new();
+    let mut offset = start;
+    let mut serial = None;
+    let mut total = 0u64;
+    while packets.len() < count {
+        let Some(page) = read_page(cx, offset)? else {
+            break;
+        };
+        offset = page.end();
+        if *serial.get_or_insert(page.serial) != page.serial {
+            continue;
+        }
+        let mut pos = page.body;
+        for &len in &page.segments {
+            total += u64::from(len);
+            cx.check_limit(total)?;
+            current.extend(cx.input.read(pos, u64::from(len))?);
+            pos += u64::from(len);
+            if len < 255 {
+                packets.push(std::mem::take(&mut current));
+                if packets.len() == count {
+                    break;
+                }
+            }
+        }
+        if page.header_type & 0x04 != 0 {
+            break;
+        }
+    }
+    Ok((serial.unwrap_or(0), packets))
+}
+
+/// Returns the granule position of the last page of the stream `serial`.
+fn last_granule(cx: &mut Context<'_, '_>, serial: u32) -> Result<Option<u64>> {
+    let len = cx.input.len();
+    for tail in TAIL_LENS {
+        let start = len.saturating_sub(tail);
+        let data = cx.input.read(start, len - start)?;
+        let mut end = data.len();
+        while let Some(i) = data[..end].windows(4).rposition(|w| w == b"OggS") {
+            end = i;
+            if let Some((_, granule, page_serial, _)) = parse_page_header(&data[i..])
+                && page_serial == serial
+                && granule != u64::MAX
+            {
+                return Ok(Some(granule));
+            }
+        }
+        if start == 0 {
+            break;
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
+    let wanted = if cx.tags() { 2 } else { 1 };
+    let (serial, packets) = read_packets(cx, start, wanted)?;
+    let Some(first) = packets.first() else {
+        return cx.invalid("the first page is not valid");
+    };
+    let mut stream = Stream::default();
+    let mut pre_skip = 0;
+    let second = packets.get(1).map(Vec::as_slice);
+    let comment: Option<&[u8]> = if first.starts_with(b"\x01vorbis") {
+        let mut reader = Reader::new(first.get(11..).unwrap_or(&[]));
+        stream.codec = Some(Codec::Vorbis);
+        stream.channels = reader.u8().map(u16::from);
+        stream.sample_rate = reader.u32_le();
+        // The maximum and nominal bitrates.
+        let nominal = reader.skip(4).and_then(|()| reader.u32_le());
+        stream.bitrate = nominal.and_then(|b| bitrate(f64::from(b as i32)));
+        second.and_then(|p| p.strip_prefix(b"\x03vorbis"))
+    } else if first.starts_with(b"OpusHead") {
+        let mut reader = Reader::new(first.get(9..).unwrap_or(&[]));
+        stream.codec = Some(Codec::Opus);
+        stream.channels = reader.u8().map(u16::from);
+        pre_skip = reader.u16_le().map_or(0, u64::from);
+        // Opus always decodes at 48 kHz.
+        stream.sample_rate = Some(48_000);
+        second.and_then(|p| p.strip_prefix(b"OpusTags"))
+    } else if first.starts_with(b"\x7fFLAC") {
+        let Some(info) = first.get(17..).and_then(flac::StreamInfo::parse) else {
+            return cx.invalid("the FLAC header packet is too short");
+        };
+        info.apply(&mut stream);
+        stream.sample_frames = None;
+        stream.duration = None;
+        stream.duration_exact = false;
+        // The comment packet is a VORBIS_COMMENT metadata block.
+        second
+            .filter(|p| p.first().map(|b| b & 0x7f) == Some(4))
+            .and_then(|p| p.get(4..))
+    } else if first.starts_with(b"Speex   ") {
+        let mut reader = Reader::new(first.get(36..).unwrap_or(&[]));
+        stream.codec = Some(Codec::Speex);
+        stream.sample_rate = reader.u32_le();
+        stream.channels = reader
+            .skip(8)
+            .and_then(|()| reader.u32_le())
+            .and_then(|c| u16::try_from(c).ok());
+        second
+    } else {
+        None
+    };
+    if stream.sample_rate == Some(0) {
+        return cx.invalid("the sample rate is 0");
+    }
+
+    if cx.tags()
+        && let Some(comment) = comment
+    {
+        cx.blocks.push(vorbis::parse(comment, cx.pictures()));
+    }
+
+    if stream.codec.is_some()
+        && let Some(granule) = last_granule(cx, serial)?
+    {
+        stream.set_sample_frames(granule.saturating_sub(pre_skip));
+        // The average bitrate of the whole file.
+        let nominal = stream.bitrate.take();
+        stream.set_bitrate_from_size(cx.input.len().saturating_sub(start));
+        stream.bitrate = stream.bitrate.or(nominal);
+    }
+    Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tags::TagKey;
+    use crate::vorbis::tests::comment;
+    use crate::{AudioFormat, ReadInfoOptions, read_info};
+
+    /// Makes an Ogg page with one or more packets. A packet of 255 bytes or
+    /// more is split into segments.
+    fn page(header_type: u8, granule: u64, serial: u32, packets: &[&[u8]]) -> Vec<u8> {
+        let mut segments = Vec::new();
+        for packet in packets {
+            let mut len = packet.len();
+            while len >= 255 {
+                segments.push(255);
+                len -= 255;
+            }
+            segments.push(len as u8);
+        }
+        let mut out = b"OggS\0".to_vec();
+        out.push(header_type);
+        out.extend(granule.to_le_bytes());
+        out.extend(serial.to_le_bytes());
+        out.extend([0; 8]);
+        out.push(segments.len() as u8);
+        out.extend(segments);
+        for packet in packets {
+            out.extend(*packet);
+        }
+        out
+    }
+
+    fn opus_file() -> Vec<u8> {
+        let mut head = b"OpusHead\x01\x02".to_vec();
+        head.extend(312u16.to_le_bytes());
+        head.extend(44100u32.to_le_bytes());
+        head.extend([0, 0, 0]);
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend(comment(&[
+            "TITLE=Opus song",
+            &format!("COMMENT={}", "x".repeat(300)),
+        ]));
+        let mut data = page(0x02, 0, 7, &[&head]);
+        data.extend(page(0, 0, 7, &[&tags]));
+        // A page of another stream, then the last page.
+        data.extend(page(0x02, 0, 8, &[b"other"]));
+        data.extend(page(0, 48_000 * 2, 7, &[&[0; 100]]));
+        data.extend(page(0x04, 48_000 * 3 + 312, 7, &[&[0; 100]]));
+        data
+    }
+
+    #[test]
+    fn reads_opus() {
+        let data = opus_file();
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::Opus);
+        assert_eq!(info.codec, Some(Codec::Opus));
+        assert_eq!(info.sample_rate, Some(48_000));
+        assert_eq!(info.channels, Some(2));
+        assert_eq!(info.sample_frames, Some(144_000));
+        assert_eq!(info.duration, Some(3.0));
+        assert_eq!(info.bitrate, bitrate(data.len() as f64 * 8.0 / 3.0));
+        assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
+        assert_eq!(info.tags[&TagKey::Comment][0].len(), 300);
+    }
+
+    #[test]
+    fn reads_vorbis() {
+        let mut ident = b"\x01vorbis\0\0\0\0\x01".to_vec();
+        ident.extend(22050u32.to_le_bytes());
+        ident.extend(0u32.to_le_bytes());
+        ident.extend(64_000u32.to_le_bytes());
+        ident.extend([0; 6]);
+        let mut tags = b"\x03vorbis".to_vec();
+        tags.extend(comment(&["ARTIST=V"]));
+        tags.push(1);
+        let mut data = page(0x02, 0, 1, &[&ident]);
+        data.extend(page(0, 0, 1, &[&tags, b"\x05vorbis setup"]));
+        data.extend(page(0x04, 22050 * 4, 1, &[&[0; 10]]));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::Ogg);
+        assert_eq!(info.codec, Some(Codec::Vorbis));
+        assert_eq!(info.channels, Some(1));
+        assert_eq!(info.duration, Some(4.0));
+        assert_eq!(info.tags[&TagKey::Artist], ["V"]);
+
+        // Without audio pages, the duration is 0, and the bitrate is the
+        // nominal bitrate.
+        let mut data = page(0x02, 0, 1, &[&ident]);
+        data.extend(page(0, u64::MAX, 1, &[&tags]));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.duration, Some(0.0));
+        assert_eq!(info.bitrate, Some(64_000));
+    }
+
+    #[test]
+    fn reads_ogg_flac() {
+        let mut head = b"\x7fFLAC\x01\x00\x00\x01fLaC\x00\x00\x00\x22".to_vec();
+        head.extend(flac::tests::stream_info(0, 0));
+        let mut tags = vec![0x84, 0, 0, 0];
+        tags.extend(comment(&["ALBUM=Ogg FLAC"]));
+        let mut data = page(0x02, 0, 3, &[&head]);
+        data.extend(page(0, 0, 3, &[&tags]));
+        data.extend(page(0x04, 44100, 3, &[&[0; 10]]));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.codec, Some(Codec::Flac));
+        assert_eq!(info.bits_per_sample, Some(16));
+        assert_eq!(info.duration, Some(1.0));
+        assert_eq!(info.tags[&TagKey::Album], ["Ogg FLAC"]);
+    }
+
+    #[test]
+    fn survives_truncation() {
+        let data = opus_file();
+        for len in 0..data.len() {
+            let _ = read_info(&data[..len], &ReadInfoOptions::default());
+        }
+    }
+}

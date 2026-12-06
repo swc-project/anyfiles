@@ -1,0 +1,488 @@
+//! MPEG audio files: the frame headers, the Xing, Info, VBRI, and LAME
+//! headers, and the ID3v1 and APE tags at the end.
+
+use crate::info::{
+    ChannelMode, Codec, Context, DurationMode, FormatDetails, Mp3Details, MpegVersion, Stream,
+    VbrHeader, bitrate,
+};
+use crate::input::{Reader, Result};
+use crate::{ape, id3v1};
+
+/// The number of bytes after the ID3v2 tag in which the first frame must
+/// start.
+const SYNC_SEARCH_LEN: u64 = 256 * 1024;
+
+/// The fields of an MPEG audio frame header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FrameHeader {
+    pub(crate) version: MpegVersion,
+    pub(crate) layer: u8,
+    pub(crate) bitrate: u32,
+    pub(crate) sample_rate: u32,
+    pub(crate) channel_mode: ChannelMode,
+    /// The size of the frame in bytes, including the header.
+    pub(crate) frame_len: u32,
+    /// The number of samples in each channel.
+    pub(crate) samples: u32,
+}
+
+impl FrameHeader {
+    /// Parses a 4-byte frame header. Returns `None` for a header that is not
+    /// valid or that uses the free bitrate.
+    pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
+        let &[b0, b1, b2, b3, ..] = bytes else {
+            return None;
+        };
+        if b0 != 0xff || b1 & 0xe0 != 0xe0 {
+            return None;
+        }
+        let version = match (b1 >> 3) & 0b11 {
+            0b00 => MpegVersion::V2_5,
+            0b10 => MpegVersion::V2,
+            0b11 => MpegVersion::V1,
+            _ => return None,
+        };
+        let layer = match (b1 >> 1) & 0b11 {
+            0b01 => 3,
+            0b10 => 2,
+            0b11 => 1,
+            _ => return None,
+        };
+        let bitrate_index = usize::from(b2 >> 4);
+        let rate_index = usize::from((b2 >> 2) & 0b11);
+        if bitrate_index == 0 || bitrate_index == 15 || rate_index == 3 {
+            return None;
+        }
+        let padding = u32::from((b2 >> 1) & 1);
+        let channel_mode = match b3 >> 6 {
+            0 => ChannelMode::Stereo,
+            1 => ChannelMode::JointStereo,
+            2 => ChannelMode::DualChannel,
+            _ => ChannelMode::Mono,
+        };
+        const V1: [[u16; 14]; 3] = [
+            [
+                32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448,
+            ],
+            [
+                32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
+            ],
+            [
+                32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+            ],
+        ];
+        const V2: [[u16; 14]; 2] = [
+            [
+                32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256,
+            ],
+            [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+        ];
+        let kbps = match version {
+            MpegVersion::V1 => V1[usize::from(layer - 1)][bitrate_index - 1],
+            _ => V2[usize::from(layer != 1)][bitrate_index - 1],
+        };
+        let base_rate = [44100, 48000, 32000][rate_index];
+        let sample_rate = match version {
+            MpegVersion::V1 => base_rate,
+            MpegVersion::V2 => base_rate / 2,
+            _ => base_rate / 4,
+        };
+        let bitrate = u32::from(kbps) * 1000;
+        let samples = match (layer, version) {
+            (1, _) => 384,
+            (2, _) | (3, MpegVersion::V1) => 1152,
+            _ => 576,
+        };
+        let frame_len = if layer == 1 {
+            (12 * bitrate / sample_rate + padding) * 4
+        } else {
+            samples / 8 * bitrate / sample_rate + padding
+        };
+        Some(Self {
+            version,
+            layer,
+            bitrate,
+            sample_rate,
+            channel_mode,
+            frame_len,
+            samples,
+        })
+    }
+
+    /// Returns true when `other` can be the next frame of the same stream.
+    fn matches(&self, other: &Self) -> bool {
+        self.version == other.version
+            && self.layer == other.layer
+            && self.sample_rate == other.sample_rate
+    }
+
+    /// The offset of the Xing header in the frame: after the header and the
+    /// side information.
+    fn xing_offset(&self) -> usize {
+        let mono = self.channel_mode == ChannelMode::Mono;
+        match (self.version, mono) {
+            (MpegVersion::V1, false) => 36,
+            (MpegVersion::V1, true) | (_, false) => 21,
+            (_, true) => 13,
+        }
+    }
+}
+
+/// The fields of a Xing, Info, or VBRI header.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct VbrInfo {
+    header: Option<VbrHeader>,
+    frames: Option<u32>,
+    bytes: Option<u32>,
+    encoder: Option<String>,
+    /// The encoder delay and padding of the LAME tag, in samples.
+    gapless: Option<(u32, u32)>,
+}
+
+/// Parses the Xing, Info, or VBRI header of the first frame.
+fn vbr_info(header: &FrameHeader, frame: &[u8]) -> VbrInfo {
+    let offset = header.xing_offset();
+    if let Some(tag) = frame.get(offset..offset + 4)
+        && (tag == b"Xing" || tag == b"Info")
+    {
+        return xing(frame, offset, tag == b"Xing").unwrap_or_default();
+    }
+    if frame.get(36..40) == Some(b"VBRI") {
+        // Version, delay, quality, bytes, frames.
+        let mut reader = Reader::new(&frame[40..]);
+        if let (Some(_), Some(_), Some(_), Some(bytes), Some(frames)) = (
+            reader.u16_be(),
+            reader.u16_be(),
+            reader.u16_be(),
+            reader.u32_be(),
+            reader.u32_be(),
+        ) {
+            return VbrInfo {
+                header: Some(VbrHeader::Vbri),
+                frames: Some(frames),
+                bytes: Some(bytes),
+                ..VbrInfo::default()
+            };
+        }
+    }
+    VbrInfo::default()
+}
+
+fn xing(frame: &[u8], offset: usize, vbr: bool) -> Option<VbrInfo> {
+    let mut reader = Reader::new(frame.get(offset + 4..)?);
+    let flags = reader.u32_be()?;
+    let mut info = VbrInfo {
+        header: Some(if vbr {
+            VbrHeader::Xing
+        } else {
+            VbrHeader::Info
+        }),
+        ..VbrInfo::default()
+    };
+    if flags & 1 != 0 {
+        info.frames = Some(reader.u32_be()?);
+    }
+    if flags & 2 != 0 {
+        info.bytes = Some(reader.u32_be()?);
+    }
+    if flags & 4 != 0 {
+        reader.skip(100)?;
+    }
+    if flags & 8 != 0 {
+        reader.skip(4)?;
+    }
+    // The LAME tag: a 9-byte encoder name, then 12 bytes of other fields,
+    // then the encoder delay and padding as two 12-bit values.
+    let Some(name) = reader.bytes(9) else {
+        return Some(info);
+    };
+    let name = String::from_utf8_lossy(name);
+    let name = name.trim_end_matches(['\0', ' ']);
+    if !name.is_empty() && name.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
+        info.encoder = Some(name.to_owned());
+        if (name.starts_with("LAME") || name.starts_with("Lavc") || name.starts_with("Lavf"))
+            && let Some(bytes) = reader.skip(12).and_then(|()| reader.array::<3>())
+        {
+            let delay = (u32::from(bytes[0]) << 4) | u32::from(bytes[1] >> 4);
+            let padding = (u32::from(bytes[1] & 0x0f) << 8) | u32::from(bytes[2]);
+            info.gapless = Some((delay, padding));
+        }
+    }
+    Some(info)
+}
+
+/// Finds the first frame: a valid header followed by a header of the same
+/// stream, or by the end of the audio.
+fn find_first_frame(data: &[u8], data_offset: u64, audio_end: u64) -> Option<(usize, FrameHeader)> {
+    let mut pos = 0;
+    while let Some(i) = data.get(pos..)?.iter().position(|&b| b == 0xff) {
+        let at = pos + i;
+        pos = at + 1;
+        let Some(header) = FrameHeader::parse(&data[at..]) else {
+            continue;
+        };
+        let next = at + header.frame_len as usize;
+        if data_offset + next as u64 >= audio_end {
+            return Some((at, header));
+        }
+        if let Some(next_header) = data.get(next..).and_then(FrameHeader::parse)
+            && header.matches(&next_header)
+        {
+            return Some((at, header));
+        }
+    }
+    None
+}
+
+pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
+    // The tags at the end: [audio][APE][ID3v1].
+    let mut audio_end = cx.input.len();
+    let mut trailing = Vec::new();
+    let tags = cx.tags();
+    if audio_end >= start + id3v1::LEN {
+        let tag = cx.input.peek(audio_end - id3v1::LEN, id3v1::LEN as usize)?;
+        if id3v1::is_tag(tag) {
+            if tags && let Some(parsed) = id3v1::parse(tag) {
+                trailing.push(parsed);
+            }
+            audio_end -= id3v1::LEN;
+        }
+    }
+    if audio_end >= start + ape::FOOTER_LEN {
+        let data = cx
+            .input
+            .peek(audio_end - ape::FOOTER_LEN, ape::FOOTER_LEN as usize)?;
+        if let Some(footer) = ape::footer(data, audio_end).filter(|f| f.start >= start) {
+            if cx.tags() {
+                let items = cx.read_tag(footer.items_start, footer.items_len)?;
+                trailing.insert(0, ape::parse(&footer, &items, cx.pictures()));
+            }
+            audio_end = footer.start;
+        }
+    }
+
+    let search_len = SYNC_SEARCH_LEN.min(audio_end.saturating_sub(start));
+    let data = cx.input.read(start, search_len)?;
+    let Some((offset, header)) = find_first_frame(&data, start, audio_end) else {
+        return cx.invalid("no MPEG audio frame was found");
+    };
+    let first = start + offset as u64;
+    let frame = cx.input.read(first, u64::from(header.frame_len))?;
+    let vbr = vbr_info(&header, &frame);
+
+    let mut stream = Stream {
+        codec: match header.layer {
+            3 => Some(Codec::Mp3),
+            2 => Some(Codec::Mp2),
+            _ => None,
+        },
+        sample_rate: Some(header.sample_rate),
+        channels: Some(if header.channel_mode == ChannelMode::Mono {
+            1
+        } else {
+            2
+        }),
+        details: Some(FormatDetails::Mp3(Mp3Details {
+            mpeg_version: header.version,
+            layer: header.layer,
+            channel_mode: header.channel_mode,
+            vbr_header: vbr.header,
+            encoder: vbr.encoder.clone(),
+        })),
+        ..Stream::default()
+    };
+
+    // A Xing, Info, or VBRI frame has no audio.
+    let audio_start = if vbr.header.is_some() {
+        first + u64::from(header.frame_len)
+    } else {
+        first
+    };
+    let audio_bytes = audio_end.saturating_sub(audio_start);
+    let samples = u64::from(header.samples);
+    if let Some(frames) = vbr.frames.filter(|&n| n > 0) {
+        let mut total = u64::from(frames) * samples;
+        if let Some((delay, padding)) = vbr.gapless {
+            total = total.saturating_sub(u64::from(delay) + u64::from(padding));
+        }
+        stream.set_sample_frames(total);
+        let bytes = vbr.bytes.map_or(audio_bytes, |b| {
+            // The byte count of a Xing header includes the Xing frame.
+            u64::from(b).saturating_sub(
+                u64::from(header.frame_len) * u64::from(vbr.header != Some(VbrHeader::Vbri)),
+            )
+        });
+        stream.set_bitrate_from_size(bytes);
+    } else if cx.options.duration == DurationMode::Exact {
+        let frames = count_frames(cx, &header, audio_start, audio_end)?;
+        stream.set_sample_frames(frames * samples);
+        stream.set_bitrate_from_size(audio_bytes);
+    } else {
+        stream.bitrate = Some(header.bitrate);
+        stream.set_estimated_duration(audio_bytes as f64 * 8.0 / f64::from(header.bitrate));
+    }
+    if stream.bitrate.is_none() {
+        stream.bitrate = bitrate(f64::from(header.bitrate));
+    }
+    cx.blocks.extend(trailing);
+    Ok(stream)
+}
+
+/// Counts the frames from `start` until a header that is not valid or
+/// `end`.
+fn count_frames(
+    cx: &mut Context<'_, '_>,
+    first: &FrameHeader,
+    start: u64,
+    end: u64,
+) -> Result<u64> {
+    let mut pos = start;
+    let mut frames = 0;
+    while pos + 4 <= end {
+        let Some(header) = FrameHeader::parse(cx.input.peek(pos, 4)?) else {
+            break;
+        };
+        if !first.matches(&header) {
+            break;
+        }
+        frames += 1;
+        pos += u64::from(header.frame_len);
+    }
+    Ok(frames)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::id3v2::tests as id3;
+    use crate::tags::TagKey;
+    use crate::{AudioFormat, ReadInfoOptions, read_info};
+
+    /// MPEG-1 Layer III, 128 kbit/s, 44.1 kHz, joint stereo: 417 bytes per
+    /// frame without padding.
+    pub(crate) const HEADER: [u8; 4] = [0xff, 0xfb, 0x90, 0x44];
+
+    fn frames(count: usize) -> Vec<u8> {
+        let mut frame = HEADER.to_vec();
+        frame.resize(417, 0);
+        frame.repeat(count)
+    }
+
+    /// An Info frame with a frame count, a byte count, and a LAME tag.
+    fn info_frame(tag: &[u8; 4], frames: u32, bytes: u32) -> Vec<u8> {
+        let mut frame = HEADER.to_vec();
+        frame.resize(36, 0);
+        frame.extend(tag);
+        frame.extend(3u32.to_be_bytes());
+        frame.extend(frames.to_be_bytes());
+        frame.extend(bytes.to_be_bytes());
+        frame.extend(b"LAME3.100");
+        frame.extend([0; 12]);
+        // Delay 576, padding 1000.
+        frame.extend([0x24, 0x03, 0xe8]);
+        frame.resize(417, 0);
+        frame
+    }
+
+    #[test]
+    fn parses_headers() {
+        let header = FrameHeader::parse(&HEADER).unwrap();
+        assert_eq!(header.frame_len, 417);
+        assert_eq!(header.bitrate, 128_000);
+        assert_eq!(header.sample_rate, 44100);
+        assert_eq!(header.samples, 1152);
+        // MPEG-2 Layer III, 64 kbit/s, 22.05 kHz, mono, padding.
+        let header = FrameHeader::parse(&[0xff, 0xf3, 0x82, 0xc4]).unwrap();
+        assert_eq!(header.version, MpegVersion::V2);
+        assert_eq!(header.sample_rate, 22050);
+        assert_eq!(header.samples, 576);
+        assert_eq!(header.frame_len, 72 * 64_000 / 22050 + 1);
+        // Layer I.
+        let header = FrameHeader::parse(&[0xff, 0xff, 0x10, 0x00]).unwrap();
+        assert_eq!(header.frame_len, 12 * 32_000 / 44100 * 4);
+        // Free bitrate, bad bitrate, reserved sample rate, reserved version.
+        for bytes in [
+            [0xff, 0xfb, 0x00, 0],
+            [0xff, 0xfb, 0xf0, 0],
+            [0xff, 0xfb, 0x9c, 0],
+            [0xff, 0xeb, 0x90, 0],
+        ] {
+            assert_eq!(FrameHeader::parse(&bytes), None);
+        }
+    }
+
+    #[test]
+    fn estimates_cbr_duration() {
+        let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Song")], 50);
+        data.extend(frames(100));
+        data.extend(crate::id3v1::tests::tag("Old", 1, 0));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::Mp3);
+        assert_eq!(info.codec, Some(Codec::Mp3));
+        assert_eq!(info.sample_rate, Some(44100));
+        assert_eq!(info.channels, Some(2));
+        assert_eq!(info.bitrate, Some(128_000));
+        assert!(!info.duration_exact);
+        assert_eq!(info.sample_frames, None);
+        let expected = 41_700.0 * 8.0 / 128_000.0;
+        assert!((info.duration.unwrap() - expected).abs() < 1e-9);
+        assert_eq!(info.tags[&TagKey::Title], ["Song"]);
+        assert_eq!(info.tags[&TagKey::TrackNumber], ["1"]);
+        assert_eq!(info.tag_blocks.len(), 2);
+
+        let exact = ReadInfoOptions {
+            duration: DurationMode::Exact,
+            ..ReadInfoOptions::default()
+        };
+        let info = read_info(&data, &exact).unwrap();
+        assert!(info.duration_exact);
+        assert_eq!(info.sample_frames, Some(115_200));
+    }
+
+    #[test]
+    fn reads_xing_and_lame() {
+        let mut data = info_frame(b"Xing", 100, 101 * 417);
+        data.extend(frames(100));
+        data.extend(crate::ape::tests::tag(&[("Album", b"Ape album")]));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert!(info.duration_exact);
+        assert_eq!(info.sample_frames, Some(115_200 - 576 - 1000));
+        assert_eq!(info.tags[&TagKey::Album], ["Ape album"]);
+        let Some(FormatDetails::Mp3(details)) = &info.details else {
+            panic!("{:?}", info.details);
+        };
+        assert_eq!(details.vbr_header, Some(VbrHeader::Xing));
+        assert_eq!(details.encoder.as_deref(), Some("LAME3.100"));
+        assert_eq!(details.layer, 3);
+        let duration = 113_624.0 / 44100.0;
+        assert_eq!(info.bitrate, bitrate(41_700.0 * 8.0 / duration));
+    }
+
+    #[test]
+    fn reads_vbri() {
+        let mut frame = HEADER.to_vec();
+        frame.resize(36, 0);
+        frame.extend(b"VBRI\0\x01\0\0\0\0");
+        frame.extend(41_700u32.to_be_bytes());
+        frame.extend(100u32.to_be_bytes());
+        frame.resize(417, 0);
+        frame.extend(frames(100));
+        let info = read_info(&frame, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.sample_frames, Some(115_200));
+        assert_eq!(info.bitrate, bitrate(41_700.0 * 8.0 * 44100.0 / 115_200.0));
+    }
+
+    #[test]
+    fn skips_false_syncs() {
+        let mut data = vec![0xff, 0xfb, 0x90, 0x44, 0, 0, 0xff];
+        data.extend(frames(3));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.bitrate, Some(128_000));
+        let error = read_info(&HEADER, &ReadInfoOptions::default());
+        assert!(error.is_ok(), "a single frame at the end is valid");
+        let mut data = HEADER.to_vec();
+        data.resize(500, 0);
+        let error = read_info(&data, &ReadInfoOptions::default()).unwrap_err();
+        assert_eq!(error.code(), "ERR_AUDIO_DECODE");
+    }
+}
