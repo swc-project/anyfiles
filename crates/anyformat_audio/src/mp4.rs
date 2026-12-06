@@ -638,7 +638,16 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             _ => stream.set_estimated_duration(units as f64 / f64::from(timescale)),
         }
     }
-    stream.set_bitrate_from_size(mdat_len);
+    if stream.codec == Some(Codec::Alac) && mdat_len > 0 {
+        // Encoders such as FFmpeg write the PCM bitrate to the average
+        // bitrate field of the ALAC configuration. Use it only when the
+        // file has no audio data to count.
+        let nominal = stream.bitrate.take();
+        stream.set_bitrate_from_size(mdat_len);
+        stream.bitrate = stream.bitrate.or(nominal);
+    } else {
+        stream.set_bitrate_from_size(mdat_len);
+    }
 
     if cx.tags() {
         let mut meta = find(&moov, b"meta");
@@ -856,8 +865,12 @@ mod tests {
     }
 
     fn file(items: &[Vec<u8>], full_meta: bool) -> Vec<u8> {
+        file_with_entry(mp4a(), items, full_meta)
+    }
+
+    fn file_with_entry(entry: Vec<u8>, items: &[Vec<u8>], full_meta: bool) -> Vec<u8> {
         let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
-        stsd.extend(mp4a());
+        stsd.extend(entry);
         let stbl = mp4_box(b"stbl", &mp4_box(b"stsd", &stsd));
         let minf = mp4_box(b"minf", &stbl);
         let mut hdlr = vec![0; 8];
@@ -940,6 +953,31 @@ mod tests {
             assert_eq!(info.pictures[0].mime_type, "image/jpeg");
             assert_eq!(info.pictures[0].size, 8);
         }
+    }
+
+    #[test]
+    fn counts_the_alac_bitrate() {
+        // The ALAC configuration: 16 bits, 2 channels, and the PCM bitrate
+        // in the average bitrate field.
+        let mut config = vec![0; 9];
+        config.push(16);
+        config.extend([0; 3]);
+        config.push(2);
+        config.extend([0; 6]);
+        config.extend(1_411_200u32.to_be_bytes());
+        config.extend(44_100u32.to_be_bytes());
+        let mut entry = vec![0; 16];
+        entry.extend(2u16.to_be_bytes());
+        entry.extend(16u16.to_be_bytes());
+        entry.extend([0; 4]);
+        entry.extend((44100u32 << 16).to_be_bytes());
+        entry.extend(mp4_box(b"alac", &config));
+        let data = file_with_entry(mp4_box(b"alac", &entry), &[], true);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.codec, Some(Codec::Alac));
+        assert_eq!(info.bits_per_sample, Some(16));
+        // 1000 bytes of audio data in 10 seconds.
+        assert_eq!(info.bitrate, Some(800));
     }
 
     #[test]
