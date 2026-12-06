@@ -36,6 +36,10 @@
 //!   is not in the output is never written. The rules of the link
 //!   annotations, destinations, and actions remove the entries that point
 //!   at such pages before this happens (see `actions`).
+//! - **Named destinations.** The names of each scope that point at pages in
+//!   the scope are copied; a name that is already in the output gets a
+//!   suffix, and the scope's links and actions use the new name (see
+//!   `names`).
 //! - **The base document.** With a base document, the output catalog is a
 //!   copy of the base catalog in the scope of `inputs[base]`, so it keeps
 //!   all of its document-level data. Without one, the output catalog is new.
