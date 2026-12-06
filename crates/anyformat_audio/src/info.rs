@@ -308,8 +308,14 @@ impl<S: ByteSource + ?Sized> ByteSource for Unsized<'_, S> {
 }
 
 fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
-    let head = input.peek(0, 10)?;
-    let id3_len = id3v2::tag_len(head).unwrap_or(0);
+    // The ID3v2 tags at the start. Some taggers write a second tag right
+    // after the first.
+    let mut id3_tags = Vec::new();
+    let mut id3_len = 0;
+    while let Some(len) = id3v2::tag_len(input.peek(id3_len, 10)?) {
+        id3_tags.push((id3_len, len));
+        id3_len += len;
+    }
     let probe = input.peek(id3_len, 4096)?;
     let Some(format) = anyformat::audio::detect(probe) else {
         return Err(AudioError::UnsupportedFormat { format: None }.into());
@@ -331,8 +337,8 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         format,
         blocks: Vec::new(),
     };
-    if id3_len > 0 {
-        cx.read_id3v2(0, id3_len)?;
+    for (offset, len) in id3_tags {
+        cx.read_id3v2(offset, len)?;
     }
     let stream = match format {
         AudioFormat::Mp3 => crate::mp3::read(&mut cx, id3_len)?,

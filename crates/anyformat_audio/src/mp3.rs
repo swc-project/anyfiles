@@ -532,6 +532,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reads_consecutive_id3v2_tags() {
+        let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Song")], 0);
+        data.extend(id3::tag(3, &[id3::text_frame(3, "TPE1", "Artist")], 10));
+        data.extend(frames(100));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::Mp3);
+        assert_eq!(info.tag_blocks.len(), 2);
+        assert_eq!(info.tags[&TagKey::Title], ["Song"]);
+        assert_eq!(info.tags[&TagKey::Artist], ["Artist"]);
+        assert_eq!(info.duration, Some(2.60625));
+    }
+
+    #[test]
     fn skips_picture_data() {
         // A cover of 200,000 bytes between two text frames.
         let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
