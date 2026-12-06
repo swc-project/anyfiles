@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -23,7 +23,10 @@ import {
 } from '../index.js'
 import { makeEncryptedPdf, makePdf, pageNumbers } from './build-pdf.mjs'
 
-const dir = mkdtempSync(join(tmpdir(), 'anyformat-pdf-pages-'))
+// The real path: on macOS, `tmpdir()` is under the symbolic link `/var`, but
+// `process.cwd()` in the directory gives the target under `/private/var`, and
+// the tests compare paths after `path.resolve`.
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'anyformat-pdf-pages-')))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 const INVALID_TYPE = { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' }
