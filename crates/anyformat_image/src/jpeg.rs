@@ -740,6 +740,18 @@ mod tests {
             "{}",
             source.end()
         );
+
+        // A format that the options exclude needs only the leading bytes.
+        let mut source = CountingSource::new(jpeg.as_slice());
+        let options = ReadInfoOptions {
+            formats: Some(vec![ImageFormat::Png]),
+        };
+        let result = read_info_source(&mut source, &options).unwrap();
+        assert!(
+            matches!(result, Err(ImageError::UnsupportedFormat { .. })),
+            "{result:?}"
+        );
+        assert!(source.end() < sos_end as u64, "{}", source.end());
     }
 
     #[test]

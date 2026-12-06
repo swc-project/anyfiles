@@ -223,16 +223,18 @@ pub fn read_info(data: &[u8], options: &ReadInfoOptions) -> Result<ImageInfo, Im
 /// Reads only the ranges that [`read_info`] needs. For PNG, the function
 /// stops at the header of the first `IDAT` chunk. For JPEG, it stops at the
 /// end of the header of the first scan (`SOS`). It reads at most 16 MiB:
-/// when the data before that point is longer, the result is a decode error. The outer result has the I/O errors, and the inner result
-/// has the errors of [`read_info`].
+/// when the data before that point is longer, the result is a decode error.
+/// The outer result has the I/O errors, and the inner result has the errors
+/// of [`read_info`].
 pub fn read_info_source<S: ByteSource + ?Sized>(
     source: &mut S,
     options: &ReadInfoOptions,
 ) -> io::Result<Result<ImageInfo, ImageError>> {
     let mut data = read_prefix(source, detect_prefix_len)?;
-    match detect(&data) {
-        Some(ImageFormat::Png) => crate::png::read_to_image_data(source, &mut data)?,
-        Some(ImageFormat::Jpeg) => crate::jpeg::read_to_scan(source, &mut data)?,
+    // Read the headers only for a format that `read_info` accepts.
+    match select_format(&data, options.formats.as_deref(), Operation::ReadInfo) {
+        Ok(ImageFormat::Png) => crate::png::read_to_image_data(source, &mut data)?,
+        Ok(ImageFormat::Jpeg) => crate::jpeg::read_to_scan(source, &mut data)?,
         _ => {}
     }
     Ok(read_info(&data, options))
