@@ -5,6 +5,7 @@ build-backend = "maturin"
 [project]
 name = "anyformat-core"
 description = "Detects the format of any file that anyformat supports, for Python"
+readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 dynamic = ["version"]

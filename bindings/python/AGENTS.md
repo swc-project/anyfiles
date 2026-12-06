@@ -14,6 +14,7 @@ Also read [`../AGENTS.md`](../AGENTS.md) and the
 | `python/anyformat_<family>/py.typed`     | Marks the package as typed                               |
 | `tests/test_<family>.py`                 | Tests with pytest                                        |
 | `pyproject.toml`                         | Package metadata and maturin settings                    |
+| `README.md`                              | Description of the package on PyPI                       |
 | `package.json`                           | Turborepo tasks only. Private, not published to npm      |
 
 All of these files are hand-written.
@@ -32,6 +33,9 @@ All of these files are hand-written.
   later. Do not use newer Python syntax in `__init__.py` or the tests.
 - `.cargo/config.toml` in the repository root lets plain Cargo commands build
   these crates without a Python interpreter. Do not remove it.
+- `README.md` is the project description on PyPI (`readme` in
+  `pyproject.toml`). Use absolute URLs in it, because PyPI does not resolve
+  relative links. When you change what a package does, update its README.
 - `[tool.uv] cache-keys` in `pyproject.toml` lists the Rust sources. If a
   package starts to depend on files outside these keys, add them, or uv does
   not rebuild the extension.
