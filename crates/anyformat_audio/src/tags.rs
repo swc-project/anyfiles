@@ -1,6 +1,6 @@
 //! The tag model: normalized tags, pictures, and the native tag blocks.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::text::leading_number;
 
@@ -356,26 +356,6 @@ impl TagBlock {
             entries: Vec::new(),
         }
     }
-
-    /// Adds `values` to the entry with `key`, or adds an entry. Ignores
-    /// empty values.
-    pub(crate) fn push(&mut self, key: &str, values: impl IntoIterator<Item = String>) {
-        let values: Vec<String> = values
-            .into_iter()
-            .map(|v| crate::text::trim_end(&v).to_owned())
-            .filter(|v| !v.is_empty())
-            .collect();
-        if values.is_empty() {
-            return;
-        }
-        match self.entries.iter_mut().find(|e| e.key == key) {
-            Some(entry) => entry.values.extend(values),
-            None => self.entries.push(TagEntry {
-                key: key.to_owned(),
-                values,
-            }),
-        }
-    }
 }
 
 /// A parsed tag block: the native block, its normalized tags, and its
@@ -385,6 +365,8 @@ pub(crate) struct ParsedBlock {
     pub(crate) block: TagBlock,
     pub(crate) tags: TagMap,
     pub(crate) pictures: Vec<Picture>,
+    /// The index of the entry of each key in `block.entries`.
+    entry_index: HashMap<String, usize>,
 }
 
 impl ParsedBlock {
@@ -393,6 +375,31 @@ impl ParsedBlock {
             block: TagBlock::new(kind, version),
             tags: TagMap::new(),
             pictures: Vec::new(),
+            entry_index: HashMap::new(),
+        }
+    }
+
+    /// Adds `values` to the entry of the block with `key`, or adds an
+    /// entry. Ignores empty values.
+    pub(crate) fn push_entry(&mut self, key: &str, values: impl IntoIterator<Item = String>) {
+        let values: Vec<String> = values
+            .into_iter()
+            .map(|v| crate::text::trim_end(&v).to_owned())
+            .filter(|v| !v.is_empty())
+            .collect();
+        if values.is_empty() {
+            return;
+        }
+        let entries = &mut self.block.entries;
+        match self.entry_index.get(key) {
+            Some(&i) => entries[i].values.extend(values),
+            None => {
+                self.entry_index.insert(key.to_owned(), entries.len());
+                entries.push(TagEntry {
+                    key: key.to_owned(),
+                    values,
+                });
+            }
         }
     }
 }

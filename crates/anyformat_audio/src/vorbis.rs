@@ -45,7 +45,7 @@ pub(crate) fn parse(data: &[u8], pictures: PictureMode) -> ParsedBlock {
             year.get_or_insert_with(|| value.clone());
         }
         map(&mut parsed, &upper, &value);
-        parsed.block.push(&key, [value]);
+        parsed.push_entry(&key, [value]);
     }
     if !parsed.tags.contains_key(&TagKey::Date)
         && let Some(year) = year
@@ -209,6 +209,15 @@ pub(crate) mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn parses_many_keys() {
+        let comments: Vec<String> = (0..100_000).map(|i| format!("KEY{i}=v")).collect();
+        let comments: Vec<&str> = comments.iter().map(String::as_str).collect();
+        let parsed = parse(&comment(&comments), PictureMode::Data);
+        assert_eq!(parsed.block.entries.len(), 100_000);
+        assert_eq!(parsed.block.entries[99_999].key, "KEY99999");
     }
 
     #[test]

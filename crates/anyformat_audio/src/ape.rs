@@ -65,7 +65,7 @@ pub(crate) fn parse(footer: &Footer, items: &[u8], pictures: PictureMode) -> Par
             0 => {
                 let values: Vec<String> = value.split(|&b| b == 0).map(utf8).collect();
                 map(&mut parsed, &key, &values);
-                parsed.block.push(&key, values);
+                parsed.push_entry(&key, values);
             }
             1 if pictures != PictureMode::None
                 && key.to_ascii_lowercase().starts_with("cover art") =>

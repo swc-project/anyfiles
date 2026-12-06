@@ -33,7 +33,7 @@ pub(crate) fn parse(data: &[u8]) -> Option<ParsedBlock> {
     let mut parsed = ParsedBlock::new(TagBlockKind::Id3v1, Some(version.to_owned()));
     let mut text = |key: &str, tag_key: TagKey, value: String| {
         let value = trim(&value);
-        parsed.block.push(key, [value.to_owned()]);
+        parsed.push_entry(key, [value.to_owned()]);
         push(&mut parsed.tags, tag_key, value);
     };
     text("title", TagKey::Title, field(3, 30));

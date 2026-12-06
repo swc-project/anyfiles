@@ -681,7 +681,7 @@ fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader) -> Result<ParsedBlock> 
             let value = cx.read_tag(value_start, value_len)?;
             if let Some(text) = decode_value(&item.kind, type_code, &value) {
                 map(&mut parsed, &key, &text);
-                parsed.block.push(&key, [text]);
+                parsed.push_entry(&key, [text]);
             }
         }
     }

@@ -68,7 +68,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
                     _ => TagKey::Comment,
                 };
                 push(&mut text.tags, tag_key, &value);
-                text.block.push(&key, [value]);
+                text.push_entry(&key, [value]);
             }
             b"ID3 " | b"id3 " => cx.read_id3v2(body, size)?,
             _ => {}

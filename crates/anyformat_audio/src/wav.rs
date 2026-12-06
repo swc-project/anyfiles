@@ -168,7 +168,7 @@ fn parse_info(data: &[u8]) -> ParsedBlock {
             "IMUS" => push(tags, TagKey::Composer, &value),
             _ => {}
         }
-        parsed.block.push(key, [value]);
+        parsed.push_entry(key, [value]);
     }
     parsed
 }

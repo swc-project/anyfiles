@@ -367,12 +367,12 @@ impl State {
             "TXXX" => {
                 let (description, value) = split_terminated(encoding, rest);
                 let key = format!("{native}:{}", decode(encoding, description));
-                parsed.block.push(&key, decode_list(encoding, value));
+                parsed.push_entry(&key, decode_list(encoding, value));
             }
             _ if id.starts_with('T') => {
                 let values = decode_list(encoding, rest);
                 self.text(parsed, id, &values);
-                parsed.block.push(native, values);
+                parsed.push_entry(native, values);
             }
             "COMM" | "USLT" => {
                 // Encoding, language, description, text.
@@ -392,19 +392,15 @@ impl State {
                 } else if !description.starts_with("iTun") {
                     push(&mut parsed.tags, TagKey::Comment, &text);
                 }
-                parsed.block.push(&key, [text]);
+                parsed.push_entry(&key, [text]);
             }
             "WXXX" => {
                 let (description, url) = split_terminated(encoding, rest);
                 let key = format!("{native}:{}", decode(encoding, description));
-                parsed
-                    .block
-                    .push(&key, [latin1(split_terminated(0, url).0)]);
+                parsed.push_entry(&key, [latin1(split_terminated(0, url).0)]);
             }
             _ if id.starts_with('W') => {
-                parsed
-                    .block
-                    .push(native, [latin1(split_terminated(0, data).0)]);
+                parsed.push_entry(native, [latin1(split_terminated(0, data).0)]);
             }
             "APIC" if pictures != PictureMode::None => {
                 if let Some(picture) = picture(encoding, rest, self.major > 2, pictures) {
