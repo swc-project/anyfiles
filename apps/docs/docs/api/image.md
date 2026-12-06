@@ -3,8 +3,9 @@
 The image family identifies image formats from the leading bytes of a file.
 For PNG, it also reads the metadata, decodes, and encodes. It compares two
 images pixel by pixel with the same results as pixelmatch, calculates the
-structural similarity (SSIM) of two images, and resizes and crops images. Together, these functions replace pngjs and pixelmatch. See
-[Migrate from pngjs and pixelmatch](../guide/migrate-from-pngjs-and-pixelmatch).
+structural similarity (SSIM) of two images, and resizes and crops images.
+Together, these functions replace pngjs and pixelmatch. See
+[Migrate from pngjs and pixelmatch](../guide/node/migrate-from-pngjs-and-pixelmatch).
 
 | Language | Package                | Module                 |
 | -------- | ---------------------- | ---------------------- |
@@ -861,7 +862,7 @@ filter with the smallest sum of absolute values, as libpng does.
 
 The encoded bytes are not identical to the bytes of pngjs. The decoded pixels
 are identical. The default of pngjs does not correspond to a zlib level. See
-[PNG compression](../guide/migrate-from-pngjs-and-pixelmatch#png-compression).
+[PNG compression](../guide/node/migrate-from-pngjs-and-pixelmatch#png-compression).
 
 ## `compareImages`
 

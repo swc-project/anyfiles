@@ -79,6 +79,13 @@ the public API of a binding, update the page of its family in
 `apps/docs/docs/api`. Keep the Node.js and Python sections of each page
 equivalent.
 
+The guide has a separate section for each language. Put a page for Node.js
+in `apps/docs/docs/guide/node` and a page for Python in
+`apps/docs/docs/guide/python`. Put a page for both languages, for example
+the introduction, in `apps/docs/docs/guide`. Add each new page to the sidebar
+in `apps/docs/rspress.config.ts`. When you move a page, add a redirect from
+the old URL to `apps/docs/docs/public/_redirects`.
+
 Cloudflare Pages (project `anyformat`) deploys the site to
 <https://anyformat.swc.rs>. It builds `main` for production and other
 branches for previews. The build settings are in the Cloudflare dashboard,

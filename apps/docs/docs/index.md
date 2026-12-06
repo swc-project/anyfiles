@@ -7,8 +7,11 @@ hero:
   tagline: High-performance format processing for Node.js and Python
   actions:
     - theme: brand
-      text: Get started
-      link: /guide/getting-started
+      text: Node.js
+      link: /guide/node/getting-started
+    - theme: brand
+      text: Python
+      link: /guide/python/getting-started
     - theme: alt
       text: API reference
       link: /api/
