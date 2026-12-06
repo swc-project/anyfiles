@@ -65,6 +65,14 @@
 //!   A field that leaves the output, or that joins another field, is not in
 //!   `/CO`; a member of a flat radio-button group stands for its group. The
 //!   output has no `/CO` when it is empty.
+//! - **XFA forms.** The `/XFA` of a source stays only when the output has
+//!   the same fields as the source: each page of the source is in the
+//!   output once, in one scope, the scope keeps every field of the source
+//!   and joins no flat radio-button group, and the output has no other
+//!   fields (so nothing is renamed, joined, or split). Otherwise `/XFA`
+//!   would describe fields that are not in the output, and it is removed;
+//!   viewers then show the AcroForm. When two sources without fields (two
+//!   dynamic XFA forms) would keep it, it is removed too.
 //! - **The form.** The output `/AcroForm` is a copy of the base form (its
 //!   settings, for example `/SigFlags`), or a new dictionary, with the new
 //!   `/Fields` and defaults. The output has no `/AcroForm` when it has no
@@ -702,7 +710,63 @@ impl<'s, 'a> Copier<'s, 'a> {
         let defaults = self.form_defaults(&form)?;
         self.write_fields(&mut form, &main, &defaults)?;
         let order = form.calculation_order();
-        self.write_form(&form, defaults, order)
+        let xfa = self.xfa(&form, occurrences, &main)?;
+        self.write_form(&form, defaults, order, xfa)
+    }
+
+    /// The `/XFA` of the output, or `None` when it has none (see the module
+    /// documentation).
+    fn xfa(
+        &mut self,
+        form: &Form<'s, 'a>,
+        occurrences: &[Occurrence<'a>],
+        main: &[usize],
+    ) -> Result<Option<Object>> {
+        let mut kept = None;
+        for scope in 0..self.scopes.len() {
+            let source_index = self.scopes[scope].source;
+            let source = self.source(scope);
+            let Some(xfa) = source
+                .fields
+                .form
+                .and_then(|(_, dict)| dict.get(b"XFA").ok())
+                .filter(|xfa| !matches!(xfa, Object::Null))
+            else {
+                continue;
+            };
+            let one_scope = self
+                .scopes
+                .iter()
+                .filter(|other| other.source == source_index)
+                .count()
+                == 1;
+            let mut copies = vec![0usize; source.pages.len()];
+            for occurrence in occurrences.iter().filter(|o| o.scope == scope) {
+                if let Some(count) = copies.get_mut(occurrence.index) {
+                    *count += 1;
+                }
+            }
+            let state = &form.instances[main[scope]];
+            let same_fields = state.kept.iter().all(|&kept| kept)
+                && !state.grouped
+                && form
+                    .fields
+                    .iter()
+                    .all(|field| field.instance == main[scope]);
+            if one_scope && copies.iter().all(|&count| count == 1) && same_fields {
+                if kept.is_some() {
+                    // Two forms cannot both describe the output.
+                    return Ok(None);
+                }
+                kept = Some((scope, xfa));
+            }
+        }
+        let Some((scope, xfa)) = kept else {
+            return Ok(None);
+        };
+        let mut xfa = xfa.clone();
+        self.transform(&mut xfa, scope, None)?;
+        Ok(Some(xfa))
     }
 
     /// Gives each output field its id, registers the fields of the main
@@ -827,11 +891,12 @@ impl<'s, 'a> Copier<'s, 'a> {
         form: &Form<'s, 'a>,
         defaults: Defaults,
         order: Vec<ObjectId>,
+        xfa: Option<Object>,
     ) -> Result<Option<ObjectId>> {
         let base = self
             .base
             .and_then(|scope| Some((scope, self.source(scope).fields.form?)));
-        if base.is_none() && form.top.is_empty() {
+        if base.is_none() && form.top.is_empty() && xfa.is_none() {
             return Ok(None);
         }
         let id = self.alloc()?;
@@ -848,6 +913,7 @@ impl<'s, 'a> Copier<'s, 'a> {
                     b"Q",
                     b"DR",
                     b"NeedAppearances",
+                    b"XFA",
                 ] {
                     remove_key(&mut dict, key);
                 }
@@ -871,6 +937,9 @@ impl<'s, 'a> Copier<'s, 'a> {
             if !order.is_empty() {
                 let order = order.into_iter().map(Object::Reference).collect();
                 dict.set("CO", Object::Array(order));
+            }
+            if let Some(xfa) = xfa {
+                dict.set("XFA", xfa);
             }
         }
         self.out.objects.insert(id, object);
@@ -1876,6 +1945,116 @@ mod tests {
         assert_eq!(calculation_order(&output), None);
         let output = Output::new(&select(&form(), &[0]));
         assert_eq!(calculation_order(&output), None);
+    }
+
+    /// Two pages with an XFA form: the field `a` on page 0 and `b` on page
+    /// 1, or no fields (a dynamic form) when `fields` is false.
+    pub(crate) fn xfa(fields: bool) -> Vec<u8> {
+        let (list, first, second) = if fields {
+            ("10 0 R 11 0 R", "/Annots [10 0 R]", "/Annots [11 0 R]")
+        } else {
+            ("", "", "")
+        };
+        PdfBuilder::new("1.7")
+            .object(
+                1,
+                &format!(
+                    "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{list}] \
+                     /XFA [(template) 30 0 R] >> >>"
+                ),
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>")
+            .object(3, &format!("<< /Type /Page /Parent 2 0 R {first} >>"))
+            .object(4, &format!("<< /Type /Page /Parent 2 0 R {second} >>"))
+            .object(
+                10,
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /P 3 0 R >>",
+            )
+            .object(
+                11,
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (b) /P 4 0 R >>",
+            )
+            .stream(30, "", b"<template/>")
+            .build("/Root 1 0 R")
+    }
+
+    /// true when the output form has `/XFA`, with the stream of [`xfa`].
+    pub(crate) fn has_xfa(out: &[u8]) -> bool {
+        let output = Output::new(out);
+        let Some(form) = output.catalog_entry(b"AcroForm") else {
+            return false;
+        };
+        let Ok(xfa) = form.as_dict().unwrap().get(b"XFA") else {
+            return false;
+        };
+        let items = xfa.as_array().unwrap();
+        let Object::Stream(stream) = output.deref(&items[1]) else {
+            panic!("no XFA stream");
+        };
+        assert_eq!(stream.content, b"<template/>");
+        true
+    }
+
+    #[test]
+    fn keeps_xfa_only_when_the_fields_stay() {
+        let data = xfa(true);
+        let plain = PdfBuilder::new("1.7")
+            .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R >>")
+            .build("/Root 1 0 R");
+        // All pages, once, in any order.
+        assert!(has_xfa(&select(&data, &[0, 1])));
+        assert!(has_xfa(&select(&data, &[1, 0])));
+        assert!(has_xfa(&merge(
+            &[&data],
+            &[part(0, &[1]), part(0, &[0])],
+            None
+        )));
+        // With pages of a file without fields, before or after.
+        let parts = [part(1, &[0]), part(0, &[0, 1])];
+        assert!(has_xfa(&merge(&[&data, &plain], &parts, None)));
+        assert!(has_xfa(&merge(&[&data, &plain], &parts, Some(0))));
+        assert!(has_xfa(&merge(&[&data, &plain], &parts, Some(1))));
+        // A removed page, a repeated page, or a separate copy changes the
+        // fields.
+        assert!(!has_xfa(&select(&data, &[0])));
+        assert!(!has_xfa(&select(&data, &[0, 1, 1])));
+        assert!(!has_xfa(&join(&[&data], &[part(0, &[0, 1, 1])], Some(0))));
+        let separate = Part {
+            separate: true,
+            ..part(0, &[0])
+        };
+        assert!(!has_xfa(&merge(
+            &[&data],
+            &[part(0, &[0, 1]), separate],
+            None
+        )));
+        // So do the fields of another source.
+        let parts = [part(0, &[0, 1]), part(1, &[0])];
+        assert!(!has_xfa(&merge(&[&data, &calculated()], &parts, Some(0))));
+        // Two dynamic forms without fields cannot both stay. With a form
+        // that has fields, its field set decides.
+        let dynamic = xfa(false);
+        let other = xfa(false);
+        let parts = [part(0, &[0, 1]), part(1, &[0, 1])];
+        assert!(!has_xfa(&merge(&[&dynamic, &other], &parts, None)));
+        assert!(has_xfa(&merge(&[&data, &dynamic], &parts, None)));
+        // A dynamic form without fields keeps `/XFA` with all of its pages.
+        assert!(has_xfa(&select(&dynamic, &[0, 1])));
+        assert!(has_xfa(&merge(&[&dynamic], &[part(0, &[0, 1])], None)));
+        assert!(!has_xfa(&select(&dynamic, &[1])));
+        // A field without widgets leaves a copy without a base document,
+        // so the fields change; the base document keeps it.
+        let hidden = String::from_utf8(form())
+            .unwrap()
+            .replace("/SigFlags 3 >>", "/XFA [(ab)] >>");
+        let out = merge(&[hidden.as_bytes()], &[part(0, &[0, 1])], None);
+        let output = Output::new(&out);
+        assert!(!acroform(&output).has(b"XFA"));
+        let out = select(hidden.as_bytes(), &[0, 1]);
+        let output = Output::new(&out);
+        assert!(acroform(&output).has(b"XFA"));
     }
 
     #[test]
