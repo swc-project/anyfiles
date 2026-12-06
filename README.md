@@ -254,6 +254,12 @@ benchmarks on [CodSpeed](https://codspeed.io) for each push to `main` and for
 each pull request that changes Rust code. CodSpeed reports the performance
 change on the pull request.
 
+`benchmarks/` has the comparison benchmarks. They compare the Node.js and
+Python bindings with the packages that the migration guides replace, for
+example jpeg-js and pixelmatch-py. The **Performance** section of each guide
+shows their results. CI does not run them. See
+[`benchmarks/README.md`](benchmarks/README.md).
+
 ## Release
 
 The [Publish workflow](.github/workflows/publish.yml) builds and publishes the

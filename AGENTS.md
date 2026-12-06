@@ -87,6 +87,11 @@ the introduction, in `apps/docs/docs/guide`. Add each new page to the sidebar
 in `apps/docs/rspress.config.ts`. When you move a page, add a redirect from
 the old URL to `apps/docs/docs/public/_redirects`.
 
+The **Performance** section of a migration guide shows the results of a
+script in `benchmarks/`. When you add or change a measurement, change the
+script and run it again. Do not put numbers from a script that is not in the
+repository into a guide. See [`benchmarks/README.md`](benchmarks/README.md).
+
 Cloudflare Pages (project `anyformat`) deploys the site to
 <https://anyformat.swc.rs>. It builds `main` for production and other
 branches for previews. The build settings are in the Cloudflare dashboard,

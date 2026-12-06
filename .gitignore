@@ -39,3 +39,6 @@ dist/
 
 # Turborepo
 .turbo/
+
+# The input files of the comparison benchmarks. See benchmarks/README.md.
+/benchmarks/inputs/

@@ -1,5 +1,6 @@
 packages:
   - apps/*
+  - benchmarks/node
   - bindings/node/*
   - bindings/python/*
   - packages/*
@@ -12,3 +13,6 @@ catalog:
   '@rspress/core': ^2.1.6
   emnapi: 2.0.0-beta.3
   turbo: ^2.11.13
+
+minimumReleaseAgeExclude:
+  - ssim.js@5.0.1

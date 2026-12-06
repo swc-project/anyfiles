@@ -1,0 +1,22 @@
+{
+  "name": "@swc/anyformat-benchmarks",
+  "private": true,
+  "description": "Comparison benchmarks of the Node.js bindings against other npm packages. Not published to npm.",
+  "type": "module",
+  "scripts": {
+    "jpeg-js": "node jpeg-js.mjs",
+    "music-metadata": "node music-metadata.mjs",
+    "pngjs-pixelmatch": "node pngjs-pixelmatch.mjs",
+    "ssim-js": "node ssim-js.mjs"
+  },
+  "devDependencies": {
+    "@swc/anyformat-audio": "workspace:*",
+    "@swc/anyformat-image": "workspace:*",
+    "jpeg-js": "0.4.4",
+    "music-metadata": "13.0.5",
+    "pixelmatch": "8.0.0",
+    "pngjs": "7.0.0",
+    "ssim.js": "5.0.1",
+    "ssim.js-3": "npm:ssim.js@3.5.0"
+  }
+}

@@ -1,0 +1,33 @@
+# The comparison benchmarks of the Python bindings. This project is not a
+# member of the uv workspace in the repository root, and it is not published:
+# it has its own uv.lock, so its dependencies do not change the lock file of
+# the bindings. See benchmarks/README.md.
+
+[project]
+name = "anyformat-benchmarks"
+version = "0"
+description = "Comparison benchmarks of anyformat-image and anyformat-audio against other Python packages"
+requires-python = ">=3.12"
+dependencies = [
+    "anyformat-audio",
+    "anyformat-image",
+    # The packages that the migration guides compare. Pin the versions that
+    # the guides name.
+    "imagehash==4.3.2",
+    "mutagen==1.48.1",
+    "pillow==13.0.0",
+    "pixelmatch==0.4.0",
+    "pypng==0.20220715.0",
+    "scikit-image==0.26.0",
+    "tinytag==2.3.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+# Build the local bindings as wheels. A wheel build of maturin uses the
+# release profile. An editable install would also work, but a wheel makes
+# sure that the measured module is a release build.
+anyformat-audio = { path = "../../bindings/python/audio", editable = false }
+anyformat-image = { path = "../../bindings/python/image", editable = false }
