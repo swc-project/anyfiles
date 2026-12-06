@@ -417,6 +417,101 @@ fn edited_units(edits: &[Edit], movie_timescale: u32, media_timescale: u32, unit
     if has_media { total } else { units }
 }
 
+/// Returns the track ID of a `tkhd` box.
+fn track_id(body: &[u8]) -> Option<u32> {
+    let mut reader = Reader::new(body);
+    let version = reader.u8()?;
+    reader.skip(if version == 1 { 3 + 16 } else { 3 + 8 })?;
+    reader.u32_be()
+}
+
+/// Returns the default sample duration of the track `id` in the `trex`
+/// boxes of an `mvex` box.
+fn trex_default_duration(cx: &mut Context<'_, '_>, mvex: &BoxHeader, id: u32) -> Result<u32> {
+    for trex in children(cx, mvex.body, mvex.end)? {
+        if &trex.kind != b"trex" {
+            continue;
+        }
+        let body = read_body(cx, &trex)?;
+        let mut reader = Reader::new(&body);
+        if reader.skip(4).and_then(|()| reader.u32_be()) == Some(id) {
+            return Ok(reader.skip(4).and_then(|()| reader.u32_be()).unwrap_or(0));
+        }
+    }
+    Ok(0)
+}
+
+/// Sums the sample durations of the track `id` in the `moof` boxes of a
+/// fragmented file, in the time scale of the media.
+fn fragment_units(
+    cx: &mut Context<'_, '_>,
+    top: &[BoxHeader],
+    id: u32,
+    trex_duration: u32,
+) -> Result<u64> {
+    let mut total = 0u64;
+    for moof in top.iter().filter(|b| &b.kind == b"moof") {
+        for traf in children(cx, moof.body, moof.end)? {
+            if &traf.kind != b"traf" {
+                continue;
+            }
+            let boxes = children(cx, traf.body, traf.end)?;
+            let Some(tfhd) = find(&boxes, b"tfhd") else {
+                continue;
+            };
+            let tfhd = read_body(cx, &tfhd)?;
+            let mut reader = Reader::new(&tfhd);
+            let (Some(flags), Some(track)) = (reader.u32_be(), reader.u32_be()) else {
+                continue;
+            };
+            if track != id {
+                continue;
+            }
+            // The base data offset and the sample description index come
+            // before the default sample duration.
+            let mut default_duration = trex_duration;
+            if flags & 0x08 != 0 {
+                let skip =
+                    if flags & 0x01 != 0 { 8 } else { 0 } + if flags & 0x02 != 0 { 4 } else { 0 };
+                if let Some(duration) = reader.skip(skip).and_then(|()| reader.u32_be()) {
+                    default_duration = duration;
+                }
+            }
+            for trun in boxes.iter().filter(|b| &b.kind == b"trun") {
+                let trun = read_body(cx, trun)?;
+                total = total.saturating_add(trun_units(&trun, default_duration));
+            }
+        }
+    }
+    Ok(total)
+}
+
+/// Sums the sample durations of a `trun` box.
+fn trun_units(body: &[u8], default_duration: u32) -> u64 {
+    let mut reader = Reader::new(body);
+    let (Some(flags), Some(count)) = (reader.u32_be(), reader.u32_be()) else {
+        return 0;
+    };
+    if flags & 0x100 == 0 {
+        return u64::from(count) * u64::from(default_duration);
+    }
+    // The data offset and the flags of the first sample.
+    let skip = if flags & 0x01 != 0 { 4 } else { 0 } + if flags & 0x04 != 0 { 4 } else { 0 };
+    // Each sample has a duration, then a size, flags, and a composition
+    // time offset when the flags say so.
+    let sample_len = 4 * (flags & 0xf00).count_ones() as usize;
+    let samples = reader.skip(skip).map_or(&[][..], |()| reader.rest());
+    samples
+        .chunks_exact(sample_len)
+        .take(count as usize)
+        .map(|sample| {
+            u64::from(u32::from_be_bytes([
+                sample[0], sample[1], sample[2], sample[3],
+            ]))
+        })
+        .sum()
+}
+
 pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
     let len = cx.input.len();
     let top = children(cx, 0, len)?;
@@ -433,6 +528,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
     let mut entry = SampleEntry::default();
     let mut duration = None;
     let mut edits = Vec::new();
+    let mut id = None;
     for trak in moov.iter().filter(|b| &b.kind == b"trak") {
         let trak = children(cx, trak.body, trak.end)?;
         let Some(mdia) = find(&trak, b"mdia") else {
@@ -444,6 +540,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
         };
         if read_body(cx, &hdlr)?.get(8..12) != Some(b"soun") {
             continue;
+        }
+        if let Some(tkhd) = find(&trak, b"tkhd") {
+            id = track_id(&read_body(cx, &tkhd)?);
         }
         if let Some(edts) = find(&trak, b"edts")
             && let Some(elst) = find(&children(cx, edts.body, edts.end)?, b"elst")
@@ -472,6 +571,18 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
         Some(mvhd) => media_duration(&read_body(cx, &mvhd)?),
         None => None,
     };
+    // In a fragmented file, the media header has only the duration of the
+    // samples in the movie box. The fragments have the other samples.
+    if let Some(mvex) = find(&moov, b"mvex")
+        && let Some(id) = id
+        && let Some((_, units)) = &mut duration
+    {
+        let trex_duration = trex_default_duration(cx, &mvex, id)?;
+        if *units == u64::MAX {
+            *units = 0;
+        }
+        *units = units.saturating_add(fragment_units(cx, &top, id, trex_duration)?);
+    }
     let has_duration =
         |d: &Option<(u32, u64)>| matches!(d, Some((t, n)) if *t > 0 && *n > 0 && *n != u64::MAX);
     if has_duration(&duration)
@@ -887,6 +998,89 @@ mod tests {
         assert_eq!(edits[0].media_time, -1);
         assert_eq!(edits[1].duration, 1000);
         assert_eq!(edits[1].media_time, 1024);
+    }
+
+    /// Makes a fragmented file with one sound track (ID 1) and a video
+    /// track (ID 2): 1024 samples of each track in the moof boxes.
+    fn fragmented_file() -> Vec<u8> {
+        let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        stsd.extend(mp4a());
+        let stbl = mp4_box(b"stbl", &mp4_box(b"stsd", &stsd));
+        let mut hdlr = vec![0; 8];
+        hdlr.extend(b"soun");
+        hdlr.extend([0; 12]);
+        let mdia = mp4_box(
+            b"mdia",
+            &[
+                mdhd(44100, 0),
+                mp4_box(b"hdlr", &hdlr),
+                mp4_box(b"minf", &stbl),
+            ]
+            .concat(),
+        );
+        let mut tkhd = vec![0; 12];
+        tkhd.extend(1u32.to_be_bytes());
+        tkhd.extend([0; 68]);
+        let trak = mp4_box(b"trak", &[mp4_box(b"tkhd", &tkhd), mdia].concat());
+        let mut mvex = Vec::new();
+        for (id, duration) in [(2u32, 512u32), (1, 1024)] {
+            let mut trex = vec![0; 4];
+            trex.extend(id.to_be_bytes());
+            trex.extend(1u32.to_be_bytes());
+            trex.extend(duration.to_be_bytes());
+            trex.extend([0; 8]);
+            mvex.extend(mp4_box(b"trex", &trex));
+        }
+        let moov = mp4_box(b"moov", &[trak, mp4_box(b"mvex", &mvex)].concat());
+        let mut data = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A iso6");
+        data.extend(moov);
+        // A trun with the sample durations, with the default of trex, and
+        // with the default of tfhd.
+        let traf = |id: u32, tfhd_duration: Option<u32>, durations: Option<&[u32]>, count: u32| {
+            let mut tfhd = vec![0, 0, 0, if tfhd_duration.is_some() { 0x0a } else { 0 }];
+            tfhd.extend(id.to_be_bytes());
+            if let Some(duration) = tfhd_duration {
+                tfhd.extend(1u32.to_be_bytes());
+                tfhd.extend(duration.to_be_bytes());
+            }
+            let flags: u32 = if durations.is_some() { 0x301 } else { 0x001 };
+            let mut trun = flags.to_be_bytes().to_vec();
+            trun.extend(count.to_be_bytes());
+            trun.extend(0u32.to_be_bytes());
+            for duration in durations.unwrap_or(&[]) {
+                trun.extend(duration.to_be_bytes());
+                trun.extend(100u32.to_be_bytes());
+            }
+            mp4_box(
+                b"traf",
+                &[mp4_box(b"tfhd", &tfhd), mp4_box(b"trun", &trun)].concat(),
+            )
+        };
+        let moofs = [
+            [
+                traf(1, None, Some(&[1024, 1024, 512]), 3),
+                traf(2, None, None, 50),
+            ]
+            .concat(),
+            traf(1, None, None, 40).to_vec(),
+            traf(1, Some(2048), None, 2),
+        ];
+        for moof in moofs {
+            data.extend(mp4_box(b"moof", &moof));
+            data.extend(mp4_box(b"mdat", &[0; 100]));
+        }
+        data
+    }
+
+    #[test]
+    fn reads_fragmented_files() {
+        let data = fragmented_file();
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.sample_frames, Some(2560 + 40 * 1024 + 2 * 2048));
+        assert_eq!(info.sample_rate, Some(44100));
+        for len in 0..data.len() {
+            let _ = read_info(&data[..len], &ReadInfoOptions::default());
+        }
     }
 
     #[test]
