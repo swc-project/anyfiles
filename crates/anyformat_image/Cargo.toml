@@ -16,3 +16,10 @@ jpeg-encoder = { workspace = true }
 png = { workspace = true }
 rayon = { workspace = true }
 zune-jpeg = { workspace = true }
+
+[dev-dependencies]
+divan = { workspace = true }
+
+[[bench]]
+name = "image"
+harness = false

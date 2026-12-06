@@ -32,6 +32,9 @@ anyformat_image = { path = "crates/anyformat_image" }
 anyformat_napi = { path = "crates/anyformat_napi" }
 
 crc32fast = "1.4"
+# CodSpeed measures the benchmarks. Outside of CodSpeed, the compatibility
+# layer runs them as normal Divan benchmarks.
+divan = { package = "codspeed-divan-compat", version = "6.1.0" }
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 jpeg-encoder = { version = "0.7.1", features = ["simd"] }
 napi = { version = "3.16.3", default-features = false, features = ["napi4"] }

@@ -57,6 +57,7 @@ Run the commands from the repository root. Install the workspace first with
 | Tests of all Node.js packages | `pnpm turbo run test --filter='./bindings/node/*'`         |
 | Tests of all Python packages  | `pnpm turbo run test --filter='./bindings/python/*'`       |
 | Build the documentation site  | `pnpm turbo run build --filter=@swc/anyformat-docs`        |
+| Benchmarks of one Rust crate  | `cargo bench -p anyformat_image --locked`                  |
 
 - Clippy runs with `-D warnings`. A warning fails CI.
 - Cargo commands in CI use `--locked`. If you change a dependency, commit the

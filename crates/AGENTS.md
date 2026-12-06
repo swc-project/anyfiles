@@ -65,6 +65,27 @@ Instructions for the crates in `crates/`. Also read the
   checks that no file matches more than one family.
 - Formatting follows `rustfmt.toml` (edition 2024). Run `cargo fmt --all`.
 
+## Benchmarks
+
+`anyformat`, `anyformat_image`, and `anyformat_audio` have benchmarks in
+`benches/`.
+
+- Use the `divan` workspace dependency. It is the CodSpeed compatibility
+  layer `codspeed-divan-compat`, so `#[divan::bench]` works on CodSpeed and
+  with `cargo bench`. Do not add Criterion or another benchmark framework.
+- Declare each benchmark file in `[[bench]]` of the crate with
+  `harness = false`.
+- Make the inputs in the benchmark, for example synthetic images or audio
+  files. Do not read the Git LFS fixtures, so that the benchmarks also run
+  in a checkout without them.
+- Make the inputs outside the measured closure, for example in a
+  `LazyLock`. Check once that each input gives the expected result, so that
+  a benchmark does not measure an error path.
+- Do not rename a benchmark or its arguments without a reason. CodSpeed
+  compares the results by name.
+- Run `cargo bench -p <crate> --locked -- --test` to run each benchmark
+  once. Clippy checks the benchmarks with `--all-targets`.
+
 ## Format enums
 
 Each family module of `anyformat` defines its format enum with

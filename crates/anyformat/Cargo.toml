@@ -9,3 +9,10 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+divan = { workspace = true }
+
+[[bench]]
+name = "detect"
+harness = false
