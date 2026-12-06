@@ -47,7 +47,7 @@ export interface ImageError extends Error {
   code: ImageErrorCode
   /** The format that the error is about, when it is known. */
   format?: ImageFormat
-  /** The input of `compareImages` that caused the error. */
+  /** The input of `compareImages` or `ssim` that caused the error. */
   input?: 'a' | 'b'
   /** ERR_IMAGE_SIZE_MISMATCH: the size of `a`. */
   expected?: { width: number; height: number }
@@ -426,6 +426,43 @@ export declare function compareImagesSync(
   options: CompareOptions & { diff: EncodeOptions },
 ): CompareResultWithEncoded
 export declare function compareImagesSync(a: ImageInput, b: ImageInput, options?: CompareOptions | null): CompareResult
+
+export interface SsimOptions {
+  /** Return the SSIM map, a raw 'rgba8' image with gray pixels, in `map`. Default: false. */
+  map?: boolean | null | undefined
+  /** The decode options for inputs that are encoded files. */
+  decode?: DecodeOptions | null | undefined
+}
+
+export interface SsimResult {
+  /** The mean SSIM, from -1 to 1. Images with identical luma give 1. */
+  ssim: number
+  /**
+   * A raw 'rgba8' image of the same size as the inputs, where each pixel is
+   * round(clamp(ssim, 0, 1) * 255) in R, G, and B, and 255 in A. null unless
+   * `map` is true.
+   */
+  map: RawImageBuffer | null
+}
+
+/** The result of `ssim` with `map: true`. */
+export interface SsimResultWithMap extends SsimResult {
+  map: RawImageBuffer
+}
+
+/**
+ * Calculates the structural similarity (SSIM) of two images. Each input is a
+ * raw image or an encoded file. The function compares the luma of the images
+ * over white with the settings of scikit-image's `structural_similarity`
+ * with Gaussian weights. The images must have the same size, and each side
+ * must be 11 pixels or more. The function copies the input buffers before it
+ * starts, so the caller can change them after the call.
+ */
+export declare function ssim(a: ImageInput, b: ImageInput, options: SsimOptions & { map: true }): Promise<SsimResultWithMap>
+export declare function ssim(a: ImageInput, b: ImageInput, options?: SsimOptions | null): Promise<SsimResult>
+/** The synchronous form of `ssim`. */
+export declare function ssimSync(a: ImageInput, b: ImageInput, options: SsimOptions & { map: true }): SsimResultWithMap
+export declare function ssimSync(a: ImageInput, b: ImageInput, options?: SsimOptions | null): SsimResult
 
 /**
  * The output of a function that makes an image. 'raw' returns a raw image.

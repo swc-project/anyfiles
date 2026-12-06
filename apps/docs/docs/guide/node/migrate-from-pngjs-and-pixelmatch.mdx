@@ -1,3 +1,6 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+import { ScatterChart } from '../../../components/ScatterChart'
+
 # Migrate from pngjs and pixelmatch
 
 Visual regression tools often use [pngjs](https://github.com/pngjs/pngjs) to
@@ -8,17 +11,18 @@ to compare the pixels. `@swc/anyformat-image` replaces both packages:
   the differences in [Decoding](#decoding).
 - The diff count and the diff image are the same as the results of
   pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0 with a `Uint8Array` output (see
-  [Differences from pixelmatch](../api/image#differences-from-pixelmatch)).
+  [Differences from pixelmatch](../../api/image#differences-from-pixelmatch)).
 - One call can decode two files, compare them, and encode the diff image.
 - Every function that decodes, encodes, or compares has an asynchronous form
   that does not block the event loop.
 
-See the [image API reference](../api/image) for the full API. The examples
+See the [image API reference](../../api/image) for the full API. The examples
 on this page use Node.js. In Python, use `decode`, `encode`, and
 `compare_images`. The options have the same names in snake case. Give encode
 options as `PngEncodeOptions(...)`, PNG decode options as
 `PngDecodeOptions(...)`, and the `decode` option of `compare_images` as
-`DecodeOptions(...)`, not as dictionaries.
+`DecodeOptions(...)`, not as dictionaries. To migrate from pixelmatch-py,
+read [Migrate from pixelmatch-py](../python/migrate-from-pixelmatch-py).
 
 ## Compare two PNG files
 
@@ -60,7 +64,7 @@ When the program also needs the pixels of the two files, for example to
 draw a composite of the two images and the diff, add `decoded: true`. The
 result then has the decoded pixels in `decodedA` and `decodedB`, so the
 program does not decode the files again. See
-[Decoded inputs](../api/image#decoded-inputs).
+[Decoded inputs](../../api/image#decoded-inputs).
 
 The pixels of the two files stay in native memory. To compare images that
 are already in memory, pass raw images. A pngjs `PNG` object is a valid raw
@@ -104,7 +108,7 @@ result.diffImage.data // the pixels that pixelmatch writes into the output
 
 The comparison options have the same names and defaults as pixelmatch 8.
 The values are checked more strictly than in pixelmatch. See
-[Compare options](../api/image#compare-options). An option that is `null`
+[Compare options](../../api/image#compare-options). An option that is `null`
 has its default value here, but pixelmatch uses `null` as the value: for
 example, `threshold: null` means 0 in pixelmatch.
 
@@ -149,7 +153,7 @@ These features of pngjs have no replacement:
   reads, for example `gAMA`, `tRNS`, and `IEND`. `decode` checks the CRC of
   `IHDR`, `PLTE`, and `IDAT` only, and ignores an ancillary chunk with a bad
   CRC. See
-  [Conversion to `rgba8`](../api/image#conversion-to-rgba8) for the other
+  [Conversion to `rgba8`](../../api/image#conversion-to-rgba8) for the other
   cases.
 
 ## PNG compression
@@ -173,8 +177,8 @@ finds only matches at distance 1, and the level has almost no effect: levels
   `'balanced'` is usually smaller than the pngjs default. On images with
   large flat areas, the pngjs default can be smaller. Measure with your own
   images if the file size matters.
-- With `deflateStrategy: 0`, the levels in the table above are the same
-  zlib levels. The files are not identical, because zlib-rs and the zlib of
+- With `deflateStrategy: 0`, the pngjs levels in the
+  [chart below](#performance) are the same zlib levels. The files are not identical, because zlib-rs and the zlib of
   Node.js are different implementations. `'fastest'` uses the `'up'` filter
   by default, and pngjs selects the filter of each row. Add
   `filter: 'adaptive'` to select the filter of each row.
@@ -185,39 +189,81 @@ A measurement on one Apple Silicon Mac with Node.js 24, with one synthetic
 1920 × 1080 screenshot and a changed copy. pngjs wrote the PNG input files.
 Both packages used one thread. Since this measurement, `compareImages` uses
 all CPU cores (see
-[Asynchronous calls and threads](../api/image#asynchronous-calls-and-threads)),
-so the two comparison rows can be faster on a computer with more than one core.
+[Asynchronous calls and threads](../../api/image#asynchronous-calls-and-threads)),
+so the two comparisons can be faster on a computer with more than one core.
 
-| Operation                                  | pngjs and pixelmatch 8 | `@swc/anyformat-image` |
-| ------------------------------------------ | ---------------------- | ---------------------- |
-| Decode PNG                                 | 33.0 ms                | 8.3 ms                 |
-| Encode PNG (`'balanced'`)                  | 70.3 ms                | 21.1 ms                |
-| Compare raw images with a diff image       | 14.2 ms                | 3.6 ms                 |
-| Decode two files, compare, encode the diff | 132.0 ms               | 41.1 ms                |
+<BenchmarkBars
+  title="Time of each operation with one 1920 × 1080 screenshot"
+  legend={{ highlight: '@swc/anyformat-image', other: 'pngjs and pixelmatch 8' }}
+  groups={[
+    {
+      label: 'Decode PNG',
+      bars: [
+        { label: 'pngjs', value: 33.0 },
+        { label: '@swc/anyformat-image', value: 8.3, highlight: true },
+      ],
+    },
+    {
+      label: "Encode PNG ('balanced')",
+      bars: [
+        { label: 'pngjs', value: 70.3 },
+        { label: '@swc/anyformat-image', value: 21.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Compare raw images with a diff image',
+      bars: [
+        { label: 'pixelmatch 8', value: 14.2 },
+        { label: '@swc/anyformat-image', value: 3.6, highlight: true },
+      ],
+    },
+    {
+      label: 'Decode two files, compare, encode the diff',
+      bars: [
+        { label: 'pngjs and pixelmatch 8', value: 132.0 },
+        { label: '@swc/anyformat-image', value: 41.1, highlight: true },
+      ],
+    },
+  ]}
+/>
 
 The diff counts were identical. pngjs writes with the RLE strategy, which
 gives many short matches and makes the inflate slow. A file from this
 encoder decodes in 2.6 ms; pngjs decodes the same file in 17 ms.
 
-The encoder with each `compression` value:
+The size and the encode time of each `compression` value and of pngjs with
+some options, with the same image. For pngjs, the time also includes the
+filters, which pngjs runs in JavaScript, so even the fastest setting takes
+55 ms. RLE is `deflateStrategy: 3`. The other pngjs points use
+`deflateStrategy: 0`.
 
-| `compression` | Size    | Time     |
-| ------------- | ------- | -------- |
-| `'fastest'`   | 468 KiB | 3.9 ms   |
-| `'fast'`      | 254 KiB | 8.0 ms   |
-| `'balanced'`  | 208 KiB | 21.9 ms  |
-| `'high'`      | 175 KiB | 132.7 ms |
-
-pngjs with the same image. The time also includes the filters, which pngjs
-runs in JavaScript, so even the fastest setting takes 55 ms.
-
-| pngjs options                                     | Size     | Time     |
-| ------------------------------------------------- | -------- | -------- |
-| Default (`deflateLevel: 9`, `deflateStrategy: 3`) | 1118 KiB | 68.4 ms  |
-| `deflateLevel: 1`, `deflateStrategy: 3`           | 1118 KiB | 68.8 ms  |
-| `deflateLevel: 1`, `deflateStrategy: 0`           | 290 KiB  | 55.0 ms  |
-| `deflateLevel: 6`, `deflateStrategy: 0`           | 183 KiB  | 83.8 ms  |
-| `deflateLevel: 9`, `deflateStrategy: 0`           | 165 KiB  | 311.1 ms |
+<ScatterChart
+  title="PNG encoder: file size against encode time"
+  subtitle="Lower and further left is better."
+  x={{ label: 'Time', unit: 'ms', min: 2, max: 500, ticks: [2, 5, 10, 20, 50, 100, 200, 500], log: true, digits: 1 }}
+  y={{ label: 'Size', unit: 'KiB', min: 0, max: 1200, ticks: [0, 300, 600, 900, 1200] }}
+  series={[
+    {
+      name: '@swc/anyformat-image',
+      points: [
+        { label: "'fastest'", name: "compression: 'fastest'", x: 3.9, y: 468, labelPosition: 'right' },
+        { label: "'fast'", name: "compression: 'fast'", x: 8.0, y: 254 },
+        { label: "'balanced'", name: "compression: 'balanced'", x: 21.9, y: 208 },
+        { label: "'high'", name: "compression: 'high'", x: 132.7, y: 175, labelPosition: 'bottom' },
+      ],
+    },
+    {
+      name: 'pngjs',
+      points: [
+        { label: 'default (level 9, RLE)', name: 'default (deflateLevel: 9, deflateStrategy: 3)', x: 68.4, y: 1118, labelPosition: 'bottom' },
+        { label: 'level 1, RLE', name: 'deflateLevel: 1, deflateStrategy: 3', x: 68.8, y: 1118 },
+        { label: 'level 1', name: 'deflateLevel: 1, deflateStrategy: 0', x: 55.0, y: 290 },
+        { label: 'level 6', name: 'deflateLevel: 6, deflateStrategy: 0', x: 83.8, y: 183, labelPosition: 'top' },
+        { label: 'level 9', name: 'deflateLevel: 9, deflateStrategy: 0', x: 311.1, y: 165 },
+      ],
+    },
+  ]}
+/>
 
 At the same zlib level and with the adaptive filter, `@swc/anyformat-image`
 was faster than pngjs: level 6 took 22 ms against 84 ms, and level 9 took

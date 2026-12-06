@@ -1,0 +1,343 @@
+/* Charts for benchmark results in the documentation. */
+
+.af-chart {
+  --af-series-1: #257de0;
+  --af-series-2: #f47230;
+  --af-other: #a3a3a3;
+  --af-grid: #e7e7e7;
+  --af-axis: #c2c2c2;
+  --af-surface: var(--rp-c-bg);
+  --af-text-1: var(--rp-c-text-1);
+  --af-text-2: var(--rp-c-text-2);
+  --af-tooltip-bg: #ffffff;
+  --af-tooltip-border: rgba(11, 11, 11, 0.1);
+
+  margin: 24px 0;
+  padding: 0;
+}
+
+html.dark .af-chart {
+  --af-series-1: #338ced;
+  --af-series-2: #e76624;
+  --af-other: #6b6b6b;
+  --af-grid: #303030;
+  --af-axis: #474747;
+  --af-tooltip-bg: #242424;
+  --af-tooltip-border: rgba(255, 255, 255, 0.1);
+}
+
+.af-chart__body {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--af-text-1);
+}
+
+.af-chart__title {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.af-chart__subtitle {
+  margin: 2px 0 0;
+  color: var(--af-text-2);
+  font-size: 13px;
+}
+
+.af-series-1 {
+  --af-color: var(--af-series-1);
+}
+
+.af-series-2 {
+  --af-color: var(--af-series-2);
+}
+
+/* Legend */
+
+.af-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 12px 0 16px;
+  padding: 0;
+  list-style: none;
+  color: var(--af-text-2);
+  font-size: 13px;
+}
+
+.af-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.af-legend__swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--af-other);
+}
+
+.af-legend__swatch--highlight {
+  background: var(--af-series-1);
+}
+
+.af-legend__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--af-color);
+}
+
+/* Bar chart */
+
+.af-bars__group + .af-bars__group {
+  margin-top: 16px;
+}
+
+.af-bars__group-label {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.af-bars__row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 14rem) 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 0;
+  border-radius: 4px;
+  outline-offset: 2px;
+}
+
+.af-bars__name {
+  color: var(--af-text-2);
+  font-size: 13px;
+}
+
+.af-bars__track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.af-bars__bar {
+  display: flex;
+  /* Keep space for the value label at the end of the longest bar. */
+  width: calc((100% - 7.5rem) * var(--af-width));
+  min-width: 2px;
+  height: 16px;
+  border-radius: 0 4px 4px 0;
+  overflow: hidden;
+  background: var(--af-other);
+  transition: filter 0.15s;
+}
+
+.af-bars__row--highlight .af-bars__bar {
+  background: var(--af-series-1);
+}
+
+.af-bars__solid {
+  flex-grow: 0;
+  flex-shrink: 0;
+}
+
+/* The part of a range bar from the lowest to the highest value. */
+.af-bars__range {
+  flex: 1;
+  background: var(--af-surface);
+  opacity: 0.55;
+}
+
+.af-bars__value {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.af-bars__row:hover .af-bars__bar,
+.af-bars__row:focus-visible .af-bars__bar {
+  filter: brightness(1.12);
+}
+
+@media (max-width: 640px) {
+  .af-bars__row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+    padding: 4px 0;
+  }
+}
+
+/* Scatter chart */
+
+.af-scatter__y-label,
+.af-scatter__x-label {
+  color: var(--af-text-2);
+  font-size: 13px;
+}
+
+.af-scatter__x-label {
+  margin-top: 28px;
+  text-align: center;
+}
+
+.af-scatter__plot {
+  position: relative;
+  height: 300px;
+  margin: 12px 24px 0 40px;
+  border-bottom: 1px solid var(--af-axis);
+}
+
+.af-scatter__grid {
+  position: absolute;
+}
+
+.af-scatter__grid--y {
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--af-grid);
+}
+
+.af-scatter__grid--x {
+  top: 0;
+  bottom: 0;
+}
+
+.af-scatter__tick {
+  position: absolute;
+  color: var(--af-text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.af-scatter__grid--y .af-scatter__tick {
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+}
+
+.af-scatter__grid--x .af-scatter__tick {
+  top: calc(100% + 6px);
+  transform: translateX(-50%);
+}
+
+.af-scatter__point {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.af-scatter__dot {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 2px solid var(--af-surface);
+  border-radius: 50%;
+  background: var(--af-color);
+  cursor: default;
+  outline-offset: 2px;
+}
+
+/* A hit area that is larger than the dot. */
+.af-scatter__dot::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+}
+
+.af-scatter__label {
+  position: absolute;
+  color: var(--af-text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.af-scatter__label--top {
+  bottom: 8px;
+  transform: translateX(-50%);
+}
+
+.af-scatter__label--bottom {
+  top: 8px;
+  transform: translateX(-50%);
+}
+
+.af-scatter__label--left {
+  right: 10px;
+  transform: translateY(-50%);
+}
+
+.af-scatter__label--right {
+  left: 10px;
+  transform: translateY(-50%);
+}
+
+.af-tooltip {
+  position: absolute;
+  bottom: 14px;
+  z-index: 10;
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 1px solid var(--af-tooltip-border);
+  border-radius: 6px;
+  background: var(--af-tooltip-bg);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  color: var(--af-text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.af-tooltip--start {
+  left: -12px;
+}
+
+.af-tooltip--center {
+  left: 0;
+  transform: translateX(-50%);
+}
+
+.af-tooltip--end {
+  right: -12px;
+}
+
+.af-tooltip strong {
+  color: var(--af-text-1);
+  font-size: 13px;
+}
+
+/* The tooltip repeats the label, so hide the label behind the tooltip. */
+.af-scatter__dot:hover ~ .af-scatter__label,
+.af-scatter__dot:focus-visible ~ .af-scatter__label {
+  visibility: hidden;
+}
+
+.af-scatter__dot:hover ~ .af-tooltip,
+.af-scatter__dot:focus-visible ~ .af-tooltip {
+  display: flex;
+}
+
+/* Data table */
+
+.af-chart__data {
+  margin-top: 12px;
+  font-size: 14px;
+}
+
+.af-chart__data summary {
+  color: var(--af-text-2);
+  cursor: pointer;
+}
+
+.af-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

@@ -1069,6 +1069,20 @@ impl InputHandle {
         })
     }
 
+    /// Makes the handle of an input of a comparison. An error in a raw image
+    /// names its input, as a decode error does.
+    fn compared(input: ImageInput, which: CompareInput) -> BindingResult<Self> {
+        Self::new(input).map_err(|error| match error {
+            BindingError::Image(error) => BindingError::Image(ImageError::Input {
+                input: which,
+                error: Box::new(error),
+            }),
+            BindingError::Argument(message) => {
+                BindingError::Argument(format!("input {}: {message}", which.as_str()))
+            }
+        })
+    }
+
     fn into_owned(self) -> Self {
         match self {
             Self::Encoded(data) => Self::Encoded(data.into_owned()),
@@ -1162,21 +1176,9 @@ struct CompareJob {
 
 impl CompareJob {
     fn new(a: ImageInput, b: ImageInput, options: Option<CompareOptions>) -> BindingResult<Self> {
-        // An error in a raw image names its input, as a decode error does.
-        let in_input = |input| {
-            move |error: BindingError| match error {
-                BindingError::Image(error) => BindingError::Image(ImageError::Input {
-                    input,
-                    error: Box::new(error),
-                }),
-                BindingError::Argument(message) => {
-                    BindingError::Argument(format!("input {}: {message}", input.as_str()))
-                }
-            }
-        };
         Ok(Self {
-            a: InputHandle::new(a).map_err(in_input(CompareInput::A))?,
-            b: InputHandle::new(b).map_err(in_input(CompareInput::B))?,
+            a: InputHandle::compared(a, CompareInput::A)?,
+            b: InputHandle::compared(b, CompareInput::B)?,
             options: ParsedCompareOptions::new(options)?,
         })
     }
@@ -1247,6 +1249,130 @@ pub fn compare_images(
 ) -> Result<AsyncTask<CompareTask>> {
     let job = sync_result(&env, CompareJob::new(a, b, options))?.into_owned();
     Ok(AsyncTask::new(CompareTask { job }))
+}
+
+// ---------------------------------------------------------------------------
+// SSIM
+// ---------------------------------------------------------------------------
+
+/// Options of `ssim`.
+#[napi(object, object_to_js = false)]
+pub struct SsimOptions {
+    /// Return the SSIM map: a raw 'rgba8' image with gray pixels.
+    pub map: Option<bool>,
+    /// The decode options for inputs that are encoded files.
+    pub decode: Option<DecodeOptions>,
+}
+
+/// The result of `ssim`.
+#[napi(object, use_nullable = true)]
+pub struct SsimResult {
+    /// The mean SSIM, from -1 to 1. Images with identical luma give 1.
+    pub ssim: f64,
+    /// The SSIM map when `map` is true.
+    pub map: Option<RawImage>,
+}
+
+impl SsimResult {
+    fn from_core(env: &Env, result: anyformat_image::ssim::SsimResult) -> Result<Self> {
+        Ok(Self {
+            ssim: result.ssim,
+            map: result
+                .map
+                .map(|image| RawImage::from_core(env, &image))
+                .transpose()?,
+        })
+    }
+}
+
+struct SsimJob {
+    a: InputHandle,
+    b: InputHandle,
+    options: anyformat_image::ssim::SsimOptions,
+}
+
+impl SsimJob {
+    fn new(a: ImageInput, b: ImageInput, options: Option<SsimOptions>) -> BindingResult<Self> {
+        let a = InputHandle::compared(a, CompareInput::A)?;
+        let b = InputHandle::compared(b, CompareInput::B)?;
+        let mut core = anyformat_image::ssim::SsimOptions::default();
+        if let Some(options) = options {
+            core.map = options.map.unwrap_or(false);
+            core.decode = DecodeOptions::to_core(options.decode)?;
+        }
+        Ok(Self {
+            a,
+            b,
+            options: core,
+        })
+    }
+
+    /// Copies the JavaScript buffers for an asynchronous task.
+    fn into_owned(self) -> Self {
+        Self {
+            a: self.a.into_owned(),
+            b: self.b.into_owned(),
+            ..self
+        }
+    }
+
+    fn run(&self) -> BindingResult<anyformat_image::ssim::SsimResult> {
+        Ok(anyformat_image::ssim::ssim_images(
+            self.a.core()?,
+            self.b.core()?,
+            &self.options,
+        )?)
+    }
+}
+
+/// Calculates the structural similarity (SSIM) of two images.
+///
+/// Each input is a raw image or an encoded file. The images must have the
+/// same size, and each side must be 11 pixels or more.
+#[napi(
+    ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null"
+)]
+pub fn ssim_sync(
+    env: Env,
+    a: ImageInput,
+    b: ImageInput,
+    options: Option<SsimOptions>,
+) -> Result<SsimResult> {
+    let result = SsimJob::new(a, b, options).and_then(|job| job.run());
+    SsimResult::from_core(&env, sync_result(&env, result)?)
+}
+
+pub struct SsimTask {
+    job: SsimJob,
+}
+
+impl Task for SsimTask {
+    type Output = std::result::Result<anyformat_image::ssim::SsimResult, BindingError>;
+    type JsValue = SsimResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(self.job.run())
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        let output = output.map_err(|error| to_js_error(&env, error))?;
+        SsimResult::from_core(&env, output)
+    }
+}
+
+/// Calculates the SSIM of two images on the thread pool.
+#[napi(
+    ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null",
+    ts_return_type = "Promise<SsimResult>"
+)]
+pub fn ssim(
+    env: Env,
+    a: ImageInput,
+    b: ImageInput,
+    options: Option<SsimOptions>,
+) -> Result<AsyncTask<SsimTask>> {
+    let job = sync_result(&env, SsimJob::new(a, b, options))?.into_owned();
+    Ok(AsyncTask::new(SsimTask { job }))
 }
 
 // ---------------------------------------------------------------------------

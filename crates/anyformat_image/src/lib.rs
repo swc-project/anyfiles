@@ -1,7 +1,8 @@
 //! High-performance image format processing.
 //!
 //! The crate reads the metadata of images, decodes and encodes them,
-//! compares images pixel by pixel, and resizes and crops images. The
+//! compares images pixel by pixel, calculates the structural similarity
+//! (SSIM) of images, and resizes and crops images. The
 //! `anyformat` crate detects image formats (`anyformat::image`) and defines
 //! [`ImageFormat`].
 
@@ -14,6 +15,7 @@ mod io;
 mod orientation;
 pub mod png;
 mod raw;
+pub mod ssim;
 mod transform;
 mod zlib;
 

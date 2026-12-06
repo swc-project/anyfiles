@@ -859,4 +859,6 @@ module.exports.readImageInfoFileSync = nativeBinding.readImageInfoFileSync
 module.exports.readImageInfoSync = nativeBinding.readImageInfoSync
 module.exports.resize = nativeBinding.resize
 module.exports.resizeSync = nativeBinding.resizeSync
+module.exports.ssim = nativeBinding.ssim
+module.exports.ssimSync = nativeBinding.ssimSync
 module.exports.supportedFormats = nativeBinding.supportedFormats

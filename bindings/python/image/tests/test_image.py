@@ -22,7 +22,18 @@ from anyformat_image import (
     encode,
     read_image_info,
     resize,
+    ssim,
 )
+
+# The dev group installs scikit-image only on the Python versions that have
+# its wheels (see pyproject.toml). On these versions, a missing reference is
+# an error, not a reason to skip the tests.
+if (3, 11) <= sys.version_info[:2] < (3, 15):
+    import numpy as np
+    from skimage.metrics import structural_similarity
+else:
+    np = None  # type: ignore[assignment]
+    structural_similarity = None  # type: ignore[assignment]
 
 SAMPLE = b"\x89PNG\r\n\x1a\n"
 PNGSUITE = Path(__file__).resolve().parents[4] / "crates/anyformat_image/tests/fixtures/pngsuite"
@@ -748,3 +759,178 @@ def test_detect_prefix_len_gives_the_bytes_that_detect_needs() -> None:
     for data in SAMPLES:
         assert MODULE.detect_prefix_len(data) >= 1
     assert MODULE.detect_prefix_len(b"") >= 1
+
+
+requires_skimage = pytest.mark.skipif(
+    structural_similarity is None, reason="scikit-image has no wheels for this Python version"
+)
+
+
+def skimage_ssim(a: object, b: object) -> float:
+    """The SSIM of two luma arrays with the settings of `ssim`."""
+    return float(
+        structural_similarity(
+            a,
+            b,
+            gaussian_weights=True,
+            sigma=1.5,
+            use_sample_covariance=False,
+            data_range=255,
+        )
+    )
+
+
+def luma(image: RawImage) -> object:
+    """The luma of the pixels over white, as `ssim` calculates it."""
+    pixels = np.frombuffer(image.data, dtype=np.uint8).reshape(image.height, image.width, 4)
+    pixels = pixels.astype(np.int64)
+    alpha = pixels[..., 3:]
+    # 255 times each channel over white.
+    over_white = pixels[..., :3] * alpha + 255 * (255 - alpha)
+    luma = 299 * over_white[..., 0] + 587 * over_white[..., 1] + 114 * over_white[..., 2]
+    return luma / 255000.0
+
+
+def gray_image(pixels: object) -> RawImage:
+    height, width = pixels.shape
+    rgba = np.repeat(pixels.astype(np.uint8)[..., None], 4, axis=2)
+    rgba[..., 3] = 255
+    return RawImage(width, height, rgba.tobytes())
+
+
+@requires_skimage
+def test_ssim_of_random_gray_images_matches_scikit_image() -> None:
+    rng = np.random.default_rng(50)
+    for _ in range(30):
+        height, width = rng.integers(11, 80, size=2)
+        a = rng.integers(0, 256, size=(height, width), dtype=np.uint8)
+        # A mix of the first image and noise, so that the values cover the
+        # range of SSIM.
+        weight = rng.random()
+        noise = rng.integers(0, 256, size=(height, width))
+        b = np.round(a * weight + noise * (1 - weight)).astype(np.uint8)
+        result = ssim(gray_image(a), gray_image(b))
+        assert result.ssim == pytest.approx(skimage_ssim(a, b), abs=1e-6)
+
+
+@requires_skimage
+def test_ssim_of_pngsuite_images_matches_scikit_image() -> None:
+    pairs = [
+        ("basn0g08", "basn2c08"),
+        ("basn3p08", "basn6a08"),
+        ("basn4a08", "basn6a16"),
+        ("basn0g16", "basn2c16"),
+        ("basn4a16", "basn0g04"),
+        ("basi0g08", "basi2c08"),
+        ("basi3p08", "basi6a08"),
+        ("basi4a08", "basn3p04"),
+        ("basn0g01", "basn0g02"),
+        ("tbrn2c08", "tbwn3p08"),
+    ]
+    for name_a, name_b in pairs:
+        a = (PNGSUITE / f"{name_a}.png").read_bytes()
+        b = (PNGSUITE / f"{name_b}.png").read_bytes()
+        expected = skimage_ssim(luma(decode(a)), luma(decode(b)))
+        assert ssim(a, b).ssim == pytest.approx(expected, abs=1e-6), (name_a, name_b)
+
+
+@requires_skimage
+def test_ssim_of_an_image_with_gaussian_noise_matches_scikit_image() -> None:
+    rng = np.random.default_rng(10)
+    y, x = np.mgrid[0:96, 0:128]
+    a = ((x * 2 + y) % 256).astype(np.uint8)
+    b = np.clip(np.round(a + rng.normal(0, 10, size=a.shape)), 0, 255).astype(np.uint8)
+    result = ssim(gray_image(a), gray_image(b))
+    assert result.ssim == pytest.approx(skimage_ssim(a, b), abs=1e-6)
+    assert 0 < result.ssim < 1
+
+
+@requires_skimage
+def test_ssim_map_matches_scikit_image() -> None:
+    rng = np.random.default_rng(71)
+    y, x = np.mgrid[0:24, 0:32]
+    a = ((x * 7 + y * 3) % 256).astype(np.uint8)
+    b = np.clip(np.round(a + rng.normal(0, 40, size=a.shape)), 0, 255).astype(np.uint8)
+    result = ssim(gray_image(a), gray_image(b), map=True)
+    assert result.map is not None
+    _, full = structural_similarity(
+        a,
+        b,
+        gaussian_weights=True,
+        sigma=1.5,
+        use_sample_covariance=False,
+        data_range=255,
+        full=True,
+    )
+    expected = np.round(np.clip(full, 0, 1) * 255).astype(np.uint8)
+    pixels = np.frombuffer(result.map.data, dtype=np.uint8).reshape(24, 32, 4)
+    # Every pixel, including the border that the mean does not include.
+    assert np.array_equal(pixels[..., 0], expected)
+    assert np.array_equal(pixels[..., 1], expected)
+    assert np.array_equal(pixels[..., 2], expected)
+    assert (pixels[..., 3] == 255).all()
+
+
+def test_ssim_of_identical_images_is_1() -> None:
+    data = (PNGSUITE / "basn6a08.png").read_bytes()
+    result = ssim(data, data, map=True)
+    assert result.ssim == 1
+    assert result.map is not None
+    assert (result.map.width, result.map.height) == (32, 32)
+    assert result.map.pixel_format == "rgba8"
+    assert set(result.map.data) == {255}
+    assert repr(result) == "SsimResult(ssim=1.0)"
+
+
+def test_ssim_makes_a_gray_map() -> None:
+    a = decode((PNGSUITE / "basn0g08.png").read_bytes())
+    b = decode((PNGSUITE / "basn2c08.png").read_bytes())
+    assert ssim(a, b).map is None
+    result = ssim(a, b, map=True)
+    assert result.map is not None
+    data = result.map.data
+    for i in range(0, len(data), 4):
+        assert data[i] == data[i + 1] == data[i + 2]
+        assert data[i + 3] == 255
+    assert set(data) != {255}
+
+
+def test_ssim_composites_transparent_pixels_over_white() -> None:
+    rng = random.Random(50)
+    transparent = bytearray()
+    white = bytearray()
+    for i in range(20 * 20):
+        color = bytes(rng.randrange(256) for _ in range(3))
+        if i % 3 == 0:
+            transparent += color + b"\x00"
+            white += b"\xff\xff\xff\xff"
+        else:
+            transparent += color + b"\xff"
+            white += color + b"\xff"
+    png = encode(RawImage(20, 20, bytes(transparent)), PngEncodeOptions())
+    assert ssim(png, RawImage(20, 20, bytes(white))).ssim == 1
+
+
+def test_ssim_checks_the_sizes() -> None:
+    with pytest.raises(anyformat_image.ImageSizeMismatchError) as info:
+        ssim(solid(100, 100, (0, 0, 0, 255)), solid(100, 101, (0, 0, 0, 255)))
+    assert info.value.expected == (100, 100)
+    assert info.value.actual == (100, 101)
+
+    image = solid(10, 10, (0, 0, 0, 255))
+    with pytest.raises(ValueError, match="11x11") as error:
+        ssim(image, image)
+    assert type(error.value) is ValueError
+
+
+def test_ssim_names_the_input_that_failed() -> None:
+    image = solid(11, 11, (0, 0, 0, 255))
+    with pytest.raises(anyformat_image.UnsupportedFormatError) as info:
+        ssim(image, b"not an image")
+    assert info.value.input == "b"
+    with pytest.raises(anyformat_image.ImageLimitError):
+        ssim(
+            (PNGSUITE / "basn0g08.png").read_bytes(),
+            image,
+            decode=DecodeOptions(max_pixels=100),
+        )

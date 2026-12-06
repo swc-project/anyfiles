@@ -16,7 +16,7 @@ and each format family is published as a package for Node.js and for Python.
 
 Install only the families that you use. Each package contains one native module
 and has no runtime dependencies. Where no native module can load, the Node.js
-packages can use a [WebAssembly build](./webassembly).
+packages can use a [WebAssembly build](./node/webassembly).
 
 To identify a file that can be of any family, for example a file that a user
 uploads, install [`@swc/anyformat`](../api/anyformat) (`anyformat-core` on PyPI).
@@ -34,9 +34,16 @@ leading bytes of a file and returns the format and its MIME type. It does not
 use the file name or the file extension.
 
 The image family also decodes and encodes PNG files, compares two images
-pixel by pixel with the same results as pixelmatch, and resizes and crops
-images. It replaces pngjs and
-pixelmatch. See [Migrate from pngjs and pixelmatch](./migrate-from-pngjs-and-pixelmatch).
+pixel by pixel with the same results as pixelmatch, calculates the
+structural similarity (SSIM) of two images, and resizes and crops images. It
+replaces pngjs, pixelmatch, and ssim.js in Node.js, and pixelmatch-py and the
+SSIM of scikit-image in Python. See the migration guides:
+
+- Node.js:
+  [Migrate from pngjs and pixelmatch](./node/migrate-from-pngjs-and-pixelmatch)
+  and [Migrate from ssim.js](./node/migrate-from-ssim-js).
+- Python: [Migrate from pixelmatch-py](./python/migrate-from-pixelmatch-py)
+  and [Migrate SSIM from scikit-image](./python/migrate-from-scikit-image).
 
 Decoding, encoding, and conversion will be added to the other families.
 
@@ -55,3 +62,8 @@ and options. Each language uses its own naming style:
 
 The packages are at version 0.2.0. The API can change before version 1.0. The
 Rust crates are not published to crates.io yet.
+
+## Next steps
+
+- [Getting started with Node.js](./node/getting-started)
+- [Getting started with Python](./python/getting-started)

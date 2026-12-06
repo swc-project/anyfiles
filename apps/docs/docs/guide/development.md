@@ -19,7 +19,7 @@ bindings/
 
 ## Requirements
 
-- A stable Rust toolchain (see `rust-toolchain.toml`)
+- Rust 1.100.1, which `rust-toolchain.toml` selects
 - Node.js 18 or later and pnpm
 - uv, for the Python bindings
 - [Git LFS](https://git-lfs.com), for the binary sample files
@@ -47,7 +47,7 @@ pnpm turbo run test --filter=@swc/anyformat-image          # one Node.js package
 pnpm turbo run test --filter='./bindings/python/*'          # all Python packages
 ```
 
-To test the [WebAssembly build](./webassembly) of the Node.js packages, build
+To test the [WebAssembly build](./node/webassembly) of the Node.js packages, build
 it and run the tests with `NAPI_RS_FORCE_WASI=error`:
 
 ```sh

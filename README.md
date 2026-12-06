@@ -29,9 +29,12 @@ from the leading bytes of a file. The packages of each family use it for
 crate of the family (`crates/anyformat_<family>`).
 
 The image family also decodes and encodes PNG, compares images pixel by
-pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0, and
-resizes and crops images. It replaces pngjs and pixelmatch. See the [image API reference](https://anyformat.swc.rs/api/image)
-and [Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/migrate-from-pngjs-and-pixelmatch).
+pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0,
+calculates the structural similarity (SSIM) of images, and resizes and crops
+images. It replaces pngjs and pixelmatch in Node.js and pixelmatch-py in
+Python. See the [image API reference](https://anyformat.swc.rs/api/image),
+[Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/node/migrate-from-pngjs-and-pixelmatch),
+and [Migrate from pixelmatch-py](https://anyformat.swc.rs/guide/python/migrate-from-pixelmatch-py).
 
 The audio family also reads the codec, the duration, the sample rate, the
 channels, the bitrate, the tags, and the pictures of MP3, M4A, FLAC, WAV,
@@ -143,7 +146,7 @@ published to npm.
 
 Requirements:
 
-- A stable Rust toolchain (see `rust-toolchain.toml`)
+- Rust 1.100.1, which `rust-toolchain.toml` selects
 - Node.js 18 or later and pnpm
 - uv, for the Python bindings
 - [Git LFS](https://git-lfs.com), for the binary sample files

@@ -370,5 +370,32 @@ export interface ResizeOptions {
 /** Resizes an image that is a raw image or an encoded file. */
 export declare function resizeSync(image: Uint8Array | RawImageInput, options: ResizeOptions): RawImage | Buffer
 
+/** Calculates the SSIM of two images on the thread pool. */
+export declare function ssim(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null): Promise<SsimResult>
+
+/** Options of `ssim`. */
+export interface SsimOptions {
+  /** Return the SSIM map: a raw 'rgba8' image with gray pixels. */
+  map?: boolean
+  /** The decode options for inputs that are encoded files. */
+  decode?: DecodeOptions
+}
+
+/** The result of `ssim`. */
+export interface SsimResult {
+  /** The mean SSIM, from -1 to 1. Images with identical luma give 1. */
+  ssim: number
+  /** The SSIM map when `map` is true. */
+  map: RawImage | null
+}
+
+/**
+ * Calculates the structural similarity (SSIM) of two images.
+ *
+ * Each input is a raw image or an encoded file. The images must have the
+ * same size, and each side must be 11 pixels or more.
+ */
+export declare function ssimSync(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null): SsimResult
+
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>

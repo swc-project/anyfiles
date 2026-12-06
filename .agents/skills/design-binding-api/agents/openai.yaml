@@ -1,0 +1,4 @@
+interface:
+  display_name: "Design Binding API"
+  short_description: "Design a binding API and validate it against the major npm and PyPI packages"
+  default_prompt: "Use $design-binding-api to design the Node.js and Python API of this feature, and validate it with one subagent for each major package that it replaces."

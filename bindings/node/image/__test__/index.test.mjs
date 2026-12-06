@@ -19,6 +19,8 @@ import {
   readImageInfoSync,
   resize,
   resizeSync,
+  ssim,
+  ssimSync,
   supportedFormats,
 } from '../index.js'
 
@@ -707,3 +709,80 @@ test('finds the bounds of transparent and opaque images', async () => {
   await assert.rejects(alphaBounds(encoder.encode('plain text')), { code: 'ERR_UNSUPPORTED_FORMAT' })
 })
 
+
+// A random gray image from the generator of the Rust tests of `ssim`.
+function lcgGray(width, height, seed) {
+  let state = BigInt(seed)
+  const image = solid(width, height, [0, 0, 0, 255])
+  for (let i = 0; i < width * height; i++) {
+    state = (state * 6364136223846793005n + 1442695040888963407n) & 0xffffffffffffffffn
+    const v = Number(state >> 56n)
+    image.data.set([v, v, v], i * 4)
+  }
+  return image
+}
+
+test('calculates the ssim as scikit-image does', async () => {
+  // skimage.metrics.structural_similarity(a, b, gaussian_weights=True,
+  // sigma=1.5, use_sample_covariance=False, data_range=255), scikit-image
+  // 0.26.0.
+  const expected = -0.013429701834067763
+  const a = lcgGray(32, 24, 1)
+  const b = lcgGray(32, 24, 2)
+  const result = await ssim(a, b)
+  assert.ok(Math.abs(result.ssim - expected) < 1e-9, `${result.ssim}`)
+  assert.equal(result.map, null)
+  assert.equal(ssimSync(a, b, { map: null }).ssim, result.ssim)
+})
+
+test('gives an ssim of 1 and a white map for identical images', async () => {
+  const image = lcgGray(40, 30, 3)
+  for (const result of [ssimSync(image, image, { map: true }), await ssim(image, image, { map: true })]) {
+    assert.equal(result.ssim, 1)
+    assert.equal(result.map.width, 40)
+    assert.equal(result.map.height, 30)
+    assert.equal(result.map.pixelFormat, 'rgba8')
+    assert.ok(result.map.data.every((byte) => byte === 255))
+  }
+})
+
+test('makes a gray ssim map', () => {
+  const result = ssimSync(lcgGray(20, 20, 4), lcgGray(20, 20, 5), { map: true })
+  const { data } = result.map
+  for (let i = 0; i < data.length; i += 4) {
+    assert.equal(data[i], data[i + 1])
+    assert.equal(data[i], data[i + 2])
+    assert.equal(data[i + 3], 255)
+  }
+  assert.ok(data.some((byte) => byte !== 255))
+})
+
+test('compares a transparent png with the same pixels over white', async () => {
+  const image = lcgGray(16, 16, 6)
+  const white = lcgGray(16, 16, 6)
+  for (let i = 0; i < 16 * 16; i += 3) {
+    image.data[i * 4 + 3] = 0
+    white.data.set([255, 255, 255, 255], i * 4)
+  }
+  const png = encodeSync(image, { format: 'png' })
+  assert.equal((await ssim(png, white)).ssim, 1)
+})
+
+test('checks the sizes of the ssim inputs', async () => {
+  await assert.rejects(ssim(solid(100, 100, [0, 0, 0, 255]), solid(100, 101, [0, 0, 0, 255])), {
+    code: 'ERR_IMAGE_SIZE_MISMATCH',
+    expected: { width: 100, height: 100 },
+    actual: { width: 100, height: 101 },
+  })
+  assert.throws(() => ssimSync(solid(10, 10, [0, 0, 0, 255]), solid(10, 10, [0, 0, 0, 255])), {
+    code: 'ERR_INVALID_ARG_VALUE',
+    message: /11x11/,
+  })
+})
+
+test('checks the arguments of ssim', async () => {
+  const image = solid(11, 11, [0, 0, 0, 255])
+  assert.throws(() => ssimSync(image, image, { map: 1 }), { code: 'ERR_INVALID_ARG_TYPE', name: 'TypeError' })
+  await assert.rejects(ssim(image, new Uint16Array(4)), { code: 'ERR_INVALID_ARG_TYPE', input: 'b' })
+  await assert.rejects(ssim(image, Buffer.from('not an image')), { code: 'ERR_UNSUPPORTED_FORMAT', input: 'b' })
+})

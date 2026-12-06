@@ -1,0 +1,610 @@
+//! The structural similarity (SSIM) of two images.
+//!
+//! The metric is the SSIM of Wang et al., 2004, on the luma of the images.
+//! The settings are the settings of
+//! `skimage.metrics.structural_similarity(a, b, gaussian_weights=True,
+//! sigma=1.5, use_sample_covariance=False, data_range=255)`, and the mean
+//! is within 1e-6 of the value that scikit-image calculates.
+//!
+//! - The function composites each pixel over white with straight alpha:
+//!   `c * a / 255 + 255 * (1 - a / 255)` for each color channel `c`. Then it
+//!   calculates the luma with the ITU-R BT.601 weights, `0.299 R + 0.587 G
+//!   + 0.114 B`, as a floating-point value from 0 to 255.
+//! - The window is a Gaussian window with sigma 1.5 and truncation 3.5, which
+//!   is 11 x 11 pixels. The filter reflects the image at the edges, as the
+//!   `reflect` mode of SciPy does.
+//! - `K1` is 0.01, `K2` is 0.03, the data range is 255, and the variances
+//!   are population variances.
+//! - The mean is over the pixels that are 5 or more pixels from each edge.
+
+use rayon::prelude::*;
+
+use crate::codec::DecodeOptions;
+use crate::error::{CompareInput, ImageError};
+use crate::io::ImageInput;
+use crate::raw::{PixelFormat, RawImage, RawImageRef, alloc_data};
+
+/// The radius of the Gaussian window: `int(3.5 * 1.5 + 0.5)`, as SciPy
+/// calculates it.
+const RADIUS: usize = 5;
+
+/// The width and the height of the Gaussian window.
+const WINDOW: usize = 2 * RADIUS + 1;
+
+/// The standard deviation of the Gaussian window.
+const SIGMA: f64 = 1.5;
+
+/// `(K1 * 255)^2`.
+const C1: f64 = (0.01 * 255.0) * (0.01 * 255.0);
+
+/// `(K2 * 255)^2`.
+const C2: f64 = (0.03 * 255.0) * (0.03 * 255.0);
+
+/// The number of pixels that one parallel job filters at least. A smaller
+/// image is filtered on the calling thread, because the start of parallel
+/// work costs more than it saves.
+const JOB_PIXELS: usize = 1 << 16;
+
+/// Options of [`ssim_images`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SsimOptions {
+    /// Return the SSIM map in [`SsimResult::map`]. Default: `false`.
+    pub map: bool,
+    /// The decode options for inputs that are encoded files.
+    pub decode: DecodeOptions,
+}
+
+/// The result of [`ssim`] and [`ssim_images`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SsimResult {
+    /// The mean SSIM, from -1 to 1. Images with identical luma give 1, and
+    /// images with a very small difference in luma can also round to 1.
+    pub ssim: f64,
+    /// The SSIM map: an `Rgba8` image of the same size as the inputs. The R,
+    /// G, and B values of each pixel are `round(clamp(ssim, 0, 1) * 255)`
+    /// for the window at the pixel, and A is 255. `None` unless the map was
+    /// requested.
+    pub map: Option<RawImage>,
+}
+
+/// Calculates the SSIM of two raw images. When `map` is `true`, the result
+/// also has the SSIM map.
+///
+/// The images must have the same size, and each side must be 11 pixels or
+/// more.
+pub fn ssim(a: RawImageRef<'_>, b: RawImageRef<'_>, map: bool) -> Result<SsimResult, ImageError> {
+    let PixelFormat::Rgba8 = a.pixel_format();
+    let PixelFormat::Rgba8 = b.pixel_format();
+    if a.dimensions() != b.dimensions() {
+        return Err(ImageError::SizeMismatch {
+            expected: a.dimensions(),
+            actual: b.dimensions(),
+        });
+    }
+    let width = a.width() as usize;
+    let height = a.height() as usize;
+    if width < WINDOW || height < WINDOW {
+        return Err(ImageError::invalid_argument(format!(
+            "SSIM needs images of at least {WINDOW}x{WINDOW} pixels, not {}",
+            a.dimensions()
+        )));
+    }
+
+    let rows_per_job = (JOB_PIXELS / width).max(1);
+    let parallel = height > rows_per_job;
+    let (luma_a, luma_b) = if parallel {
+        rayon::join(|| luma(a, rows_per_job), || luma(b, rows_per_job))
+    } else {
+        (luma(a, rows_per_job), luma(b, rows_per_job))
+    };
+    let (luma_a, luma_b) = (luma_a?, luma_b?);
+
+    let filter = Filter {
+        a: &luma_a,
+        b: &luma_b,
+        width,
+        height,
+        weights: gaussian_weights(),
+    };
+    let mut map = if map {
+        let mut data = alloc_data(a.width(), a.height(), PixelFormat::Rgba8)?;
+        data.resize(width * height * 4, 0);
+        Some(RawImage::new(
+            a.width(),
+            a.height(),
+            PixelFormat::Rgba8,
+            data,
+        )?)
+    } else {
+        None
+    };
+    // The sum of the SSIM values of each row that is in the mean.
+    let row_sums: Vec<f64> = match (map.as_mut(), parallel) {
+        (Some(map), true) => map
+            .data_mut()
+            .par_chunks_mut(width * 4)
+            .enumerate()
+            .with_min_len(rows_per_job)
+            .map_init(
+                || Scratch::new(width),
+                |scratch, (y, out)| filter.row(y, scratch, Some(out)),
+            )
+            .collect(),
+        (Some(map), false) => {
+            let mut scratch = Scratch::new(width);
+            map.data_mut()
+                .chunks_mut(width * 4)
+                .enumerate()
+                .map(|(y, out)| filter.row(y, &mut scratch, Some(out)))
+                .collect()
+        }
+        (None, true) => (0..height)
+            .into_par_iter()
+            .with_min_len(rows_per_job)
+            .map_init(
+                || Scratch::new(width),
+                |scratch, y| filter.row(y, scratch, None),
+            )
+            .collect(),
+        (None, false) => {
+            let mut scratch = Scratch::new(width);
+            (0..height)
+                .map(|y| filter.row(y, &mut scratch, None))
+                .collect()
+        }
+    };
+
+    // Add the rows in order, so that the result does not depend on the
+    // number of threads.
+    let sum: f64 = row_sums[RADIUS..height - RADIUS].iter().sum();
+    let count = (width - 2 * RADIUS) * (height - 2 * RADIUS);
+    Ok(SsimResult {
+        // Rounding in the variances can move the mean of nearly uniform
+        // images a little outside the range.
+        ssim: (sum / count as f64).clamp(-1.0, 1.0),
+        map,
+    })
+}
+
+/// Calculates the SSIM of two images that are raw images or encoded files.
+/// Decodes the encoded files in parallel, then calls [`ssim`].
+pub fn ssim_images(
+    a: ImageInput<'_>,
+    b: ImageInput<'_>,
+    options: &SsimOptions,
+) -> Result<SsimResult, ImageError> {
+    let (a, b) = rayon::join(|| a.load(&options.decode), || b.load(&options.decode));
+    let a = a.map_err(|error| error.in_input(CompareInput::A))?;
+    let b = b.map_err(|error| error.in_input(CompareInput::B))?;
+    ssim(a.image(), b.image(), options.map)
+}
+
+/// Returns the weights of the Gaussian window for the offsets 0 to
+/// [`RADIUS`], as `scipy.ndimage.gaussian_filter` calculates them.
+fn gaussian_weights() -> [f64; RADIUS + 1] {
+    let mut weights = [0.0; RADIUS + 1];
+    for (offset, weight) in weights.iter_mut().enumerate() {
+        let x = offset as f64;
+        *weight = (-0.5 / (SIGMA * SIGMA) * (x * x)).exp();
+    }
+    // The sum of the weights of the offsets -5 to 5, in the order of the
+    // pairwise summation of NumPy.
+    let w = weights;
+    let sum =
+        ((w[5] + w[4]) + (w[3] + w[2])) + ((w[1] + w[0]) + (w[1] + w[2])) + w[3] + w[4] + w[5];
+    for weight in &mut weights {
+        *weight /= sum;
+    }
+    weights
+}
+
+/// Makes a vector of `len` zeros. Returns an error, and does not abort, when
+/// the memory is not available.
+fn zeros(len: usize) -> Result<Vec<f64>, ImageError> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(len).map_err(|_| {
+        ImageError::invalid_image(format!(
+            "cannot allocate {} bytes for the SSIM of the images",
+            len.saturating_mul(size_of::<f64>())
+        ))
+    })?;
+    data.resize(len, 0.0);
+    Ok(data)
+}
+
+/// Returns the luma of each pixel after the pixel is composited over white.
+fn luma(image: RawImageRef<'_>, rows_per_job: usize) -> Result<Vec<f64>, ImageError> {
+    let width = image.width() as usize;
+    let mut luma = zeros(width * image.height() as usize)?;
+    let convert = |(out, row): (&mut [f64], &[u8])| {
+        for (out, &[r, g, b, a]) in out.iter_mut().zip(row.as_chunks::<4>().0) {
+            // `255 * c'` for each channel `c'` over white, and the luma
+            // times 255000, in integers. Pixels that look the same over
+            // white get exactly the same luma, and an opaque gray pixel gets
+            // its exact value.
+            let a = u32::from(a);
+            let over_white = |c: u8| u32::from(c) * a + 255 * (255 - a);
+            let sum = 299 * over_white(r) + 587 * over_white(g) + 114 * over_white(b);
+            *out = f64::from(sum) / 255_000.0;
+        }
+    };
+    if image.height() as usize > rows_per_job {
+        luma.par_chunks_mut(width)
+            .zip(image.data().par_chunks(width * 4))
+            .with_min_len(rows_per_job)
+            .for_each(convert);
+    } else {
+        luma.chunks_mut(width)
+            .zip(image.data().chunks(width * 4))
+            .for_each(convert);
+    }
+    Ok(luma)
+}
+
+/// Returns the row or column of `index` in the reflect mode of SciPy:
+/// `d c b a | a b c d | d c b a`. `index` is at most [`RADIUS`] outside the
+/// image, and the image has more than [`RADIUS`] rows and columns.
+fn reflect(index: isize, len: usize) -> usize {
+    if index < 0 {
+        (-index - 1) as usize
+    } else if index as usize >= len {
+        2 * len - 1 - index as usize
+    } else {
+        index as usize
+    }
+}
+
+/// The vertically filtered values of one row: the means of `a`, `b`, `a²`,
+/// `b²`, and `a * b`.
+struct Scratch {
+    a: Vec<f64>,
+    b: Vec<f64>,
+    aa: Vec<f64>,
+    bb: Vec<f64>,
+    ab: Vec<f64>,
+}
+
+impl Scratch {
+    fn new(width: usize) -> Self {
+        Self {
+            a: vec![0.0; width],
+            b: vec![0.0; width],
+            aa: vec![0.0; width],
+            bb: vec![0.0; width],
+            ab: vec![0.0; width],
+        }
+    }
+}
+
+/// The read-only state of the filter.
+struct Filter<'a> {
+    a: &'a [f64],
+    b: &'a [f64],
+    width: usize,
+    height: usize,
+    weights: [f64; RADIUS + 1],
+}
+
+impl Filter<'_> {
+    /// Calculates the SSIM of each pixel of row `y`, and writes the map row
+    /// into `out` when it is `Some`. Returns the sum of the SSIM values of
+    /// the pixels in the mean.
+    ///
+    /// The filter is separable. As SciPy does, it filters the columns first
+    /// and the rows second, and it adds the two values at the same distance
+    /// from the center before it multiplies them by their weight.
+    fn row(&self, y: usize, scratch: &mut Scratch, out: Option<&mut [u8]>) -> f64 {
+        let Self {
+            a,
+            b,
+            width,
+            height,
+            weights: w,
+        } = *self;
+        let row = |offset: isize| {
+            let start = reflect(y as isize + offset, height) * width;
+            (&a[start..start + width], &b[start..start + width])
+        };
+
+        // Filter the columns.
+        let (a0, b0) = row(0);
+        for x in 0..width {
+            let (pa, pb) = (a0[x], b0[x]);
+            scratch.a[x] = pa * w[0];
+            scratch.b[x] = pb * w[0];
+            scratch.aa[x] = pa * pa * w[0];
+            scratch.bb[x] = pb * pb * w[0];
+            scratch.ab[x] = pa * pb * w[0];
+        }
+        for j in (1..=RADIUS).rev() {
+            let (a1, b1) = row(-(j as isize));
+            let (a2, b2) = row(j as isize);
+            for x in 0..width {
+                let (pa1, pb1, pa2, pb2) = (a1[x], b1[x], a2[x], b2[x]);
+                scratch.a[x] += (pa1 + pa2) * w[j];
+                scratch.b[x] += (pb1 + pb2) * w[j];
+                scratch.aa[x] += (pa1 * pa1 + pa2 * pa2) * w[j];
+                scratch.bb[x] += (pb1 * pb1 + pb2 * pb2) * w[j];
+                scratch.ab[x] += (pa1 * pb1 + pa2 * pb2) * w[j];
+            }
+        }
+
+        // Filter the rows, and calculate the SSIM of each pixel.
+        let filter = |values: &[f64], x: usize| {
+            let mut sum = values[x] * w[0];
+            for j in (1..=RADIUS).rev() {
+                let left = values[reflect(x as isize - j as isize, width)];
+                let right = values[reflect((x + j) as isize, width)];
+                sum += (left + right) * w[j];
+            }
+            sum
+        };
+        let in_mean = (RADIUS..height - RADIUS).contains(&y);
+        let mut sum = 0.0;
+        let mut out = out.map(|out| out.as_chunks_mut::<4>().0);
+        for x in 0..width {
+            let ux = filter(&scratch.a, x);
+            let uy = filter(&scratch.b, x);
+            let vx = filter(&scratch.aa, x) - ux * ux;
+            let vy = filter(&scratch.bb, x) - uy * uy;
+            let vxy = filter(&scratch.ab, x) - ux * uy;
+            let a1 = 2.0 * ux * uy + C1;
+            let a2 = 2.0 * vxy + C2;
+            let b1 = ux * ux + uy * uy + C1;
+            let b2 = vx + vy + C2;
+            let s = (a1 * a2) / (b1 * b2);
+            if in_mean && (RADIUS..width - RADIUS).contains(&x) {
+                sum += s;
+            }
+            if let Some(out) = out.as_deref_mut() {
+                let value = (s.clamp(0.0, 1.0) * 255.0).round() as u8;
+                out[x] = [value, value, value, 255];
+            }
+        }
+        sum
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::{EncodeOptions, encode};
+    use crate::error::Dimensions;
+
+    /// A random number generator with a fixed seed.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self) -> u8 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 56) as u8
+        }
+    }
+
+    fn image(width: u32, height: u32, mut pixel: impl FnMut(usize) -> [u8; 4]) -> RawImage {
+        let data = (0..(width * height) as usize)
+            .flat_map(&mut pixel)
+            .collect();
+        RawImage::new(width, height, PixelFormat::Rgba8, data).unwrap()
+    }
+
+    fn random(width: u32, height: u32, seed: u64) -> RawImage {
+        let mut rng = Lcg(seed);
+        image(width, height, |_| {
+            [rng.next(), rng.next(), rng.next(), rng.next()]
+        })
+    }
+
+    /// The SSIM with a direct 2D window, as the definition states it.
+    fn reference(a: RawImageRef<'_>, b: RawImageRef<'_>) -> f64 {
+        let (width, height) = (a.width() as usize, a.height() as usize);
+        let (la, lb) = (luma(a, usize::MAX).unwrap(), luma(b, usize::MAX).unwrap());
+        let w = gaussian_weights();
+        let mut sum = 0.0;
+        for y in RADIUS..height - RADIUS {
+            for x in RADIUS..width - RADIUS {
+                let (mut ux, mut uy, mut uxx, mut uyy, mut uxy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+                for dy in 0..WINDOW {
+                    for dx in 0..WINDOW {
+                        let weight = w[dy.abs_diff(RADIUS)] * w[dx.abs_diff(RADIUS)];
+                        let i = (y + dy - RADIUS) * width + x + dx - RADIUS;
+                        ux += weight * la[i];
+                        uy += weight * lb[i];
+                        uxx += weight * la[i] * la[i];
+                        uyy += weight * lb[i] * lb[i];
+                        uxy += weight * la[i] * lb[i];
+                    }
+                }
+                let (vx, vy, vxy) = (uxx - ux * ux, uyy - uy * uy, uxy - ux * uy);
+                sum += ((2.0 * ux * uy + C1) * (2.0 * vxy + C2))
+                    / ((ux * ux + uy * uy + C1) * (vx + vy + C2));
+            }
+        }
+        sum / ((width - 2 * RADIUS) * (height - 2 * RADIUS)) as f64
+    }
+
+    #[test]
+    fn matches_the_definition() {
+        for (width, height, seed) in [(11, 11, 1), (16, 12, 2), (40, 23, 3), (300, 260, 4)] {
+            let a = random(width, height, seed);
+            let b = random(width, height, seed + 100);
+            let actual = ssim(a.as_ref(), b.as_ref(), false).unwrap().ssim;
+            let expected = reference(a.as_ref(), b.as_ref());
+            assert!((actual - expected).abs() < 1e-9, "{actual} {expected}");
+        }
+    }
+
+    #[test]
+    fn matches_scikit_image() {
+        // skimage.metrics.structural_similarity of the luma of these images,
+        // with scikit-image 0.26.0 and the settings of the module.
+        let gray = |seed: u64| {
+            let mut rng = Lcg(seed);
+            image(32, 24, |_| {
+                let v = rng.next();
+                [v, v, v, 255]
+            })
+        };
+        let actual = ssim(gray(1).as_ref(), gray(2).as_ref(), false)
+            .unwrap()
+            .ssim;
+        let expected = SKIMAGE_GRAY_1_2;
+        assert!((actual - expected).abs() < 1e-12, "{actual} {expected}");
+    }
+
+    /// The value of `matches_scikit_image`.
+    const SKIMAGE_GRAY_1_2: f64 = -0.013429701834067763;
+
+    #[test]
+    fn gives_1_for_identical_images() {
+        for image in [random(11, 11, 5), random(64, 50, 6), random(400, 300, 7)] {
+            let result = ssim(image.as_ref(), image.as_ref(), true).unwrap();
+            assert_eq!(result.ssim, 1.0);
+            let map = result.map.unwrap();
+            assert_eq!(map.dimensions(), image.dimensions());
+            assert!(map.data().iter().all(|&byte| byte == 255));
+        }
+    }
+
+    #[test]
+    fn makes_the_map() {
+        let a = random(30, 20, 8);
+        let b = random(30, 20, 9);
+        let result = ssim(a.as_ref(), b.as_ref(), true).unwrap();
+        assert_eq!(
+            ssim(a.as_ref(), b.as_ref(), false).unwrap().ssim,
+            result.ssim
+        );
+        let map = result.map.unwrap();
+        for pixel in map.data().as_chunks::<4>().0 {
+            assert_eq!(pixel[0], pixel[1]);
+            assert_eq!(pixel[0], pixel[2]);
+            assert_eq!(pixel[3], 255);
+        }
+        assert!(map.data().iter().any(|&byte| byte != 255));
+    }
+
+    #[test]
+    fn gives_the_same_result_on_one_thread() {
+        let a = random(512, 300, 10);
+        let b = random(512, 300, 11);
+        let parallel = ssim(a.as_ref(), b.as_ref(), true).unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let serial = pool.install(|| ssim(a.as_ref(), b.as_ref(), true).unwrap());
+        assert_eq!(parallel, serial);
+    }
+
+    #[test]
+    fn composites_over_white() {
+        // Transparent pixels of any color, white pixels of any alpha, and
+        // opaque pixels.
+        let mut rng = Lcg(12);
+        let transparent = image(20, 20, |i| match i % 3 {
+            0 => [rng.next(), rng.next(), rng.next(), 0],
+            1 => [255, 255, 255, rng.next()],
+            _ => [rng.next(), rng.next(), rng.next(), 255],
+        });
+        let opaque = image(20, 20, |i| {
+            let [r, g, b, a] = transparent.data()[i * 4..i * 4 + 4].try_into().unwrap();
+            if a == 255 {
+                [r, g, b, 255]
+            } else {
+                [255, 255, 255, 255]
+            }
+        });
+        let result = ssim(transparent.as_ref(), opaque.as_ref(), false).unwrap();
+        assert_eq!(result.ssim, 1.0);
+    }
+
+    #[test]
+    fn gives_1_for_pixels_that_look_the_same_over_white() {
+        // Translucent pixels and the opaque pixels that they give over white.
+        for (translucent, opaque) in [
+            ([255, 255, 255, 43], [255, 255, 255, 255]),
+            ([0, 0, 0, 52], [203, 203, 203, 255]),
+        ] {
+            let a = image(11, 11, |_| translucent);
+            let b = image(11, 11, |_| opaque);
+            assert_eq!(ssim(a.as_ref(), b.as_ref(), false).unwrap().ssim, 1.0);
+        }
+    }
+
+    #[test]
+    fn keeps_the_mean_in_the_range() {
+        let a = image(11, 11, |_| [255, 255, 250, 10]);
+        let b = image(11, 11, |_| [250, 249, 249, 1]);
+        let result = ssim(a.as_ref(), b.as_ref(), false).unwrap().ssim;
+        assert!((0.99..=1.0).contains(&result), "{result}");
+    }
+
+    #[test]
+    fn checks_the_sizes() {
+        let a = random(100, 100, 13);
+        let b = random(100, 101, 14);
+        assert_eq!(
+            ssim(a.as_ref(), b.as_ref(), false),
+            Err(ImageError::SizeMismatch {
+                expected: Dimensions {
+                    width: 100,
+                    height: 100
+                },
+                actual: Dimensions {
+                    width: 100,
+                    height: 101
+                },
+            })
+        );
+
+        for (width, height) in [(10, 10), (10, 50), (50, 10)] {
+            let a = random(width, height, 15);
+            let result = ssim(a.as_ref(), a.as_ref(), false);
+            assert!(
+                matches!(result, Err(ImageError::InvalidArgument { .. })),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn decodes_encoded_inputs() {
+        let a = random(16, 16, 16);
+        let b = random(16, 16, 17);
+        let options = EncodeOptions::Png(crate::png::PngEncodeOptions::default());
+        let png = encode(a.as_ref(), &options).unwrap();
+        let options = SsimOptions {
+            map: true,
+            ..SsimOptions::default()
+        };
+        let encoded = ssim_images(
+            ImageInput::Encoded(&png),
+            ImageInput::Raw(b.as_ref()),
+            &options,
+        )
+        .unwrap();
+        assert_eq!(encoded, ssim(a.as_ref(), b.as_ref(), true).unwrap());
+
+        let result = ssim_images(
+            ImageInput::Raw(a.as_ref()),
+            ImageInput::Encoded(b"not an image"),
+            &options,
+        );
+        assert!(
+            matches!(
+                result,
+                Err(ImageError::Input {
+                    input: CompareInput::B,
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+    }
+}

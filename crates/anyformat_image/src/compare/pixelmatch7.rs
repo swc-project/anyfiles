@@ -1,6 +1,8 @@
 //! pixelmatch 7.2.0: the YIQ color metric. Semi-transparent pixels blend
 //! with a checkerboard or with white.
 
+use std::f64::consts::GOLDEN_RATIO;
+
 use super::js::to_int32;
 use super::{CompareOptions, Metric};
 
@@ -27,9 +29,11 @@ impl Pixelmatch7 {
         }
         let k = k as f64;
         let bit = |v: i32| f64::from(48 + 159 * (v % 2));
+        // pixelmatch writes the golden ratio as the literal 1.618033988749895,
+        // which is the same `f64` value as `GOLDEN_RATIO`.
         [
             bit(to_int32(k % 2.0)),
-            bit(to_int32(k / 1.618033988749895)),
+            bit(to_int32(k / GOLDEN_RATIO)),
             bit(to_int32(k / 2.618033988749895)),
         ]
     }

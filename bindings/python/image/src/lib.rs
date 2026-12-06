@@ -978,6 +978,23 @@ impl CompareResult {
     }
 }
 
+/// The result of `ssim`.
+#[pyclass(frozen, get_all, module = "anyformat_image")]
+struct SsimResult {
+    /// The mean SSIM, from -1 to 1. Images with identical luma give 1.
+    ssim: f64,
+    /// The SSIM map when `map` is True, otherwise None.
+    map: Option<Py<RawImage>>,
+}
+
+#[pymethods]
+impl SsimResult {
+    fn __repr__(&self) -> String {
+        // Debug formats a float as Python does, for example `1.0`.
+        format!("SsimResult(ssim={:?})", self.ssim)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Functions
 // ---------------------------------------------------------------------------
@@ -1256,6 +1273,41 @@ fn compare_images(
     CompareResult::from_core(py, output)
 }
 
+/// Calculates the structural similarity (SSIM) of two images.
+///
+/// Each input is a `RawImage` or an encoded file. The images must have the
+/// same size, and each side must be 11 pixels or more.
+#[pyfunction]
+#[pyo3(text_signature = "(a, b, *, map=False, decode=None)")]
+#[pyo3(signature = (a, b, *, map = None, decode = None))]
+fn ssim(
+    py: Python<'_>,
+    a: &Bound<'_, PyAny>,
+    b: &Bound<'_, PyAny>,
+    map: Option<bool>,
+    decode: Option<PyRef<'_, DecodeOptions>>,
+) -> PyResult<SsimResult> {
+    let a = Input::new(a)?;
+    let b = Input::new(b)?;
+    let mut options = anyformat_image::ssim::SsimOptions::default();
+    options.map = map.unwrap_or(false);
+    options.decode = decode
+        .map(|decode| decode.options.clone())
+        .unwrap_or_default();
+
+    let (a, b) = (a.core(), b.core());
+    let result = py
+        .detach(|| anyformat_image::ssim::ssim_images(a, b, &options))
+        .map_err(|error| to_py_err(py, error))?;
+    Ok(SsimResult {
+        ssim: result.ssim,
+        map: result
+            .map
+            .map(|image| Py::new(py, RawImage::from_core(py, image)))
+            .transpose()?,
+    })
+}
+
 /// Extracts `output`: "raw", encode options, or None for "raw".
 fn image_output(value: Option<&Bound<'_, PyAny>>) -> PyResult<ImageOutput> {
     match value {
@@ -1498,6 +1550,7 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PngEncodeOptions>()?;
     m.add_class::<Rect>()?;
     m.add_class::<CompareResult>()?;
+    m.add_class::<SsimResult>()?;
     m.add(
         "UnsupportedFormatError",
         py.get_type::<UnsupportedFormatError>(),
@@ -1554,6 +1607,7 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_file, m)?)?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
     m.add_function(wrap_pyfunction!(compare_images, m)?)?;
+    m.add_function(wrap_pyfunction!(ssim, m)?)?;
     m.add_function(wrap_pyfunction!(resize, m)?)?;
     m.add_function(wrap_pyfunction!(crop, m)?)?;
     m.add_function(wrap_pyfunction!(alpha_bounds, m)?)?;

@@ -414,6 +414,31 @@ def compare_images(
     Each input is a `RawImage` or an encoded file.
     """
 
+@final
+class SsimResult:
+    """The result of `ssim`."""
+
+    @property
+    def ssim(self) -> float:
+        """The mean SSIM, from -1 to 1. Images with identical luma give 1."""
+
+    @property
+    def map(self) -> RawImage | None:
+        """The SSIM map when `map` is True, otherwise None."""
+
+def ssim(
+    a: RawImage | Buffer,
+    b: RawImage | Buffer,
+    *,
+    map: bool | None = False,
+    decode: DecodeOptions | None = None,
+) -> SsimResult:
+    """Calculates the structural similarity (SSIM) of two images.
+
+    Each input is a `RawImage` or an encoded file. The images must have the
+    same size, and each side must be 11 pixels or more.
+    """
+
 ResizeFit = Literal["fill", "inside", "outside"]
 ResizeFilter = Literal["box", "nearest"]
 
