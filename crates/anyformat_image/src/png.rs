@@ -808,6 +808,7 @@ impl ImageInfo {
     pub fn png(&self) -> Option<&PngDetails> {
         match &self.details {
             FormatDetails::Png(details) => Some(details),
+            _ => None,
         }
     }
 }

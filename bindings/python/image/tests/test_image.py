@@ -76,7 +76,7 @@ def test_reports_format_support() -> None:
     support = {entry.format: entry for entry in anyformat_image.FORMAT_SUPPORT}
     assert len(support) == len(anyformat_image.supported_formats())
     assert support["png"].decode and support["png"].encode and support["png"].read_info
-    assert not support["jpeg"].decode
+    assert not support["gif"].decode
     assert anyformat_image.DEFAULT_MAX_PIXELS == 16384 * 16384
 
 
@@ -135,8 +135,8 @@ def test_reports_errors() -> None:
         decode(png[:-20])
     assert decode_error.value.format == "png"
     with pytest.raises(anyformat_image.UnsupportedFormatError) as unsupported:
-        decode(b"\xff\xd8\xff\xe0")
-    assert unsupported.value.format == "jpeg"
+        decode(b"GIF89a\x01\x00\x01\x00")
+    assert unsupported.value.format == "gif"
     with pytest.raises(anyformat_image.UnsupportedFormatError):
         decode(png, formats=["jpeg"])
     with pytest.raises(anyformat_image.ImageLimitError):

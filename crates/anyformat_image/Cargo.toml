@@ -12,5 +12,7 @@ version.workspace = true
 anyformat = { workspace = true }
 crc32fast = { workspace = true }
 flate2 = { workspace = true }
+jpeg-encoder = { workspace = true }
 png = { workspace = true }
 rayon = { workspace = true }
+zune-jpeg = { workspace = true }

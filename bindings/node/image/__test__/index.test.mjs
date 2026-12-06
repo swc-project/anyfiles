@@ -90,7 +90,7 @@ test('reports format support', () => {
     formatSupport.find((support) => support.format === 'png'),
     { format: 'png', mimeType: 'image/png', readInfo: true, decode: true, encode: true },
   )
-  assert.equal(formatSupport.find((support) => support.format === 'jpeg').decode, false)
+  assert.equal(formatSupport.find((support) => support.format === 'gif').decode, false)
 })
 
 test('encodes and decodes png', async () => {
@@ -161,9 +161,9 @@ test('reports decode errors with codes', async () => {
     format: 'png',
   })
   assert.throws(() => decodeSync(encoder.encode('plain text')), { code: 'ERR_UNSUPPORTED_FORMAT' })
-  assert.throws(() => decodeSync(Buffer.from('\xff\xd8\xff\xe0', 'latin1')), {
+  assert.throws(() => decodeSync(Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1')), {
     code: 'ERR_UNSUPPORTED_FORMAT',
-    format: 'jpeg',
+    format: 'gif',
   })
   assert.throws(() => decodeSync(png, { formats: ['jpeg'] }), { code: 'ERR_UNSUPPORTED_FORMAT' })
   assert.throws(() => decodeSync(png, { maxPixels: 63 }), { code: 'ERR_IMAGE_LIMIT' })
