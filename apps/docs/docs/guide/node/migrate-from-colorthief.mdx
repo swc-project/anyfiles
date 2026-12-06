@@ -1,0 +1,607 @@
+# Migrate from colorthief
+
+[colorthief](https://github.com/lokesh/color-thief) (Color Thief) finds the
+dominant color and the color palette of an image with modified median cut
+quantization (MMCQ). [`extractPalette`](../../api/image#extractpalette) of
+`@swc/anyfiles-image` builds the same palettes:
+
+- With the preset `'colorthief3'` or `'colorthief2'`, it gives the same
+  colors, in the same order, as colorthief 3 or colorthief 2 for the same
+  pixels. For most PNG files, `decode` gives the same pixels as the decoder
+  of colorthief. For the other files, see [Decoders](#decoders).
+- It decodes PNG and JPEG files itself. colorthief needs sharp, or
+  get-pixels in versions 2.4.0 and earlier.
+- [`extractSwatches`](../../api/image#extractswatches) with the generator
+  `'colorthief3'` gives the swatches of `getSwatches`.
+- One call can build one palette from several images.
+- Each function has a synchronous form that also accepts encoded files.
+  The synchronous functions of colorthief accept only browser sources.
+- The results are plain objects with properties, not objects with methods.
+  See [Color objects](#color-objects).
+
+See [Palettes and quantization](../../api/image#palettes-and-quantization)
+in the image API reference for the full API. To migrate from colorthief on
+PyPI in Python, read
+[Migrate from colorthief (Python)](../python/migrate-from-colorthief).
+
+## Before you migrate
+
+`@swc/anyfiles-image` does not do all of the tasks of colorthief. Keep
+colorthief for these tasks:
+
+- **Browsers.** colorthief runs in browsers. It reads `HTMLImageElement`,
+  canvas, video, `ImageData`, and `ImageBitmap` sources, and it has
+  `observe` and the `gamut: 'display-p3'` option. `@swc/anyfiles-image` is
+  a package for Node.js.
+- **OKLCH output.** `.oklch()` and `.css('oklch')` have no replacement. The
+  preset `'colorthief3'` quantizes in OKLCH, as colorthief 3 does, but a
+  result color gives only r, g, b, hex, and HSL.
+- **Contrast.** `textColor`, `isDark`, `isLight`, and `contrast` have no
+  replacement for palette colors. A swatch of the generator `'colorthief3'`
+  has `titleTextColor` and `bodyTextColor`, which are the `textColor` of
+  colorthief for that color.
+- **Progress and cancellation.** `getPaletteProgressive` and the `signal`
+  option have no replacement.
+- **Custom code.** `configure`, the `quantizer` option, `createColor`, and
+  the low-level pipeline of `colorthief/internals` (except
+  `classifySwatches`) have no replacement.
+- **The command-line tool** `colorthief` has no replacement.
+
+`extractPalette` takes the bytes of a file or a raw image. It does not take
+a file path, a URL, or a `data:` URI. Read the file with `readFile`, or
+fetch the bytes first. You do not need a custom `loader`: give the pixels as
+a raw image. See [Pixels that you decoded](#pixels-that-you-decoded).
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-image
+```
+
+`@swc/anyfiles-image` requires Node.js 18 or later. It does not use sharp.
+
+## Get the dominant color
+
+With colorthief 3:
+
+```js
+import { getColor } from 'colorthief'
+
+const color = await getColor('photo.png')
+console.log(color?.hex() ?? null)
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+import { readFile } from 'node:fs/promises'
+import { extractPalette } from '@swc/anyfiles-image'
+
+const [color] = await extractPalette(await readFile('photo.png'), {
+  preset: 'colorthief3',
+  colors: 5,
+})
+console.log(color?.hex ?? null)
+```
+
+`getColor` of colorthief builds a palette of 5 colors and returns the first
+color. Pass `colors: 5` and use the first item. `colors: 1` does not give
+the same color, and MMCQ fails with `colors: 1` (`ERR_INVALID_ARG_VALUE`).
+
+With colorthief 2:
+
+```js
+import ColorThief from 'colorthief'
+
+const [r, g, b] = await ColorThief.getColor('photo.png', 10)
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+const [color] = await extractPalette(await readFile('photo.png'), {
+  preset: 'colorthief2',
+  colors: 5,
+  step: 10,
+})
+const [r, g, b] = color.rgb
+```
+
+The `quality` argument of colorthief is the `step` option. The presets set
+`step: 10`, which is the default of colorthief. For colorthief 2.6 and
+earlier, also read [Versions of colorthief 2](#versions-of-colorthief-2).
+
+colorthief reads a file path. To read the file, use `readFile`. If you use
+`decodeFile`, pass `orientation: 'ignore'`.
+`decodeFile` applies the EXIF orientation by default, and colorthief does
+not. A preset ignores the orientation only for an encoded file, because it
+uses a raw image as it is:
+
+```js
+import { decodeFile, extractPalette } from '@swc/anyfiles-image'
+
+const image = await decodeFile('photo.png', { orientation: 'ignore' })
+const [color] = await extractPalette(image, { preset: 'colorthief3', colors: 5 })
+```
+
+## Get a palette
+
+With colorthief 3:
+
+```js
+import { getPalette } from 'colorthief'
+
+const palette = await getPalette('photo.png', { colorCount: 6, quality: 5 })
+console.log(palette?.map((c) => c.hex()) ?? [])
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+const palette = await extractPalette(await readFile('photo.png'), {
+  preset: 'colorthief3',
+  colors: 6,
+  step: 5,
+})
+console.log(palette.map((c) => c.hex))
+```
+
+With colorthief 2, the palette is an array of `[r, g, b]` arrays:
+
+```js
+const palette = await ColorThief.getPalette('photo.png', 8, 10)
+```
+
+With `@swc/anyfiles-image`, use the `rgb` property of each color:
+
+```js
+const palette = (
+  await extractPalette(await readFile('photo.png'), {
+    preset: 'colorthief2',
+    colors: 8,
+    step: 10,
+  })
+).map((c) => c.rgb)
+```
+
+The preset `'colorthief2'` quantizes in RGB. It also gives the result of
+colorthief 3 with `colorSpace: 'rgb'`.
+
+The colors are in the order of colorthief. The presets set `sort: 'none'`,
+so the order of MMCQ stays. Without a preset, `extractPalette` sorts the
+colors by population. The MMCQ rules of colorthief stay, so the results are
+equal:
+
+- An image with `colors` or fewer distinct colors gives these colors in the
+  order of first appearance.
+- The palette can contain duplicate colors and colors with population 0.
+
+colorthief changes `colorCount` to a value from 2 to 20, and it uses 10 for
+a value that is not an integer. It throws an error for 1. The presets do not
+change `colors`: MMCQ accepts 2 to 256. To get the same number of colors as
+colorthief, change the value first:
+
+```js
+const colors = Number.isInteger(colorCount) ? Math.min(Math.max(colorCount, 2), 20) : 10
+```
+
+To get the most common exact color, which colorthief cannot give, use the
+algorithm `'exact'`:
+
+```js
+const [mostCommon] = await extractPalette(file, { algorithm: 'exact', colors: 1 })
+```
+
+## Options
+
+The options of `extractPalette` have other names than the options of
+colorthief. The function ignores unknown option names, so `colorCount` or
+`quality` has no effect and gives no error. Use the names in this table. The
+presets set the defaults of colorthief. See [Presets](../../api/image#presets)
+and [Sample options](../../api/image#sample-options).
+
+| colorthief                                | `extractPalette`                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `colorCount` (default 10)                 | `colors` (the presets set 10). See [Get a palette](#get-a-palette) for the range  |
+| `quality` (default 10)                    | `step` (the presets set 10)                                                       |
+| `ignoreWhite: false`                      | `whiteThreshold: 255`                                                             |
+| `whiteThreshold` (default 250)            | `whiteThreshold` (the presets set 250)                                            |
+| `alphaThreshold` (default 125)            | `minAlpha` (the presets set 125)                                                  |
+| `minSaturation`                           | `minSaturation`, the HSV saturation from 0 to 1                                   |
+| `colorSpace: 'oklch'` (colorthief 3)      | `preset: 'colorthief3'`                                                           |
+| `colorSpace: 'rgb'`, and colorthief 2     | `preset: 'colorthief2'`                                                           |
+| `region`, fractions from 0 to 1           | `regionFraction`. See [Region](#region)                                           |
+| `loader`, `createNodeLoader({ decoder })` | A raw image as the input. See [Pixels that you decoded](#pixels-that-you-decoded) |
+| `gamut`, `signal`, `worker`, `quantizer`  | No replacement                                                                    |
+
+colorthief replaces a `quality` or `colorCount` that is not valid with 10,
+and it changes `minSaturation` to a value from 0 to 1. `extractPalette` does
+not replace values. A value that is not a number fails with
+`ERR_INVALID_ARG_TYPE`. A number that is not an integer, or a `step` less
+than 1, fails with `ERR_INVALID_ARG_VALUE`. If your code computes these
+values, check them first:
+
+```js
+const step = Number.isInteger(quality) && quality >= 1 ? quality : 10
+const colors = Number.isInteger(colorCount) ? Math.min(Math.max(colorCount, 2), 20) : 10
+const palette = await extractPalette(file, { preset: 'colorthief3', colors, step })
+```
+
+## Region
+
+The `region` option of colorthief 3 has fractions of the width and the
+height. Use `regionFraction`. It converts the fractions to pixels with the
+rounding and the clamping of colorthief 3, and it rejects the same values
+as colorthief:
+
+```js
+// colorthief 3: the bottom third of the image
+const palette = await getPalette('photo.png', {
+  region: { x: 0, y: 0.66, width: 1, height: 0.34 },
+})
+```
+
+```js
+const palette = await extractPalette(await readFile('photo.png'), {
+  preset: 'colorthief3',
+  regionFraction: { x: 0, y: 0.66, width: 1, height: 0.34 },
+})
+```
+
+The `region` option of `extractPalette` has integers in pixels. A value that
+is not an integer fails with `ERR_INVALID_ARG_VALUE` and a hint to use
+`regionFraction`. One colorthief region has only integers:
+`{ x: 0, y: 0, width: 1, height: 1 }`. In colorthief, it is the whole image.
+In `region`, it is one pixel, and there is no error. Remove this region, or
+pass it as `regionFraction`.
+
+## When no pixel passes the filters
+
+When the filters exclude every pixel, for example in a white logo,
+colorthief 2.7 and 3 try again without the white filter, and then also
+without the alpha filter. When still no pixel passes, they return the
+average color. The presets set `fallback: 'colorthief'`, which does the same
+steps.
+
+colorthief 2.6 and earlier have no fallback. Pass `fallback: 'none'` for
+their result. When no pixel passes, colorthief returns `null`, and
+`extractPalette` returns an empty array:
+
+```js
+const palette = await extractPalette(file, { preset: 'colorthief2', fallback: 'none' })
+const dominant = palette[0]?.rgb ?? null // getColor of colorthief 2.6
+```
+
+## Swatches
+
+With colorthief 3:
+
+```js
+import { getSwatches } from 'colorthief'
+
+const swatches = await getSwatches('photo.png')
+for (const swatch of Object.values(swatches)) {
+  if (swatch) console.log(swatch.role, swatch.color.hex(), swatch.titleTextColor.hex())
+}
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+import { readFile } from 'node:fs/promises'
+import { extractSwatches, swatchRoles } from '@swc/anyfiles-image'
+
+const swatches = await extractSwatches(await readFile('photo.png'), { generator: 'colorthief3' })
+for (const role of swatchRoles) {
+  const swatch = swatches[role]
+  if (swatch) console.log(role, swatch.hex, swatch.titleTextColor)
+}
+```
+
+With the generator `'colorthief3'`, the palette options default to the preset
+`'colorthief3'` with 16 colors, as `getSwatches` does. The sample options,
+for example `step`, also apply. The swatches are different in these ways:
+
+- A swatch is the color itself, with more properties.
+  `swatch.color.hex()` is `swatch.hex`, and `swatch.color.population` is
+  `swatch.population`.
+- `titleTextColor` and `bodyTextColor` are strings, `'#ffffff'` or
+  `'#000000'`, not color objects.
+- A swatch has no `role` property. The role is the key.
+- colorthief adds the keys in the order of the scores. The keys of the
+  result are always in the order of `swatchRoles`: `Vibrant`,
+  `DarkVibrant`, `LightVibrant`, `Muted`, `DarkMuted`, `LightMuted`.
+- As in colorthief, a role is `null` when no palette color fits it. This
+  generator does not derive colors for empty roles, so `derived` is `false`.
+
+`classifySwatches` of `colorthief/internals` selects the swatches from a
+palette that you have. Use
+[`selectSwatchesSync`](../../api/image#selectswatchessync):
+
+```js
+import { getPalette } from 'colorthief'
+import { classifySwatches } from 'colorthief/internals'
+
+const swatches = classifySwatches((await getPalette('photo.png', { colorCount: 16 })) ?? [])
+```
+
+```js
+import { extractPalette, selectSwatchesSync } from '@swc/anyfiles-image'
+
+const palette = await extractPalette(await readFile('photo.png'), { preset: 'colorthief3', colors: 16 })
+const swatches = selectSwatchesSync(palette, { generator: 'colorthief3' })
+```
+
+To get the swatches of node-vibrant, read
+[Migrate from node-vibrant](./migrate-from-node-vibrant).
+
+## Color objects
+
+colorthief 3 returns `Color` objects with methods. `extractPalette` returns
+[`PaletteColor`](../../api/image#palettecolor) objects with properties.
+They are plain objects, so `JSON.stringify`, `structuredClone`, and
+`postMessage` keep every field.
+
+| colorthief `Color`                                               | `PaletteColor`                                                  |
+| ---------------------------------------------------------------- | --------------------------------------------------------------- |
+| `color.hex()`                                                    | `color.hex`                                                     |
+| `color.rgb()`                                                    | `color.r`, `color.g`, `color.b`                                 |
+| `color.array()`                                                  | `color.rgb`                                                     |
+| `color.hsl()`                                                    | `color.hsl`, not rounded and in other units. See the code below |
+| `color.css()`, `color.css('hsl')`                                | See the code below                                              |
+| `color.toString()`, a template literal                           | `color.hex`                                                     |
+| `color.population`, `color.proportion`                           | `color.population`, `color.proportion`                          |
+| `color.oklch()`, `color.css('oklch')`, `color.rgb('display-p3')` | No replacement                                                  |
+| `textColor`, `isDark`, `isLight`, `contrast`, `gamut`            | No replacement                                                  |
+
+`hsl` is `[h, s, l]`, not rounded. The hue is in degrees, from 0 up to 360,
+and the saturation and the lightness are from 0 to 1. colorthief rounds the
+values and gives the saturation and the lightness from 0 to 100. The
+formulas are the formulas of colorthief, so the rounded values are equal:
+
+```js
+const [h, s, l] = color.hsl
+const hsl = { h: Math.round(h), s: Math.round(s * 100), l: Math.round(l * 100) } // color.hsl()
+const cssRgb = `rgb(${color.r}, ${color.g}, ${color.b})` // color.css()
+const cssHsl = `hsl(${hsl.h}, ${hsl.s}%, ${hsl.l}%)` // color.css('hsl')
+```
+
+A `PaletteColor` has no `toString` method, so a template literal such as
+`` `${color}` `` gives `[object Object]`. Use `color.hex`.
+
+`population` is the number of sampled pixels that the color represents.
+`proportion` is the population divided by the sum of the populations of the
+returned colors, as in colorthief.
+
+## Several images
+
+colorthief builds a palette of one image. `extractPalette` also takes an
+array of inputs, and builds one palette from the samples of all images. The
+images can have different sizes:
+
+```js
+const files = await Promise.all(['a.png', 'b.png', 'c.png'].map((f) => readFile(f)))
+const palette = await extractPalette(files, { preset: 'colorthief3' })
+```
+
+When an input cannot be decoded, the error has an `index` property with the
+position of the input in the array.
+
+## Pixels that you decoded
+
+colorthief 3 reads pixels from a custom `loader`. `extractPalette` accepts a
+[raw image](../../api/image#raw-images): an object with `width`, `height`,
+and `data`, 4 bytes (RGBA) for each pixel. The synchronous form returns the
+palette directly:
+
+```js
+// colorthief 3
+const palette = await getPalette('unused', {
+  loader: { load: async () => ({ data, width, height }) },
+})
+```
+
+```js
+import { extractPaletteSync } from '@swc/anyfiles-image'
+
+const palette = extractPaletteSync({ data, width, height }, { preset: 'colorthief3' })
+```
+
+## Decoders
+
+Each version of colorthief uses its own decoder, and the colors are equal
+only for the same pixels. See also
+[Decoders of other packages](../../api/image#decoders-of-other-packages).
+
+### colorthief 3
+
+colorthief 3 decodes with `sharp(input).ensureAlpha().raw()`. For a PNG
+file, sharp gives other pixels than `decode` in these cases:
+
+- The file has an ICC profile. sharp converts the pixels to sRGB. `decode`
+  does not apply ICC profiles.
+- The file has 16-bit samples. sharp keeps the high byte. `decode` rounds.
+- A gray or RGB file has a `tRNS` chunk. sharp keeps the r, g, and b that a
+  transparent pixel hides. `decode` gives `(0, 0, 0, 0)`. This case changes
+  the result only when no opaque pixel passes the filters.
+
+For JPEG files, the decoders of sharp and `decode` are different, so a
+sample can differ by a few values. sharp also applies the ICC profile.
+`decode` does not decode WebP, AVIF, GIF, or TIFF files.
+
+For the colors of colorthief 3, decode these files with sharp and give the
+raw image:
+
+```js
+import sharp from 'sharp'
+import { extractPalette, readImageInfo } from '@swc/anyfiles-image'
+
+// True when `decode` gives the pixels of sharp for this file.
+async function decodesLikeSharp(file) {
+  const info = await readImageInfo(file).catch(() => null)
+  return (
+    info !== null &&
+    info.format === 'png' &&
+    !(
+      info.hasIccProfile ||
+      info.bitDepth === 16 ||
+      ((info.colorType === 'gray' || info.colorType === 'rgb') && info.hasAlpha)
+    )
+  )
+}
+
+async function decodeWithSharp(file) {
+  const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  return { data, width: info.width, height: info.height }
+}
+
+const input = (await decodesLikeSharp(file)) ? file : await decodeWithSharp(file)
+const [color] = await extractPalette(input, { preset: 'colorthief3', colors: 5 })
+```
+
+### colorthief 2.6 and 2.7
+
+colorthief 2.6 and 2.7 first encode the file again with
+`sharp(input).toBuffer()`, and then decode it. The new encode is lossy for
+every format except PNG: JPEG, WebP, AVIF, and TIFF lose quality, and GIF
+is quantized again. For the same pixels, do the same steps with the sharp
+version of your lockfile (0.33 for colorthief 2.7):
+
+```js
+const reencoded = await sharp(file).toBuffer()
+const { data, info } = await sharp(reencoded).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+const [color] = await extractPalette(
+  { data, width: info.width, height: info.height },
+  { preset: 'colorthief2', colors: 5 },
+)
+```
+
+For PNG files, the new encode is lossless, so the rules of colorthief 3
+apply.
+
+### colorthief 2.2.1 to 2.4.0
+
+These versions decode with get-pixels:
+
+- **PNG.** get-pixels uses pngjs, and `decode` gives the same pixels as
+  pngjs. Give the bytes of the file. One exception: `decode` ignores a
+  `tRNS` chunk after the image data, as the PNG specification requires, and
+  pngjs applies it.
+- **JPEG.** get-pixels uses jpeg-js 0.4. `jpeg.decode(buffer)` of jpeg-js
+  gives a raw RGBA image. Give it to `extractPalette`. Lockfiles from before
+  2021-07-15 have jpeg-js 0.3, which differs from 0.4 only for CMYK JPEG
+  files.
+
+  ```js
+  import jpeg from 'jpeg-js'
+
+  const image = jpeg.decode(await readFile('photo.jpg'))
+  const [color] = await extractPalette(image, { preset: 'colorthief2', colors: 5, fallback: 'none' })
+  ```
+
+- **GIF.** Because of a bug in the shape of the get-pixels result,
+  colorthief reads the first `numFrames × width` pixels of a buffer that
+  holds every frame. get-pixels blits each frame alone with omggif
+  `decodeAndBlitFrameRGBA`. When a GIF file has no more frames than rows,
+  these pixels are the first `numFrames` rows of frame 0. For the result of
+  colorthief, make the same buffer:
+
+  ```js
+  import { GifReader } from 'omggif'
+
+  const reader = new GifReader(await readFile('icon.gif'))
+  const { width, height } = reader
+  const frames = reader.numFrames()
+  const all = new Uint8Array(frames * width * height * 4)
+  for (let i = 0; i < frames; i++) {
+    reader.decodeAndBlitFrameRGBA(i, all.subarray(i * width * height * 4, (i + 1) * width * height * 4))
+  }
+  const palette = await extractPalette(
+    { data: all.subarray(0, frames * width * 4), width, height: frames },
+    { preset: 'colorthief2', colors: 10, step: 10, fallback: 'none' },
+  )
+  ```
+
+## Versions of colorthief 2
+
+The preset `'colorthief2'` gives the result of colorthief 2.7. For older
+versions, add these options:
+
+- **2.2.1 to 2.6.** These versions have no fallback. Pass
+  `fallback: 'none'`. See
+  [When no pixel passes the filters](#when-no-pixel-passes-the-filters).
+- **2.2.1 to 2.4.0 with quantize below 1.4.0.** A lockfile from before
+  2024-10-04 can have quantize 1.2.0 (from git) or 1.3.0. These versions of
+  quantize give other colors for images with few colors, for example logos
+  and icons. When the quantize that colorthief uses is below 1.4.0, pass
+  `algorithm: { name: 'mmcq', variant: 'colorthief-legacy' }`:
+
+  ```js
+  const palette = await extractPalette(file, {
+    preset: 'colorthief2',
+    fallback: 'none',
+    algorithm: { name: 'mmcq', variant: 'colorthief-legacy' },
+  })
+  ```
+
+  colorthief 2.2.1 to 2.3.2 depend on `quantize` from git, and 2.4.0
+  depends on `@lokesh.dhakar/quantize`. To find the version, run
+  `npm ls quantize @lokesh.dhakar/quantize`, or call
+  `require.resolve('quantize/package.json', { paths: [require.resolve('colorthief')] })`
+  (`@lokesh.dhakar/quantize/package.json` for 2.4.0) and read the version.
+  A `quantize` 1.0.x package of another dependency is a different package:
+  ignore it.
+- **2.0.2 to 2.2.0.** These versions have no Node.js build.
+
+Also see [colorthief 2.6 and 2.7](#colorthief-26-and-27) and
+[colorthief 2.2.1 to 2.4.0](#colorthief-221-to-240) for the decoders.
+
+## API mapping
+
+| colorthief                                               | `@swc/anyfiles-image`                                                                                          |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `getColor(src)` (3)                                      | `(await extractPalette(file, { preset: 'colorthief3', colors: 5 }))[0]`                                         |
+| `getColor(src, quality)` (2)                             | `(await extractPalette(file, { preset: 'colorthief2', colors: 5, step: quality }))[0].rgb`                      |
+| `getPalette(src, options)` (3)                           | `extractPalette(file, { preset: 'colorthief3', ... })`; see [Options](#options)                                 |
+| `getPalette(src, colorCount, quality)` (2)               | `extractPalette(file, { preset: 'colorthief2', colors: colorCount, step: quality })`, then `.map((c) => c.rgb)` |
+| `getSwatches(src)`                                       | `extractSwatches(file, { generator: 'colorthief3' })`                                                           |
+| `classifySwatches(palette)`                              | `selectSwatchesSync(palette, { generator: 'colorthief3' })`                                                     |
+| `getColorSync`, `getPaletteSync`, `getSwatchesSync`      | `extractPaletteSync`, `extractSwatchesSync`, with a file or a raw image                                         |
+| A file path                                              | `await readFile(path)`                                                                                          |
+| A custom `loader`                                        | A raw image                                                                                                     |
+| `Color`                                                  | `PaletteColor`; see [Color objects](#color-objects)                                                             |
+| `swatch.color`, `swatch.role`                            | The swatch itself, and its key                                                                                  |
+| `null` when no pixel is sampled                          | `[]`                                                                                                            |
+| One palette for each image                               | Also one palette for an array of images                                                                         |
+| `getPaletteProgressive`, `observe`, `configure`, the CLI | No replacement                                                                                                  |
+
+## Errors
+
+The functions report errors with a `code` property. Match the code, not the
+message. See [Errors](../../api/image#errors).
+
+| colorthief                                                 | `@swc/anyfiles-image`                                                                                                   |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Returns `null` when no pixel is sampled                    | Returns `[]`; the swatches are all `null`                                                                                |
+| Throws an error for `colorCount: 1`                        | `ERR_INVALID_ARG_VALUE`: MMCQ needs 2 to 256 colors                                                                      |
+| Changes a `colorCount` above 20 to 20                      | No change. A value above 256 fails with `ERR_INVALID_ARG_VALUE`                                                          |
+| Uses 10 for a `quality` or `colorCount` that is not valid  | `ERR_INVALID_ARG_TYPE`, or `ERR_INVALID_ARG_VALUE` for a number that is not an integer                                   |
+| Throws an error for a `region` that is not valid           | `ERR_INVALID_ARG_VALUE` for `regionFraction`                                                                             |
+| Throws an error when sharp is not installed                | No sharp is necessary                                                                                                    |
+| Throws the error of sharp for a file that it cannot decode | `ERR_UNSUPPORTED_FORMAT` for a format that `decode` does not decode, and `ERR_IMAGE_DECODE` for a file that is not valid |
+
+The asynchronous functions report every error as a rejected promise, also an
+argument error. This example returns `null` for a file that cannot be
+decoded, as code that catches the errors of colorthief often does:
+
+```js
+async function dominantHex(buffer) {
+  try {
+    const [color] = await extractPalette(buffer, { preset: 'colorthief3', colors: 5 })
+    return color?.hex ?? null
+  } catch (error) {
+    if (error.code === 'ERR_UNSUPPORTED_FORMAT' || error.code === 'ERR_IMAGE_DECODE') return null
+    throw error
+  }
+}
+```

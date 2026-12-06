@@ -1,0 +1,464 @@
+# Migrate from colorthief
+
+[colorthief](https://github.com/fengsp/color-thief-py) 0.2.1 on PyPI (the
+color-thief-py project) finds the dominant color and a color palette of an
+image. It opens the image with Pillow and builds the palette with modified
+median cut quantization (MMCQ) in pure Python.
+[`extract_palette`](../../api/image#extractpalette) of `anyfiles-image`
+builds the same palette when you give it the preset `"colorthief-py"`:
+
+- For the same pixels, it gives the same colors in the same order as
+  colorthief 0.2.1. For the files that give other pixels, see
+  [Compatibility](#compatibility).
+- It decodes PNG and JPEG files itself. For other formats, give it the pixels
+  that Pillow decodes.
+- Each color is a [`PaletteColor`](../../api/image#palettecolor): a sequence
+  `(r, g, b)` that also has the number of pixels that the color represents,
+  the hex form, and the HSL values.
+- It returns an empty list when no pixel passes the filters. colorthief
+  raises `Exception`.
+- It releases the GIL, so Python threads can extract palettes in parallel.
+- It has options that colorthief does not have: keep white pixels, skip dark
+  pixels, use a region, make the image smaller first, use other algorithms,
+  and map the pixels of the image to the palette.
+
+See [Palettes and quantization](../../api/image#palettes-and-quantization)
+and [`extract_palette`](../../api/image#extractpalette) in the image API
+reference for the full API. To migrate from the colorthief package on npm,
+read [Migrate from colorthief](../node/migrate-from-colorthief) for Node.js.
+
+## Before you migrate
+
+`anyfiles-image` does not replace the MMCQ classes of colorthief. Keep
+colorthief for code that uses `MMCQ`, `VBox`, `CMap`, or `PQueue` directly,
+for example code that reads the volume of a box.
+[`nearest_color`](../../api/image#nearestcolorsync) replaces
+`CMap.nearest`, and a one-row raw image replaces `MMCQ.quantize` on a list
+of pixels. See [Give the image](#give-the-image).
+
+`extract_palette` decodes only PNG and JPEG files. It does not accept a path,
+a file object, or a Pillow image. For these inputs and for other formats, see
+[Give the image](#give-the-image).
+
+The forks fast-colorthief and modern-colorthief give other colors than
+colorthief 0.2.1. See [Forks of colorthief](#forks-of-colorthief).
+
+Install the package:
+
+```sh
+pip install anyfiles-image
+```
+
+## Get the dominant color and the palette
+
+With colorthief:
+
+```python
+from colorthief import ColorThief
+
+ct = ColorThief("photo.png")
+dominant = ct.get_color(quality=1)
+palette = ct.get_palette(color_count=6)
+```
+
+With `anyfiles-image`:
+
+```python
+from pathlib import Path
+
+import anyfiles_image as ai
+
+data = Path("photo.png").read_bytes()
+dominant = ai.extract_palette(data, preset="colorthief-py", colors=5, step=1)[0].rgb
+palette = [c.rgb for c in ai.extract_palette(data, preset="colorthief-py", colors=6)]
+```
+
+`colors` is `color_count`, and `step` is `quality`: the palette uses every
+`step`-th pixel. colorthief `get_color(quality)` is the first color of
+`get_palette(5, quality)`, so give `colors=5` and take the first color.
+`colors=1` does not give the same color, and MMCQ rejects it.
+
+`c.rgb` is an `Rgb` named tuple, so it is equal to the tuple of colorthief.
+Most tuple idioms also work on a `PaletteColor` without `.rgb`. See
+[Use the colors](#use-the-colors).
+
+The preset sets the defaults of the other options to the behavior of
+colorthief 0.2.1. An option that you give replaces the value of the preset.
+See [Presets](../../api/image#presets).
+
+| Option            | Value of the preset                       | colorthief 0.2.1                                         |
+| ----------------- | ----------------------------------------- | -------------------------------------------------------- |
+| `algorithm`       | `ai.MmcqOptions(variant="colorthief-py")` | The MMCQ of colorthief 0.2.1                             |
+| `colors`          | `10`                                      | `color_count=10`                                         |
+| `step`            | `10`                                      | `quality=10`                                             |
+| `min_alpha`       | `125`                                     | Skips a pixel whose alpha is less than 125               |
+| `white_threshold` | `250`                                     | Skips a pixel whose r, g, and b are all greater than 250 |
+| `alpha`           | `False`                                   | Uses only r, g, and b                                    |
+| `sort`            | `"none"`                                  | The order of MMCQ                                        |
+| `decode`          | `orientation="ignore"`                    | Pillow does not apply the EXIF orientation               |
+
+## Number of colors
+
+The MMCQ of colorthief 0.2.1 does not always return `color_count` colors. The
+preset keeps this behavior, so the length of the palette is the length that
+colorthief returns:
+
+| `colors` | Number of colors |
+| -------- | ---------------- |
+| 2        | 3                |
+| 3        | 4                |
+| 4 to 7   | `colors`         |
+| 8 to 256 | `colors` − 1     |
+
+For example, the default of 10 gives 9 colors, as in colorthief. The palette
+can contain the same color two times, and a color with `population` 0 that
+comes from an empty box of MMCQ. colorthief returns the same duplicates. To
+remove them, use `list(dict.fromkeys(c.rgb for c in palette))`.
+
+`colors` must be an `int` from 2 to 256 for MMCQ. Another value raises
+`ValueError`, and a `float` raises `TypeError`. colorthief raises
+`Exception` for a value outside 2 to 256 and accepts a `float`.
+
+## Give the image
+
+colorthief opens a path or a file object with Pillow. `extract_palette`
+takes the bytes of an encoded file or a `RawImage`:
+
+| colorthief input                     | `anyfiles-image` input                           |
+| ------------------------------------ | ------------------------------------------------- |
+| A path, `ColorThief("photo.png")`    | `Path("photo.png").read_bytes()`                  |
+| `io.BytesIO(content)`                | `content`, `buf.getvalue()`, or `buf.getbuffer()` |
+| A file object, for example an upload | `f.read()`                                        |
+| A Pillow image saved to a `BytesIO`  | `to_raw(image)` (see below)                       |
+| A GIF, WebP, BMP, or TIFF file       | `to_raw(Image.open(path))`                        |
+| A NumPy or OpenCV array              | `ai.RawImage(width, height, rgba_array)`          |
+| A list of pixels for `MMCQ.quantize` | A raw image with one row (see below)              |
+
+A `str` or a `PathLike` raises `TypeError` with a hint to use
+`Path(p).read_bytes()`, and a file object raises `TypeError` with a hint to
+use `f.read()`. `ai.decode_file(path, orientation="ignore")` also reads a
+file. Do not leave out `orientation="ignore"`: `decode_file` applies the EXIF
+orientation by default, and colorthief does not.
+
+### Pillow images and other formats
+
+colorthief calls `convert("RGBA")` on the image. Do the same and give the
+pixels as a raw image. The pixels are then the pixels of colorthief:
+
+```python
+from PIL import Image
+
+
+def to_raw(image: Image.Image) -> ai.RawImage:
+    rgba = image.convert("RGBA")
+    return ai.RawImage(rgba.width, rgba.height, rgba.tobytes())
+
+
+with Image.open("cover.webp") as image:
+    raw = to_raw(image)
+dominant = ai.extract_palette(raw, preset="colorthief-py", colors=5)[0].rgb
+```
+
+### NumPy and OpenCV arrays
+
+A `RawImage` takes a NumPy `uint8` array with the shape
+`(height, width, 4)`. Convert a BGR image of OpenCV to RGBA:
+
+```python
+import cv2
+
+rgba = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA)
+raw = ai.RawImage(rgba.shape[1], rgba.shape[0], rgba)
+palette = [c.rgb for c in ai.extract_palette(raw, preset="colorthief-py", colors=6)]
+```
+
+An array that you give directly as `images` raises the decode error with a
+hint to use `RawImage`.
+
+### A list of pixels
+
+`MMCQ.quantize(pixels, n)` uses every pixel of the list and has no filter.
+Put the pixels in a raw image with one row, and turn off the sampling step
+and the white filter:
+
+```python
+data = bytes(v for p in pixels for v in (p[0], p[1], p[2], 255))
+line = ai.RawImage(len(pixels), 1, data)
+palette = [
+    c.rgb
+    for c in ai.extract_palette(line, preset="colorthief-py", colors=n, step=1, white_threshold=255)
+]
+```
+
+## Choose the pixels
+
+colorthief has only `quality`. `extract_palette` has more options to select
+the pixels. See [Sample options](../../api/image#sample-options).
+
+| Task                                 | colorthief                               | `anyfiles-image`                                     |
+| ------------------------------------ | ---------------------------------------- | ----------------------------------------------------- |
+| Use every pixel                      | `quality=1`                              | `step=1`                                              |
+| Keep white pixels                    | Not possible                             | `white_threshold=255`                                 |
+| Skip dark pixels                     | Not possible                             | `black_threshold=6` skips r, g, and b all less than 6 |
+| Use transparent pixels               | Not possible                             | `min_alpha=0`                                         |
+| Skip gray pixels                     | Not possible                             | `min_saturation=0.1` (HSV saturation, from 0 to 1)    |
+| Use a part of the image              | Crop with Pillow first                   | `region=ai.Rect(x, y, width, height)`                 |
+| Use a part given as fractions        | Crop with Pillow first                   | `region_fraction=(x, y, width, height)`               |
+| Make the image smaller first         | `ct.image = ct.image.resize((400, 400))` | `max_dimension=400` or `downscale=4`                  |
+| Choose `quality` from the image size | `ct.image.width`, `ct.image.height`      | `ai.read_image_info(data).width` and `.height`        |
+
+`region` is a `Rect(x, y, width, height)` in pixels. It is not a Pillow box
+`(left, top, right, bottom)`: for a box, give
+`ai.Rect(left, top, right - left, bottom - top)`. `Rect` takes integers, and
+a `float` raises `TypeError`.
+
+`max_dimension` and `downscale` resize with another filter than Pillow
+`resize`, so the pixels and the colors are not the same as with a Pillow
+resize.
+
+## Use the colors
+
+A `PaletteColor` is a sequence `(r, g, b)`, so most code that uses the
+tuples of colorthief works without a change. It is not a tuple. Use
+`c.rgb`, a real tuple, where the code needs a tuple:
+
+| colorthief tuple `c`                                             | `PaletteColor` `c`                     |
+| ---------------------------------------------------------------- | -------------------------------------- |
+| `r, g, b = c`, `c[0]`, `c[-1]`, `len(c)`                         | The same                               |
+| `c[::-1]` (BGR for OpenCV), `c[:2]`                              | The same. A slice gives a tuple        |
+| `x in c`, `reversed(c)`, `c.index(max(c))`, `c.count(0)`         | The same                               |
+| `np.array(palette)`, shape `(n, 3)`                              | The same                               |
+| `plt.imshow([[c]])`, `[v / 255 for v in c]`                      | The same                               |
+| `colorsys.rgb_to_hsv(*(v / 255 for v in c))`                     | The same                               |
+| `"#%02x%02x%02x" % c`                                            | `c.hex`, or `"#%02x%02x%02x" % c.rgb`  |
+| `json.dumps(palette)`                                            | `json.dumps([c.rgb for c in palette])` |
+| `c == (0, 0, 0)`                                                 | `c.rgb == (0, 0, 0)`                   |
+| `Image.new("RGB", size, color=c)`, `draw.rectangle(box, fill=c)` | `color=c.rgb`, `fill=c.rgb`            |
+| `f"rgb{c}"`, `str(c)`                                            | `f"rgb{tuple(c)}"`, `str(tuple(c))`    |
+| `set(palette)`                                                   | `{c.rgb for c in palette}`             |
+| A function that takes `tuple[int, int, int]`                     | `c.rgb`                                |
+
+`str(c.rgb)` is `Rgb(r=..., g=..., b=...)`, so use `tuple(c)` for the text
+`(r, g, b)`. Two `PaletteColor` objects are equal when their channels and
+their populations are equal. A `PaletteColor` can be a key of a `dict`.
+
+### Count and proportion
+
+colorthief returns only the colors. Each `PaletteColor` also has
+`population`, the number of sampled pixels that the color represents, and
+`proportion`, the population divided by the sum of the populations of the
+returned colors:
+
+```python
+for c in ai.extract_palette(data, preset="colorthief-py", colors=3):
+    print(c.rgb, c.population, round(c.proportion * 100))
+```
+
+The first color of colorthief is not always the most frequent color. For
+the palette in the order of the population, largest first, add
+`sort="population"`:
+
+```python
+most_frequent = ai.extract_palette(data, preset="colorthief-py", colors=6, sort="population")[0].rgb
+```
+
+### HSL
+
+Code that uses `colorsys` works without a change, because a `PaletteColor`
+unpacks to `r, g, b`. `c.hsl` gives the HSL values directly, in another order
+and on another scale than `colorsys.rgb_to_hls`:
+
+| `colorsys.rgb_to_hls(*(v / 255 for v in c))` | `c.hsl`         |
+| -------------------------------------------- | --------------- |
+| `h`, from 0 to 1                             | `c.hsl.h / 360` |
+| `l`, the second value                        | `c.hsl.l`       |
+| `s`, the third value                         | `c.hsl.s`       |
+
+`c.hsl` is `Hsl(h, s, l)`: the hue is in degrees from 0 up to 360, and the
+saturation and the lightness are from 0 to 1. Use the names, not unpacking:
+`h, l, s = c.hsl` gives the saturation as the lightness. The values are not
+rounded. s and l are equal to `colorsys` on Python 3.11.5 and later. Python
+3.10 and 3.11.0 to 3.11.4 compute s in another way, which can differ by up
+to 7e-15. `c.hsl.h / 360` can differ from the hue of `colorsys` by up to
+4e-16. Compare with a tolerance, for example `math.isclose`, not with `==`.
+
+## Map the pixels to the palette
+
+`CMap.nearest` of colorthief returns the palette color that is nearest to a
+color. [`nearest_color`](../../api/image#nearestcolorsync) returns its index
+and the distance:
+
+```python
+palette = ai.extract_palette(data, preset="colorthief-py", colors=8)
+result = ai.nearest_color(palette, (10, 20, 30))
+nearest = palette[result.index].rgb
+```
+
+The distance is the square root of the sum of the squared differences of r,
+g, b, and alpha. A color with three channels has alpha 255, as the colors of
+the palette, so the distance is the distance that `CMap.nearest` computes. A
+tie goes to the lowest index, as in `CMap.nearest`.
+
+colorthief has no function that maps every pixel of an image to the palette.
+[`quantize`](../../api/image#quantize) builds the palette and maps each pixel
+to the nearest color in one call. With the preset, the palette is the
+palette of colorthief:
+
+```python
+png = ai.quantize(data, preset="colorthief-py", colors=8, output=ai.PngEncodeOptions())
+Path("photo-8.png").write_bytes(png)
+```
+
+The sample options select the pixels of the palette only. `quantize` maps
+every pixel. `CMap.map` first looks for the box that contains a color, so it
+can give another color than the nearest color for some pixels.
+
+## Threads and processes
+
+`extract_palette` releases the GIL, so a thread pool extracts the palettes
+of several files in parallel:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+
+def dominant(path: Path) -> tuple[int, int, int]:
+    return ai.extract_palette(path.read_bytes(), preset="colorthief-py", colors=5)[0].rgb
+
+
+paths = sorted(Path("covers").glob("*.png"))
+with ThreadPoolExecutor() as pool:
+    colors = list(pool.map(dominant, paths))
+```
+
+A `PaletteColor` can be pickled and copied, so a worker of a
+`ProcessPoolExecutor` or of `multiprocessing` can return a palette. The
+copy keeps the channels, `population`, and `proportion`.
+
+## No valid pixel
+
+colorthief raises `Exception("Empty pixels when quantize.")` when no pixel
+passes the filters, for example for an image that is fully transparent or
+fully white. `extract_palette` returns an empty list. So `[0]` on the result
+raises `IndexError`. Check the length:
+
+```python
+palette = ai.extract_palette(data, preset="colorthief-py", colors=5)
+dominant = palette[0].rgb if palette else (255, 255, 255)
+```
+
+## Other algorithms
+
+- The preset `"colorthief3"` gives the palette of colorthief 3 on npm, which
+  builds the palette in the OKLCH color space.
+- Without a preset, `extract_palette` uses Xiaolin Wu's quantizer and sorts
+  the colors by population. It returns up to `colors` colors, and it accepts
+  `colors=1`.
+- [`extract_swatches`](../../api/image#extractswatches) selects named colors
+  (Vibrant, Muted, and the dark and light forms) from a palette.
+  `generator="colorthief3"` gives the swatches of colorthief 3.
+
+See [Palette algorithms](../../api/image#palette-algorithms).
+
+## Forks of colorthief
+
+fast-colorthief and modern-colorthief are other packages with the same idea.
+They give other colors than colorthief 0.2.1, and so other colors than the
+preset `"colorthief-py"`. fast-colorthief changes a channel value of 256 to
+0 and sorts the boxes in an order that is not stable. modern-colorthief
+removes duplicates, gives at most `color_count` colors, and samples the
+pixels in another way.
+
+The preset gives the colors of colorthief 0.2.1. For the form of the
+modern-colorthief result, without duplicates and with at most `n` colors,
+use `list(dict.fromkeys(c.rgb for c in palette))[:n]`. The colors can still
+be different from modern-colorthief.
+
+## API mapping
+
+| colorthief 0.2.1                           | `anyfiles-image`                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `ColorThief(path)`                         | `data = Path(path).read_bytes()`                                                      |
+| `ColorThief(file_object)`                  | `data = file_object.read()`                                                           |
+| `ct.get_color(quality=q)`                  | `ai.extract_palette(data, preset="colorthief-py", colors=5, step=q)[0].rgb`           |
+| `ct.get_palette(color_count=n, quality=q)` | `[c.rgb for c in ai.extract_palette(data, preset="colorthief-py", colors=n, step=q)]` |
+| `MMCQ.quantize(pixels, n).palette`         | A raw image with one row; see [A list of pixels](#a-list-of-pixels)                   |
+| `CMap.nearest(color)`                      | `palette[ai.nearest_color(palette, color).index]`                                     |
+| `CMap.map(color)`                          | No replacement; `nearest_color` is the nearest color                                  |
+| `MMCQ`, `VBox`, `CMap`, `PQueue`           | No replacement                                                                        |
+| `ct.image`                                 | No replacement; change the image with Pillow and give `to_raw(image)`                 |
+| A color tuple `(r, g, b)`                  | `PaletteColor`, or `c.rgb` for a real tuple                                           |
+| `Exception` for no valid pixel             | An empty list                                                                         |
+
+## Compatibility
+
+The colors are the colors of colorthief 0.2.1 only when the pixels are the
+same. colorthief decodes with Pillow and calls `convert("RGBA")`. The decoder
+of `anyfiles-image` gives other pixels for these files:
+
+- **JPEG files.** The JPEG decoder is not the libjpeg-turbo decoder of
+  Pillow, so a sample can differ by a few values. See
+  [`decode`](../../api/image#decode).
+- **16-bit PNG files.** The decoder rounds each 16-bit sample to 8 bits.
+  Pillow keeps the high byte of 16-bit color samples and clips 16-bit gray
+  samples to 255, so a 16-bit gray file is almost white in colorthief.
+- **Gray and RGB PNG files with a `tRNS` chunk.** The decoder makes the
+  pixels of the transparent color `0, 0, 0, 0`. Pillow keeps their r, g,
+  and b.
+
+For these files, decode with Pillow and give `to_raw(image)` of
+[Pillow images and other formats](#pillow-images-and-other-formats). This
+check finds them:
+
+```python
+info = ai.read_image_info(data)
+same_pixels = (
+    isinstance(info, ai.PngInfo)
+    and info.bit_depth != 16
+    and not (info.color_type in ("gray", "rgb") and info.has_alpha)
+)
+```
+
+`read_image_info` raises `UnsupportedFormatError` for a format other than
+PNG and JPEG. Use Pillow for these formats too.
+
+The preset does not apply the EXIF orientation, as Pillow does not. A raw
+image is used as it is, so decode a file with `orientation="ignore"` before
+you give the raw image. `decode=ai.DecodeOptions(max_pixels=...)` keeps the
+orientation of the preset. See
+[Decoders of other packages](../../api/image#decoders-of-other-packages).
+
+## Differences
+
+These behaviors are different from colorthief 0.2.1:
+
+- **Results.** The colors are `PaletteColor` objects, not tuples. See
+  [Use the colors](#use-the-colors).
+- **No valid pixel.** `extract_palette` returns an empty list. colorthief
+  raises `Exception`. See [No valid pixel](#no-valid-pixel).
+- **Channel 256.** An empty box of MMCQ can give the channel value 256 in
+  colorthief. `extract_palette` gives 255.
+- **Keyword arguments.** Every option is a keyword argument:
+  `extract_palette(data, colors=6)`, not `extract_palette(data, 6)`.
+- **Errors.** All errors are subclasses of `Exception`, so
+  `except Exception` still catches them. The classes are different:
+
+| Condition                                 | colorthief 0.2.1             | `anyfiles-image`                         |
+| ----------------------------------------- | ---------------------------- | ----------------------------------------- |
+| No pixel passes the filters               | `Exception`                  | No error: an empty list                   |
+| `color_count` / `colors` outside 2 to 256 | `Exception`                  | `ValueError`                              |
+| `color_count` / `colors` is a `float`     | Accepted                     | `TypeError`                               |
+| `quality` / `step` is 0                   | `ValueError`                 | `ValueError`                              |
+| `quality` / `step` is a `float`           | `TypeError`                  | `TypeError`                               |
+| A path or a file object                   | Accepted                     | `TypeError` with a hint                   |
+| `Rect` with a `float`                     | No region option             | `TypeError`                               |
+| A region with no pixel in the image       | No region option             | `ValueError`                              |
+| The format is unknown or has no decoder   | `PIL.UnidentifiedImageError` | `UnsupportedFormatError` (a `ValueError`) |
+| The file is damaged                       | `OSError`                    | `ImageDecodeError` (a `ValueError`)       |
+
+- **Large images.** `extract_palette` rejects an image with more than
+  268,435,456 pixels with `ImageLimitError`. Change the limit with
+  `decode=ai.DecodeOptions(max_pixels=...)`. Pillow warns at 89,478,485
+  pixels and raises `DecompressionBombError` at two times this number.
+
+See [Errors](../../api/image#errors) for all errors.

@@ -1,0 +1,581 @@
+# Migrate from image-q
+
+[image-q](https://github.com/ibezkrovnyi/image-quantization) reduces the
+colors of an image in JavaScript. It builds a palette with Wu, NeuQuant, or
+RGBQuant, and it maps the pixels to the palette with or without dithering.
+The palette functions of `@swc/anyfiles-image` have the same algorithms,
+distance formulas, and dither kernels in native code:
+
+- With `preset: 'image-q'`, the functions use the defaults of the basic API
+  of image-q 4: Wu, 256 colors, the distance `'euclidean-bt709'`, and
+  Floyd–Steinberg dithering.
+- For the same pixels, the algorithms `'wu'`, `'neuquant'`,
+  `'neuquant-float'`, and `'rgbquant'` give the same colors, in the same
+  order, as image-q 4.0.0. The order includes the final `Palette.sort()` of
+  image-q.
+- With the same palette, the remap gives the same pixels as image-q
+  `NearestColor`, `ErrorDiffusionArray`, and `ErrorDiffusionRiemersma`. See
+  [Remapping](../../api/image#remapping).
+- The functions take an encoded file or a raw image. You do not make
+  `PointContainer` objects.
+- One [`quantize`](../../api/image#quantize) call builds the palette and maps
+  the pixels. It returns the palette indices and the palette, a raw RGBA
+  image, or an encoded file. A PNG file is indexed and keeps the palette
+  order.
+- The asynchronous functions run on the libuv thread pool. The asynchronous
+  functions of image-q run on the main thread in small steps.
+
+See [Palettes and quantization](../../api/image#palettes-and-quantization)
+in the image API reference for the full API. To migrate from gifenc, read
+[Migrate from gifenc](./migrate-from-gifenc). In Python, the functions are
+`extract_palette`, `apply_palette`, and `quantize`. To migrate from Pillow in
+Python, read
+[Migrate from Pillow quantize](../python/migrate-from-pillow-quantize).
+
+## Before you migrate
+
+`@swc/anyfiles-image` does not do all of the tasks of image-q. Keep image-q
+for these tasks:
+
+- **Browsers.** image-q runs in browsers and web workers, and it reads
+  `HTMLImageElement` and `HTMLCanvasElement` objects. `@swc/anyfiles-image`
+  is a package for Node.js. An `ImageData` object is a valid raw image.
+- **Progress.** The functions have no `onProgress` callback, and there is no
+  generator API (`quantize()` of the quantizer classes).
+- **Custom distance formulas.** A subclass of `AbstractDistanceCalculator`
+  and `setWhitePoint` have no replacement. The `distance` option selects one
+  of the 11 formulas of image-q by name.
+- **Color tools.** The conversion functions (`conversion.rgb2lab`,
+  `rgb2hsl`, and the others), the distance between two colors outside of a
+  palette lookup, and the helpers in `utils` have no replacement.
+  `PaletteColor` has `hex` and `hsl`.
+- **SSIM.** [`ssim`](../../api/image#ssim) of this package uses another
+  window than `ssim` of image-q, so the scores are not the same.
+- **More than 65536 colors with NeuQuant or RGBQuant.** `'neuquant'`,
+  `'neuquant-float'`, and `'rgbquant'` accept at most 65536 colors. image-q
+  accepts more. `'wu'` accepts more, but it builds other colors.
+- **The palette of an indexed input file.** The functions do not read the
+  `PLTE` chunk of a PNG file. Read it with another package, for example
+  pngjs, and give the colors to `applyPalette`.
+- **Sorting a palette that you make.** `Palette.sort()` has no replacement.
+  See [Fixed colors](#fixed-colors).
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-image
+```
+
+`@swc/anyfiles-image` requires Node.js 18 or later.
+
+## Reduce the colors of a PNG file
+
+With pngjs and image-q:
+
+```js
+import { readFile, writeFile } from 'node:fs/promises'
+import { PNG } from 'pngjs'
+import * as iq from 'image-q'
+
+const png = PNG.sync.read(await readFile('in.png'))
+const points = iq.utils.PointContainer.fromUint8Array(png.data, png.width, png.height)
+const palette = await iq.buildPalette([points], { colors: 16 })
+const out = await iq.applyPalette(points, palette)
+png.data = Buffer.from(out.toUint8Array())
+await writeFile('out.png', PNG.sync.write(png))
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+import { readFile, writeFile } from 'node:fs/promises'
+import { quantize } from '@swc/anyfiles-image'
+
+const file = await quantize(await readFile('in.png'), {
+  preset: 'image-q',
+  colors: 16,
+  output: { format: 'png' },
+})
+await writeFile('out.png', file)
+```
+
+The file is an indexed PNG file: it has a `PLTE` chunk and one index for each
+pixel, so it is usually smaller than the RGBA file of pngjs. For an RGBA file,
+as before, write `output: { format: 'png', colorType: 'rgba' }`. See
+[PNG options](../../api/image#png-options).
+
+`quantize` decodes the file itself. The pixels of the decoder can differ from
+the pixels of pngjs in some files. See
+[Decoding](./migrate-from-pngjs-and-pixelmatch#decoding). The preset sets
+`decode: { orientation: 'ignore' }`, so the EXIF orientation is ignored, as
+pngjs ignores it. To use the pixels that you give to image-q now, give the
+raw image: a pngjs `PNG` object is a valid raw image.
+
+```js
+const out = await quantize(png, { preset: 'image-q', colors: 16, output: 'raw' })
+png.data = out.data
+```
+
+## Options of the basic API
+
+The options of `buildPalette` and `applyPalette` have other names:
+
+| image-q                                    | `@swc/anyfiles-image`                     |
+| ------------------------------------------ | ------------------------------------------ |
+| `colors`                                   | `colors`                                   |
+| `paletteQuantization: 'wuquant'`           | `algorithm: 'wu'`                          |
+| `paletteQuantization: 'neuquant'`          | `algorithm: 'neuquant'`                    |
+| `paletteQuantization: 'neuquant-float'`    | `algorithm: 'neuquant-float'`              |
+| `paletteQuantization: 'rgbquant'`          | `algorithm: 'rgbquant'`                    |
+| `colorDistanceFormula`                     | `distance`, with the same names            |
+| `imageQuantization: 'nearest'`             | `dither: 'none'`                           |
+| `imageQuantization`, another value         | `dither`, with the same names              |
+| `onProgress`                               | No replacement                             |
+
+Do not map `imageQuantization: 'nearest'` to the `mapping` option of
+`quantize`. `mapping: 'nearest'` is the default, and it does not turn off the
+dithering. `dither: 'none'` turns it off.
+
+A library that gives the image-q options to its users can convert them in
+one function. An option that is `undefined` gets the value of the preset:
+
+```js
+import { quantizeSync } from '@swc/anyfiles-image'
+
+const ALGORITHMS = { wuquant: 'wu', neuquant: 'neuquant', 'neuquant-float': 'neuquant-float', rgbquant: 'rgbquant' }
+
+function fromImageQ({ colors, colorDistanceFormula, paletteQuantization, imageQuantization }) {
+  return {
+    preset: 'image-q',
+    colors,
+    distance: colorDistanceFormula,
+    algorithm: paletteQuantization && ALGORITHMS[paletteQuantization],
+    dither: imageQuantization === 'nearest' ? 'none' : imageQuantization,
+  }
+}
+
+image.bitmap.data = quantizeSync(image.bitmap, { ...fromImageQ(options), output: 'raw' }).data
+```
+
+Keep the preset. Without it, the defaults are not the defaults of image-q.
+See [Defaults without a preset](#defaults-without-a-preset).
+
+## Build a palette
+
+With image-q:
+
+```js
+const palette = await iq.buildPalette([points], {
+  paletteQuantization: 'neuquant',
+  colorDistanceFormula: 'euclidean',
+  colors: 128,
+})
+const colors = palette.getPointContainer().getPointArray().map((p) => [p.r, p.g, p.b, p.a])
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+import { extractPalette } from '@swc/anyfiles-image'
+
+const palette = await extractPalette(png, {
+  preset: 'image-q',
+  algorithm: 'neuquant',
+  distance: 'euclidean',
+  colors: 128,
+})
+const colors = palette.map((c) => c.rgba)
+```
+
+[`extractPalette`](../../api/image#extractpalette) returns an array of
+[`PaletteColor`](../../api/image#palettecolor) objects. Each object has `r`,
+`g`, `b`, `a`, the arrays `rgb` and `rgba`, `hex`, `hsl`, and `population`,
+the number of sampled pixels that the color represents. The objects are plain
+data, so `JSON.stringify` and `postMessage` keep every field.
+
+To build one palette from several images, give an array of images. The
+samples of all images go into one histogram, as when you call `sample()` of
+one quantizer for each image. The images can have different sizes.
+
+```js
+const palette = await extractPalette([frameA, frameB, frameC], { preset: 'image-q' })
+```
+
+## Apply a palette
+
+With image-q:
+
+```js
+const palette = new iq.utils.Palette()
+for (const [r, g, b, a] of colors) palette.add(iq.utils.Point.createByRGBA(r, g, b, a))
+const out = await iq.applyPalette(points, palette, {
+  colorDistanceFormula: 'ciede2000',
+  imageQuantization: 'jarvis',
+})
+const rgba = out.toUint8Array()
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+import { applyPalette } from '@swc/anyfiles-image'
+
+const out = await applyPalette(png, colors, {
+  preset: 'image-q',
+  distance: 'ciede2000',
+  dither: 'jarvis',
+  output: 'raw',
+})
+const rgba = out.data
+```
+
+The palette is an array of colors: `[r, g, b]` or `[r, g, b, a]` arrays,
+`{ r, g, b, a }` objects, or the `PaletteColor` objects of `extractPalette`.
+A color with 3 channels has the alpha 255. Each channel must be an integer
+from 0 to 255. `applyPalette` keeps the order of the palette.
+
+Without the preset, `applyPalette` treats every pixel with alpha 0 as
+`(0, 0, 0, 0)` when the palette has a color with alpha below 255. image-q
+does not do this. For the pixels of image-q, keep the preset or pass
+`clearTransparent: false`. See [`applyPalette`](../../api/image#applypalette).
+
+The `output` option selects the result:
+
+- `'raw'`: a raw RGBA image, as `toUint8Array()` of image-q. `data` is a
+  `Buffer` with `byteOffset` 0. For the `toUint32Array()` form, write
+  `new Uint32Array(out.data.buffer, out.data.byteOffset, out.data.length / 4)`.
+- `'indexed'` (the default): the palette indices and the palette. See
+  [Palette indices](#palette-indices).
+- Encode options, for example `{ format: 'png' }`: an encoded file.
+
+## Tune the dithering
+
+With image-q:
+
+```js
+const stucki = new iq.image.ErrorDiffusionArray(
+  new iq.distance.Euclidean(),
+  iq.image.ErrorDiffusionArrayKernel.Stucki,
+  false, // serpentine
+  0.05, // minimumColorDistanceToDither
+  true, // calculateErrorLikeGIMP
+)
+const a = stucki.quantizeSync(points, palette).toUint8Array()
+
+const riemersma = new iq.image.ErrorDiffusionRiemersma(new iq.distance.EuclideanBT709(), 16, 0.5)
+const b = riemersma.quantizeSync(points, palette).toUint8Array()
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+import { applyPaletteSync } from '@swc/anyfiles-image'
+
+const a = applyPaletteSync(png, palette, {
+  preset: 'image-q',
+  distance: 'euclidean',
+  dither: { kernel: 'stucki', serpentine: false, minDistance: 0.05, gimpError: true },
+  output: 'raw',
+}).data
+
+const b = applyPaletteSync(png, palette, {
+  preset: 'image-q',
+  dither: { kernel: 'riemersma', queueSize: 16, propagation: 0.5 },
+  output: 'raw',
+}).data
+```
+
+`serpentine`, `minDistance`, and `gimpError` apply to every kernel except
+`'none'` and `'riemersma'`. `queueSize` and `propagation` apply only to
+`'riemersma'`. An option that does not apply to the kernel fails with
+`ERR_INVALID_ARG_VALUE`. `minDistance` has the unit of
+`minimumColorDistanceToDither`: a fraction from 0 to 1 of the distance from
+`(0, 0, 0, 0)` to `(255, 255, 255, 255)`.
+
+`strength` is new. It multiplies the diffused error. The default 1 gives the
+result of image-q. See [Dithering](../../api/image#dithering).
+
+## Quantizer classes
+
+With image-q, a quantizer class takes more options than the basic API:
+
+```js
+const quantizer = new iq.palette.WuQuant(new iq.distance.Euclidean(), 256, 6)
+for (const points of containers) quantizer.sample(points)
+const palette = quantizer.quantizeSync()
+```
+
+With `@swc/anyfiles-image`, an algorithm object takes these options:
+
+```js
+import { extractPaletteSync } from '@swc/anyfiles-image'
+
+const palette = extractPaletteSync(images, {
+  preset: 'image-q',
+  algorithm: { name: 'wu', bits: 6 },
+  distance: 'euclidean',
+})
+```
+
+| image-q                                                    | `@swc/anyfiles-image`                                 |
+| ---------------------------------------------------------- | ------------------------------------------------------ |
+| `new palette.WuQuant(d, colors, bits)`                     | `algorithm: { name: 'wu', bits }`, `colors`            |
+| `new palette.NeuQuant(d, colors)`                          | `algorithm: 'neuquant'`                                |
+| `new palette.NeuQuantFloat(d, colors)`                     | `algorithm: 'neuquant-float'`                          |
+| `new palette.RGBQuant(d, colors)` or `method` 2            | `algorithm: 'rgbquant'`                                |
+| `new palette.RGBQuant(d, colors, 1)`                       | `algorithm: { name: 'rgbquant', histogram: 'top-pop' }` |
+| `quantizer.sample(points)` for each image                  | An array of images                                     |
+| `new image.NearestColor(d)`                                | `dither: 'none'`                                       |
+| `new image.ErrorDiffusionArray(d, kernel, s, m, g)`        | `dither: { kernel, serpentine: s, minDistance: m, gimpError: g }` |
+| `new image.ErrorDiffusionRiemersma(d, size, propagation)`  | `dither: { kernel: 'riemersma', queueSize: size, propagation }` |
+| `ErrorDiffusionArrayKernel.FloydSteinberg`                 | `'floyd-steinberg'`                                    |
+| `ErrorDiffusionArrayKernel.FalseFloydSteinberg`            | `'false-floyd-steinberg'`                              |
+| `ErrorDiffusionArrayKernel.TwoSierra`                      | `'two-sierra'`                                         |
+| `ErrorDiffusionArrayKernel.SierraLite`                     | `'sierra-lite'`                                        |
+| `Stucki`, `Atkinson`, `Jarvis`, `Burkes`, `Sierra`         | The name in lowercase, for example `'stucki'`          |
+| `new distance.Euclidean()`                                 | `distance: 'euclidean'`                                |
+| `new distance.EuclideanBT709()`, `EuclideanBT709NoAlpha`   | `'euclidean-bt709'`, `'euclidean-bt709-noalpha'`       |
+| `new distance.Manhattan()`, `ManhattanBT709`, `ManhattanNommyde` | `'manhattan'`, `'manhattan-bt709'`, `'manhattan-nommyde'` |
+| `new distance.CIE94Textiles()`, `CIE94GraphicArts`         | `'cie94-textiles'`, `'cie94-graphic-arts'`             |
+| `new distance.CIEDE2000()`, `CMetric`, `PNGQuant`          | `'ciede2000'`, `'color-metric'`, `'pngquant'`          |
+
+`'pngquant'` is the formula of image-q with that name. It does not give the
+results of pngquant or libimagequant.
+
+`bits` is from 1 to 8, and the default is 5, as in image-q. The Wu tables
+need more memory for each bit. With alpha, which the preset turns on, 7 and 8
+bits fail with `ERR_IMAGE_LIMIT`. See
+[Palette algorithms](../../api/image#palette-algorithms).
+
+## Palette indices
+
+image-q returns colors, so a program that needs the index of each pixel, for
+example for an indexed encoder, searches the palette for each pixel. The
+default output of `quantize` and `applyPalette` is an indexed image:
+
+```js
+import { quantize } from '@swc/anyfiles-image'
+
+const { width, height, data, palette, paletteData } = await quantize(png, {
+  preset: 'image-q',
+  colors: 16,
+})
+// data: one palette index for each pixel.
+// palette: PaletteColor objects. paletteData: r, g, b, a for each color.
+```
+
+With the preset, the palette is in the order of image-q. Without a preset,
+`quantize` puts the colors with alpha below 255 first, and sorts each group by
+population. Pass `sort: 'none'` for the order of the algorithm. See
+[`IndexedImage`](../../api/image#indexedimage).
+
+`population` of each palette color is the number of pixels of the result
+that use the color. `proportion` is the population divided by the number of
+pixels. You do not need to count the pixels yourself.
+
+To add a transparent entry at index 0 to a palette that image-q builds, put
+the entry first and apply the palette:
+
+```js
+const built = await extractPalette(png, { preset: 'image-q', colors: 15 })
+const { data, palette } = await applyPalette(png, [[0, 0, 0, 0], ...built], { preset: 'image-q' })
+```
+
+An indexed image is a valid input of `encode`. With `{ format: 'png' }`,
+`encode` writes an indexed PNG file in palette order.
+
+## Find the nearest color
+
+With image-q:
+
+```js
+const point = palette.getNearestColor(new iq.distance.EuclideanBT709(), iq.utils.Point.createByRGBA(r, g, b, 255))
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+import { nearestColorSync } from '@swc/anyfiles-image'
+
+const { index, distance } = nearestColorSync(colors, [r, g, b, 255], { distance: 'euclidean-bt709' })
+const color = colors[index]
+```
+
+The default `distance` of [`nearestColorSync`](../../api/image#nearestcolorsync)
+is `'euclidean'`, so pass the formula of image-q. A tie goes to the lowest
+index, as in image-q. `distance` is the raw value of the formula, as
+`calculateRaw` of image-q. For many colors and a palette of 256 or fewer
+colors, put the colors in a raw image of `n × 1` pixels and call
+`applyPaletteSync` once. It finds the nearest color of each distinct color
+one time, and `data` has the indices.
+
+## Images with few colors
+
+image-q always runs the algorithm, so it can merge close colors also when the
+image has `colors` or fewer colors. The preset does the same, because it
+gives the result of image-q.
+
+Without a preset and with the default `quality`, `quantize` first counts the
+distinct colors of the image. When the image has `colors` or fewer, the result
+has exactly these colors, and no algorithm runs:
+
+```js
+// The colors of the image when they fit, otherwise Wu with Floyd–Steinberg.
+const indexed = await quantize(png, {
+  colors: 256,
+  distance: 'euclidean-bt709',
+  dither: 'floyd-steinberg',
+})
+```
+
+The count uses the pixels after `posterize` and `clearTransparent`, so every
+pixel with alpha 0 counts as `(0, 0, 0, 0)`. The colors are in the order of
+first appearance, row by row. Then `sort` applies, and its default without a
+preset is `'transparent-first'`. With `fixedColors`, the fixed colors come
+first, and the image colors that are equal to a fixed color are not counted.
+See [Quality](../../api/image#quality).
+
+To count the distinct colors yourself, use the algorithm `'exact'` with one
+color more than the limit:
+
+```js
+const exact = await extractPalette(png, { algorithm: 'exact', alpha: true, colors: 257 })
+const fits = exact.length <= 256
+```
+
+## Large images
+
+image-q makes one object for each pixel, so programs often build the palette
+from a smaller copy of a large image. The sample options do this in the same
+call. They apply only to the palette; `quantize` maps every pixel of the
+full image:
+
+```js
+const out = await quantize(png, { preset: 'image-q', colors: 64, maxDimension: 512, output: 'raw' })
+```
+
+`downscale` and `maxDimension` resize with the area average of jimp. The
+palette is then not the palette of the full image. See
+[Sample options](../../api/image#sample-options).
+
+## Fixed colors
+
+To build a palette that contains some colors that you select, use
+`fixedColors`. The fixed colors come first, in your order. The algorithm
+builds `colors - fixedColors.length` more colors from the other pixels:
+
+```js
+const out = await quantize(png, {
+  preset: 'image-q',
+  fixedColors: [[0, 0, 0], [255, 255, 255]],
+  colors: 16,
+  output: 'raw',
+})
+```
+
+This palette is not the palette of image-q, because image-q has no fixed
+colors. Code that adds colors to a built palette and then calls
+`Palette.sort()` can call `applyPalette` with the combined palette.
+`applyPalette` keeps your order. The order changes only which color wins at
+an exact tie, so the RGBA output can differ only at these pixels.
+
+## Inputs
+
+| image-q                                           | `@swc/anyfiles-image`                                                       |
+| ------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `PointContainer.fromUint8Array(data, w, h)`       | `{ width: w, height: h, data }`                                              |
+| `PointContainer.fromUint8Array(numbers, w, h)`    | `{ width: w, height: h, data: Uint8Array.from(numbers) }`                    |
+| `PointContainer.fromBuffer(buffer, w, h)`         | `{ width: w, height: h, data: buffer }`                                      |
+| `PointContainer.fromUint32Array(u32, w, h)`       | `{ width: w, height: h, data: new Uint8Array(u32.buffer, u32.byteOffset, u32.byteLength) }` |
+| `PointContainer.fromImageData(imageData)`         | `imageData`                                                                  |
+| A pngjs `PNG` object                              | The `PNG` object, or the bytes of the file                                   |
+| `fromHTMLImageElement`, `fromHTMLCanvasElement`   | No replacement                                                               |
+| A `Palette` that you make with `Point` objects    | An array of colors, for example `[[r, g, b, a], ...]`                        |
+
+The data of a raw image has 4 bytes for each pixel: r, g, b, and a. See
+[Raw images](../../api/image#raw-images).
+
+## API mapping
+
+| image-q                                                   | `@swc/anyfiles-image`                                                    |
+| --------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `buildPalette(images, opts)` / `buildPaletteSync`         | `extractPalette(images, { preset: 'image-q', ... })` / `extractPaletteSync` |
+| `applyPalette(image, palette, opts)` / `applyPaletteSync` | `applyPalette(image, colors, { preset: 'image-q', output: 'raw', ... })` / `applyPaletteSync` |
+| `buildPalette` and then `applyPalette`                    | `quantize(image, { preset: 'image-q', ... })` / `quantizeSync`            |
+| `palette.getPointContainer().getPointArray()`             | The array that `extractPalette` returns                                   |
+| `point.r`, `.g`, `.b`, `.a`                               | `color.r`, `.g`, `.b`, `.a`                                               |
+| `point.uint32`                                            | No property. Compare `color.rgba` or `color.hex`                          |
+| `point.rgba`                                              | `color.rgba`                                                              |
+| `out.toUint8Array()`                                      | `(await applyPalette(..., { output: 'raw' })).data`                       |
+| `palette.getNearestColor(d, point)`                       | `nearestColorSync(colors, color, { distance })`                           |
+| `palette.sort()`                                          | No replacement; see [Fixed colors](#fixed-colors)                         |
+| `conversion.rgb2hsl(r, g, b)` of a palette color          | `color.hsl`, as `[h, s, l]`                                               |
+| `quality.ssim`                                            | No replacement; `ssim` gives other scores                                 |
+| `onProgress`, generators                                  | No replacement                                                            |
+| Custom `AbstractDistanceCalculator`, `setWhitePoint`      | No replacement                                                            |
+
+`hsl` has the scale of `rgb2hsl` of image-q: the hue in degrees from 0 to
+360, and the saturation and the lightness from 0 to 1. image-q returns an
+object `{ h, s, l }`; `hsl` is an array `[h, s, l]`, and its values are not
+rounded.
+
+## Defaults without a preset
+
+The preset gives the defaults of image-q. Without a preset, the defaults are
+different:
+
+| Option             | image-q                    | Without a preset                                                   |
+| ------------------ | -------------------------- | ------------------------------------------------------------------ |
+| `colors`           | 256                        | 10 for `extractPalette`, 256 for `quantize`                        |
+| `algorithm`        | Wu                         | `'wu'`                                                             |
+| `distance`         | `'euclidean-bt709'`        | `'euclidean'`                                                      |
+| `dither`           | `'floyd-steinberg'`        | `'none'`                                                           |
+| `alpha`            | The alpha is quantized     | `false` for `extractPalette`; `true` for `quantize` when the algorithm supports it |
+| `minAlpha`         | Every pixel is sampled     | 125 without alpha (the pixels with less alpha are skipped), 0 with alpha |
+| `clearTransparent` | No                         | `true` with alpha: every pixel with alpha 0 is `(0, 0, 0, 0)`       |
+| `sort`             | The order of the algorithm | `'population'` for `extractPalette`, `'transparent-first'` for `quantize` |
+| Few colors         | The algorithm runs         | `quantize` keeps the colors of the image; see [Images with few colors](#images-with-few-colors) |
+| EXIF orientation   | Not applied                | Applied when the input is an encoded file                          |
+
+An option that you set replaces the value of the preset. See
+[Presets](../../api/image#presets).
+
+## Differences
+
+- **Number of colors.** `'neuquant'` and `'neuquant-float'` return exactly
+  `colors` entries, as image-q does. The palette can then contain duplicates
+  and colors with population 0. `'rgbquant'` with `'top-pop'` can return
+  duplicates when `colors` is larger than the number of colors in the image,
+  as image-q does. `'wu'` builds at most one color for each non-empty cell of
+  its histogram. A pixel counts for the lowest index among equal colors.
+- **Limits.** `'neuquant'`, `'neuquant-float'`, and `'rgbquant'` accept at
+  most 65536 colors. The indexed output and an indexed PNG file accept at
+  most 256 colors. For more colors with `'wu'`, use `output: 'raw'` or
+  `colorType: 'rgba'`.
+- **Pixels.** image-q uses the pixels that you give. The results are equal
+  only for the same pixels. When you give the encoded file instead, the
+  decoder can give other pixels, for example in a file with an ICC profile or
+  16-bit samples. See
+  [Decoders of other packages](../../api/image#decoders-of-other-packages).
+  A raw image from `decode` or `decodeFile` is used as it is. Decode it with
+  `orientation: 'ignore'`, or give the bytes of the file.
+- **Threads and buffers.** The asynchronous functions copy their input
+  buffers first, so you can change a buffer after the call. Each call uses
+  one thread of the libuv thread pool. The returned buffers are new and have
+  `byteOffset` 0.
+- **Empty results.** When no pixel passes the sample options,
+  `extractPalette` returns an empty array, and `quantize` uses a palette of
+  one color, `(0, 0, 0, 0)` with alpha. With the preset, every pixel passes.
+- **Errors.** image-q throws an `Error` with a message, for example for an
+  unknown name. This package throws errors with a `code`:
+
+| Condition                                                                      | `code`                  |
+| ------------------------------------------------------------------------------ | ----------------------- |
+| An unknown name, or an option that does not apply to the algorithm or kernel   | `ERR_INVALID_ARG_VALUE` |
+| `colors` is less than 1, more than 256 for indexed output, or more than 65536 for NeuQuant or RGBQuant | `ERR_INVALID_ARG_VALUE` |
+| The palette is empty, or a channel is not an integer from 0 to 255             | `ERR_INVALID_ARG_VALUE` |
+| The Wu tables need more than 4 GiB                                             | `ERR_IMAGE_LIMIT`       |
+| The data length does not match the size of a raw image                         | `ERR_INVALID_IMAGE`     |
+| An encoded input cannot be decoded                                             | As `decode`; with `index` for an array of images |
+
+See [Errors](../../api/image#errors).

@@ -42,17 +42,28 @@ use the file name or the file extension.
 The image family also decodes and encodes PNG and JPEG files, compares two
 images pixel by pixel with the same results as pixelmatch, calculates the
 structural similarity (SSIM) of two images, resizes and crops images, and
-computes perceptual hashes with the same results as imagehash. It replaces
-pngjs, jpeg-js, pixelmatch, and ssim.js in Node.js, and pixelmatch-py,
-imagehash, and the SSIM of scikit-image in Python. See the migration guides:
+computes perceptual hashes with the same results as imagehash. It extracts
+color palettes and swatches and reduces the colors of images. It replaces
+pngjs, jpeg-js, pixelmatch, ssim.js, image-q, colorthief, node-vibrant, and
+the quantizer of gifenc in Node.js, and pixelmatch-py, imagehash, the SSIM of
+scikit-image, Pillow `quantize`, colorthief, colorgram.py, extcolors, and
+imagequant in Python. See the migration guides:
 
 - Node.js:
   [Migrate from pngjs and pixelmatch](./node/migrate-from-pngjs-and-pixelmatch),
-  [Migrate from jpeg-js](./node/migrate-from-jpeg-js), and
-  [Migrate from ssim.js](./node/migrate-from-ssim-js).
+  [Migrate from jpeg-js](./node/migrate-from-jpeg-js),
+  [Migrate from ssim.js](./node/migrate-from-ssim-js),
+  [Migrate from image-q](./node/migrate-from-image-q),
+  [Migrate from colorthief](./node/migrate-from-colorthief),
+  [Migrate from node-vibrant](./node/migrate-from-node-vibrant), and
+  [Migrate from gifenc](./node/migrate-from-gifenc).
 - Python: [Migrate from pixelmatch-py](./python/migrate-from-pixelmatch-py),
-  [Migrate SSIM from scikit-image](./python/migrate-from-scikit-image), and
-  [Migrate from imagehash](./python/migrate-from-imagehash).
+  [Migrate SSIM from scikit-image](./python/migrate-from-scikit-image),
+  [Migrate from imagehash](./python/migrate-from-imagehash),
+  [Migrate from Pillow quantize](./python/migrate-from-pillow-quantize),
+  [Migrate from colorthief](./python/migrate-from-colorthief),
+  [Migrate from colorgram.py and extcolors](./python/migrate-from-colorgram-and-extcolors),
+  and [Migrate from imagequant](./python/migrate-from-imagequant).
 
 The audio family also reads the stream properties, the tags, and the
 pictures of audio files without decoding the audio. It replaces the read

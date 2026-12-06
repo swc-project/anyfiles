@@ -1,0 +1,564 @@
+# Migrate from node-vibrant
+
+[node-vibrant](https://github.com/Vibrant-Colors/node-vibrant) finds the
+prominent colors of an image and selects six swatches from them: Vibrant,
+DarkVibrant, LightVibrant, Muted, DarkMuted, and LightMuted.
+[`extractSwatches`](../../api/image#extractswatches) of
+`@swc/anyfiles-image` does the same:
+
+- With the default options, it gives the same swatches as node-vibrant 4
+  `Vibrant.from(png).getPalette()` for a PNG file. This includes the
+  swatches that node-vibrant derives for empty roles, the hex values, and
+  the text colors. node-vibrant 3.2 differs only for palette colors or
+  weights of 0. For node-vibrant 3.1, see
+  [node-vibrant 3](#node-vibrant-3).
+- It decodes PNG and JPEG files itself. It does not use jimp.
+- [`extractPalette`](../../api/image#extractpalette) with the preset
+  `'node-vibrant'` gives the colors behind the swatches, and
+  [`selectSwatchesSync`](../../api/image#selectswatchessync) selects the
+  swatches from any palette.
+- It can select the swatches of a region, of pixels that another library
+  decoded, and of several images together.
+- It has a synchronous form, `extractSwatchesSync`.
+- The results are plain objects, so `JSON.stringify`, `structuredClone`, and
+  `postMessage` keep every field.
+
+See [`extractSwatches`](../../api/image#extractswatches) and
+[Swatch generators](../../api/image#swatch-generators) in the image API
+reference for the full API. In Python, use `extract_swatches` and
+`select_swatches`. A Python swatch is `swatches["Vibrant"]` or
+`swatches.vibrant`, and its text colors are `title_text_color` and
+`body_text_color`.
+
+## Before you migrate
+
+`@swc/anyfiles-image` does not do all of the tasks of node-vibrant. Keep
+node-vibrant for these tasks:
+
+- **Browsers.** node-vibrant runs in browsers. It reads image elements and
+  canvases, and it can run the quantizer in a Web Worker
+  (`node-vibrant/worker`). `@swc/anyfiles-image` is a package for Node.js.
+- **Callbacks.** A custom `ImageClass`, filter, quantizer, or generator is a
+  callback in node-vibrant. `@swc/anyfiles-image` takes no callbacks. This
+  guide shows the replacement for each reason to write one: see
+  [Custom filters](#custom-filters),
+  [Swatches from your own palette](#swatches-from-your-own-palette), and
+  [The colors behind the swatches](#the-colors-behind-the-swatches).
+- **Color tools.** `Vibrant.Util` (for example `hexDiff`, `rgbToHsl`, and
+  `getColorDiffStatus`) has no replacement. See
+  [Nearest color of a list](#nearest-color-of-a-list).
+- **Cancellation.** There is no replacement.
+
+`extractSwatches` takes the bytes of a file or a raw image. It does not take
+a file path, an `http` or `https` URL, a `data:` URL, or a stream. Read the
+file with `readFile`, or fetch the bytes first. To read GIF, BMP, or TIFF
+files, decode them with another library and give the pixels as a raw image.
+See [Decoders](#decoders).
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-image
+```
+
+`@swc/anyfiles-image` requires Node.js 18 or later.
+
+## Get the swatches of a file
+
+With node-vibrant 4:
+
+```js
+import { Vibrant } from 'node-vibrant/node'
+
+const palette = await Vibrant.from('photo.png').getPalette()
+console.log(palette.Vibrant?.hex, palette.Vibrant?.titleTextColor)
+```
+
+With node-vibrant 3, the import is `import Vibrant from 'node-vibrant'`, and
+the rest is the same.
+
+With `@swc/anyfiles-image`:
+
+```js
+import { readFile } from 'node:fs/promises'
+import { extractSwatches } from '@swc/anyfiles-image'
+
+const swatches = await extractSwatches(await readFile('photo.png'))
+console.log(swatches.Vibrant?.hex, swatches.Vibrant?.titleTextColor)
+```
+
+The result has the same keys as the palette of node-vibrant. A role is
+`null` when no color fits it and none can be derived, as in node-vibrant.
+
+node-vibrant reads a file path. To read the file, use `readFile`. If you use
+`decodeFile`, pass `orientation: 'ignore'`.
+`decodeFile` applies the EXIF orientation by default, and node-vibrant does
+not for PNG files:
+
+```js
+import { decodeFile, extractSwatches } from '@swc/anyfiles-image'
+
+const swatches = await extractSwatches(await decodeFile('photo.png', { orientation: 'ignore' }))
+```
+
+`extractSwatchesSync` returns the swatches without a promise. node-vibrant
+has no synchronous form.
+
+## Options
+
+`extractSwatches` takes the options of node-vibrant as one object. Its
+defaults are the defaults of node-vibrant: the generator `'node-vibrant'`
+uses the preset `'node-vibrant'` for the palette. See
+[Presets](../../api/image#presets).
+
+| node-vibrant                                                                    | `extractSwatches`                                                   |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `maxColorCount(n)`, `colorCount: n` (default 64)                                | `colors: n` (default 64), an integer from 2 to 256                  |
+| `quality(q)`, `quality: q` (default 5)                                          | `downscale: q` (default 5)                                          |
+| `maxDimension(d)`, `maxDimension: d`                                            | `maxDimension: d`                                                   |
+| The default filter                                                              | `minAlpha: 125` and `whiteThreshold: 250`, the defaults             |
+| `clearFilters()`                                                                | `minAlpha: 1, whiteThreshold: 255`                                  |
+| `addFilter(...)`                                                                | See [Custom filters](#custom-filters)                               |
+| `removeFilter('default')`                                                       | No change. In node-vibrant, it does not remove the first filter     |
+| `Generator.Default(colors, opts)` (3.x), `DefaultGenerator(colors, opts)` (4.x) | `targets: opts`. See [Generator targets](#generator-targets)        |
+| `useGenerator('default', opts)` (4.x)                                           | No change. It has no effect in node-vibrant 4.0.4                   |
+| `useQuantizer(...)`                                                             | `algorithm`, or [your own palette](#swatches-from-your-own-palette) |
+| `useImageClass(...)`                                                            | A raw image as the input. See [Decoders](#decoders)                 |
+| `getPalette()`, `getSwatches()` (3.x)                                           | `await extractSwatches(file, options)`                              |
+| `new Vibrant(src, opts).getPalettes()`, then `.default`                         | `await extractSwatches(file, options)`                              |
+
+The resize is the area average of jimp 0.22, as in node-vibrant, with the
+same sizes. `downscale` and `maxDimension` follow the rules of node-vibrant:
+1 or less does not resize, and `maxDimension` greater than 0 replaces
+`downscale`. See [Sample options](../../api/image#sample-options).
+
+The function ignores unknown option names, so `colorCount` or `quality` has
+no effect and gives no error. Use the names in this table.
+
+node-vibrant converts strings to numbers, for example `colorCount: '32'`.
+`extractSwatches` does not: a string fails with `ERR_INVALID_ARG_TYPE`, and
+a `colors` value that is not an integer fails with `ERR_INVALID_ARG_VALUE`.
+Convert values from a query string first:
+
+```js
+const swatches = await extractSwatches(file, {
+  colors: Math.trunc(Number(query.colors)) || 64,
+  downscale: Number(query.quality) || 5,
+})
+```
+
+## Swatch properties
+
+A swatch of `extractSwatches` is a plain object with properties. node-vibrant
+3 also has getter methods.
+
+| node-vibrant `Swatch`                          | `@swc/anyfiles-image` `Swatch`                            |
+| ---------------------------------------------- | ---------------------------------------------------------- |
+| `hex`, `getHex()`                              | `hex`                                                      |
+| `rgb`, `getRgb()`                              | `rgb`, integers. See [Derived swatches](#derived-swatches) |
+| `r`, `g`, `b`                                  | `r`, `g`, `b`                                              |
+| `hsl`, `getHsl()`                              | `hsl`, with the hue in degrees. See [HSL](#hsl)            |
+| `population`, `getPopulation()`                | `population`                                               |
+| `titleTextColor`, `getTitleTextColor()`        | `titleTextColor`, the same string                          |
+| `bodyTextColor`, `getBodyTextColor()`          | `bodyTextColor`, the same string                           |
+| `getYiq()`                                     | `(299 * s.r + 587 * s.g + 114 * s.b) / 1000`               |
+| `toJSON()`, which keeps `rgb` and `population` | `JSON.stringify` keeps every field                         |
+| `population === 0` to find a derived swatch    | `derived`                                                  |
+| No equivalent                                  | `proportion`, `a`, `rgba`, `derived`                       |
+
+The text colors use the YIQ value `(299 * r + 587 * g + 114 * b) / 1000`, as
+in node-vibrant. `titleTextColor` is `'#fff'` when the value is below 200,
+and `bodyTextColor` is `'#fff'` when the value is below 150. Otherwise they
+are `'#000'`.
+
+`proportion` is the population divided by the sum of the populations of the
+palette that the roles were selected from.
+
+To store the swatches, use `JSON.stringify`. The JSON has more fields than
+the JSON of node-vibrant. For the old shape, keep only two fields:
+
+```js
+const json = JSON.stringify(
+  Object.fromEntries(
+    Object.entries(swatches).map(([role, s]) => [role, s && { rgb: s.rgb, population: s.population }]),
+  ),
+)
+```
+
+### HSL
+
+`hsl` is `[h, s, l]`, not rounded. The hue is in degrees, from 0 up to 360.
+The saturation and the lightness are from 0 to 1, as in node-vibrant.
+node-vibrant gives the hue from 0 to 1, so divide by 360 for its value:
+
+```js
+const [h, s, l] = swatch.hsl
+const vibrantHsl = [h / 360, s, l] // the hsl of node-vibrant
+const css = `hsl(${Math.round(h)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`
+```
+
+The formulas are the formulas of node-vibrant, so `Math.round(h)` equals
+`Math.round(h * 360)` of node-vibrant, and the CSS strings are the same.
+
+### Derived swatches
+
+When no palette color fits a role, node-vibrant derives a color from another
+role. `extractSwatches` derives the same colors, also with the quirks of
+node-vibrant. A derived swatch has `derived: true`, population 0, and
+proportion 0.
+
+node-vibrant code often checks `population === 0` to find a derived swatch.
+This also matches a real palette color with population 0. Use `derived`:
+
+```js
+const derived = Object.entries(swatches).filter(([, s]) => s?.derived)
+```
+
+The `rgb` of a derived swatch in node-vibrant can have fractions. Here the
+channels are integers that give the `hex` of node-vibrant. So `hex` is
+equal, but node-vibrant's `rgb` rounded with `Math.round` can be 1 more than
+`rgb` here. The `hsl` and the text colors come from the unrounded channels,
+as in node-vibrant.
+
+## Order of the roles
+
+The keys of the result are in the order of
+[`swatchRoles`](../../api/image#extractswatches): `Vibrant`, `DarkVibrant`,
+`LightVibrant`, `Muted`, `DarkMuted`, `LightMuted`. This is the order of
+node-vibrant 3.2 and 4, so `Object.entries` and `for...in` give the same
+order.
+
+To check a role name that is a string, use `swatchRoles`:
+
+```js
+import { swatchRoles } from '@swc/anyfiles-image'
+
+if (!swatchRoles.includes(name)) throw new Error(`unknown swatch ${name}`)
+const hex = swatches[name]?.hex
+```
+
+In TypeScript, the types `SwatchRole`, `Swatch`, and `Swatches` describe the
+result. You do not need to write the role names yourself.
+
+## The colors behind the swatches
+
+node-vibrant keeps the colors of its quantizer in `vibrant.result.colors`.
+`extractPalette` with the preset `'node-vibrant'` gives the same colors, in
+the same order:
+
+```js
+import { Vibrant } from 'node-vibrant/node'
+
+const vibrant = Vibrant.from('photo.png').maxColorCount(12).build()
+await vibrant.getPalette()
+const colors = vibrant.result.colors
+```
+
+```js
+import { extractPalette, selectSwatchesSync } from '@swc/anyfiles-image'
+
+const colors = await extractPalette(await readFile('photo.png'), { preset: 'node-vibrant', colors: 12 })
+const swatches = selectSwatchesSync(colors) // the swatches of extractSwatches
+```
+
+The MMCQ quantizer of node-vibrant usually returns `Math.ceil(0.75 * colors)`
+colors, in descending order of count × volume. The preset keeps this
+order: it sets `sort: 'none'`. Without the preset, `extractPalette` uses
+another algorithm and sorts the colors by population.
+
+With one decode, you get the swatches and the colors. This replaces a copy
+of the generator that also returns the colors. When there is no sampled
+pixel, `colors` is `[]` and `selectSwatchesSync` gives `null` for every role.
+
+The items are [`PaletteColor`](../../api/image#palettecolor) objects. In
+node-vibrant, they are `Swatch` objects with text colors and `getYiq()`. A
+`PaletteColor` has neither. Compute them with the formula of node-vibrant:
+
+```js
+const yiq = (c) => (299 * c.r + 587 * c.g + 114 * c.b) / 1000
+const titleTextColor = (c) => (yiq(c) < 200 ? '#fff' : '#000')
+const bodyTextColor = (c) => (yiq(c) < 150 ? '#fff' : '#000')
+```
+
+Code that registers its own generator to select colors works on these
+colors without node-vibrant:
+
+```js
+const colors = (await extractPalette(file, { preset: 'node-vibrant', colors: 16 })).sort(
+  (a, b) => b.population - a.population,
+)
+const background = colors[0]
+const foreground = yiq(background) < 200 ? [255, 255, 255] : [0, 0, 0]
+```
+
+## Generator targets
+
+node-vibrant 3 changes the targets of the default generator with
+`useGenerator`. node-vibrant 4 calls `DefaultGenerator` on the colors. Pass
+the same values in `targets`. The names and the defaults are those of
+node-vibrant 4:
+
+```js
+// node-vibrant 3
+const palette = await Vibrant.from(file)
+  .useGenerator((colors) => Vibrant.Generator.Default(colors, { targetDarkLuma: 0.2 }))
+  .getPalette()
+```
+
+```js
+// node-vibrant 4
+import { DefaultGenerator } from '@vibrant/generator-default'
+
+const vibrant = Vibrant.from(file).build()
+await vibrant.getPalette()
+const palette = DefaultGenerator(vibrant.result.colors, { targetDarkLuma: 0.2 })
+```
+
+```js
+const swatches = await extractSwatches(file, { targets: { targetDarkLuma: 0.2 } })
+```
+
+The roles are selected in the order of node-vibrant: `Vibrant`,
+`LightVibrant`, `DarkVibrant`, `Muted`, `LightMuted`, `DarkMuted`. With
+targets whose lightness ranges overlap, this order changes the result, and
+it is the same as in node-vibrant.
+
+In node-vibrant 4.0.4, `Builder.useGenerator('default', options)` has no
+effect: the swatches stay at the defaults. If your code calls it, do not
+pass `targets`, so that the swatches stay the same.
+
+## Swatches from your own palette
+
+A custom quantizer of node-vibrant gives the colors to the default
+generator. `selectSwatchesSync` selects the swatches from colors that you
+give. Each color needs `r`, `g`, `b`, and `population`. The channels can
+have fractions, as the colors of a custom quantizer, and the population can
+be any finite number of 0 or more:
+
+```js
+const swatches = selectSwatchesSync(
+  boxes.map(({ avg: [r, g, b], count }) => ({ r, g, b, population: count })),
+)
+```
+
+An empty palette gives `null` for every role, as in node-vibrant. A selected
+color with fractional channels gets the channels of node-vibrant's `hex`, as
+a [derived swatch](#derived-swatches) does.
+
+To use another algorithm of this package for the palette, pass `algorithm`:
+
+```js
+const swatches = await extractSwatches(file, { algorithm: 'wu' })
+```
+
+## Custom filters
+
+The filters of node-vibrant run on the pixels after the resize. The sample
+options of `extractSwatches` also run after the resize. If your filter skips
+near-white, near-black, transparent, or gray pixels, use these options:
+`whiteThreshold`, `blackThreshold`, `minAlpha`, and `minSaturation` (the HSV
+saturation). See [Sample options](../../api/image#sample-options).
+
+For another filter, resize the image with the `'jimp'` filter of
+[`resize`](../../api/image#resize), make the pixels that your filter rejects
+transparent, and select the swatches without a second resize:
+
+```js
+import { decode, extractSwatches, resize } from '@swc/anyfiles-image'
+
+const quality = 5 // the quality option of node-vibrant
+const maxDimension = 0 // the maxDimension option of node-vibrant
+
+const image = await decode(file, { orientation: 'ignore' })
+const long = Math.max(image.width, image.height)
+const ratio = maxDimension > 0 ? (long > maxDimension ? maxDimension / long : 1) : 1 / quality
+const small =
+  ratio < 1 // node-vibrant resizes only when ratio is less than 1
+    ? await resize(image, {
+        width: Math.round(image.width * ratio) || 1,
+        height: Math.round(image.height * ratio) || 1,
+        filter: 'jimp',
+      })
+    : image
+for (let i = 0; i < small.data.length; i += 4) {
+  const [r, g, b, a] = small.data.subarray(i, i + 4)
+  if (!keep(r, g, b, a)) small.data[i + 3] = 0 // keep: your filter
+}
+const swatches = await extractSwatches(small, { downscale: 1 })
+```
+
+A pixel with alpha 0 does not pass the default `minAlpha`, as in
+node-vibrant, which skips such pixels.
+
+## Several images, regions, and decoded pixels
+
+node-vibrant reads one image. `extractSwatches` also takes an array of
+inputs, and selects one set of swatches from the samples of all images:
+
+```js
+const files = await Promise.all(['a.png', 'b.png'].map((f) => readFile(f)))
+const swatches = await extractSwatches(files)
+```
+
+To select the swatches of a part of the image, pass `region` in pixels.
+With node-vibrant, you must crop and encode the image first:
+
+```js
+const swatches = await extractSwatches(file, { region: { x: 0, y: 0, width: 100, height: 100 } })
+```
+
+To use pixels that another library decoded, give a
+[raw image](../../api/image#raw-images). You do not need to encode the image
+again:
+
+```js
+import sharp from 'sharp'
+
+const { data, info } = await sharp('photo.webp').ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+const swatches = await extractSwatches({ data, width: info.width, height: info.height })
+```
+
+To process many files, call `extractSwatches` for each file with
+`Promise.all`. Each call runs on one thread of the libuv thread pool. The
+pool has 4 threads by default; set `UV_THREADPOOL_SIZE` to run more calls at
+the same time.
+
+## Decoders
+
+node-vibrant decodes with jimp 0.22, and the swatches are equal only for the
+same pixels. See also
+[Decoders of other packages](../../api/image#decoders-of-other-packages).
+
+- **PNG.** jimp decodes PNG files with pngjs, and `decode` gives the same
+  pixels as pngjs. Give the bytes of the file. One exception: `decode`
+  ignores a `tRNS` chunk after the image data, as the PNG specification
+  requires, and pngjs applies it.
+- **JPEG.** jimp decodes JPEG files with jpeg-js, and the decoder of this
+  package is different, so a sample can differ by a few values. jimp also
+  applies the EXIF orientation of a JPEG file. The presets ignore the
+  orientation: pass `decode: { orientation: 'apply' }` to rotate JPEG files
+  as jimp does.
+- **GIF, BMP, and TIFF.** `decode` does not decode these formats.
+
+For the pixels of node-vibrant in every case, decode the file with jimp, as
+node-vibrant does, and give the bitmap. A jimp bitmap is a valid raw image.
+This code needs `@jimp/custom` and `@jimp/types` 0.22:
+
+```js
+import configure from '@jimp/custom'
+import types from '@jimp/types'
+
+const Jimp = configure({ types: [types] }) // jimp 0.22, as node-vibrant
+const image = await Jimp.read(await readFile('photo.jpg'))
+const swatches = await extractSwatches(image.bitmap)
+```
+
+## node-vibrant 3
+
+The results of `extractSwatches` follow node-vibrant 4. For node-vibrant 3,
+note these differences:
+
+- **3.2.** node-vibrant 3.2 differs from 4 only for palette colors with
+  population 0, or for targets that make a term of the score 0.
+- **3.1 key order.** node-vibrant 3.1 adds the keys in the order of the
+  selection. To print or store the swatches in the order of 3.1, use this
+  list:
+
+  ```js
+  const v31Order = ['Vibrant', 'LightVibrant', 'DarkVibrant', 'Muted', 'LightMuted', 'DarkMuted']
+  for (const role of v31Order) console.log(role, swatches[role]?.hex)
+  ```
+
+- **3.1 filters on the palette.** node-vibrant 3.1 also applies the filters
+  to the palette colors before the selection. For its result, filter the
+  colors of the preset in the same way. With the default filter, remove the
+  white colors:
+
+  ```js
+  const colors = await extractPalette(file, { preset: 'node-vibrant' })
+  const swatches = selectSwatchesSync(colors.filter((c) => !(c.r > 250 && c.g > 250 && c.b > 250)))
+  ```
+
+- **Callbacks.** `getPalette(callback)` and `getSwatches(callback)` of
+  node-vibrant 3 take a callback. Use the promise, or `callbackify` of
+  `node:util`:
+
+  ```js
+  import { callbackify } from 'node:util'
+
+  callbackify(extractSwatches)(file, (error, swatches) => {
+    // ...
+  })
+  ```
+
+- **Getter methods.** `getHex()`, `getHsl()`, and the other getters are
+  properties. See [Swatch properties](#swatch-properties).
+
+## Nearest color of a list
+
+`Vibrant.Util.hexDiff` calculates the CIE94 difference of two colors.
+[`nearestColorSync`](../../api/image#nearestcolorsync) finds the color of a
+list that is nearest to a swatch:
+
+```js
+import { nearestColorSync } from '@swc/anyfiles-image'
+
+const list = [
+  [183, 28, 28],
+  [13, 71, 161],
+  [27, 94, 32],
+]
+const { index, distance } = nearestColorSync(list, swatches.Vibrant)
+const nearest = list[index]
+```
+
+No distance formula of this package gives the values of `hexDiff`. The
+formula `'cie94-graphic-arts'` is the CIE94 formula of image-q, and the
+values of `hexDiff` are different, so thresholds for `hexDiff` (for example
+of `getColorDiffStatus`) do not apply. `distance` is the raw value of the
+formula. For the default `'euclidean'`, it is the square root of the sum of
+the squared differences of r, g, b, and a. A tie goes to the lowest index.
+
+## API mapping
+
+| node-vibrant                                   | `@swc/anyfiles-image`                                                    |
+| ---------------------------------------------- | ------------------------------------------------------------------------- |
+| `Vibrant.from(src).getPalette()`               | `await extractSwatches(file)`                                             |
+| `Vibrant.from(src).getSwatches()` (3.x)        | `await extractSwatches(file)`                                             |
+| `new Vibrant(src, opts).getPalette()`          | `await extractSwatches(file, options)`; see [Options](#options)           |
+| `getPalettes()`, then `.default`               | `await extractSwatches(file, options)`                                    |
+| No synchronous form                            | `extractSwatchesSync(file, options)`                                      |
+| `vibrant.result.colors` after `getPalette()`   | `await extractPalette(file, { preset: 'node-vibrant', colors })`          |
+| `DefaultGenerator(colors, opts)`               | `selectSwatchesSync(colors, { targets: opts })`                           |
+| A custom quantizer                             | `selectSwatchesSync(yourColors)`, or the `algorithm` option               |
+| A custom filter                                | Sample options, or the recipe in [Custom filters](#custom-filters)        |
+| A custom `ImageClass`                          | A raw image                                                               |
+| A file path                                    | `await readFile(path)`                                                    |
+| The `Palette` type, role names written by hand | `Swatches`, `SwatchRole`, `swatchRoles`                                   |
+| `Vibrant.Util.hexDiff`                         | No equal formula; see [Nearest color of a list](#nearest-color-of-a-list) |
+| A Web Worker, URLs, `Vibrant.Util` color tools | No replacement                                                            |
+
+## Errors
+
+The functions report errors with a `code` property. Match the code, not the
+message. The asynchronous functions report every error as a rejected
+promise, also an argument error. See [Errors](../../api/image#errors).
+
+| node-vibrant                                               | `@swc/anyfiles-image`                                                                                                   |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `Wrong MMCQ parameters` for a color count outside 2 to 256 | `ERR_INVALID_ARG_VALUE`                                                                                                  |
+| Accepts strings and fractions as numbers                   | `ERR_INVALID_ARG_TYPE`, or `ERR_INVALID_ARG_VALUE` for a `colors` value that is not an integer                           |
+| The error of jimp for a file that it cannot decode         | `ERR_UNSUPPORTED_FORMAT` for a format that `decode` does not decode, and `ERR_IMAGE_DECODE` for a file that is not valid |
+| Six `null` roles when no pixel is sampled                  | Six `null` roles; `extractPalette` returns `[]`                                                                          |
+| A failed `getPalette()` promise                            | A rejected promise; `extractSwatchesSync` throws                                                                         |
+
+Code that uses a default color when the call fails works in the same way:
+
+```js
+const hex = await extractSwatches(file)
+  .then((s) => s.Vibrant?.hex ?? null)
+  .catch(() => null)
+```
+
+When an input of an array cannot be decoded, the error has an `index`
+property with the position of the input.

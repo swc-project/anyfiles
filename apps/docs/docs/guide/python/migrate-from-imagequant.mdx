@@ -1,0 +1,461 @@
+# Migrate from imagequant
+
+[imagequant](https://github.com/wanadev/imagequant-python) is a Python
+binding of libimagequant, the quantizer of pngquant. It reduces an RGBA image
+to 256 colors or fewer, with quality limits and a dithering level.
+[`quantize`](../../api/image#quantize) of `anyfiles-image` does the same
+tasks:
+
+- `quality_min` and `quality_target` use the error unit of libimagequant and
+  a scale that keeps the meaning of the numbers. A result below
+  `quality_min` raises `ImageQualityError`. See [Quality limits](#quality-limits).
+- The result has its quality in `quality`. imagequant does not return it.
+- With the default target of 100, an image that already has few enough
+  colors keeps its colors exactly, as in libimagequant.
+- The palette puts the colors with alpha first and sorts each group by
+  population, as libimagequant does, so the `tRNS` chunk of a PNG file is
+  short.
+- It decodes PNG files itself and writes indexed PNG files. You do not need
+  Pillow or cffi.
+- It releases the GIL, so Python threads can quantize files in parallel.
+
+The palette and the pixels are not the palette and the pixels of
+libimagequant. See [Differences](#differences).
+
+See [`quantize`](../../api/image#quantize) and
+[Quality](../../api/image#quality) in the image API reference for the full
+API. For Pillow `Image.quantize`, read
+[Migrate from Pillow quantize](./migrate-from-pillow-quantize).
+
+## Before you migrate
+
+`anyfiles-image` does not do all of the tasks of imagequant. Keep
+imagequant or pngquant for these tasks:
+
+- **The output of libimagequant.** libimagequant is GPL-3.0, and this
+  package does not reproduce it. The default algorithm is Xiaolin Wu's
+  quantizer. If your tests compare the output with stored hashes or files,
+  approve the new output again.
+- **The edge-aware dithering of libimagequant.** libimagequant dithers less
+  on edges and noise. `quantize` uses error diffusion on every pixel. The
+  `min_distance` option of `DitherOptions` does not diffuse the error of a
+  pixel that is close to its palette color.
+- **The low-level `lib` and `ffi` objects.** For example, the speed setting
+  has no replacement. `kmeans` refines a palette, which is slower.
+
+Keep your other tools for these tasks:
+
+- **Inputs that `decode` does not read.** `decode` reads PNG and JPEG files.
+  For other formats, decode the file with Pillow and give the pixels as a raw
+  image. See [Pillow images in and out](#pillow-images-in-and-out).
+- **GIF and APNG output.** The package does not encode them.
+- **Metadata and recompression.** The PNG encoder does not write ICC
+  profiles, gamma, or text chunks. Run oxipng or zopflipng on the bytes of
+  `encode` if you used them before.
+- **Progress callbacks and cancellation.** The package has none.
+
+Install the package:
+
+```sh
+pip install anyfiles-image
+```
+
+## Quantize a PNG file
+
+With imagequant:
+
+```python
+import imagequant
+from PIL import Image
+
+out = imagequant.quantize_pil_image(Image.open("in.png"))
+out.save("out.png")
+```
+
+With `anyfiles-image`:
+
+```python
+from pathlib import Path
+
+import anyfiles_image as ai
+
+
+def strength(level: float) -> float:
+    """The DitherOptions strength for an imagequant dithering_level."""
+    return (1 - (1 - level) ** 2) * 15 / 16
+
+
+png = Path("in.png").read_bytes()
+out = ai.quantize(
+    png,
+    dither=ai.DitherOptions("floyd-steinberg", strength=strength(1.0)),
+    output=ai.PngEncodeOptions(),
+)
+Path("out.png").write_bytes(out)
+```
+
+The defaults are the defaults of imagequant, except the dither: 256 colors,
+no quality minimum, a target of 100, and alpha. imagequant dithers at level
+1.0 by default, and `quantize` does not dither by default. Pass `dither` as
+in the example to dither.
+
+The PNG file is indexed and keeps the palette order. Without `output`,
+`quantize` returns an [`IndexedImage`](../../api/image#indexedimage).
+`ai.encode(q, ai.PngEncodeOptions())` writes it as a PNG file.
+
+## Dithering level
+
+`dithering_level` is from 0 to 1. `DitherOptions.strength` multiplies the
+diffused error, which is not the curve of libimagequant. For about the
+result of a level, pass `strength(level)`:
+
+```python
+# imagequant: quantize_pil_image(img, dithering_level=0.5, max_colors=16)
+q = ai.quantize(png, colors=16, dither=ai.DitherOptions("floyd-steinberg", strength=strength(0.5)))
+```
+
+`strength` applies the curve of libimagequant first and then the factor
+15/16. For `dithering_level=0`, pass `dither="none"`, or leave out `dither`.
+
+See [Dithering](../../api/image#dithering) for the other kernels and
+options.
+
+## Quality limits
+
+With imagequant:
+
+```python
+try:
+    out = imagequant.quantize_pil_image(im, min_quality=65, max_quality=80)
+except RuntimeError:
+    out = im  # keep the original
+```
+
+With `anyfiles-image`:
+
+```python
+try:
+    small = ai.quantize(
+        png,
+        quality_min=65,
+        quality_target=80,
+        dither=ai.DitherOptions("floyd-steinberg", strength=strength(1.0)),
+        output=ai.PngEncodeOptions(),
+    )
+except ai.ImageQualityError as e:
+    print(f"quality {e.quality:.1f} is below {e.quality_min}")
+    small = png  # keep the original
+```
+
+imagequant raises `RuntimeError("Quality too low")`. `quantize` raises
+`ImageQualityError`, which has the attributes `quality` and `quality_min`.
+Catch the class, and do not match the message. An `except RuntimeError` is
+still valid code, but it no longer catches the error.
+
+`ImageQualityError` is a subclass of `ValueError`. If the code also catches
+`ValueError`, put the `except ai.ImageQualityError` clause first.
+
+To retry without the minimum, call `quantize` again without `quality_min`:
+
+```python
+try:
+    q = ai.quantize(png, quality_min=70, quality_target=92)
+except ai.ImageQualityError:
+    q = ai.quantize(png)  # best effort
+```
+
+### The quality scale
+
+The quality uses the error unit of libimagequant: the mean over the pixels
+of the squared differences of r, g, b, and a, premultiplied by alpha,
+divided by 6. The curve from this error to a quality from 0 to 100 is the
+curve of this package, not the curve of libimagequant. For opaque photos:
+
+- From quality 45 to 100, the quality is within about 1 point of the
+  quality of imagequant.
+- At quality 40, it is about 2 points lower.
+- From quality 20 to 35, it is up to 6 points lower.
+
+So `quality_min=65` means what it means in imagequant. A minimum below 45 can
+reject an image that imagequant accepts. For soft alpha edges, the error of
+libimagequant can be up to 2 times larger, so the minimum is more lenient
+there.
+
+The quality of the dithered result is not measured. `quantize` measures the
+remap without dithering, so the dither does not change the quality or the
+number of colors.
+
+### The quality target
+
+`quality_target` selects the fewest colors, up to `colors`, whose error is
+at most 2/3 of the error of the target. This gives about the number of
+colors and the file size of imagequant for the same target. For targets from
+50 to 80 on photos, it gave 0.82 to 1.25 times the colors and 0.82 to 1.07
+times the PNG size. As in imagequant, the result is usually above the
+target. `quality` is the true quality of the result.
+
+When `quality_min` or `quality_target` is set, the result has the quality:
+
+```python
+q = ai.quantize(png, quality_min=65, quality_target=80)
+print(len(q.palette), q.quality)
+Path("out.png").write_bytes(ai.encode(q, ai.PngEncodeOptions()))
+```
+
+Without them, `q.quality` is `None`.
+
+`quality_target=100` builds the palette one time. A lower target builds it
+up to 9 times.
+
+## Raw RGBA bytes
+
+With imagequant:
+
+```python
+indices, palette = imagequant.quantize_raw_rgba_bytes(rgba, width, height, dithering_level=0.4, max_colors=64)
+```
+
+With `anyfiles-image`:
+
+```python
+q = ai.quantize(
+    ai.RawImage(width, height, rgba),
+    colors=64,
+    dither=ai.DitherOptions("floyd-steinberg", strength=strength(0.4)),
+)
+indices, palette = q.data, list(q.palette_data)
+```
+
+`q.data` has one byte for each pixel. `q.palette_data` has r, g, b, and a
+for each color, the same layout as the flat list of imagequant. For a table
+of 256 entries, pad it:
+
+```python
+table = q.palette_data + bytes(1024 - len(q.palette_data))
+```
+
+With NumPy, `palette[indices]` gives the RGBA pixels, for example for an own
+error check:
+
+```python
+import numpy as np
+
+palette = np.frombuffer(q.palette_data, np.uint8).reshape(-1, 4)
+pixels = palette[np.frombuffer(q.data, np.uint8).reshape(q.height, q.width)]
+```
+
+`output="raw"` returns these pixels as a `RawImage`.
+
+`q.palette` has the same colors as [`PaletteColor`](../../api/image#palettecolor)
+objects, with `population`, the number of pixels that use the color.
+A `PaletteColor` iterates over r, g, and b only, so
+`for r, g, b, a in q.palette` fails. Use `c.rgba`:
+
+```python
+for r, g, b, a in (c.rgba for c in q.palette):
+    ...
+```
+
+## Pillow images in and out
+
+`quantize` does not accept or return Pillow images. These functions convert
+them:
+
+```python
+from PIL import Image
+
+
+def pil_to_raw(im: Image.Image) -> ai.RawImage:
+    return ai.RawImage(im.width, im.height, im.convert("RGBA").tobytes())
+
+
+def indexed_to_pil(q: ai.IndexedImage) -> Image.Image:
+    p = Image.frombytes("P", (q.width, q.height), q.data)
+    if any(c.a < 255 for c in q.palette):
+        p.putpalette(q.palette_data, rawmode="RGBA")
+    else:
+        p.putpalette(bytes(v for c in q.palette for v in c.rgb))
+    return p
+```
+
+With imagequant:
+
+```python
+out = imagequant.quantize_pil_image(im, dithering_level=1.0, max_colors=16)
+```
+
+With `anyfiles-image`:
+
+```python
+q = ai.quantize(pil_to_raw(im), colors=16, dither=ai.DitherOptions("floyd-steinberg", strength=strength(1.0)))
+out = indexed_to_pil(q)
+```
+
+imagequant always calls `putpalette(..., rawmode="RGBA")`, so Pillow writes
+a `tRNS` chunk also when every alpha is 255. `indexed_to_pil` uses RGB data
+when the palette has no alpha. If your code reads `out.palette.mode`, call
+`p.putpalette(q.palette_data, rawmode="RGBA")` in every case.
+
+When the input is a file, give its bytes to `quantize`, not a Pillow image.
+See [Decoding](#decoding) for the files that `decode` reads in another way
+than Pillow.
+
+## Transparency
+
+`quantize` quantizes the alpha channel by default, as imagequant does.
+These rules are different:
+
+- **Transparent pixels.** `clear_transparent` is `True` by default. A pixel
+  with alpha 0 counts as `(0, 0, 0, 0)`, so the r, g, and b that it hides do
+  not make palette colors. It maps to the palette color nearest
+  `(0, 0, 0, 0)`, and it neither gets nor passes on dither error. You do not
+  need to clear the hidden colors before the call.
+- **The transparent palette entry.** libimagequant can give the transparent
+  entry other r, g, and b than 0. When the palette must have the entry
+  `(0, 0, 0, 0)`, for example for a texture format or a reserved index, pass
+  it as a fixed color. A fixed color comes first in the palette, and the
+  sort does not move it:
+
+  ```python
+  # 255 colors and a transparent color at index 0
+  q = ai.quantize(raw, colors=256, fixed_colors=[(0, 0, 0, 0)])
+  ```
+
+  With few colors, the palette can have no color with alpha 0. Then the
+  transparent pixels are not transparent after the remap. The fixed color
+  prevents this.
+- **The palette order.** The default `sort="transparent-first"` puts the
+  colors with alpha below 255 first and sorts each group by population, as
+  libimagequant does. The `tRNS` chunk ends at the last color with alpha
+  below 255. `sort="population"` sorts all colors by population, and
+  `sort="none"` keeps the order of the algorithm. Fixed colors always come
+  first.
+
+To change the alpha of the palette after the call, make a new
+`IndexedImage`:
+
+```python
+palette = [(c.r, c.g, c.b, 0 if c.a <= 1 else c.a) for c in q.palette]
+png = ai.encode(ai.IndexedImage(q.width, q.height, q.data, palette), ai.PngEncodeOptions())
+```
+
+## Run again on reduced files
+
+libimagequant does not change an image that has `max_colors` or fewer
+colors when the target is 100. `quantize` has the same rule, without a
+preset and with `quality_target` 100 (the default):
+
+- It counts the distinct colors after `posterize` and `clear_transparent`
+  (r, g, b, and a with alpha), and leaves out the colors that are equal to a
+  fixed color.
+- When this count plus the number of fixed colors is `colors` or less, the
+  palette is the fixed colors plus these colors. Then the result is exact,
+  and a second run gives the same result.
+
+With a target below 100, `quantize` reduces an image that it made again, as
+imagequant does, so each run loses quality. Skip files that are already
+indexed:
+
+```python
+data = path.read_bytes()
+info = ai.read_image_info(data)
+if not (isinstance(info, ai.PngInfo) and info.color_type == "indexed"):
+    path.write_bytes(ai.quantize(data, quality_target=95, output=ai.PngEncodeOptions()))
+```
+
+`color_type` is only on `PngInfo`, so check the class first. Code that
+checks the Pillow mode, `im.mode == "P"`, can keep that check.
+
+## One palette for several images
+
+imagequant quantizes one image at a time. To use one palette for several
+frames, build the palette from all frames with
+[`extract_palette`](../../api/image#extractpalette) and map each frame with
+[`apply_palette`](../../api/image#applypalette):
+
+```python
+frames = [ai.RawImage(width, height, f) for f in frame_bytes]
+palette = ai.extract_palette(frames, colors=256, alpha=True)
+indexed = [
+    ai.apply_palette(f, palette, dither=ai.DitherOptions("floyd-steinberg", strength=strength(1.0)))
+    for f in frames
+]
+```
+
+`extract_palette` returns 10 colors by default, so pass `colors`. It has no
+quality limits. `apply_palette` also maps an image to a palette that you
+already have. Its `clear_transparent` default is `True` when the palette has
+a color with alpha below 255.
+
+## API mapping
+
+| imagequant                                                   | `anyfiles-image`                                                                        |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `quantize_pil_image(image, ...)`                             | `quantize(data, ...)`, or `quantize(pil_to_raw(image), ...)` and `indexed_to_pil`        |
+| `quantize_raw_rgba_bytes(data, width, height, ...)`          | `quantize(RawImage(width, height, data), ...)`                                           |
+| `max_colors=n` (default 256)                                 | `colors=n` (default 256)                                                                 |
+| `min_quality=q` (default 0)                                  | `quality_min=q` (default 0)                                                              |
+| `max_quality=q` (default 100)                                | `quality_target=q` (default 100)                                                         |
+| `dithering_level=level` (default 1.0)                        | `dither=DitherOptions("floyd-steinberg", strength=strength(level))` (default: no dither) |
+| `dithering_level=0`                                          | `dither="none"`                                                                          |
+| The returned indices                                         | `q.data`                                                                                 |
+| The returned palette `[r0, g0, b0, a0, ...]`                 | `list(q.palette_data)`, or `q.palette`                                                   |
+| The returned `P` image                                       | `indexed_to_pil(q)`, or `output=PngEncodeOptions()` for a PNG file                       |
+| `out.save(path)`                                             | `Path(path).write_bytes(encode(q, PngEncodeOptions()))`                                  |
+| `RuntimeError("Quality too low")`                            | `ImageQualityError`                                                                      |
+| The quality of the result                                    | `q.quality`                                                                              |
+| Pillow `Image.quantize(method=Image.Quantize.LIBIMAGEQUANT)` | `quantize` without a preset; the results are different                                   |
+| `lib`, `ffi`                                                 | No replacement                                                                           |
+
+## Decoding
+
+imagequant takes the pixels that Pillow decodes, after
+`convert("RGBA")`. `decode` gives the same pixels for most PNG files, with
+these exceptions:
+
+- **EXIF orientation.** `decode` rotates an image that has an EXIF
+  orientation. Pillow does not. For the pixels of Pillow, pass
+  `decode=ai.DecodeOptions(orientation="ignore")`.
+- **16-bit PNG files.** `decode` rounds each 16-bit sample to 8 bits. Pillow
+  keeps the high byte of 16-bit color samples and clips 16-bit gray values.
+- **Gray and RGB PNG files with a `tRNS` chunk.** `decode` makes the pixels
+  of the transparent color `(0, 0, 0, 0)`. Pillow keeps the color.
+- **JPEG files.** The decoder can give sample values that differ by a few
+  levels from the values of Pillow. See [`decode`](../../api/image#decode).
+
+For the pixels of Pillow, give `pil_to_raw(Image.open(path))`. See
+[Raw images](../../api/image#raw-images).
+
+## Differences
+
+These behaviors are different from imagequant:
+
+- **Other colors.** The default algorithm is Xiaolin Wu's quantizer, not
+  libimagequant. The palette, the pixels, and the number of colors for a
+  target are different. The distance name `"pngquant"` is a formula of
+  image-q. It does not reproduce pngquant or libimagequant.
+- **No dither by default.** imagequant dithers at level 1.0 unless you pass
+  `dithering_level=0`.
+- **Fully transparent images.** An image with no sampled pixel gets a palette
+  of one color, `(0, 0, 0, 0)`, so the result is valid.
+- **More than 256 colors.** With `output="raw"`, `colors` can be above 256.
+  An `IndexedImage` and a PNG file have at most 256 colors.
+
+### Errors
+
+imagequant raises `ValueError` for an argument out of range and
+`RuntimeError` for a quality below the minimum. `quantize` raises these
+exceptions:
+
+| Condition                                                                                | Exception                                       |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `colors` less than 1, or more than 256 for an `IndexedImage` or a PNG file               | `ValueError`                                    |
+| `quality_min` or `quality_target` outside 0–100, or `quality_min` above `quality_target` | `ValueError`                                    |
+| More fixed colors than `colors`                                                          | `ValueError`                                    |
+| `colors` or `kmeans` that is not an integer                                              | `TypeError`                                     |
+| The data of a `RawImage` does not have `width * height * 4` bytes                        | `InvalidImageError`, a subclass of `ValueError` |
+| The file cannot be decoded                                                               | `UnsupportedFormatError` or `ImageDecodeError`  |
+| The result is below `quality_min`                                                        | `ImageQualityError`, a subclass of `ValueError` |
+
+A path or a file object raises `TypeError` with a hint to read the bytes
+first. See [Errors](../../api/image#errors).

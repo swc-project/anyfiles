@@ -79,6 +79,22 @@ export default defineConfig({
               link: '/guide/node/migrate-from-ssim-js',
             },
             {
+              text: 'Migrate from image-q',
+              link: '/guide/node/migrate-from-image-q',
+            },
+            {
+              text: 'Migrate from colorthief',
+              link: '/guide/node/migrate-from-colorthief',
+            },
+            {
+              text: 'Migrate from node-vibrant',
+              link: '/guide/node/migrate-from-node-vibrant',
+            },
+            {
+              text: 'Migrate from gifenc',
+              link: '/guide/node/migrate-from-gifenc',
+            },
+            {
               text: 'Migrate from music-metadata',
               link: '/guide/node/migrate-from-music-metadata',
             },
@@ -107,6 +123,22 @@ export default defineConfig({
             {
               text: 'Migrate from imagehash',
               link: '/guide/python/migrate-from-imagehash',
+            },
+            {
+              text: 'Migrate from Pillow quantize',
+              link: '/guide/python/migrate-from-pillow-quantize',
+            },
+            {
+              text: 'Migrate from colorthief',
+              link: '/guide/python/migrate-from-colorthief',
+            },
+            {
+              text: 'Migrate from colorgram.py and extcolors',
+              link: '/guide/python/migrate-from-colorgram-and-extcolors',
+            },
+            {
+              text: 'Migrate from imagequant',
+              link: '/guide/python/migrate-from-imagequant',
             },
             {
               text: 'Migrate from tinytag',
