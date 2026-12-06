@@ -1,0 +1,637 @@
+# Migrate from pdf-lib
+
+[pdf-lib](https://github.com/Hopding/pdf-lib) creates and changes PDF files
+in JavaScript. Its page operations copy, add, insert, remove, and rotate
+pages, and read the page count, the page boxes, and the rotation. The page
+functions of `@swc/anyformat-pdf` do the same work in native code:
+
+- Each function takes a PDF file and returns a new PDF file. There is no
+  document object to load, change, and save.
+- They keep the document-level data that belongs to the copied pages: the
+  outline (bookmarks), the named destinations, the page labels, the form
+  fields, and the optional content. `copyPages` of pdf-lib copies none of
+  these.
+- They open encrypted files with a password, as
+  [@cantoo/pdf-lib](https://github.com/cantoo-scribe/pdf-lib) does. pdf-lib
+  1.17.1 cannot decrypt a file.
+- The asynchronous functions run on the libuv thread pool, so they do not
+  block the event loop.
+
+See the [PDF API reference](../../api/pdf) for the full API. If you use
+pdf-merger-js, which is built on pdf-lib, read
+[Migrate from pdf-merger-js](./migrate-from-pdf-merger-js).
+
+## Before you migrate
+
+`@swc/anyformat-pdf` does not do all of the tasks of pdf-lib. Keep pdf-lib
+for these tasks:
+
+- **Page content.** pdf-lib draws text, images, and shapes, and embeds pages
+  of other files (`embedPdf`, `drawPage`). `@swc/anyformat-pdf` does not
+  change the content of a page.
+- **Page size.** pdf-lib changes the size and the boxes of a page
+  (`setSize`, `setMediaBox`, `setCropBox`, `scale`). `@swc/anyformat-pdf`
+  only reads them.
+- **New documents and blank pages.** `PDFDocument.create()` and `addPage()`
+  without a page make content from nothing. `@swc/anyformat-pdf` only
+  copies the pages of existing files.
+- **Forms, metadata, and attachments.** pdf-lib fills and flattens forms,
+  sets the title and the other metadata, and attaches files.
+  `@swc/anyformat-pdf` keeps these as the input has them.
+- **Encrypted output.** @cantoo/pdf-lib encrypts a file
+  (`encrypt`). The output of `@swc/anyformat-pdf` is never encrypted.
+- **The page count of a file without its password.** With
+  `ignoreEncryption: true`, pdf-lib can count the pages of some files that
+  need a password. `@swc/anyformat-pdf` needs the password to read such a
+  file. See [Encrypted files](#encrypted-files).
+- **Browsers.** pdf-lib runs in browsers. `@swc/anyformat-pdf` is a package
+  for Node.js. Its [WebAssembly build](./webassembly) also needs Node.js.
+
+You can use both packages. See [Use both packages](#use-both-packages).
+
+Install the package:
+
+```sh
+npm install @swc/anyformat-pdf
+```
+
+`@swc/anyformat-pdf` requires Node.js 18 or later.
+
+## From a document object to functions
+
+With pdf-lib, you load a file into a `PDFDocument`, change the document, and
+save it. With `@swc/anyformat-pdf`, one function call does all three steps:
+
+| Task                                     | Function      |
+| ---------------------------------------- | ------------- |
+| Copy the pages of files to a new file    | `mergePdfs`   |
+| Keep, reorder, or duplicate pages        | `selectPages` |
+| Remove pages                             | `removePages` |
+| Make one file for each page or range     | `splitPdf`    |
+| Rotate pages                             | `rotatePages` |
+| Read the page count, boxes, and rotation | `readPdfInfo` |
+
+Each function also has a synchronous form with the `Sync` suffix, for
+example `mergePdfsSync`.
+
+The functions take the file as a `Buffer`, a `Uint8Array`, an
+`ArrayBuffer`, a path string, or a file `URL`. A string is always a path. To
+read a path, the native code reads the file, so no JavaScript copy of the
+file is made. The functions return a `Buffer`.
+
+Page indices are 0-based, as in pdf-lib. A negative index counts from the
+end: -1 is the last page. A selection of pages is an index, a range
+`{ start, end, step }` with the rules of a Python slice (`end` is not
+included), or an array of indices and ranges. For example,
+`[{ start: 0, end: 3 }, -1]` selects the first three pages and the last
+page.
+
+Each function knows which data to keep:
+
+- `selectPages`, `removePages`, and `rotatePages` change a file. The output
+  keeps all of the document-level data of the input, for example the
+  metadata, the attachments, and the structure tree, as a document that
+  pdf-lib loads and saves.
+- `mergePdfs` makes a new file, as `PDFDocument.create()` does. With the
+  `base` option, it adds the pages of other files to one input and keeps all
+  of the document-level data of that input.
+
+## Merge files
+
+With pdf-lib:
+
+```js
+import fs from 'node:fs/promises'
+import { PDFDocument } from 'pdf-lib'
+
+const merged = await PDFDocument.create()
+for (const path of ['a.pdf', 'b.pdf']) {
+  const src = await PDFDocument.load(await fs.readFile(path))
+  const pages = await merged.copyPages(src, src.getPageIndices())
+  for (const page of pages) merged.addPage(page)
+}
+await fs.writeFile('merged.pdf', await merged.save())
+```
+
+With `@swc/anyformat-pdf`:
+
+```js
+import fs from 'node:fs/promises'
+import { mergePdfs } from '@swc/anyformat-pdf'
+
+await fs.writeFile('merged.pdf', await mergePdfs(['a.pdf', 'b.pdf']))
+```
+
+An input can also be a `Buffer`. To copy only some pages of an input, give
+an object with `data` and `pages`:
+
+```js
+const out = await mergePdfs([
+  { data: 'a.pdf', pages: 0 },
+  { data: 'b.pdf', pages: [1, 2] },
+  { data: 'a.pdf', pages: { start: 3 } },
+])
+```
+
+The output keeps the outline items of the inputs. pdf-lib does not copy
+them. Set `outlines: false` to get the pdf-lib result. To add one outline
+item for each input, give `outline`:
+
+```js
+const out = await mergePdfs([
+  { data: 'cover.pdf', outlines: false },
+  { data: 'report.pdf', outline: 'Report' },
+  { data: 'appendix.pdf', outline: 'Appendix' },
+])
+```
+
+The items of `report.pdf` become children of its new item `Report`.
+
+## Copy pages to a new file
+
+`copyPages` into a new document makes a file with only the selected pages.
+With pdf-lib:
+
+```js
+const src = await PDFDocument.load(data)
+const out = await PDFDocument.create()
+const n = src.getPageCount()
+for (const page of await out.copyPages(src, [0, 1, 2, n - 1])) out.addPage(page)
+const bytes = await out.save()
+```
+
+With `@swc/anyformat-pdf`:
+
+```js
+import { selectPages } from '@swc/anyformat-pdf'
+
+const bytes = await selectPages(data, [{ start: 0, end: 3 }, -1])
+```
+
+`selectPages` keeps the document-level data of the input, for example the
+title and the attachments. To make a new document with only the data of the
+pages, as pdf-lib does, use `mergePdfs([{ data, pages: [{ start: 0, end: 3 }, -1] }])`.
+
+For a page range that a person typed, with 1-based page numbers, use
+`parsePageRanges`:
+
+```js
+import { parsePageRanges, selectPages } from '@swc/anyformat-pdf'
+
+const bytes = await selectPages(data, parsePageRanges('1-3, 8, 10-'))
+```
+
+## Split a file
+
+With pdf-lib:
+
+```js
+const src = await PDFDocument.load(data)
+const files = []
+for (const i of src.getPageIndices()) {
+  const out = await PDFDocument.create()
+  const [page] = await out.copyPages(src, [i])
+  out.addPage(page)
+  files.push(await out.save())
+}
+```
+
+With `@swc/anyformat-pdf`:
+
+```js
+import { splitPdf } from '@swc/anyformat-pdf'
+
+const files = await splitPdf(data)
+```
+
+`splitPdf` returns an array of `Buffer` objects, one for each page. Use
+`every` for files of `every` pages, or `ranges` for one file for each
+selection:
+
+```js
+const chunks = await splitPdf(data, { every: 5 })
+const parts = await splitPdf(data, { ranges: [{ end: 3 }, [5, 7], { start: 10 }] })
+```
+
+By default, each output is a new document, as in pdf-lib. Set
+`documentData: true` to keep the document-level data of the input in each
+output.
+
+## Remove pages
+
+With pdf-lib, the indices change after each `removePage`, so you remove the
+pages from the end:
+
+```js
+const doc = await PDFDocument.load(data)
+for (const i of [5, 2, 0]) doc.removePage(i)
+const bytes = await doc.save()
+```
+
+With `@swc/anyformat-pdf`:
+
+```js
+import { removePages } from '@swc/anyformat-pdf'
+
+const bytes = await removePages(data, [0, 2, 5])
+```
+
+The indices are the indices of the input, in any order. `removePages` fails
+with `ERR_INVALID_ARG_VALUE` when it would remove every page.
+
+pdf-lib leaves the outline items, the links, and the form fields of a
+removed page in the file. `removePages` removes the outline items and the
+links that point at removed pages, and the form fields of removed pages. It
+keeps the page labels of the other pages.
+
+## Insert pages from another file
+
+With pdf-lib:
+
+```js
+const doc = await PDFDocument.load(main)
+const src = await PDFDocument.load(insert)
+const pages = await doc.copyPages(src, src.getPageIndices())
+pages.forEach((page, i) => doc.insertPage(2 + i, page))
+const bytes = await doc.save()
+```
+
+With `@swc/anyformat-pdf`:
+
+```js
+import { mergePdfs } from '@swc/anyformat-pdf'
+
+const bytes = await mergePdfs(
+  [{ data: main, pages: { end: 2 } }, insert, { data: main, pages: { start: 2 } }],
+  { base: 0 },
+)
+```
+
+`base: 0` makes `inputs[0]` the base document. All of the parts with the
+same `main` buffer are part of the base document, so the output keeps the
+document-level data of `main`. The outline items of `insert` come after all
+of the outline items of `main`.
+
+Other edits use the same pattern:
+
+```js
+// Add a cover page and keep the data of doc.
+const withCover = await mergePdfs([cover, doc], { base: 1 })
+
+// Replace page 4 of main with page 1 of other.
+const replaced = await mergePdfs(
+  [{ data: main, pages: { end: 3 } }, { data: other, pages: 0 }, { data: main, pages: { start: 4 } }],
+  { base: 0 },
+)
+
+// Append all pages of b except the first to a.
+const appended = await mergePdfs([a, { data: b, pages: { start: 1 } }], { base: 0 })
+```
+
+## Reorder, move, and duplicate pages
+
+With pdf-lib, you remove pages and add them again, or copy a page from the
+document to itself:
+
+```js
+// Duplicate page i after itself.
+const doc = await PDFDocument.load(data)
+const [copy] = await doc.copyPages(doc, [i])
+doc.insertPage(i + 1, copy)
+const bytes = await doc.save()
+```
+
+With `@swc/anyformat-pdf`, give the new order to `selectPages`. A page can
+occur more than once:
+
+```js
+import { selectPages } from '@swc/anyformat-pdf'
+
+const duplicated = await selectPages(data, [{ end: i + 1 }, i, { start: i + 1 }])
+const reordered = await selectPages(data, [2, 0, 1, { start: 3 }])
+const reversed = await selectPages(data, { step: -1 })
+const odd = await selectPages(data, { step: 2 }) // pages 1, 3, 5, ...
+```
+
+To move page `from` to the position `to`:
+
+```js
+import { readPdfInfo, selectPages } from '@swc/anyformat-pdf'
+
+const { pageCount } = await readPdfInfo(data)
+const order = [...Array(pageCount).keys()]
+order.splice(to, 0, ...order.splice(from, 1))
+const moved = await selectPages(data, order)
+```
+
+Each occurrence of a page is a separate page that shares the content and
+the resources. Links point at the first occurrence of a page. The form
+fields of a later occurrence get new names (`_2`, `_3`, ...), so they keep
+separate values. Set `formFields: 'join'` to make them one field.
+
+## Rotate pages
+
+With pdf-lib, `setRotation` sets the rotation of a page. To turn a page, add
+the angle to its current rotation:
+
+```js
+import { PDFDocument, degrees } from 'pdf-lib'
+
+const doc = await PDFDocument.load(data)
+for (const i of [0, 2]) {
+  const page = doc.getPage(i)
+  page.setRotation(degrees((page.getRotation().angle + 90) % 360))
+}
+const bytes = await doc.save()
+```
+
+With `@swc/anyformat-pdf`:
+
+```js
+import { rotatePages } from '@swc/anyformat-pdf'
+
+const bytes = await rotatePages(data, 90, { pages: [0, 2] })
+```
+
+The angles are in degrees, clockwise, and a multiple of 90. By default,
+`rotatePages` adds the angle to the current rotation of each page. Set
+`mode: 'set'` to set the rotation, as `setRotation` does:
+
+```js
+// page.setRotation(degrees(0)) on every page
+const upright = await rotatePages(data, 0, { mode: 'set' })
+```
+
+Without `pages`, `rotatePages` rotates every page. To give each page its own
+angle in one call, pass an object, a `Map`, or an array:
+
+```js
+const bytes = await rotatePages(data, { 0: 90, 3: 180, [-1]: -90 })
+```
+
+Pass the angle as a number, not as a `degrees()` object. A `degrees()`
+object fails with `ERR_INVALID_ARG_VALUE` and a hint.
+
+## Read the page count, sizes, and rotations
+
+With pdf-lib:
+
+```js
+const doc = await PDFDocument.load(data)
+console.log(doc.getPageCount())
+for (const page of doc.getPages()) {
+  const { width, height } = page.getSize()
+  console.log(width, height, page.getRotation().angle)
+}
+```
+
+With `@swc/anyformat-pdf`:
+
+```js
+import { readPdfInfo } from '@swc/anyformat-pdf'
+
+const info = await readPdfInfo(data)
+console.log(info.pageCount)
+for (const page of info.pages) {
+  const { width, height } = page.mediaBox
+  console.log(width, height, page.rotation)
+}
+```
+
+`readPdfInfo` does not decode the content of the pages.
+`readPdfInfoSync('file.pdf').pageCount` counts the pages of a file in one
+line.
+
+`getSize()` of pdf-lib gives the size of the media box. `page.width` and
+`page.height` of `readPdfInfo` are different values: they are the size of
+the crop box after the rotation, as a viewer shows the page. For a page with
+`/Rotate 90`, `width` is the height of the crop box. Use `page.mediaBox` to
+get the values of `getSize()`.
+
+| pdf-lib                             | `PdfPageInfo` of `readPdfInfo`                            |
+| ----------------------------------- | --------------------------------------------------------- |
+| `page.getSize()`                    | `{ width, height }` of `page.mediaBox`                    |
+| `page.getWidth()`, `getHeight()`    | `page.mediaBox.width`, `page.mediaBox.height`             |
+| `page.getMediaBox()`                | `page.mediaBox`                                           |
+| `page.getCropBox()`                 | `page.cropBox`                                            |
+| `page.getBleedBox()`                | `page.bleedBox`                                           |
+| `page.getTrimBox()`                 | `page.trimBox`                                            |
+| `page.getArtBox()`                  | `page.artBox`                                             |
+| `page.node.TrimBox() !== undefined` | `page.definedBoxes.includes('trim')`                      |
+| `page.getRotation().angle`          | `page.rotation`                                           |
+| No equivalent                       | `page.width`, `page.height`: the size that a viewer shows |
+| No equivalent                       | `page.userUnit`                                           |
+
+A box has `x`, `y`, `width`, and `height`, as the boxes of pdf-lib. See
+[Differences](#differences) for the values that can differ.
+
+## Encrypted files
+
+pdf-lib 1.17.1 does not decrypt files. `PDFDocument.load` throws
+``Input document to `PDFDocument.load` is encrypted`` for each encrypted
+file, also for a file that opens without a password and only restricts
+permissions. With `ignoreEncryption: true`, pdf-lib loads the file, but it
+does not decrypt the content, so the pages of the output can be blank or
+damaged.
+
+The functions of `@swc/anyformat-pdf` decrypt the file. Without a password,
+they try the empty password, so a file that only restricts permissions opens
+without a password. The output is not encrypted:
+
+```js
+// pdf-lib: PDFDocument.load(data, { ignoreEncryption: true })
+const bytes = await mergePdfs([restricted, other])
+```
+
+The functions do not enforce the permissions of a file. If your application
+used the error of pdf-lib to reject encrypted files, check `encrypted`:
+
+```js
+const { encrypted } = await readPdfInfo(data) // rejects when a password is needed
+if (encrypted) throw new Error('Encrypted files are not accepted')
+```
+
+With @cantoo/pdf-lib, you give the password to `load`. With
+`@swc/anyformat-pdf`, give it in the `password` option, or in the
+`password` of a part of `mergePdfs`:
+
+```js
+// @cantoo/pdf-lib: PDFDocument.load(data, { password: 'secret' })
+const split = await splitPdf(data, { password: 'secret' })
+const merged = await mergePdfs([{ data: locked, password: 'secret' }, plain])
+```
+
+The functions accept the user password and the owner password. A wrong
+password fails with `ERR_PDF_PASSWORD`. @cantoo/pdf-lib throws an `Error`
+with the message `Password incorrect`. To ask for a password only when the
+file needs one:
+
+```js
+import { readPdfInfo, removePages } from '@swc/anyformat-pdf'
+
+let password
+try {
+  await readPdfInfo(data)
+} catch (e) {
+  if (e.code !== 'ERR_PDF_PASSWORD') throw e
+  password = await askForPassword()
+}
+const bytes = await removePages(data, 0, { password })
+```
+
+`readPdfInfo` without a password answers both questions: it rejects with
+`ERR_PDF_PASSWORD` when the file needs a password, and `encrypted` is `true`
+when the file is encrypted but opens without a password.
+
+To write a decrypted copy of a file with all of its pages and data:
+
+```js
+const decrypted = await selectPages(data, {}, { password: 'secret' })
+```
+
+A string password works for files of @cantoo/pdf-lib, also for a password
+with characters that are not ASCII. To use the bytes of a password as they
+are, pass a `Uint8Array`.
+
+## Several changes to one file
+
+Each call parses its input and writes a complete file. To make several
+changes, give the output of one call to the next call:
+
+```js
+// Remove the first page, then rotate the new first page.
+const removed = await removePages(data, 0)
+const bytes = await rotatePages(removed, 90, { pages: 0 })
+```
+
+To do the work in one pass, use `mergePdfs` with `base` and parts with
+`rotate`. The parts select the pages that stay, and `rotate` turns them:
+
+```js
+// pdf-lib: removePage(0), then setRotation on the new pages 0 and 2.
+const bytes = await mergePdfs(
+  [
+    { data, pages: 1, rotate: 90 },
+    { data, pages: 2 },
+    { data, pages: 3, rotate: 180 },
+    { data, pages: { start: 4 } },
+  ],
+  { base: 0 },
+)
+```
+
+## Use both packages
+
+The output of `@swc/anyformat-pdf` is a normal PDF file. Load it with
+pdf-lib for the tasks that `@swc/anyformat-pdf` does not do, for example to
+fill a form or to set the title:
+
+```js
+import { PDFDocument } from 'pdf-lib'
+import { mergePdfs } from '@swc/anyformat-pdf'
+
+const merged = await mergePdfs([coverForm, applicationForm], { base: 1 })
+const doc = await PDFDocument.load(merged)
+doc.getForm().getTextField('Name').setText('Ada')
+doc.setTitle('Application')
+const bytes = await doc.save()
+```
+
+The merged form has the fields of both inputs, so pdf-lib can fill them.
+The fields of the base document keep their names. A field of another input
+with the same name gets a new name, for example `Name_2`.
+
+## API mapping
+
+| pdf-lib                                                   | `@swc/anyformat-pdf`                                                           |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `PDFDocument.load(bytes)`                                 | No step. Give the bytes or the path to each function                           |
+| `PDFDocument.load(base64)`                                | `Buffer.from(base64, 'base64')`. A string is a path                            |
+| `PDFDocument.load(bytes, { ignoreEncryption: true })`     | No option. The empty password is tried by default                              |
+| `PDFDocument.load(bytes, { password })` (@cantoo/pdf-lib) | `{ password }` in the options, or `password` of a part                         |
+| `PDFDocument.load(bytes, { updateMetadata: false })`      | No option. The functions do not change the metadata                            |
+| `PDFDocument.create()` and `copyPages` for each file      | `mergePdfs(inputs)`                                                            |
+| `copyPages(src, indices)` into a new document             | `mergePdfs([{ data, pages }])`, or `selectPages(data, pages)` to keep the data |
+| `addPage(page)` of a copied page                          | An input or a part of `mergePdfs`                                              |
+| `insertPage(index, page)`                                 | `mergePdfs` with parts and `base`                                              |
+| `removePage(index)`                                       | `removePages(data, indices)`                                                   |
+| `copyPages(doc, [i])` and `insertPage` (duplicate)        | `selectPages(data, [{ end: i + 1 }, i, { start: i + 1 }])`                     |
+| `getPageCount()`                                          | `(await readPdfInfo(data)).pageCount`                                          |
+| `getPages()`, `getPage(i)`                                | `(await readPdfInfo(data)).pages`, `.pages[i]`                                 |
+| `getPageIndices()`                                        | `[...Array(pageCount).keys()]`, or a range `{}` for all pages                  |
+| `page.setRotation(degrees(angle))`                        | `rotatePages(data, angle, { pages: i, mode: 'set' })`                          |
+| `setRotation` with the current angle added                | `rotatePages(data, angle, { pages: i })`                                       |
+| `page.getRotation().angle`                                | `page.rotation` of `readPdfInfo`                                               |
+| `isEncrypted`                                             | `encrypted` of `readPdfInfo`, which rejects when a password is needed          |
+| `save()`                                                  | The return value of each function, a `Buffer`                                  |
+| `save({ useObjectStreams: false })`                       | `{ objectStreams: false }`                                                     |
+| `save({ addDefaultPage })`                                | No option. The functions never add a blank page                                |
+| `saveAsBase64({ dataUri: true })`                         | `'data:application/pdf;base64,' + bytes.toString('base64')`                    |
+| `encrypt(...)` (@cantoo/pdf-lib)                          | No replacement. The output is not encrypted                                    |
+| `EncryptedPDFError`                                       | An error with `code` `ERR_PDF_PASSWORD`, only when a password is needed        |
+| An error of the parser                                    | An error with `code` `ERR_PDF_PARSE`                                           |
+| `` `index` must be at least 0 and at most ... ``          | An error with `code` `ERR_PDF_PAGE_INDEX`, with `page` and `pageCount`         |
+
+The package does not export error classes. Check the `code` property of the
+error. A path that cannot be read fails with the errno name as `code`, for
+example `ENOENT`, and the path in `path`. In `mergePdfs`, `input` is the
+index of the input that caused the error.
+
+## Differences
+
+- **Document data of a merge.** `mergePdfs` copies the outline items, the
+  named destinations, the page labels, and the form fields of the copied
+  pages. pdf-lib copies the pages with their annotations only: the form
+  fields are not in the form of the new document, and the links to named
+  destinations do not work. When two inputs have form fields with the same
+  name, the later field gets a new name, for example `Name_2`, so that the
+  fields keep separate values.
+- **Metadata.** pdf-lib sets the producer, the creator, and the dates of
+  each file that it saves, unless you set `updateMetadata: false`. The
+  functions of `@swc/anyformat-pdf` do not change the metadata. Without
+  `base`, the output of `mergePdfs` and `splitPdf` has no document
+  information dictionary.
+- **Page size.** `page.width` and `page.height` are the size of the crop box
+  after the rotation, times `userUnit`. `getSize()` is the size of the media
+  box. See
+  [Read the page count, sizes, and rotations](#read-the-page-count-sizes-and-rotations).
+- **Box values.** The boxes of `readPdfInfo` are normalized, so `width` and
+  `height` are never negative. The crop, bleed, trim, and art boxes are
+  intersected with the media box. A box that is missing or invalid has its
+  default value: the media box for the crop box, and the crop box for the
+  other boxes. pdf-lib gives the values of the file.
+- **Inherited boxes.** `readPdfInfo` reads the bleed, trim, and art boxes
+  also from a `/Pages` node above the page, as MuPDF does. pdf-lib reads
+  only the media box, the crop box, and the rotation from a `/Pages` node,
+  as the PDF specification says. A copied page gets each inherited box
+  written on it.
+- **Rotation values.** pdf-lib gives the `/Rotate` value of the file, for
+  example -90 or 450. `rotation` is always 0, 90, 180, or 270. A value that
+  is not a multiple of 90 is divided by 90 and truncated toward zero, as
+  Chrome (PDFium) does: 45 is read as 0, and 135 as 90.
+- **Page count.** pdf-lib does not count a page dictionary that has no
+  `/Type /Page` entry. `readPdfInfo` counts it, as qpdf and Chrome (PDFium)
+  do. So the page count can be larger than the count of pdf-lib.
+- **Damaged files.** The parser repairs a damaged cross-reference table,
+  as most viewers do. Some files that pdf-lib cannot load open without an
+  error. `repaired` of `readPdfInfo` is `true` for such a file, so you can
+  reject or flag it.
+- **No pages.** pdf-lib adds a blank page when it saves a document with no
+  pages. The functions never add a page. `mergePdfs` fails with
+  `ERR_INVALID_ARG_VALUE` when the inputs give no pages.
+- **Object streams.** pdf-lib writes object streams by default, also for a
+  PDF/A-1 file, which must not have them. `selectPages`, `removePages`,
+  `rotatePages`, and `mergePdfs` with `base` keep the layout of the input:
+  a file without object streams stays without them. A new document, for
+  example from `mergePdfs` without `base`, has object streams. Set
+  `objectStreams` to choose.
+- **Header version.** pdf-lib writes `%PDF-1.7`. The output of
+  `@swc/anyformat-pdf` has the highest version of the inputs, and at least
+  1.5 when it has object streams. Set `version` to write another version.
+- **Same output for the same input.** pdf-lib writes the current date into
+  each file. The functions write the same bytes for the same inputs and
+  options.
+- **Signature contents.** @cantoo/pdf-lib decrypts the `/Contents` of a
+  signature dictionary, which the PDF specification does not encrypt. The
+  functions copy it unchanged. The output is a complete new file, not an
+  incremental update, so the signatures of the input are not valid in it.
