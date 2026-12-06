@@ -124,10 +124,10 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     stream.set_sample_frames(u64::from(common.sample_frames) * frames_per_count);
     if is_pcm {
         // Each sample point takes whole bytes, for example 3 bytes for 20
-        // bits.
+        // bits. Round in u32: a sample size near u16::MAX rounds to 65536.
         let bits = match codec {
             Some(Codec::Alaw | Codec::Ulaw) => 8,
-            _ => common.bits_per_sample.div_ceil(8) * 8,
+            _ => u32::from(common.bits_per_sample).div_ceil(8) * 8,
         };
         stream.bitrate =
             bitrate(f64::from(sample_rate) * f64::from(common.channels) * f64::from(bits));
@@ -232,6 +232,12 @@ mod tests {
         let info = read_info(&file(b"AIFF", &comm, &[]), &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.bits_per_sample, Some(20));
         assert_eq!(info.bitrate, Some(44_100 * 24));
+
+        // A sample size that rounds up past u16::MAX does not overflow.
+        comm[6..8].copy_from_slice(&65_535u16.to_be_bytes());
+        let info = read_info(&file(b"AIFF", &comm, &[]), &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.bits_per_sample, Some(65_535));
+        assert_eq!(info.bitrate, Some(44_100 * 65_536));
     }
 
     #[test]
