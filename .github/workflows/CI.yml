@@ -86,10 +86,14 @@ jobs:
       - uses: ./.github/actions/setup
       # `python-version` sets `UV_PYTHON`. turbo.json adds `UV_PYTHON` to
       # the task hashes, so the Turborepo cache keeps the results of each
-      # Python apart.
+      # Python apart. When the Turborepo cache has the results of all tasks,
+      # uv does not run. If no uv cache was restored, the cache directory
+      # then does not exist, and `ignore-nothing-to-cache` stops the post
+      # step from failing.
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python }}
+          ignore-nothing-to-cache: true
       - run: pnpm turbo run test --filter='./bindings/python/*'
 
   docs:
