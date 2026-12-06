@@ -15,6 +15,7 @@ test = false
 
 [dependencies]
 anyformat = { workspace = true }
+anyformat_napi = { workspace = true }
 anyformat_image = { workspace = true }
 napi = { workspace = true }
 napi-derive = { workspace = true }

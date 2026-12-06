@@ -26,6 +26,7 @@ version = "0.2.0"
 dependencies = [
  "anyformat",
  "anyformat_audio",
+ "anyformat_napi",
  "napi",
  "napi-build",
  "napi-derive",
@@ -50,6 +51,7 @@ name = "anyformat_font_node"
 version = "0.2.0"
 dependencies = [
  "anyformat",
+ "anyformat_napi",
  "napi",
  "napi-build",
  "napi-derive",
@@ -81,6 +83,7 @@ version = "0.2.0"
 dependencies = [
  "anyformat",
  "anyformat_image",
+ "anyformat_napi",
  "napi",
  "napi-build",
  "napi-derive",
@@ -97,10 +100,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyformat_napi"
+version = "0.2.0"
+dependencies = [
+ "napi",
+]
+
+[[package]]
 name = "anyformat_node"
 version = "0.2.0"
 dependencies = [
  "anyformat",
+ "anyformat_napi",
  "napi",
  "napi-build",
  "napi-derive",
@@ -115,6 +126,7 @@ name = "anyformat_office_node"
 version = "0.2.0"
 dependencies = [
  "anyformat",
+ "anyformat_napi",
  "napi",
  "napi-build",
  "napi-derive",
@@ -138,6 +150,7 @@ name = "anyformat_pdf_node"
 version = "0.2.0"
 dependencies = [
  "anyformat",
+ "anyformat_napi",
  "napi",
  "napi-build",
  "napi-derive",
@@ -170,6 +183,7 @@ name = "anyformat_video_node"
 version = "0.2.0"
 dependencies = [
  "anyformat",
+ "anyformat_napi",
  "napi",
  "napi-build",
  "napi-derive",

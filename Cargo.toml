@@ -22,13 +22,14 @@ members = [
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/swc-project/anyformat"
-rust-version = "1.100"
+rust-version = "1.101"
 version = "0.2.0"
 
 [workspace.dependencies]
 anyformat = { path = "crates/anyformat" }
 anyformat_audio = { path = "crates/anyformat_audio" }
 anyformat_image = { path = "crates/anyformat_image" }
+anyformat_napi = { path = "crates/anyformat_napi" }
 
 crc32fast = "1.4"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

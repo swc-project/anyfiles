@@ -20,6 +20,11 @@ Instructions for the crates in `crates/`. Also read the
   `anyformat_image` and `anyformat_audio` have code; the other family crates
   are empty. A family crate that needs the format enum depends on
   `anyformat`.
+- `anyformat_napi` holds the Rust helpers that every Node.js binding shares,
+  for example the panic handling. It is not a format family. It depends on
+  napi, so it sets `test = false` like the binding crates: a test binary
+  cannot link without Node.js. Test it through the tests of the Node.js
+  packages. See [`../bindings/node/AGENTS.md`](../bindings/node/AGENTS.md).
 
 ## Rules
 
@@ -30,9 +35,10 @@ Instructions for the crates in `crates/`. Also read the
   sets `publish = false`. Add new dependencies to `[workspace.dependencies]` in
   the root `Cargo.toml`, and refer to them with `{ workspace = true }`.
 - Keep the code compatible with the `rust-version` in the root `Cargo.toml`
-  (1.100). `rust-toolchain.toml` selects Rust 1.100.1. When you change the
-  toolchain version, also change `rust-version`, so that the MSRV is the same
-  minor release as the toolchain.
+  (1.101). `rust-toolchain.toml` selects the nightly toolchain
+  `nightly-2026-10-08` (Rust 1.101.0-nightly). When you change the toolchain,
+  use a dated nightly, and also change `rust-version` to the minor release of
+  that nightly.
 - Parsing code must not panic on any input. Use the checked readers of
   `anyformat` (`read_u32_be`, `read_u32_le`, `read_u16_le`, `read_fourcc`) or
   `slice::get`. Do not index a slice with an offset that

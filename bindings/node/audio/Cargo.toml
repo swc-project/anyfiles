@@ -16,6 +16,7 @@ test = false
 [dependencies]
 anyformat = { workspace = true }
 anyformat_audio = { workspace = true }
+anyformat_napi = { workspace = true }
 napi = { workspace = true }
 napi-derive = { workspace = true }
 

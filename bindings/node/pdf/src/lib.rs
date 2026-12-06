@@ -5,6 +5,7 @@
 use std::io;
 
 use anyformat::source::errno_name;
+use anyformat_napi::{PanicSafe, async_task};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -20,7 +21,7 @@ fn header_prefix(data: &[u8]) -> Vec<u8> {
 }
 
 /// Returns `true` when `data` starts with a PDF file header.
-#[napi]
+#[napi(catch_unwind)]
 pub fn is_pdf_sync(data: &[u8]) -> bool {
     anyformat::pdf::detect(data).is_some()
 }
@@ -45,9 +46,9 @@ impl Task for IsPdfTask {
 /// Returns `true` when `data` starts with a PDF file header, on the thread
 /// pool. Copies only the first 1031 bytes, so the caller can change `data`
 /// after the call.
-#[napi(ts_return_type = "Promise<boolean>")]
-pub fn is_pdf(data: &[u8]) -> AsyncTask<IsPdfTask> {
-    AsyncTask::new(IsPdfTask {
+#[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
+pub fn is_pdf(data: &[u8]) -> AsyncTask<PanicSafe<IsPdfTask>> {
+    async_task(IsPdfTask {
         prefix: header_prefix(data),
     })
 }
@@ -56,7 +57,7 @@ pub fn is_pdf(data: &[u8]) -> AsyncTask<IsPdfTask> {
 ///
 /// Returns `null` when the first 1024 bytes of `data` do not contain a PDF
 /// header.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_version_sync(data: &[u8]) -> Option<String> {
     anyformat::pdf::detect_version(data).map(|version| version.to_string())
 }
@@ -84,9 +85,9 @@ impl Task for DetectVersionTask {
 ///
 /// Returns `null` when the first 1024 bytes of `data` do not contain a PDF
 /// header.
-#[napi(ts_return_type = "Promise<string | null>")]
-pub fn detect_version(data: &[u8]) -> AsyncTask<DetectVersionTask> {
-    AsyncTask::new(DetectVersionTask {
+#[napi(catch_unwind, ts_return_type = "Promise<string | null>")]
+pub fn detect_version(data: &[u8]) -> AsyncTask<PanicSafe<DetectVersionTask>> {
+    async_task(DetectVersionTask {
         prefix: header_prefix(data),
     })
 }
@@ -111,7 +112,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
 
 /// Returns `true` when the file at `path` starts with a PDF file header.
 /// Reads only the first 1031 bytes.
-#[napi]
+#[napi(catch_unwind)]
 pub fn is_pdf_file_sync(env: Env, path: String) -> Result<bool> {
     anyformat::pdf::detect_file(&path)
         .map(|format| format.is_some())
@@ -137,9 +138,9 @@ impl Task for IsPdfFileTask {
 
 /// Returns `true` when the file at `path` starts with a PDF file header, on
 /// the thread pool. Reads only the first 1031 bytes.
-#[napi(ts_return_type = "Promise<boolean>")]
-pub fn is_pdf_file(path: String) -> AsyncTask<IsPdfFileTask> {
-    AsyncTask::new(IsPdfFileTask { path })
+#[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
+pub fn is_pdf_file(path: String) -> AsyncTask<PanicSafe<IsPdfFileTask>> {
+    async_task(IsPdfFileTask { path })
 }
 
 /// Reads the version, for example `"1.7"`, from the PDF header of the file at
@@ -147,7 +148,7 @@ pub fn is_pdf_file(path: String) -> AsyncTask<IsPdfFileTask> {
 ///
 /// Returns `null` when the first 1024 bytes of the file do not contain a PDF
 /// header.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_version_file_sync(env: Env, path: String) -> Result<Option<String>> {
     anyformat::pdf::detect_version_file(&path)
         .map(|version| version.map(|version| version.to_string()))
@@ -178,7 +179,7 @@ impl Task for DetectVersionFileTask {
 ///
 /// Returns `null` when the first 1024 bytes of the file do not contain a PDF
 /// header.
-#[napi(ts_return_type = "Promise<string | null>")]
-pub fn detect_version_file(path: String) -> AsyncTask<DetectVersionFileTask> {
-    AsyncTask::new(DetectVersionFileTask { path })
+#[napi(catch_unwind, ts_return_type = "Promise<string | null>")]
+pub fn detect_version_file(path: String) -> AsyncTask<PanicSafe<DetectVersionFileTask>> {
+    async_task(DetectVersionFileTask { path })
 }
