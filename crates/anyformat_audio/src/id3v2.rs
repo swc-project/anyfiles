@@ -71,6 +71,7 @@ pub(crate) fn parse(
     options: ParseOptions,
 ) -> std::result::Result<Option<ParsedBlock>, TooLarge> {
     let mut budget = Budget {
+        max: options.max_tag_bytes,
         left: options.max_tag_bytes,
         too_large: None,
     };
@@ -86,8 +87,10 @@ pub(crate) fn parse(
 /// frames share one budget, so that a small tag cannot fill the memory
 /// with many compressed frames.
 struct Budget {
+    max: u64,
     left: u64,
-    /// The size of the decompressed data when the budget ran out.
+    /// The size of the decompressed data of all the frames when the budget
+    /// ran out. It is larger than `max`.
     too_large: Option<u64>,
 }
 
@@ -248,7 +251,7 @@ fn frame_data<'a>(
             .ok()?;
         let len = out.len() as u64;
         if len > budget.left {
-            budget.too_large = Some(len);
+            budget.too_large = Some(budget.max - budget.left + len);
             return None;
         }
         budget.left -= len;
@@ -705,8 +708,13 @@ pub(crate) mod tests {
         assert!(parse(&data, exact).is_ok());
 
         // The frames of a tag share the limit.
+        // The error has the size of all the frames, so that the caller can
+        // compare it with the limit.
         let data = tag(4, &[f.clone(), f], 0);
-        assert!(parse(&data, exact).is_err());
+        assert_eq!(
+            parse(&data, exact).unwrap_err(),
+            TooLarge(text.len() as u64 + 1)
+        );
         let both = ParseOptions {
             max_tag_bytes: text.len() as u64 * 2,
             ..OPTIONS
