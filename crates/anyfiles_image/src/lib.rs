@@ -29,7 +29,7 @@ use anyfiles::image::{ImageFormat, detect, detect_prefix_len};
 pub use codec::{
     DEFAULT_MAX_PIXELS, DecodeOptions, DecodedImage, EncodeOptions, FormatDetails, FormatSupport,
     ImageInfo, Orientation, ReadInfoOptions, decode, decode_file, decode_source, encode,
-    format_support, read_info, read_info_file, read_info_source,
+    encode_indexed, format_support, read_info, read_info_file, read_info_source,
 };
 pub use error::{CompareInput, Dimensions, ImageError, Operation};
 pub use io::{ImageInput, ImageOutput, LoadedImage, OutputImage};

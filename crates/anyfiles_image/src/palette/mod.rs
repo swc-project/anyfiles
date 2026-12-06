@@ -9,9 +9,11 @@
 #![allow(dead_code)]
 
 mod color;
+mod indexed;
 mod sample;
 #[cfg(test)]
 pub(crate) mod test_support;
 
 pub use color::{Color, PaletteColor, WEB_PALETTE, hsl, proportions};
+pub use indexed::{IndexedImage, remap_palette};
 pub use sample::{FractionRect, Posterize, Region, Sample, SampleOptions};

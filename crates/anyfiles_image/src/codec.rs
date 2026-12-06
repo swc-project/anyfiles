@@ -7,6 +7,7 @@ use anyfiles::source::{ByteSource, FileSource, read_prefix, read_to};
 
 use crate::error::{Dimensions, ImageError, Operation};
 use crate::jpeg::{JpegDetails, JpegEncodeOptions};
+use crate::palette::IndexedImage;
 use crate::png::{PngDecodeOptions, PngDetails, PngEncodeOptions};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 use crate::{ImageFormat, detect, detect_prefix_len};
@@ -321,6 +322,22 @@ pub fn encode(image: RawImageRef<'_>, options: &EncodeOptions) -> Result<Vec<u8>
     match options {
         EncodeOptions::Png(options) => crate::png::encode(image, options),
         EncodeOptions::Jpeg(options) => crate::jpeg::encode(image, options),
+    }
+}
+
+/// Encodes an indexed image in the format that `options` selects.
+///
+/// A PNG file is indexed by default
+/// ([`PngEncodeColorType::Indexed`](crate::png::PngEncodeColorType::Indexed)) and
+/// keeps the palette and its order; another PNG color type and the other
+/// formats encode the RGBA pixels, as [`encode`] does.
+pub fn encode_indexed(
+    image: &IndexedImage,
+    options: &EncodeOptions,
+) -> Result<Vec<u8>, ImageError> {
+    match options {
+        EncodeOptions::Png(options) => crate::png::encode_indexed(image, options),
+        _ => encode(image.to_raw()?.as_ref(), options),
     }
 }
 
