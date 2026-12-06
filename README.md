@@ -139,7 +139,7 @@ published to npm.
 
 Requirements:
 
-- A stable Rust toolchain (see `rust-toolchain.toml`)
+- Rust 1.100.1, which `rust-toolchain.toml` selects
 - Node.js 18 or later and pnpm
 - uv, for the Python bindings
 - [Git LFS](https://git-lfs.com), for the binary sample files
