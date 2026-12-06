@@ -56,6 +56,8 @@ Other values, for example `1`, have no effect.
   and later.
 - `SharedArrayBuffer` and worker threads. The WebAssembly build runs its thread
   pool in worker threads.
+- WebAssembly SIMD (`simd128`). The WebAssembly build uses SIMD instructions.
+  All supported Node.js versions have it.
 
 Node.js prints `ExperimentalWarning: WASI is an experimental feature` when the
 package loads the WebAssembly build.

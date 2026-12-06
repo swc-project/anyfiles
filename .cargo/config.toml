@@ -10,3 +10,13 @@
 # still falls back to the abi3 configuration, because the `abi3-py310`
 # feature is enabled.
 PYO3_BUILD_EXTENSION_MODULE = "1"
+
+# Enable the WebAssembly SIMD instructions (simd128) for the WebAssembly
+# builds. `fearless_simd` cannot detect CPU features at runtime on
+# WebAssembly, so without this flag it uses only scalar code. Every runtime
+# that the WebAssembly build supports (Node.js 20.19 and later) has simd128.
+#
+# A `RUSTFLAGS` environment variable replaces these flags. If you set it for a
+# WebAssembly build, add `-C target-feature=+simd128` to it.
+[target.'cfg(target_arch = "wasm32")']
+rustflags = ["-C", "target-feature=+simd128"]

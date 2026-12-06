@@ -53,7 +53,8 @@ Instructions for the crates in `crates/`. Also read the
   selects SSE2, SSE4.2, AVX2, or AVX-512. Get the level with `Level::new()`,
   and run the SIMD code with `dispatch!`. On AArch64 it uses NEON. On
   WebAssembly it cannot detect features at runtime: it uses SIMD only when
-  the build enables the `simd128` target feature. Add it to
+  the build enables the `simd128` target feature. `.cargo/config.toml`
+  enables `simd128` for all `wasm32` targets. Add `fearless_simd` to
   `[workspace.dependencies]` like other dependencies.
 - In `anyformat`, put a detection helper at the crate level only when more
   than one family needs it. Keep a family-specific helper in a private
