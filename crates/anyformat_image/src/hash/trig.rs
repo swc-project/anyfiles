@@ -10,7 +10,9 @@
 //! few of these arguments, glibc does not return the correctly rounded
 //! result. `glibc_trig.rs` lists the results of glibc 2.39 on x86-64 for
 //! these arguments, so that the DCT gives the same bits as SciPy on the
-//! reference platform. `tests/fixtures/imagehash/generate.py` makes that
+//! reference platform. glibc selects another implementation of `sin` and
+//! `cos` for a CPU without FMA. The table holds the results of the FMA
+//! implementation. `tests/fixtures/imagehash/generate.py` makes that
 //! file.
 
 #[path = "glibc_trig.rs"]

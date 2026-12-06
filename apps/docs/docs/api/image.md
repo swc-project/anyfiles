@@ -1600,13 +1600,16 @@ the same `hash(h)`.
 For a raw image, the result is the same as imagehash for the Pillow image
 `Image.frombytes("RGBA", (width, height), data)`. The tests compare more
 than 400 hashes of sample images with imagehash 4.3.2, Pillow 13.0,
-SciPy 1.18, PyWavelets 1.10, and NumPy 2.5 on x86-64 Linux.
+SciPy 1.18, PyWavelets 1.10, and NumPy 2.5 on x86-64 Linux with glibc 2.39,
+on a CPU with FMA.
 
 - The function follows the integer and floating-point arithmetic of these
   libraries, also for images with flat areas, where many coefficients are
   exactly equal to the median. Other versions of Pillow and SciPy can give
   other bits for some images, because their arithmetic can change between
-  versions. SciPy on other platforms can also round differently.
+  versions. SciPy on other platforms can also round differently. glibc has
+  another `sin` and `cos` for CPUs without FMA, so SciPy on such a CPU can
+  give other bits for flat images.
 - The function gives the same bits on every platform, also in the
   WebAssembly build. It does not use the `sin` and `cos` of the platform,
   which round differently on different platforms.
