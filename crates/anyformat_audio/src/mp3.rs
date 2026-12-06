@@ -390,8 +390,8 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     Ok(stream)
 }
 
-/// Counts the frames from `start` to `end`. Skips the data that is not a
-/// frame, for example a tag in a file that was joined from two files.
+/// Counts the complete frames from `start` to `end`. Skips the data that is
+/// not a frame, for example a tag in a file that was joined from two files.
 fn count_frames(
     cx: &mut Context<'_, '_>,
     first: &FrameHeader,
@@ -404,6 +404,10 @@ fn count_frames(
     let mut frames = 0;
     while pos + 4 <= end {
         if let Some(len) = frame_len_at(cx, first, free_base, pos)? {
+            // A frame that the end of the audio cuts is not counted.
+            if pos + len > end {
+                break;
+            }
             frames += 1;
             pos += len;
             continue;
@@ -541,6 +545,11 @@ pub(crate) mod tests {
         let info = read_info(&data, &exact).unwrap();
         assert_eq!(info.sample_frames, Some(200 * 1152));
         assert_eq!(info.duration, Some(200.0 * 1152.0 / 44100.0));
+
+        // The header of a frame that the end of the file cuts.
+        data.extend(HEADER);
+        let info = read_info(&data, &exact).unwrap();
+        assert_eq!(info.sample_frames, Some(200 * 1152));
     }
 
     #[test]
