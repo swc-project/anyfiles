@@ -17,9 +17,9 @@ family also has the constant `formatSupport` (`FORMAT_SUPPORT` in Python).
 The `anyformat` package detects the format of a file of any family. It is one
 package for Node.js and one package for Python, like a family.
 
-| Package                   | Node.js                                 | Python                        |
-| ------------------------- | --------------------------------------- | ----------------------------- |
-| [Any format](./anyformat) | `detect`, `supportedFormats` (constant) | `detect`, `SUPPORTED_FORMATS` |
+| Package                   | Node.js                                                                                      | Python                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [Any format](./anyformat) | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats` (constant) | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `SUPPORTED_FORMATS` |
 
 ## Input
 

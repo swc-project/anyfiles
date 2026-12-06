@@ -91,6 +91,10 @@ the file:
   identifies the format. This is usually in the first few kilobytes.
 - An audio file with an ID3v2 tag needs the whole tag and a few bytes after it.
 
+[`detectPrefixLenSync`](#detectprefixlensync) tells how many leading bytes
+`detect` needs for a file. [`detectFile`](#detectfile) and
+[`detectStream`](#detectstream) read only these bytes.
+
 ## `detect`
 
 Identifies the format of `data` from its leading bytes. Returns `null` in
@@ -153,6 +157,159 @@ anyformat_core.detect(Path("photo.jpg").read_bytes())
 
 anyformat_core.detect(Path("photo.jpg").read_bytes(), families=["audio", "video"])
 # => None
+```
+
+## `detectFile`
+
+Identifies the format of the file at `path`. The function reads only the
+leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, not
+the whole file. The result is the same as the result of `detect` on the bytes
+of the file, with the same `families` option. Returns `null` in Node.js and
+`None` in Python when the format is not recognized.
+
+### Node.js
+
+```ts
+function detectFile(
+  path: string | URL,
+  options?: { families?: readonly Family[] | null } | null,
+): Promise<DetectedFile | null>
+function detectFileSync(
+  path: string | URL,
+  options?: { families?: readonly Family[] | null } | null,
+): DetectedFile | null
+```
+
+```js
+import { detectFile } from '@swc/anyformat'
+
+await detectFile('upload.bin')
+// => { family: 'image', format: 'jpeg', mimeType: 'image/jpeg', extensions: ['jpg', 'jpeg'] }
+
+await detectFile('upload.bin', { families: ['audio', 'video'] })
+// => null
+```
+
+`detectFile` reads the file and detects the format on the libuv thread pool.
+`detectFileSync` blocks the event loop. A `URL` must use the `file:` scheme.
+
+When the file cannot be read, `detectFile` rejects, and `detectFileSync`
+throws, an `Error` with these properties:
+
+- `code`: the Node.js errno name, for example `ENOENT`, `EACCES`, or `EISDIR`,
+  or `ERR_IO` for an error that has no errno name.
+- `path`: the path of the file.
+
+### Python
+
+```python
+def detect_file(
+    path: str | os.PathLike[str], *, families: Sequence[Family] | None = None
+) -> DetectedFile | None
+```
+
+```python
+import anyformat_core
+
+anyformat_core.detect_file("upload.bin")
+# => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
+```
+
+The function releases the GIL while it reads the file. When the file cannot be
+read, it raises the `OSError` subclass of the error, as `open` does, for
+example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
+`filename` attribute of the exception is `path`.
+
+## `detectStream`
+
+Identifies the format of a stream, for example an upload or an HTTP response.
+The function reads only the leading bytes that
+[`detectPrefixLenSync`](#detectprefixlensync) asks for. The `families` option
+is the same as the option of `detect`. With fewer families, the function can
+read fewer bytes.
+
+### Node.js
+
+```ts
+function detectStream(
+  stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+  options?: { families?: readonly Family[] | null } | null,
+): Promise<{ result: DetectedFile | null; stream: ReadableStream<Uint8Array> }>
+```
+
+```js
+import { detectStream } from '@swc/anyformat'
+
+const response = await fetch('https://example.com/file')
+const { result, stream } = await detectStream(response.body)
+// result => { family: 'pdf', format: 'pdf', mimeType: 'application/pdf', extensions: ['pdf'] }
+// stream gives all of the bytes of the response.
+```
+
+The function reads chunks until it has the bytes that `detectPrefixLenSync`
+asks for, or until the input ends. Then it calls `detectSync`. The returned
+`stream` gives all of the bytes of the input, including the bytes that the
+function read, so use the returned stream and not the input stream. The input
+can be a web `ReadableStream` or an async iterable, for example a Node.js
+`Readable`. Each chunk must be a `Uint8Array`, for example a `Buffer`.
+
+### Python
+
+```python
+def detect_stream(
+    f: BinaryIO, *, families: Sequence[Family] | None = None
+) -> DetectedFile | None
+```
+
+```python
+import anyformat_core
+
+with open("upload.bin", "rb") as f:
+    anyformat_core.detect_stream(f)
+    # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
+    # f.tell() is the same as before the call.
+```
+
+`f` must be a seekable binary file object. The function records `f.tell()`,
+reads the bytes that `detect_prefix_len` asks for, and seeks back to the
+recorded position. When `f.seekable()` is false, the function raises
+`io.UnsupportedOperation`. For such an object, read a prefix with
+`detect_prefix_len` and call `detect`:
+
+```python
+data = b""
+while len(data) < anyformat_core.detect_prefix_len(data):
+    chunk = f.read(anyformat_core.detect_prefix_len(data) - len(data))
+    if not chunk:
+        break
+    data += chunk
+anyformat_core.detect(data)
+```
+
+## `detectPrefixLenSync`
+
+Returns the number of leading bytes that `detect` needs to give its final
+result for `data`, the bytes read so far. The value is the largest value of
+`detectPrefixLenSync` of the families in `families`. It can grow when more
+bytes are available, for example for an ID3v2 tag. The maximum value is
+16 MiB. When `families` is empty, the value is 0.
+
+`detectFile` and `detectStream` read the bytes that this function asks for.
+Use it to read a prefix yourself.
+
+### Node.js
+
+```ts
+function detectPrefixLenSync(
+  data: Uint8Array,
+  options?: { families?: readonly Family[] | null } | null,
+): number
+```
+
+### Python
+
+```python
+def detect_prefix_len(data: Buffer, *, families: Sequence[Family] | None = None) -> int
 ```
 
 ## `DetectedFile`
