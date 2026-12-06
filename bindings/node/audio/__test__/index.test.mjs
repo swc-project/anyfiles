@@ -129,7 +129,7 @@ test('readAudioInfoSync reads the stream and the tags of an MP3 file', () => {
   assert.equal(info.layer, 3)
   assert.equal(info.channelMode, 'joint-stereo')
   assert.equal(info.vbrHeader, null)
-  assert.equal(info.md5, null)
+  assert.equal('md5' in info, false)
   assert.deepEqual(info.tags, {
     title: ['Song'],
     artist: ['A', 'B'],
@@ -168,7 +168,7 @@ test('readAudioInfo reads FLAC details', () => {
   assert.equal(info.sampleFrames, 441000)
   assert.equal(info.bitsPerSample, 16)
   assert.equal(info.md5, 'ab'.repeat(16))
-  assert.equal(info.mpegVersion, null)
+  assert.equal('mpegVersion' in info, false)
   assert.deepEqual(info.tags, { title: ['Flac song'], genre: ['Jazz'] })
 })
 

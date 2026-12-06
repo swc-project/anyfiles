@@ -54,7 +54,27 @@ module.exports.formatSupport = Object.freeze(
 )
 module.exports.DEFAULT_MAX_TAG_BYTES = binding.DEFAULT_MAX_TAG_BYTES
 
-module.exports.readAudioInfo = wrap(binding.readAudioInfo, true, checkData, 1, READ_INFO_OPTIONS)
-module.exports.readAudioInfoSync = wrap(binding.readAudioInfoSync, false, checkData, 1, READ_INFO_OPTIONS)
-module.exports.readAudioInfoFile = wrap(binding.readAudioInfoFile, true, checkPath, 1, READ_INFO_OPTIONS)
-module.exports.readAudioInfoFileSync = wrap(binding.readAudioInfoFileSync, false, checkPath, 1, READ_INFO_OPTIONS)
+// The native result has the fields of every format. Remove the fields of
+// the other formats, so that the result has the keys of its type in
+// index.d.ts, as the Python classes do.
+const MP3_KEYS = ['mpegVersion', 'layer', 'channelMode', 'vbrHeader', 'encoder']
+const shapeInfo = (info) => {
+  if (info.format !== 'mp3') {
+    for (const key of MP3_KEYS) delete info[key]
+  }
+  if (info.format !== 'flac') delete info.md5
+  return info
+}
+const shaped = (fn) => (...args) => shapeInfo(fn(...args))
+const shapedAsync = (fn) => (...args) => fn(...args).then(shapeInfo)
+
+module.exports.readAudioInfo = wrap(shapedAsync(binding.readAudioInfo), true, checkData, 1, READ_INFO_OPTIONS)
+module.exports.readAudioInfoSync = wrap(shaped(binding.readAudioInfoSync), false, checkData, 1, READ_INFO_OPTIONS)
+module.exports.readAudioInfoFile = wrap(shapedAsync(binding.readAudioInfoFile), true, checkPath, 1, READ_INFO_OPTIONS)
+module.exports.readAudioInfoFileSync = wrap(
+  shaped(binding.readAudioInfoFileSync),
+  false,
+  checkPath,
+  1,
+  READ_INFO_OPTIONS,
+)
