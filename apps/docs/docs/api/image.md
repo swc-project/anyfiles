@@ -1532,15 +1532,15 @@ with `ERR_INVALID_ARG_VALUE` (Python: `ValueError`).
 `algorithm` is the name of the imagehash function. The defaults are the
 defaults of imagehash.
 
-| `algorithm`        | Options                                                | Bits                                                                               |
-| ------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| `'average_hash'`   | `hashSize`                                             | `hashSize` × `hashSize`. A pixel is brighter than the mean.                        |
-| `'phash'`          | `hashSize`, `highFreqFactor`                           | `hashSize` × `hashSize`. A low frequency of the DCT is greater than the median.    |
-| `'phash_simple'`   | `hashSize`, `highFreqFactor`                           | `hashSize` × `hashSize`. A frequency of the DCT of a row is greater than the mean. |
-| `'dhash'`          | `hashSize`                                             | `hashSize` × `hashSize`. A pixel is brighter than its left neighbor.               |
-| `'dhash_vertical'` | `hashSize`                                             | `hashSize` × `hashSize`. A pixel is brighter than its upper neighbor.              |
-| `'whash'`          | `hashSize`, `imageScale`, `wavelet`, `removeMaxHaarLL` | `hashSize` × `hashSize` with `'haar'`. More with `'db4'`, as in imagehash.         |
-| `'colorhash'`      | `binBits`                                              | 14 × `binBits`. The fractions of black, gray, and colored pixels in hue bins.      |
+| `algorithm`        | Options                                                | Bits                                                                                                                       |
+| ------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `'average_hash'`   | `hashSize`                                             | `hashSize` × `hashSize`. A pixel is brighter than the mean.                                                                |
+| `'phash'`          | `hashSize`, `highFreqFactor`                           | `hashSize` × `hashSize`. A low frequency of the DCT is greater than the median.                                            |
+| `'phash_simple'`   | `hashSize`, `highFreqFactor`                           | `hashSize` × `hashSize`. A frequency of the DCT of a row is greater than the mean.                                         |
+| `'dhash'`          | `hashSize`                                             | `hashSize` × `hashSize`. A pixel is brighter than its left neighbor.                                                       |
+| `'dhash_vertical'` | `hashSize`                                             | `hashSize` × `hashSize`. A pixel is brighter than its upper neighbor.                                                      |
+| `'whash'`          | `hashSize`, `imageScale`, `wavelet`, `removeMaxHaarLL` | `hashSize` × `hashSize` with `'haar'`. With `'db4'`, more when the image scale is larger than `hashSize`, as in imagehash. |
+| `'colorhash'`      | `binBits`                                              | 14 × `binBits`. The fractions of black, gray, and colored pixels in hue bins.                                              |
 
 | Node.js           | Python               | Default  | Description                                                                                                                                                                                |
 | ----------------- | -------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
