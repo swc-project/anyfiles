@@ -7,50 +7,17 @@
 // packages will connect to the public API here.
 
 const binding = require('./binding.js')
-const { invalidType, isUint8Array, streamFunction, toPath } = require('@swc/anyformat-utils')
-
-// The codes that napi-rs gives to an argument of a wrong type.
-const TYPE_ERROR_CODES = new Set([
-  'InvalidArg',
-  'ObjectExpected',
-  'StringExpected',
-  'NameExpected',
-  'FunctionExpected',
-  'NumberExpected',
-  'BooleanExpected',
-  'ArrayExpected',
-  'BigintExpected',
-  'DateExpected',
-  'ArrayBufferExpected',
-])
-
-// Reports an argument of a wrong type as Node.js does: a TypeError with the
-// code ERR_INVALID_ARG_TYPE.
-function normalizeError(error) {
-  if (error instanceof TypeError && error.code === undefined) {
-    error.code = 'ERR_INVALID_ARG_TYPE'
-    return error
-  }
-  if (error instanceof Error && TYPE_ERROR_CODES.has(error.code)) {
-    const typeError = new TypeError(error.message)
-    typeError.code = 'ERR_INVALID_ARG_TYPE'
-    return typeError
-  }
-  return error
-}
-
-// Replaces the stack frames of an error with the frames of the call.
-function withStack(error, stack) {
-  if (error instanceof Error && typeof stack === 'string') {
-    const frames = stack.slice(stack.indexOf('\n'))
-    error.stack = `${error.name}: ${error.message}${frames}`
-  }
-  return error
-}
-
-function invalidOptions(name, value) {
-  return invalidType(name, 'an object', value)
-}
+const {
+  BOOLEAN,
+  NUMBER,
+  STRING,
+  STRINGS,
+  invalidType,
+  isUint8Array,
+  streamFunction,
+  toPath,
+  wrap,
+} = require('@swc/anyformat-utils')
 
 function isPixelData(value) {
   const tag = Object.prototype.toString.call(value)
@@ -111,15 +78,8 @@ function normalizeRect(name, value) {
   return { x, y, width, height }
 }
 
-// The type of each option. The native code checks the values, and these
-// checks give clear messages for values of a wrong type.
-const STRING = { name: 'a string', test: (value) => typeof value === 'string' }
-const NUMBER = { name: 'a number', test: (value) => typeof value === 'number' }
-const BOOLEAN = { name: 'a boolean', test: (value) => typeof value === 'boolean' }
-const STRINGS = {
-  name: 'an array of strings',
-  test: (value) => Array.isArray(value) && value.every((item) => typeof item === 'string'),
-}
+// The types of the options that only this package has. See the schemas of
+// `wrap` in @swc/anyformat-utils.
 const COLOR = {
   name: 'an array of three numbers',
   test: (value) => Array.isArray(value) && Array.from(value).every((item) => typeof item === 'number'),
@@ -148,6 +108,8 @@ const ENCODE_OPTIONS = {
   chromaSubsampling: STRING,
   background: COLOR,
 }
+// An encoded output must name its format.
+const FORMAT_REQUIRED = { format: "a string, for example 'png'" }
 const COMPARE_OPTIONS = {
   algorithm: STRING,
   threshold: NUMBER,
@@ -161,11 +123,11 @@ const COMPARE_OPTIONS = {
   windowSize: NUMBER,
   ignoreMask: PIXEL_MASK,
   decode: DECODE_OPTIONS,
-  diff: { or: STRING, options: ENCODE_OPTIONS },
+  diff: { or: STRING, options: ENCODE_OPTIONS, required: FORMAT_REQUIRED },
   decoded: BOOLEAN,
 }
 const SSIM_OPTIONS = { map: BOOLEAN, decode: DECODE_OPTIONS }
-const OUTPUT = { or: STRING, options: ENCODE_OPTIONS }
+const OUTPUT = { or: STRING, options: ENCODE_OPTIONS, required: FORMAT_REQUIRED }
 const RESIZE_OPTIONS = {
   width: NUMBER,
   height: NUMBER,
@@ -176,84 +138,6 @@ const RESIZE_OPTIONS = {
 }
 const CROP_OPTIONS = { decode: DECODE_OPTIONS, output: OUTPUT }
 const ALPHA_BOUNDS_OPTIONS = { minAlpha: NUMBER, decode: DECODE_OPTIONS }
-
-// Returns a plain copy of an options object for the native function. A
-// property that is null or undefined is left out, so that it has its default
-// value. `name` names the object in error messages, for example
-// "options.decode".
-function normalizeOptions(options, schema, name) {
-  if (options === undefined || options === null) return undefined
-  if (typeof options !== 'object' || Array.isArray(options) || ArrayBuffer.isView(options)) {
-    throw invalidOptions(name.includes('.') ? `"${name}" property` : `"${name}" argument`, options)
-  }
-  const copy = {}
-  for (const key of Object.keys(schema)) {
-    const value = options[key]
-    if (value === undefined || value === null) continue
-    copy[key] = normalizeOption(value, schema[key], `${name}.${key}`)
-  }
-  return copy
-}
-
-function normalizeOption(value, type, name) {
-  if (type.or) {
-    // `diff` and `output`: a string ('raw') or encode options.
-    if (type.or.test(value)) return value
-    if (typeof value !== 'object') throw invalidType(`"${name}" property`, `${type.or.name} or an object`, value)
-    const options = normalizeOptions(value, type.options, name)
-    if (options.format === undefined) {
-      throw invalidType(`"${name}.format" property`, "a string, for example 'png'", undefined)
-    }
-    return options
-  }
-  if (!type.test) return normalizeOptions(value, type, name)
-  if (!type.test(value)) throw invalidType(`"${name}" property`, type.name, value)
-  return value
-}
-
-// Wraps a native function. `prepare` checks and copies the arguments before
-// the options. `optionsIndex` is the position of the options argument, and
-// `schema` describes it. `required` makes the options argument required, as
-// for `encode` and `resize`.
-function wrap(fn, isAsync, prepare, optionsIndex = -1, schema = null, required = false) {
-  return function wrapped(...args) {
-    // The native code rejects the promise from the event loop, so the error
-    // has no stack frames. Record the frames of the call.
-    const site = {}
-    if (isAsync) Error.captureStackTrace(site, wrapped)
-    let result
-    try {
-      if (prepare) prepare(args)
-      if (optionsIndex >= 0) {
-        const options = args[optionsIndex]
-        if (required && (options === undefined || options === null)) {
-          throw invalidOptions('"options" argument', options)
-        }
-        args[optionsIndex] = normalizeOptions(options, schema, 'options')
-        if (schema === ENCODE_OPTIONS && args[optionsIndex].format === undefined) {
-          throw invalidType('"options.format" property', "a string, for example 'png'", undefined)
-        }
-      }
-    } catch (error) {
-      // An error of the checks, or an error that a getter of the caller
-      // threw. Keep it as it is.
-      if (isAsync) return Promise.reject(error)
-      throw error
-    }
-    try {
-      result = fn(...args)
-    } catch (error) {
-      // An asynchronous function always returns a promise. The native
-      // functions check their arguments before they start the work.
-      if (isAsync) return Promise.reject(normalizeError(error))
-      throw normalizeError(error)
-    }
-    if (!isAsync) return result
-    return result.catch((error) => {
-      throw withStack(normalizeError(error), site.stack)
-    })
-  }
-}
 
 const checkData = (args) => checkFile('data', args[0])
 const checkPath = (args) => {
@@ -293,8 +177,8 @@ module.exports.decode = wrap(binding.decode, true, checkData, 1, DECODE_OPTIONS)
 module.exports.decodeSync = wrap(binding.decodeSync, false, checkData, 1, DECODE_OPTIONS)
 module.exports.decodeFile = wrap(binding.decodeFile, true, checkPath, 1, DECODE_OPTIONS)
 module.exports.decodeFileSync = wrap(binding.decodeFileSync, false, checkPath, 1, DECODE_OPTIONS)
-module.exports.encode = wrap(binding.encode, true, checkImage, 1, ENCODE_OPTIONS, true)
-module.exports.encodeSync = wrap(binding.encodeSync, false, checkImage, 1, ENCODE_OPTIONS, true)
+module.exports.encode = wrap(binding.encode, true, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
+module.exports.encodeSync = wrap(binding.encodeSync, false, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
 module.exports.compareImages = wrap(binding.compareImages, true, checkInputs, 2, COMPARE_OPTIONS)
 module.exports.compareImagesSync = wrap(binding.compareImagesSync, false, checkInputs, 2, COMPARE_OPTIONS)
 module.exports.ssim = wrap(binding.ssim, true, checkInputs, 2, SSIM_OPTIONS)

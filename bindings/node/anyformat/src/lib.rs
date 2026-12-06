@@ -6,6 +6,7 @@ use std::io;
 
 use anyformat::source::errno_name;
 use anyformat::{Family, Format};
+use anyformat_napi::{PanicSafe, async_task};
 use napi::bindgen_prelude::{AsyncTask, Env, Error, JsObjectValue, JsValue, Result, Status, Task};
 use napi_derive::napi;
 
@@ -56,7 +57,7 @@ fn parse_families(names: Option<Vec<String>>) -> Result<Vec<Family>> {
 ///
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_sync(data: &[u8], families: Option<Vec<String>>) -> Result<Option<DetectedFile>> {
     let families = parse_families(families)?;
     Ok(anyformat::detect_in(data, &families).map(DetectedFile::from))
@@ -87,8 +88,11 @@ impl Task for DetectTask {
 ///
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.
-#[napi(ts_return_type = "Promise<DetectedFile | null>")]
-pub fn detect(data: &[u8], families: Option<Vec<String>>) -> Result<AsyncTask<DetectTask>> {
+#[napi(catch_unwind, ts_return_type = "Promise<DetectedFile | null>")]
+pub fn detect(
+    data: &[u8],
+    families: Option<Vec<String>>,
+) -> Result<AsyncTask<PanicSafe<DetectTask>>> {
     let families = parse_families(families)?;
     let len = families
         .iter()
@@ -96,7 +100,7 @@ pub fn detect(data: &[u8], families: Option<Vec<String>>) -> Result<AsyncTask<De
         .max()
         .unwrap_or(0)
         .min(data.len());
-    Ok(AsyncTask::new(DetectTask {
+    Ok(async_task(DetectTask {
         prefix: data[..len].to_vec(),
         families,
     }))
@@ -108,7 +112,7 @@ pub fn detect(data: &[u8], families: Option<Vec<String>>) -> Result<AsyncTask<De
 ///
 /// `families` limits the count to these families. The value is 0 when
 /// `families` is empty.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_prefix_len_sync(data: &[u8], families: Option<Vec<String>>) -> Result<u32> {
     let families = parse_families(families)?;
     let len = anyformat::detect_prefix_len_in(data, &families);
@@ -138,7 +142,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
 ///
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.
-#[napi]
+#[napi(catch_unwind)]
 pub fn detect_file_sync(
     env: Env,
     path: String,
@@ -175,17 +179,17 @@ impl Task for DetectFileTask {
 ///
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.
-#[napi(ts_return_type = "Promise<DetectedFile | null>")]
+#[napi(catch_unwind, ts_return_type = "Promise<DetectedFile | null>")]
 pub fn detect_file(
     path: String,
     families: Option<Vec<String>>,
-) -> Result<AsyncTask<DetectFileTask>> {
+) -> Result<AsyncTask<PanicSafe<DetectFileTask>>> {
     let families = parse_families(families)?;
-    Ok(AsyncTask::new(DetectFileTask { path, families }))
+    Ok(async_task(DetectFileTask { path, families }))
 }
 
 /// Returns every format that `detect` can return.
-#[napi]
+#[napi(catch_unwind)]
 pub fn list_supported_formats() -> Vec<DetectedFile> {
     anyformat::supported_formats()
         .into_iter()

@@ -6,6 +6,8 @@ import { ReadableStream } from 'node:stream/web'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
+import { wrap } from '@swc/anyformat-utils'
+
 import { detect, detectSync, detectFile, detectFileSync, detectPrefixLenSync, detectStream } from '../index.js'
 
 const latin1 = (text) => Buffer.from(text, 'latin1')
@@ -205,4 +207,10 @@ test('detectStream keeps the bytes of a chunk that the input reuses', async () =
     }
     await reader.cancel()
   }
+})
+
+test('an asynchronous wrapper returns a promise for a plain value', async () => {
+  const promise = wrap((x) => x + 1, true)(2)
+  assert.ok(promise instanceof Promise)
+  assert.equal(await promise, 3)
 })

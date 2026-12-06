@@ -19,7 +19,7 @@ anyformat processes the file formats of the web. The core is Rust. Each format
 family (image, audio, video, font, pdf, office) has:
 
 - A Rust crate in `crates/anyformat_<family>` for processing, for example
-  decoding. Today only the image crate has code.
+  decoding. Today the image and audio crates have code.
 - A module in the `anyformat` crate (`crates/anyformat/src/<family>.rs`) that
   detects the formats of the family.
 - A Node.js binding (napi-rs) in `bindings/node/<family>`, published as

@@ -9,6 +9,63 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+/** The properties of the audio stream and the tags of an audio file. */
+export interface AudioInfo {
+  format: string
+  mimeType: string
+  codec: string | null
+  duration: number | null
+  durationExact: boolean
+  sampleFrames: number | null
+  sampleRate: number | null
+  channels: number | null
+  bitsPerSample: number | null
+  bitrate: number | null
+  common: CommonTags
+  tags: Record<string, string[]>
+  pictures: Array<Picture>
+  tagBlocks: Array<TagBlock>
+  /** MP3: the MPEG version. */
+  mpegVersion: string | null
+  /** MP3: the layer. */
+  layer: number | null
+  /** MP3: the channel mode. */
+  channelMode: string | null
+  /** MP3: the header that stores the number of frames. */
+  vbrHeader: string | null
+  /** MP3: the encoder in the LAME tag. */
+  encoder: string | null
+  /** FLAC: the MD5 hash of the decoded audio. */
+  md5: string | null
+}
+
+/** The first value of each common tag. */
+export interface CommonTags {
+  title: string | null
+  artist: string | null
+  album: string | null
+  albumArtist: string | null
+  trackNumber: number | null
+  trackTotal: number | null
+  discNumber: number | null
+  discTotal: number | null
+  date: string | null
+  year: number | null
+  genre: string | null
+  composer: string | null
+  comment: string | null
+  lyrics: string | null
+  compilation: boolean | null
+  bpm: number | null
+  isrc: string | null
+  copyright: string | null
+  publisher: string | null
+  encoder: string | null
+}
+
+/** The default value of `maxTagBytes`: 64 MiB. */
+export declare const DEFAULT_MAX_TAG_BYTES: number
+
 /**
  * Identifies the audio format of `data` from its leading bytes, on the
  * thread pool. Copies only the leading bytes that `detectPrefixLenSync` asks
@@ -56,5 +113,103 @@ export declare function detectPrefixLenSync(data: Uint8Array): number
  */
 export declare function detectSync(data: Uint8Array): DetectedFormat | null
 
+/** The operations that are available for a format. */
+export interface FormatSupport {
+  /** The format. */
+  format: string
+  /** The MIME type of the format. */
+  mimeType: string
+  /** `readAudioInfo` can read files of the format. */
+  readInfo: boolean
+  /** The tags of files of the format can be written. */
+  writeTags: boolean
+}
+
+/**
+ * Returns the operations that are available for each format. The public
+ * API exposes the result as the `formatSupport` constant.
+ */
+export declare function listFormatSupport(): Array<FormatSupport>
+
+/** A picture in a tag. */
+export interface Picture {
+  pictureType: string
+  mimeType: string
+  description: string
+  size: number
+  data: Buffer | null
+}
+
+/**
+ * Reads the properties of the audio stream and the tags of an audio file on
+ * the thread pool.
+ * Detects the format with `detect`. Does not decode the audio. When `detect`
+ * finds no format, also reads an MP3 file with other data between the ID3v2
+ * tag and the first frame, and an MPEG-4 file with another brand, for
+ * example `isom`, that has a sound track and no video track.
+ *
+ * A tag that is not valid does not make the function fail: the result keeps
+ * the entries before the problem. A stream header that is not valid fails
+ * with `ERR_AUDIO_DECODE`.
+ */
+export declare function readAudioInfo(data: Uint8Array, options?: ReadAudioInfoOptions | undefined | null): Promise<AudioInfo>
+
+/**
+ * Reads the properties of the audio stream and the tags of the audio file
+ * at `path` on the thread pool. Reads only the byte ranges that it needs:
+ * the headers, the tags, and for Ogg files the last page.
+ */
+export declare function readAudioInfoFile(path: string, options?: ReadAudioInfoOptions | undefined | null): Promise<AudioInfo>
+
+/**
+ * Reads the properties of the audio stream and the tags of the audio file
+ * at `path`. Reads only the byte ranges that it needs: the headers, the
+ * tags, and for Ogg files the last page.
+ */
+export declare function readAudioInfoFileSync(path: string, options?: ReadAudioInfoOptions | undefined | null): AudioInfo
+
+/** Options of `readAudioInfo`. */
+export interface ReadAudioInfoOptions {
+  /** Accept only these formats. */
+  formats?: Array<string>
+  /** Read the tags. */
+  tags?: boolean
+  /** What to do with pictures: 'none', 'info', or 'data'. */
+  pictures?: string
+  /**
+   * How to find a duration that the file does not store: 'fast' or
+   * 'exact'.
+   */
+  duration?: string
+  /** The maximum size of a tag block or a picture. */
+  maxTagBytes?: number
+}
+
+/**
+ * Reads the properties of the audio stream and the tags of an audio file.
+ * Detects the format with `detect`. Does not decode the audio. When `detect`
+ * finds no format, also reads an MP3 file with other data between the ID3v2
+ * tag and the first frame, and an MPEG-4 file with another brand, for
+ * example `isom`, that has a sound track and no video track.
+ *
+ * A tag that is not valid does not make the function fail: the result keeps
+ * the entries before the problem. A stream header that is not valid fails
+ * with `ERR_AUDIO_DECODE`.
+ */
+export declare function readAudioInfoSync(data: Uint8Array, options?: ReadAudioInfoOptions | undefined | null): AudioInfo
+
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>
+
+/** A tag block of the file. */
+export interface TagBlock {
+  kind: string
+  version: string | null
+  entries: Array<TagEntry>
+}
+
+/** A text entry of a tag block. */
+export interface TagEntry {
+  key: string
+  values: Array<string>
+}

@@ -36,12 +36,31 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 - Use CommonJS (`'use strict'` and `require`) in `index.js`. Use single quotes
   and no semicolons in JavaScript files.
 
+## Panics
+
+A Rust panic must not stop the Node.js process. Node.js calls the native
+code through `extern "C"` functions, and a panic that reaches such a function
+aborts the process. The crate `anyformat_napi` (`crates/anyformat_napi`) has
+the helpers that change a panic to a JavaScript error.
+
+- Put `catch_unwind` in the `#[napi]` attribute of each exported function,
+  for example `#[napi(catch_unwind)]` or
+  `#[napi(catch_unwind, ts_return_type = "...")]`. napi-rs then throws a
+  JavaScript error when the function panics.
+- Make each `AsyncTask` with `anyformat_napi::async_task`, not with
+  `AsyncTask::new`. The return type is `AsyncTask<PanicSafe<T>>`. napi-rs
+  does not catch a panic of a task on the thread pool. `PanicSafe` catches
+  it, and the promise rejects.
+- The WebAssembly module aborts on a panic. A panic cannot be caught there.
+
 ## Shared helpers and types
 
 `packages/utils` (`@swc/anyformat-utils`) is the package for JavaScript
 helpers and types that every binding shares. Put a helper there when two or
-more bindings need it. `args.js` has the helpers for argument checks, and
-`input.js` has the helpers for file paths and streams.
+more bindings need it. `args.js` has the helpers for argument checks,
+`input.js` has the helpers for file paths and streams, and `call.js` has
+`wrap`, `normalizeOptions`, and `normalizeError`, which check the options of
+a native function and report its errors as Node.js does.
 
 - Each binding that uses it lists it in `dependencies` as `workspace:*`.
   `pnpm pack` in the Publish workflow replaces that protocol with the exact
@@ -84,7 +103,8 @@ more bindings need it. `args.js` has the helpers for argument checks, and
 ## Add or change a function
 
 1. Add or change the `#[napi]` function in `src/lib.rs`. Name it as
-   "Synchronous and asynchronous functions" specifies.
+   "Synchronous and asynchronous functions" specifies, and catch panics as
+   "Panics" specifies.
 2. Regenerate `binding.js` and `binding.d.ts`.
 3. Export the function from `index.js`. Export the function and any new type
    from `index.d.ts`.
