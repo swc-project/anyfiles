@@ -1,0 +1,505 @@
+# Migrate from PyMuPDF
+
+[PyMuPDF](https://github.com/pymupdf/PyMuPDF) (`import pymupdf`, or
+`import fitz` in old versions) binds MuPDF, a library that renders, reads,
+and edits PDF files and other documents. When your program only merges,
+splits, selects, removes, reorders, or rotates pages, or reads the page count
+and the page boxes, the page functions of `anyformat-pdf` can replace
+PyMuPDF:
+
+- One function call does one operation. It takes file paths or bytes and
+  returns the bytes of a new PDF file. There are no `Document` objects to
+  open, change, save, and close.
+- The functions keep the document-level data of the copied pages: the
+  outline items, the named destinations, the page labels, the form fields,
+  the optional content, and the article threads. `insert_pdf` does not copy
+  the outline and the page labels, and `select` removes the form and the
+  page labels.
+- The functions release the GIL, so threads process files in parallel.
+  PyMuPDF does not support threads, and its documentation recommends
+  processes.
+- `anyformat-pdf` is under the Apache License 2.0. PyMuPDF is under the
+  AGPL or a commercial license.
+
+See the [PDF API reference](../../api/pdf) for the full API. To migrate from
+pypdf, read [Migrate from pypdf](./migrate-from-pypdf).
+
+## Before you migrate
+
+The page functions do not do all of the tasks of PyMuPDF. Keep PyMuPDF for
+these tasks:
+
+- **Rendering, text, and images.** `get_pixmap`, `get_text`, and
+  `extract_image`.
+- **Page content.** Text, images, and drawings on a page (`insert_text`,
+  `show_pdf_page`), n-up pages, new blank pages (`new_page`,
+  `insert_page`), and changes to the page boxes (`set_cropbox`,
+  `set_mediabox`).
+- **Document data.** `set_toc`, `set_metadata`, and `set_page_labels`. The
+  page functions copy this data, but they cannot change it. `merge_pdfs`
+  adds at most one outline item for each input.
+- **Encryption and saving.** The output is never encrypted. The functions
+  do not write incremental updates (`incremental=True`) or linearized files
+  (`linear=True`), and they do not compress streams again (`deflate=True`).
+- **Removing data while pages are copied.** `insert_pdf(links=False)`,
+  `annots=False`, and `widgets=False`. The functions keep the annotations,
+  the links, and the form widgets of each page.
+- **Other formats.** The functions read only PDF files. PyMuPDF also opens
+  XPS, EPUB, and images, and `convert_to_pdf` and `insert_file` convert them.
+
+Install the package:
+
+```sh
+pip install anyformat-pdf
+```
+
+## Merge files
+
+With PyMuPDF:
+
+```python
+import pymupdf
+
+doc = pymupdf.open()
+for path in ["a.pdf", "b.pdf"]:
+    with pymupdf.open(path) as src:
+        doc.insert_pdf(src)
+doc.save("merged.pdf")
+```
+
+With `anyformat-pdf`:
+
+```python
+from pathlib import Path
+
+import anyformat_pdf
+
+Path("merged.pdf").write_bytes(anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
+```
+
+Each input of `merge_pdfs` is a path (`str` or `os.PathLike`), a buffer (for
+example `bytes`), or a `PdfPart`. A `PdfPart` holds the options of one
+input, as the arguments of `insert_pdf` do:
+
+```python
+from anyformat_pdf import PdfPart
+
+# PyMuPDF: doc.insert_pdf(src, from_page=2, to_page=5, rotate=90)
+out = anyformat_pdf.merge_pdfs([PdfPart("in.pdf", pages=range(2, 6), rotate=90, rotate_mode="set")])
+```
+
+| `insert_pdf` of PyMuPDF                       | `anyformat-pdf`                                    |
+| --------------------------------------------- | -------------------------------------------------- |
+| `from_page=a, to_page=b`, with `a <= b`       | `PdfPart(src, pages=range(a, b + 1))`              |
+| `from_page=a, to_page=b`, with `a > b`        | `PdfPart(src, pages=range(a, b - 1, -1))`          |
+| `start_at=k`                                  | See [Insert a file into a document](#insert-a-file-into-a-document) |
+| `rotate=90`                                   | `PdfPart(src, rotate=90, rotate_mode="set")`       |
+| `join_duplicates=True`                        | `merge_pdfs(..., form_fields="join")`              |
+| `links=False`, `annots=False`, `widgets=False` | No replacement                                    |
+| `show_progress=10`                            | No replacement                                     |
+
+- **Inclusive page numbers.** `from_page` and `to_page` are inclusive. A
+  `range` or a `slice` does not include its end. Use `range` for a reversed
+  range: `slice(3, -1, -1)` selects no pages, because -1 is the last page,
+  but `range(3, -1, -1)` gives the pages 3, 2, 1, and 0.
+- **Pages past the end.** `insert_pdf` uses the last page when `to_page` is
+  past the end. A `range` past the end raises `PageIndexError`. A `slice`
+  past the end stops at the last page, as a Python slice does.
+- **Rotation.** `rotate` of `insert_pdf` sets the rotation of each copied
+  page. `rotate` of `PdfPart` adds to the rotation, unless
+  `rotate_mode="set"`.
+- **Flags.** The options of the functions take `True` or `False`. An `int`,
+  for example `1`, raises `TypeError`.
+
+### Outlines and page labels
+
+`insert_pdf` does not copy the outline (the table of contents) and the
+page labels of the source. `merge_pdfs` copies both. To get the result of
+`insert_pdf`, set `outlines=False` and `page_labels=False`.
+
+A PyMuPDF program often adds one outline item for each file with
+`set_toc`:
+
+```python
+doc = pymupdf.open()
+toc = []
+for path in paths:
+    with pymupdf.open(path) as src:
+        toc.append([1, Path(path).stem, doc.page_count + 1])
+        doc.insert_pdf(src)
+doc.set_toc(toc)
+```
+
+With `merge_pdfs`, give the title in `outline`. The outline items of each
+file become children of its new item. Add `outlines=False` to drop them:
+
+```python
+out = anyformat_pdf.merge_pdfs([PdfPart(p, outline=Path(p).stem) for p in paths])
+```
+
+### Insert a file into a document
+
+`insert_pdf(src, start_at=k)` inserts the pages before page `k` of a
+document. With `merge_pdfs`, give the pages before and after `k` as two
+parts of the same document. `base=0` keeps the document-level data of
+`inputs[0]`, for example its metadata and its outline:
+
+```python
+# PyMuPDF:
+# doc = pymupdf.open("doc.pdf")
+# doc.insert_pdf(pymupdf.open("insert.pdf"), start_at=2)
+# doc.save("out.pdf")
+out = anyformat_pdf.merge_pdfs(
+    [PdfPart("doc.pdf", pages=slice(0, 2)), PdfPart("insert.pdf", outlines=False), PdfPart("doc.pdf", pages=slice(2, None))],
+    base=0,
+)
+```
+
+Parts with the same path, or with the same buffer object, are one source.
+The pages of one source share their content streams and resources in the
+output. `base` can be any index. To add a cover page and keep the data of
+the document, use `base=1`:
+
+```python
+out = anyformat_pdf.merge_pdfs(["cover.pdf", "doc.pdf"], base=1)
+```
+
+### Insert one file more than once
+
+`insert_pdf` of the same file two times gives two independent copies. In
+`merge_pdfs`, parts of one source share one outline, and links point at the
+first copy of a page. Set `separate=True` to get independent copies:
+
+```python
+out = anyformat_pdf.merge_pdfs([PdfPart("a.pdf", separate=True), PdfPart("a.pdf", separate=True)])
+```
+
+## Select, delete, copy, and move pages
+
+With PyMuPDF:
+
+```python
+doc = pymupdf.open("in.pdf")
+doc.select([2, 0, 1])
+doc.save("reordered.pdf")
+
+doc = pymupdf.open("in.pdf")
+doc.delete_page(0)
+doc.save("without-first-page.pdf")
+```
+
+With `anyformat-pdf`:
+
+```python
+Path("reordered.pdf").write_bytes(anyformat_pdf.select_pages("in.pdf", [2, 0, 1]))
+Path("without-first-page.pdf").write_bytes(anyformat_pdf.remove_pages("in.pdf", 0))
+```
+
+`select_pages` and `remove_pages` keep the document-level data of the
+input, also the form and the page labels. A page can occur more than once
+in a selection.
+
+| PyMuPDF                                            | `anyformat-pdf`                               |
+| -------------------------------------------------- | --------------------------------------------- |
+| `doc.select([4, 0, 0])`                            | `select_pages(data, [4, 0, 0])`               |
+| `doc.select(range(0, 10, 3))`                      | `select_pages(data, range(0, 10, 3))`         |
+| `doc.delete_page(-1)`                              | `remove_pages(data, -1)`                      |
+| `doc.delete_pages(2, 4)`, `delete_pages(from_page=2, to_page=4)` | `remove_pages(data, range(2, 5))` |
+| `doc.delete_pages([1, 3, 5])`, `delete_pages({1, 3, 5})` | `remove_pages(data, [1, 3, 5])`         |
+| `del doc[2:5]`                                     | `remove_pages(data, slice(2, 5))`             |
+| `doc.copy_page(pno, to)`, `doc.fullcopy_page(pno, to)` | See below                                 |
+| `doc.move_page(pno, to)`                           | See below                                     |
+
+`copy_page` and `move_page` put a page before the page `to`, or at the end
+when `to` is -1. These functions do the same with `select_pages`:
+
+```python
+def copy_page(data: anyformat_pdf.PdfSource, pno: int, to: int = -1) -> bytes:
+    order = list(range(anyformat_pdf.read_pdf_info(data).page_count))
+    order.insert(len(order) if to == -1 else to, pno)
+    return anyformat_pdf.select_pages(data, order)
+
+
+def move_page(data: anyformat_pdf.PdfSource, pno: int, to: int = -1) -> bytes:
+    order = list(range(anyformat_pdf.read_pdf_info(data).page_count))
+    order.insert(len(order) if to == -1 else to, pno)
+    # Remove the page from its old position.
+    del order[pno + 1 if to != -1 and to <= pno else pno]
+    return anyformat_pdf.select_pages(data, order)
+
+
+out = move_page("in.pdf", 4, 0)
+```
+
+For several changes, compute the full order and call `select_pages` one
+time.
+
+A type checker infers `list[object]` for a list that mixes `int` and
+`slice`. Annotate such a list as `list[PageSelectionItem]`:
+
+```python
+from anyformat_pdf import PageSelectionItem
+
+selection: list[PageSelectionItem] = [0, slice(2, 5), -1]
+out = anyformat_pdf.select_pages("in.pdf", selection)
+```
+
+## Rotate pages
+
+`set_rotation` sets the rotation of a page. `rotate_pages` adds to the
+rotation by default, and sets it with `mode="set"`:
+
+```python
+# PyMuPDF:
+# doc = pymupdf.open("in.pdf")
+# doc[0].set_rotation(90)
+# doc[3].set_rotation(180)
+out = anyformat_pdf.rotate_pages("in.pdf", {0: 90, 3: 180}, mode="set")
+
+# PyMuPDF: page.set_rotation(page.rotation + 90) for each page in sel
+sel = [0, 2]
+out = anyformat_pdf.rotate_pages("in.pdf", 90, pages=sel)
+```
+
+Without `pages`, `rotate_pages` rotates all pages. A mapping gives each page
+its own angle, and a list gives the angle of each page in order (`None`
+leaves a page unchanged). Each angle must be a multiple of 90, or
+`rotate_pages` raises `ValueError`. `set_rotation(45)` of PyMuPDF writes 0
+and raises no error.
+
+To turn the landscape pages to portrait:
+
+```python
+info = anyformat_pdf.read_pdf_info("in.pdf")
+landscape = [i for i, p in enumerate(info.pages) if p.width > p.height]
+out = anyformat_pdf.rotate_pages("in.pdf", 90, pages=landscape)
+```
+
+## Read the page count and the page boxes
+
+With PyMuPDF:
+
+```python
+doc = pymupdf.open("in.pdf")
+print(doc.page_count, doc.metadata["format"])
+page = doc[0]
+print(page.rect.width, page.rect.height, page.rotation)
+```
+
+With `anyformat-pdf`:
+
+```python
+info = anyformat_pdf.read_pdf_info("in.pdf")
+print(info.page_count, info.version)
+page = info.pages[0]
+print(page.width, page.height, page.rotation)
+```
+
+| PyMuPDF                                    | `read_pdf_info`                                   |
+| ------------------------------------------ | ------------------------------------------------- |
+| `doc.page_count`, `len(doc)`               | `info.page_count`                                 |
+| `doc.metadata["format"]`, `"PDF 1.7"`      | `info.version`, `"1.7"`                           |
+| `doc.is_encrypted`, `doc.needs_pass`       | `info.encrypted`. See [Encrypted files](#encrypted-files) |
+| `doc.is_repaired`                          | `info.repaired`                                   |
+| `page.rect.width`, `page.rect.height`      | `page.width`, `page.height`                       |
+| `page.rotation`                            | `page.rotation`                                   |
+| `page.mediabox`                            | `page.media_box`                                  |
+| `page.cropbox`, `bleedbox`, `trimbox`, `artbox` | `page.crop_box`, `bleed_box`, `trim_box`, `art_box` |
+| No equivalent                              | `page.user_unit`, `page.defined_boxes`            |
+
+`page.width` and `page.height` are the size of the crop box after the
+rotation, in points, as `page.rect` gives it. The boxes are `PdfRect`
+objects with `x`, `y`, `width`, and `height`, in PDF coordinates: `y` is
+the bottom edge, and the y axis points up. `page.mediabox` of PyMuPDF uses
+the same coordinates. The other boxes of PyMuPDF use a y axis that points
+down from the top of the media box. This function converts a box to the
+coordinates of PyMuPDF:
+
+```python
+from anyformat_pdf import PdfPageInfo
+
+
+def pymupdf_box(page: PdfPageInfo, box_name: str) -> tuple[float, float, float, float]:
+    """The box as PyMuPDF gives it: page.mediabox for "media_box", and
+    page.cropbox, page.trimbox, ... for the other boxes."""
+    m = page.media_box
+    b = getattr(page, box_name)
+    if box_name == "media_box":
+        return (m.x, m.y, m.x + m.width, m.y + m.height)
+    top = m.y + m.height
+    return (b.x, top - (b.y + b.height), b.x + b.width, top - b.y)
+
+
+print(pymupdf_box(info.pages[0], "crop_box"))
+```
+
+## Page ranges as text
+
+`parse_page_ranges` reads 1-based page ranges as a person types them, for
+example in the inputs of `pymupdf join`. `N` is the last page, as in
+PyMuPDF and MuPDF:
+
+```python
+# PyMuPDF command line: pymupdf join -output out.pdf in.pdf,,1-3,5-N
+n = anyformat_pdf.read_pdf_info("in.pdf").page_count
+out = anyformat_pdf.select_pages("in.pdf", anyformat_pdf.parse_page_ranges("1-3,5-N", page_count=n))
+```
+
+With `page_count`, a page number past the end raises `PageIndexError`. The
+text also accepts `z` for the last page, `r2` for the second page from the
+end, and the qpdf syntax, for example `"1-z:odd"`. MuPDF reads `"-2"` as
+the second page from the end. `parse_page_ranges` reads it as pages 1 to 2.
+Write `r2` for the second page from the end.
+
+## Encrypted files
+
+With PyMuPDF:
+
+```python
+doc = pymupdf.open("enc.pdf")
+if doc.needs_pass and not doc.authenticate("secret"):
+    raise ValueError("wrong password")
+doc.select([0, 1])
+doc.save("out.pdf")
+```
+
+With `anyformat-pdf`, give the password to the function, or to the part:
+
+```python
+out = anyformat_pdf.select_pages("enc.pdf", [0, 1], password="secret")
+out = anyformat_pdf.merge_pdfs([PdfPart("enc.pdf", password="secret"), "b.pdf"])
+```
+
+The password can be the user password or the owner password. Without
+`password`, the functions try the empty password. A wrong password raises
+`PdfPasswordError`. `authenticate` returns 0. The functions do not enforce
+the permissions of the input.
+
+To remove the password of a file, select all of its pages. The output keeps
+all of the document-level data:
+
+```python
+# PyMuPDF: doc.authenticate("secret"); doc.save("plain.pdf")
+out = anyformat_pdf.select_pages("enc.pdf", slice(None), password="secret")
+```
+
+`info.encrypted` is `True` when the file has an encryption dictionary, also
+when the empty password opens it. `read_pdf_info` without a password raises
+`PdfPasswordError` when the file needs a password, as `needs_pass` tells:
+
+```python
+try:
+    anyformat_pdf.read_pdf_info("enc.pdf")
+    needs_pass = False
+except anyformat_pdf.PdfPasswordError:
+    needs_pass = True
+```
+
+PyMuPDF can give `page_count` of an encrypted file before `authenticate`.
+`read_pdf_info` needs the password for it.
+
+## Damaged files
+
+The functions repair a damaged cross-reference table without a warning, as
+MuPDF does. `info.repaired` is `True` when the parser had to correct the
+cross-reference data. To reject damaged files, as
+`save(raise_on_repair=True)` does, check it first:
+
+```python
+if anyformat_pdf.read_pdf_info("in.pdf").repaired:
+    raise ValueError("damaged file")
+```
+
+`read_pdf_info` checks every entry of the cross-reference data. MuPDF
+repairs a file when it loads a damaged object, so `doc.is_repaired` can be
+`False` after `open` and `True` after a page is loaded.
+
+## Save and open options
+
+| PyMuPDF                                    | `anyformat-pdf`                                   |
+| ------------------------------------------ | ------------------------------------------------- |
+| `doc.save(path)`                           | `Path(path).write_bytes(out)`                     |
+| `doc.tobytes()`                            | The return value                                  |
+| `pymupdf.open(stream=data)`                | `data`, a buffer                                  |
+| `pymupdf.open(stream=bio)`, `io.BytesIO`   | `bio.getbuffer()`                                 |
+| `use_objstms=1`, the default of `ez_save`  | `object_streams=True`                             |
+| `use_objstms=0`, the default of `save`     | `object_streams=False`                            |
+| `garbage=1` to `4`                         | No option. Objects that the output does not use are not written |
+| `no_new_id=True`, `reproducible=True`      | No option. The output is deterministic. With a base document, it keeps the first element of `/ID` |
+| `raise_on_repair=True`                     | Check `repaired`                                  |
+| `encryption`, `user_pw`, `owner_pw`        | No replacement                                    |
+| `incremental=True`, `linear=True`          | No replacement                                    |
+
+Without a base document, the output of `merge_pdfs` and `split_pdf` uses
+object streams by default, and its header version is at least 1.5. With a
+base document, the output keeps the layout of the base document. Set
+`object_streams=False` to get a classic cross-reference table, for example
+for PDF/A-1.
+
+## Errors
+
+| PyMuPDF                                          | `anyformat-pdf`                                       |
+| ------------------------------------------------ | ----------------------------------------------------- |
+| `pymupdf.FileDataError`, a `RuntimeError`        | `PdfParseError`, a subclass of `PdfError` and `ValueError` |
+| `pymupdf.FileNotFoundError`, a `RuntimeError`    | The built-in `FileNotFoundError`, an `OSError`        |
+| `authenticate` returns 0                         | `PdfPasswordError`                                    |
+| `IndexError` for a page number                   | `PageIndexError`, a subclass of `IndexError`          |
+
+`PageIndexError` has `page` and `page_count`. In `merge_pdfs`, an error of
+one input has `input`, the index of that input:
+
+```python
+try:
+    out = anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"])
+except anyformat_pdf.PdfError as e:
+    print("bad input:", e.input)
+except OSError as e:
+    print("cannot read:", e.filename, getattr(e, "input", None))
+```
+
+## Process files in threads
+
+PyMuPDF does not support threads, so programs use processes. The functions
+of `anyformat-pdf` release the GIL, so a thread pool works:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+
+def drop_first_page(path: str) -> bytes:
+    return anyformat_pdf.remove_pages(path, 0)
+
+
+with ThreadPoolExecutor() as pool:
+    outputs = list(pool.map(drop_first_page, paths))
+```
+
+## Differences in the results
+
+These differences were found with PyMuPDF 2.2.
+
+- **Page labels.** The pages keep their page labels. Pages from a file
+  without labels get their 1-based output page number as a label.
+  `delete_page` and `insert_pdf(start_at=k)` keep the label ranges of the
+  document, so the labels move to other pages. `select` removes the labels.
+  Set `page_labels=False` to drop them.
+- **Forms.** `select` removes the form (`/AcroForm`), so the widgets are
+  no longer fields. `delete_page` keeps the fields of the deleted widgets in
+  the form. The functions keep the form, and remove a field when all of its
+  widgets are removed.
+- **Field names.** When a field name is already in the output,
+  `insert_pdf` adds the object number, for example `name [17]`. The
+  functions add a suffix, for example `name_2`. `copy_page` puts the same
+  widget on two pages. `select_pages` renames the field of the second copy.
+  Set `form_fields="join"` to make one field with two widgets.
+- **Rotation values.** `page.rotation` is always 0, 90, 180, or 270. A
+  `/Rotate` value that is not a multiple of 90 is divided by 90 with
+  truncation toward zero, as Chrome does: 135 is read as 90. PyMuPDF
+  `page.rotation` gives 0 for such a value, and `page.rect` uses the nearest
+  multiple of 90.
+- **Page boxes.** The values are 64-bit floats. PyMuPDF gives 32-bit
+  values, for example 595.2760009765625 for 595.276. The crop, bleed, trim,
+  and art boxes are intersected with the media box. PyMuPDF gives the
+  values of the file.
+- **Digital signatures.** The output is a new file, not an incremental
+  update, so the signatures of the input are no longer valid.
