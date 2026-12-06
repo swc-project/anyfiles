@@ -363,6 +363,9 @@ struct Copier<'s, 'a> {
     base: Option<usize>,
     /// The edits of the widget copies, by output id (see `forms`).
     widget_edits: HashMap<ObjectId, WidgetEdit>,
+    /// The fonts of the form resources of each source that have a new
+    /// name in the output (see `forms`).
+    font_renames: Vec<HashMap<Vec<u8>, Vec<u8>>>,
 }
 
 impl<'s, 'a> Copier<'s, 'a> {
@@ -376,6 +379,7 @@ impl<'s, 'a> Copier<'s, 'a> {
             catalog: (0, 0),
             base: None,
             widget_edits: HashMap::new(),
+            font_renames: sources.iter().map(|_| HashMap::new()).collect(),
         }
     }
 
@@ -621,6 +625,8 @@ impl<'s, 'a> Copier<'s, 'a> {
             if let Some(edit) = &edit {
                 edit.prepare(&mut annot, doc);
             }
+            let source = self.scopes[scope].source;
+            forms::rename_da(&mut annot, doc, &self.font_renames[source]);
             let had_page = annot.has(b"P");
             if !tagged {
                 remove_key(&mut annot, b"StructParent");

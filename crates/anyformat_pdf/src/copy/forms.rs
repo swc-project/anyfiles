@@ -54,20 +54,27 @@
 //!   widget), and removes the field entries of a widget that joins another
 //!   field. A field that joins another field is not written; the main
 //!   instance maps its id to the field that it joins.
+//! - **Defaults.** The output form gets `/DA`, `/Q`, `/DR`, and
+//!   `/NeedAppearances` from the forms of the sources, the copied top-level
+//!   fields get the `/DA` and `/Q` of their source where it differs, and
+//!   `/DA` strings change with renamed fonts (see `resources`).
 //! - **The form.** The output `/AcroForm` is a copy of the base form (its
 //!   settings, for example `/SigFlags`), or a new dictionary, with the new
-//!   `/Fields`. The output has no `/AcroForm` when it has no fields and the
-//!   base document has no form.
+//!   `/Fields` and defaults. The output has no `/AcroForm` when it has no
+//!   fields and the base document has no form.
 //!
 //! [`Scope::objects`]: super::Scope::objects
 //! [`Scope::removed`]: super::Scope::removed
 
+mod resources;
 mod tree;
 
 use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Object, ObjectId, StringFormat};
 
+use self::resources::Defaults;
+pub(crate) use self::resources::rename_da;
 pub(crate) use self::tree::FieldTree;
 use super::names::suffixed;
 use super::{Copier, Occurrence, remove_key};
@@ -136,6 +143,8 @@ pub(super) struct WidgetEdit {
     pub(super) title: Option<Vec<u8>>,
     /// The kids of a widget that is also a field with kids.
     pub(super) kids: Option<Vec<ObjectId>>,
+    /// The form defaults of a top-level field.
+    pub(super) set: Vec<(&'static [u8], Object)>,
 }
 
 impl WidgetEdit {
@@ -162,6 +171,9 @@ impl WidgetEdit {
         if let Some(kids) = self.kids {
             let kids = kids.into_iter().map(Object::Reference).collect();
             annot.set("Kids", Object::Array(kids));
+        }
+        for (key, value) in self.set {
+            annot.set(key, value);
         }
     }
 }
@@ -650,14 +662,20 @@ impl<'s, 'a> Copier<'s, 'a> {
             }
         }
 
-        self.write_fields(&mut form, &main)?;
-        self.write_form(&form)
+        let defaults = self.form_defaults(&form)?;
+        self.write_fields(&mut form, &main, &defaults)?;
+        self.write_form(&form, defaults)
     }
 
     /// Gives each output field its id, registers the fields of the main
     /// instances in their scopes, and writes the fields and the edits of
     /// the widgets.
-    fn write_fields(&mut self, form: &mut Form<'s, 'a>, main: &[usize]) -> Result<()> {
+    fn write_fields(
+        &mut self,
+        form: &mut Form<'s, 'a>,
+        main: &[usize],
+        defaults: &Defaults,
+    ) -> Result<()> {
         for index in 0..form.fields.len() {
             let field = &form.fields[index];
             form.fields[index].id = match field.widget {
@@ -709,24 +727,38 @@ impl<'s, 'a> Copier<'s, 'a> {
                 }
             }
             let title = field.title.clone();
+            let scope = form.instances[field.instance].scope;
+            let source = self.scopes[scope].source;
+            let source_dict = form.dict(field.instance, field.node);
+            // The defaults of the source of a top-level field.
+            let set: Vec<(&'static [u8], Object)> = match field.parent {
+                Some(_) => Vec::new(),
+                None => defaults.fields[source]
+                    .iter()
+                    .filter(|(key, _)| !source_dict.has(key))
+                    .cloned()
+                    .collect(),
+            };
             if field.widget.is_some() && !field.split {
                 let edit = WidgetEdit {
                     parent,
                     title,
                     kids: (!kids.is_empty()).then_some(kids),
+                    set,
                     ..WidgetEdit::default()
                 };
                 self.widget_edits.insert(id, edit);
                 continue;
             }
-            let scope = form.instances[field.instance].scope;
-            let mut dict = form.dict(field.instance, field.node).clone();
+            let doc = form.docs[scope];
+            let mut dict = source_dict.clone();
             if field.split {
                 // The field entries of a field that was its own widget.
-                dict = split_field_entries(&mut dict, form.docs[scope]);
+                dict = split_field_entries(&mut dict, doc);
             }
             remove_key(&mut dict, b"Parent");
             remove_key(&mut dict, b"Kids");
+            rename_da(&mut dict, doc, &self.font_renames[source]);
             let mut object = Object::Dictionary(dict);
             self.transform(&mut object, scope, None)?;
             if let Object::Dictionary(dict) = &mut object {
@@ -742,6 +774,9 @@ impl<'s, 'a> Copier<'s, 'a> {
                 if let Some(title) = title {
                     dict.set("T", Object::String(title, StringFormat::Literal));
                 }
+                for (key, value) in set {
+                    dict.set(key, value);
+                }
             }
             self.out.objects.insert(id, object);
         }
@@ -749,7 +784,7 @@ impl<'s, 'a> Copier<'s, 'a> {
     }
 
     /// Writes the output `/AcroForm`, and returns its id.
-    fn write_form(&mut self, form: &Form<'s, 'a>) -> Result<Option<ObjectId>> {
+    fn write_form(&mut self, form: &Form<'s, 'a>, defaults: Defaults) -> Result<Option<ObjectId>> {
         let base = self
             .base
             .and_then(|scope| Some((scope, self.source(scope).fields.form?)));
@@ -763,7 +798,9 @@ impl<'s, 'a> Copier<'s, 'a> {
                     self.scopes[scope].objects.insert(form_id, id);
                 }
                 let mut dict = dict.clone();
-                remove_key(&mut dict, b"Fields");
+                for key in [b"Fields".as_slice(), b"DA", b"Q", b"DR", b"NeedAppearances"] {
+                    remove_key(&mut dict, key);
+                }
                 let mut object = Object::Dictionary(dict);
                 self.transform(&mut object, scope, None)?;
                 object
@@ -778,6 +815,9 @@ impl<'s, 'a> Copier<'s, 'a> {
                 .map(|&field| Object::Reference(form.fields[field].id))
                 .collect();
             dict.set("Fields", Object::Array(fields));
+            for (key, value) in defaults.entries {
+                dict.set(key, value);
+            }
         }
         self.out.objects.insert(id, object);
         Ok(Some(id))
@@ -1541,6 +1581,166 @@ mod tests {
             terminals(&output),
             [terminal("choice", name("b"), &[0, 0, 1, 2])]
         );
+    }
+
+    /// One page with the text fields `a` (without `/DA`) and `b` (with
+    /// `/DA (/Helv 9 Tf 0 g)`). The form has `/DA`, `/Q`, and `/DR` with the
+    /// font `/Helv` (`font`) and `/ZaDb`; `extra` adds form entries.
+    pub(crate) fn styled(font: &str, da: &str, extra: &str) -> Vec<u8> {
+        PdfBuilder::new("1.7")
+            .object(
+                1,
+                &format!(
+                    "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R 11 0 R] \
+                     /DA ({da}) /DR << /Font << /Helv 20 0 R /ZaDb 21 0 R >> \
+                     /Encoding << /PDFDocEncoding 22 0 R >> >> {extra} >> >>"
+                ),
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .object(
+                3,
+                "<< /Type /Page /Parent 2 0 R /Annots [10 0 R 11 0 R 12 0 R] >>",
+            )
+            .object(
+                10,
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /P 3 0 R >>",
+            )
+            .object(
+                11,
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (b) /DA (/Helv 9 Tf 0 g) /P 3 0 R >>",
+            )
+            .object(
+                12,
+                "<< /Type /Annot /Subtype /FreeText /DA (/Helv 8 Tf) /P 3 0 R >>",
+            )
+            .object(
+                20,
+                &format!("<< /Type /Font /Subtype /Type1 /BaseFont /{font} >>"),
+            )
+            .object(
+                21,
+                "<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>",
+            )
+            .object(22, "<< /Type /Encoding /Differences [24 /breve] >>")
+            .build("/Root 1 0 R")
+    }
+
+    /// The names of a category of the output `/DR`, and the `/BaseFont` of
+    /// each font.
+    fn resources(output: &Output, category: &[u8]) -> Vec<(String, Option<String>)> {
+        let dr = acroform(output).get(b"DR").unwrap().as_dict().unwrap();
+        let entries = output.deref(dr.get(category).unwrap()).as_dict().unwrap();
+        entries
+            .iter()
+            .map(|(name, value)| {
+                let base = output
+                    .deref(value)
+                    .as_dict()
+                    .unwrap()
+                    .get(b"BaseFont")
+                    .ok()
+                    .map(|font| String::from_utf8_lossy(font.as_name().unwrap()).into_owned());
+                (String::from_utf8_lossy(name).into_owned(), base)
+            })
+            .collect()
+    }
+
+    fn string(dict: &lopdf::Dictionary, key: &[u8]) -> Option<String> {
+        dict.get(key)
+            .ok()
+            .map(|value| String::from_utf8_lossy(value.as_str().unwrap()).into_owned())
+    }
+
+    #[test]
+    fn merges_the_form_defaults() {
+        let first = styled("Helvetica", "/Helv 0 Tf 0 g", "/Q 1");
+        let second = styled("Courier", "/Helv 10 Tf 0 g", "/NeedAppearances true");
+        let out = merge(&[&first, &second], &[part(0, &[0]), part(1, &[0])], None);
+        let output = Output::new(&out);
+        let form = acroform(&output);
+        // The first source gives `/DA` and `/Q`; the second `/NeedAppearances`.
+        assert_eq!(string(form, b"DA").as_deref(), Some("/Helv 0 Tf 0 g"));
+        assert_eq!(form.get(b"Q").unwrap(), &Object::Integer(1));
+        assert_eq!(
+            form.get(b"NeedAppearances").unwrap(),
+            &Object::Boolean(true)
+        );
+        // The same `/ZaDb` and encoding are shared, and the other `/Helv`
+        // is renamed.
+        assert_eq!(
+            resources(&output, b"Font"),
+            [
+                ("Helv".to_owned(), Some("Helvetica".to_owned())),
+                ("ZaDb".to_owned(), Some("ZapfDingbats".to_owned())),
+                ("Helv_2".to_owned(), Some("Courier".to_owned())),
+            ]
+        );
+        assert_eq!(resources(&output, b"Encoding").len(), 1);
+        // The fields of the first source do not change.
+        let a = field(&output, "a");
+        assert!(!a.has(b"DA") && !a.has(b"Q"));
+        assert_eq!(
+            string(field(&output, "b"), b"DA").as_deref(),
+            Some("/Helv 9 Tf 0 g")
+        );
+        // The fields of the second source get its defaults, with the new
+        // font name, and their own `/DA` uses the new name too.
+        let a2 = field(&output, "a_2");
+        assert_eq!(string(a2, b"DA").as_deref(), Some("/Helv_2 10 Tf 0 g"));
+        assert_eq!(a2.get(b"Q").unwrap(), &Object::Integer(0));
+        let b2 = field(&output, "b_2");
+        assert_eq!(string(b2, b"DA").as_deref(), Some("/Helv_2 9 Tf 0 g"));
+        assert_eq!(b2.get(b"Q").unwrap(), &Object::Integer(0));
+        // So does the `/DA` of a free-text annotation.
+        let annots = output.entry(1, b"Annots").unwrap().as_array().unwrap();
+        let free_text = output.deref(&annots[2]).as_dict().unwrap();
+        assert_eq!(string(free_text, b"DA").as_deref(), Some("/Helv_2 8 Tf"));
+        let annots = output.entry(0, b"Annots").unwrap().as_array().unwrap();
+        let free_text = output.deref(&annots[2]).as_dict().unwrap();
+        assert_eq!(string(free_text, b"DA").as_deref(), Some("/Helv 8 Tf"));
+
+        // With a base document, its values stay, and the same resources are
+        // not renamed.
+        let same = styled(
+            "Helvetica",
+            "/Helv 0 Tf 0 g",
+            "/NeedAppearances false /SigFlags 1",
+        );
+        let out = merge(&[&same, &first], &[part(0, &[0]), part(1, &[0])], Some(0));
+        let output = Output::new(&out);
+        let form = acroform(&output);
+        assert!(!form.has(b"Q"));
+        assert_eq!(
+            form.get(b"NeedAppearances").unwrap(),
+            &Object::Boolean(false)
+        );
+        assert_eq!(form.get(b"SigFlags").unwrap(), &Object::Integer(1));
+        assert_eq!(resources(&output, b"Font").len(), 2);
+        let a2 = field(&output, "a_2");
+        assert!(!a2.has(b"DA"));
+        assert_eq!(a2.get(b"Q").unwrap(), &Object::Integer(1));
+    }
+
+    #[test]
+    fn takes_the_defaults_of_the_first_source_with_fields() {
+        // A base document without a form: the first source with copied
+        // fields gives `/DA`.
+        let plain = PdfBuilder::new("1.7")
+            .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R >>")
+            .build("/Root 1 0 R");
+        let styled = styled("Helvetica", "/Helv 0 Tf 0 g", "");
+        let out = merge(&[&plain, &styled], &[part(0, &[0]), part(1, &[0])], Some(0));
+        let output = Output::new(&out);
+        let form = acroform(&output);
+        assert_eq!(string(form, b"DA").as_deref(), Some("/Helv 0 Tf 0 g"));
+        assert_eq!(resources(&output, b"Font").len(), 2);
+        assert!(!field(&output, "a").has(b"DA"));
+        // Without copied fields, no form.
+        let out = merge(&[&plain, &styled], &[part(0, &[0])], Some(0));
+        let output = Output::new(&out);
+        assert!(!output.catalog().has(b"AcroForm"));
     }
 
     #[test]
