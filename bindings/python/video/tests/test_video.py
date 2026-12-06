@@ -1,7 +1,11 @@
 import errno
 import io
 import sys
+import sysconfig
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Callable, TypeVar
 
 import pytest
 
@@ -149,3 +153,34 @@ def test_detect_prefix_len_gives_the_bytes_that_detect_needs() -> None:
     for data in SAMPLES:
         assert MODULE.detect_prefix_len(data) >= 1
     assert MODULE.detect_prefix_len(b"") >= 1
+
+
+T = TypeVar("T")
+
+
+def _call_in_threads(function: Callable[[], T], threads: int = 8) -> list[T]:
+    """Calls `function` from `threads` threads at the same time."""
+    barrier = threading.Barrier(threads)
+
+    def call(_: int) -> T:
+        barrier.wait()
+        return function()
+
+    with ThreadPoolExecutor(max_workers=threads) as executor:
+        return list(executor.map(call, range(threads)))
+
+
+@pytest.mark.skipif(
+    not sysconfig.get_config_var("Py_GIL_DISABLED"),
+    reason="needs a free-threaded build of Python",
+)
+def test_import_keeps_the_gil_disabled() -> None:
+    # A free-threaded Python enables the GIL when it imports an extension
+    # module that does not declare support for free threading.
+    assert not sys._is_gil_enabled()
+
+
+def test_detect_works_from_many_threads() -> None:
+    expected = anyformat_video.detect(SAMPLE)
+    assert expected is not None
+    assert _call_in_threads(lambda: anyformat_video.detect(SAMPLE)) == [expected] * 8

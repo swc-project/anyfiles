@@ -1,7 +1,11 @@
 import errno
 import io
 import sys
+import sysconfig
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Callable, TypeVar
 
 import pytest
 
@@ -104,3 +108,33 @@ def test_is_pdf_stream_reads_only_the_first_1031_bytes() -> None:
 def test_is_pdf_stream_requires_a_seekable_file() -> None:
     with pytest.raises(io.UnsupportedOperation):
         anyformat_pdf.is_pdf_stream(_Unseekable())
+
+
+T = TypeVar("T")
+
+
+def _call_in_threads(function: Callable[[], T], threads: int = 8) -> list[T]:
+    """Calls `function` from `threads` threads at the same time."""
+    barrier = threading.Barrier(threads)
+
+    def call(_: int) -> T:
+        barrier.wait()
+        return function()
+
+    with ThreadPoolExecutor(max_workers=threads) as executor:
+        return list(executor.map(call, range(threads)))
+
+
+@pytest.mark.skipif(
+    not sysconfig.get_config_var("Py_GIL_DISABLED"),
+    reason="needs a free-threaded build of Python",
+)
+def test_import_keeps_the_gil_disabled() -> None:
+    # A free-threaded Python enables the GIL when it imports an extension
+    # module that does not declare support for free threading.
+    assert not sys._is_gil_enabled()
+
+
+def test_detect_version_works_from_many_threads() -> None:
+    results = _call_in_threads(lambda: anyformat_pdf.detect_version(_LATE_HEADER))
+    assert results == ["1.4"] * 8

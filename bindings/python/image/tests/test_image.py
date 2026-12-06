@@ -3,8 +3,11 @@ import io
 import math
 import random
 import sys
+import sysconfig
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable
+from typing import Callable, TypeVar
 
 import pytest
 
@@ -1137,3 +1140,41 @@ def test_hashes_and_specs_can_be_pickled() -> None:
     restored_spec = pickle.loads(pickle.dumps(spec))
     assert repr(restored_spec) == repr(spec)
     assert repr(pickle.loads(pickle.dumps(HashSpec("dhash")))) == "HashSpec('dhash')"
+
+
+T = TypeVar("T")
+
+
+def _call_in_threads(function: Callable[[], T], threads: int = 8) -> list[T]:
+    """Calls `function` from `threads` threads at the same time."""
+    barrier = threading.Barrier(threads)
+
+    def call(_: int) -> T:
+        barrier.wait()
+        return function()
+
+    with ThreadPoolExecutor(max_workers=threads) as executor:
+        return list(executor.map(call, range(threads)))
+
+
+@pytest.mark.skipif(
+    not sysconfig.get_config_var("Py_GIL_DISABLED"),
+    reason="needs a free-threaded build of Python",
+)
+def test_import_keeps_the_gil_disabled() -> None:
+    # A free-threaded Python enables the GIL when it imports an extension
+    # module that does not declare support for free threading.
+    assert not sys._is_gil_enabled()
+
+
+def test_decode_and_encode_work_from_many_threads() -> None:
+    png = (PNGSUITE / "basn6a08.png").read_bytes()
+    expected = decode(png)
+    decoded = _call_in_threads(lambda: decode(png))
+    assert all(
+        (image.width, image.height, image.data) == (expected.width, expected.height, expected.data)
+        for image in decoded
+    )
+    raw = checkered(32, 32)
+    encoded = _call_in_threads(lambda: encode(raw, PngEncodeOptions()))
+    assert encoded == [encode(raw, PngEncodeOptions())] * 8

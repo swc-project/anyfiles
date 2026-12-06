@@ -1,7 +1,11 @@
 import errno
 import io
 import sys
+import sysconfig
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Callable, TypeVar
 
 import pytest
 
@@ -370,3 +374,48 @@ def test_lists_the_operations_of_each_format() -> None:
     assert support["midi"].read_info is False
     assert "format='mp3'" in repr(support["mp3"])
     assert MODULE.DEFAULT_MAX_TAG_BYTES == 64 * 1024 * 1024
+
+
+T = TypeVar("T")
+
+
+def _call_in_threads(function: Callable[[], T], threads: int = 8) -> list[T]:
+    """Calls `function` from `threads` threads at the same time."""
+    barrier = threading.Barrier(threads)
+
+    def call(_: int) -> T:
+        barrier.wait()
+        return function()
+
+    with ThreadPoolExecutor(max_workers=threads) as executor:
+        return list(executor.map(call, range(threads)))
+
+
+@pytest.mark.skipif(
+    not sysconfig.get_config_var("Py_GIL_DISABLED"),
+    reason="needs a free-threaded build of Python",
+)
+def test_import_keeps_the_gil_disabled() -> None:
+    # A free-threaded Python enables the GIL when it imports an extension
+    # module that does not declare support for free threading.
+    assert not sys._is_gil_enabled()
+
+
+def test_read_audio_info_works_from_many_threads() -> None:
+    data = _mp3_file()
+    expected = MODULE.read_audio_info(data).tags
+    infos = _call_in_threads(lambda: MODULE.read_audio_info(data))
+    assert [info.tags for info in infos] == [expected] * 8
+
+
+def test_audio_info_gives_the_same_objects_to_all_threads() -> None:
+    # The first access of these attributes makes their objects. When threads
+    # make them at the same time, all threads must get the objects of one
+    # thread.
+    info = MODULE.read_audio_info(_mp3_file())
+    commons = _call_in_threads(lambda: info.common)
+    assert all(common is commons[0] for common in commons)
+    pictures = _call_in_threads(lambda: info.pictures)
+    assert all(p[0] is pictures[0][0] for p in pictures)
+    blocks = _call_in_threads(lambda: info.tag_blocks)
+    assert all(b[0] is blocks[0][0] for b in blocks)
