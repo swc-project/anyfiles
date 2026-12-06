@@ -1,18 +1,20 @@
 //! High-performance image format processing.
 //!
-//! The crate reads the metadata of images, decodes and encodes them,
-//! compares images pixel by pixel, calculates the structural similarity
-//! (SSIM) of images, resizes and crops images, and computes perceptual
-//! hashes. The `anyformat` crate detects image formats (`anyformat::image`)
-//! and defines [`ImageFormat`].
+//! The crate reads the metadata of PNG and JPEG images, decodes and encodes
+//! them, compares images pixel by pixel, calculates the structural
+//! similarity (SSIM) of images, resizes and crops images, and computes
+//! perceptual hashes. The `anyformat` crate detects image formats
+//! (`anyformat::image`) and defines [`ImageFormat`].
 
 #![deny(unsafe_code)]
 
 mod codec;
+mod color;
 pub mod compare;
 mod error;
 pub mod hash;
 mod io;
+pub mod jpeg;
 mod orientation;
 pub mod png;
 mod raw;
@@ -135,16 +137,16 @@ mod tests {
 
     #[test]
     fn decode_source_rejects_formats_before_the_whole_read() {
-        let jpeg = b"\xff\xd8\xff\xe0\0\x10JFIF\0".to_vec();
+        let gif = b"GIF89a\x01\0\x01\0".to_vec();
         let mut source = CountingSource::new(ZeroPadded {
-            prefix: jpeg,
+            prefix: gif,
             len: 4 << 30,
         });
         let result = decode_source(&mut source, &DecodeOptions::default()).unwrap();
         assert_eq!(
             result,
             Err(ImageError::UnsupportedFormat {
-                format: Some(ImageFormat::Jpeg),
+                format: Some(ImageFormat::Gif),
                 operation: Operation::Decode,
             })
         );

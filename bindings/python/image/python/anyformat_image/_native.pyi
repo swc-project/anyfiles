@@ -208,6 +208,18 @@ class PngInfo(ImageInfo):
         """The value of the gAMA chunk, or None when there is none or its value is 0."""
 
 @final
+class JpegInfo(ImageInfo):
+    """The info of a JPEG file."""
+
+    @property
+    def progressive(self) -> bool:
+        """The file uses progressive coding."""
+
+    @property
+    def color_space(self) -> Literal["gray", "ycbcr", "rgb", "cmyk", "ycck"]:
+        """The color space of the samples: "gray", "ycbcr", "rgb", "cmyk", or "ycck"."""
+
+@final
 class DecodedImage(RawImage):
     """A decoded image and the metadata of its file."""
 
@@ -290,7 +302,44 @@ class PngEncodeOptions:
     def background(self) -> tuple[int, int, int] | None:
         """The background color for an output without alpha, or None for white."""
 
-EncodeOptions = PngEncodeOptions
+@final
+class JpegEncodeOptions:
+    """Encode options for JPEG files."""
+
+    def __init__(
+        self,
+        *,
+        quality: int | None = 80,
+        progressive: bool | None = False,
+        chroma_subsampling: Literal["4:4:4", "4:2:2", "4:2:0"] | None = "4:2:0",
+        color_type: Literal["rgb", "gray"] | None = "rgb",
+        background: Sequence[int] | None = None,
+    ) -> None: ...
+    @property
+    def format(self) -> Literal["jpeg"]:
+        """The output format, "jpeg"."""
+
+    @property
+    def quality(self) -> int:
+        """The quality from 1 to 100."""
+
+    @property
+    def progressive(self) -> bool:
+        """The file uses progressive coding."""
+
+    @property
+    def chroma_subsampling(self) -> Literal["4:4:4", "4:2:2", "4:2:0"]:
+        """The chroma subsampling."""
+
+    @property
+    def color_type(self) -> Literal["rgb", "gray"]:
+        """The color type of the file."""
+
+    @property
+    def background(self) -> tuple[int, int, int] | None:
+        """The background color that replaces the alpha channel, or None for white."""
+
+EncodeOptions = PngEncodeOptions | JpegEncodeOptions
 
 @final
 class Rect:
@@ -360,7 +409,7 @@ def read_image_info_file(
 ) -> ImageInfo:
     """Parses the header and the metadata of the image in the file at `path`.
     Reads only the byte ranges that it needs. For PNG, it stops at the first
-    `IDAT` chunk.
+    `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
     """
 
 def decode(

@@ -33,8 +33,8 @@ Each family starts with format detection. The `detect` function reads the
 leading bytes of a file and returns the format and its MIME type. It does not
 use the file name or the file extension.
 
-The image family also decodes and encodes PNG files, compares two images
-pixel by pixel with the same results as pixelmatch, calculates the
+The image family also decodes and encodes PNG and JPEG files, compares two
+images pixel by pixel with the same results as pixelmatch, calculates the
 structural similarity (SSIM) of two images, resizes and crops images, and
 computes perceptual hashes with the same results as imagehash. It replaces
 pngjs, pixelmatch, and ssim.js in Node.js, and pixelmatch-py and the SSIM of
@@ -45,6 +45,15 @@ scikit-image in Python. See the migration guides:
   and [Migrate from ssim.js](./node/migrate-from-ssim-js).
 - Python: [Migrate from pixelmatch-py](./python/migrate-from-pixelmatch-py)
   and [Migrate SSIM from scikit-image](./python/migrate-from-scikit-image).
+
+The audio family also reads the stream properties, the tags, and the
+pictures of audio files without decoding the audio. It replaces the read
+functions of music-metadata in Node.js, and tinytag and mutagen in Python.
+See the migration guides:
+
+- Node.js: [Migrate from music-metadata](./node/migrate-from-music-metadata).
+- Python: [Migrate from tinytag](./python/migrate-from-tinytag) and
+  [Migrate from mutagen](./python/migrate-from-mutagen).
 
 Decoding, encoding, and conversion will be added to the other families.
 

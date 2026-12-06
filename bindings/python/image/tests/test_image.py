@@ -13,6 +13,7 @@ from anyformat_image import (
     DecodeOptions,
     HashSpec,
     ImageHash,
+    JpegEncodeOptions,
     PngDecodeOptions,
     PngEncodeOptions,
     RawImage,
@@ -81,7 +82,7 @@ def test_reports_format_support() -> None:
     support = {entry.format: entry for entry in anyformat_image.FORMAT_SUPPORT}
     assert len(support) == len(anyformat_image.supported_formats())
     assert support["png"].decode and support["png"].encode and support["png"].read_info
-    assert not support["jpeg"].decode
+    assert not support["gif"].decode
     assert anyformat_image.DEFAULT_MAX_PIXELS == 16384 * 16384
 
 
@@ -140,8 +141,8 @@ def test_reports_errors() -> None:
         decode(png[:-20])
     assert decode_error.value.format == "png"
     with pytest.raises(anyformat_image.UnsupportedFormatError) as unsupported:
-        decode(b"\xff\xd8\xff\xe0")
-    assert unsupported.value.format == "jpeg"
+        decode(b"GIF89a\x01\x00\x01\x00")
+    assert unsupported.value.format == "gif"
     with pytest.raises(anyformat_image.UnsupportedFormatError):
         decode(png, formats=["jpeg"])
     with pytest.raises(anyformat_image.ImageLimitError):
@@ -156,6 +157,62 @@ def test_reports_errors() -> None:
         PngEncodeOptions(background=(0, 0, 256))
     with pytest.raises(TypeError):
         encode(checkered(1, 1), "png")  # type: ignore[arg-type]
+
+
+def test_encodes_and_decodes_jpeg() -> None:
+    image = solid(19, 7, (200, 100, 50, 255))
+    jpeg = encode(image, JpegEncodeOptions(quality=95))
+    assert anyformat_image.detect(jpeg).format == "jpeg"  # type: ignore[union-attr]
+    decoded = decode(jpeg)
+    assert (decoded.width, decoded.height) == (19, 7)
+    for index, value in enumerate(decoded.data):
+        assert abs(value - image.data[index]) <= 3
+    info = read_image_info(jpeg)
+    assert isinstance(info, anyformat_image.JpegInfo)
+    assert info.format == "jpeg"
+    assert info.mime_type == "image/jpeg"
+    assert not info.has_alpha
+    assert not info.progressive
+    assert info.color_space == "ycbcr"
+    assert "color_space='ycbcr'" in repr(info)
+
+
+def test_applies_the_jpeg_encode_options() -> None:
+    image = checkered(16, 16)
+    options = JpegEncodeOptions(progressive=True, chroma_subsampling="4:4:4")
+    assert options.format == "jpeg"
+    assert options.quality == 80
+    assert options.progressive
+    assert options.chroma_subsampling == "4:4:4"
+    assert options.color_type == "rgb"
+    assert options.background is None
+    info = read_image_info(encode(image, options))
+    assert isinstance(info, anyformat_image.JpegInfo)
+    assert info.progressive
+    gray = read_image_info(encode(image, JpegEncodeOptions(color_type="gray", background=(0, 0, 0))))
+    assert isinstance(gray, anyformat_image.JpegInfo)
+    assert gray.color_space == "gray"
+    low = encode(image, JpegEncodeOptions(quality=1))
+    high = encode(image, JpegEncodeOptions(quality=100))
+    assert len(low) < len(high)
+    assert repr(JpegEncodeOptions()) == (
+        "JpegEncodeOptions(quality=80, progressive=False, chroma_subsampling='4:2:0', "
+        "color_type='rgb', background=None)"
+    )
+
+
+def test_rejects_invalid_jpeg_encode_options() -> None:
+    for quality in (0, 101, -1, 2**70):
+        with pytest.raises(ValueError):
+            JpegEncodeOptions(quality=quality)
+    with pytest.raises(TypeError):
+        JpegEncodeOptions(quality=1.5)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        JpegEncodeOptions(quality=True)
+    with pytest.raises(ValueError):
+        JpegEncodeOptions(chroma_subsampling="4:1:1")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        JpegEncodeOptions(color_type="rgba")  # type: ignore[arg-type]
 
 
 def test_can_skip_the_crc_check() -> None:
@@ -288,7 +345,7 @@ def test_reports_a_bad_max_pixels_as_value_error(max_pixels: int) -> None:
 
 def test_accepts_colors_as_sequences() -> None:
     image = solid(2, 2, (0, 0, 0, 128))
-    png = encode(image, anyformat_image.EncodeOptions(color_type="rgb", background=[255, 0, 0]))
+    png = encode(image, PngEncodeOptions(color_type="rgb", background=[255, 0, 0]))
     assert decode(png).data[:4] == bytes((127, 0, 0, 255))
     other = solid(2, 2, (255, 255, 255, 255))
     result = compare_images(image, other, diff="raw", diff_color=[1, 2, 3], diff_color_alt=[1, 2, 3])

@@ -13,6 +13,7 @@ use anyformat_image::hash::{
     HashAlgorithm, HashOptions, ImageHash as CoreImageHash, MAX_BIN_BITS, MAX_HASH_IMAGE_SIZE,
     MAX_HASH_SIZE, Wavelet,
 };
+use anyformat_image::jpeg::{JpegChromaSubsampling, JpegEncodeColorType, JpegEncodeOptions};
 use anyformat_image::png::{
     PngCompression, PngDecodeOptions, PngEncodeColorType, PngEncodeOptions, PngFilter,
 };
@@ -390,18 +391,44 @@ pub struct EncodeOptions {
     pub format: String,
     /// The background color for an output without alpha.
     pub background: Option<Vec<f64>>,
-    /// PNG: the color type.
+    /// PNG and JPEG: the color type.
     pub color_type: Option<String>,
     /// PNG: the compression level.
     pub compression: Option<String>,
     /// PNG: the scanline filter.
     pub filter: Option<String>,
+    /// JPEG: the quality from 1 to 100.
+    pub quality: Option<f64>,
+    /// JPEG: use progressive coding.
+    pub progressive: Option<bool>,
+    /// JPEG: the chroma subsampling.
+    pub chroma_subsampling: Option<String>,
+}
+
+/// Rejects the options in `options` that are set. They are options of
+/// another format than `format`.
+fn reject_options(format: ImageFormat, options: &[(&str, bool)]) -> BindingResult<()> {
+    match options.iter().find(|(_, set)| *set) {
+        Some((name, _)) => Err(argument(format!(
+            "{name} is not an option of {}",
+            format.as_str()
+        ))),
+        None => Ok(()),
+    }
 }
 
 impl EncodeOptions {
     fn into_core(self) -> BindingResult<anyformat_image::EncodeOptions> {
         match parse_format(&self.format)? {
             ImageFormat::Png => {
+                reject_options(
+                    ImageFormat::Png,
+                    &[
+                        ("quality", self.quality.is_some()),
+                        ("progressive", self.progressive.is_some()),
+                        ("chromaSubsampling", self.chroma_subsampling.is_some()),
+                    ],
+                )?;
                 let mut png = PngEncodeOptions::default();
                 png.background = parse_color("background", self.background)?;
                 if let Some(color_type) = parse_name(
@@ -422,6 +449,45 @@ impl EncodeOptions {
                 }
                 png.filter = parse_name("filter", self.filter, PngFilter::ALL, PngFilter::as_str)?;
                 Ok(anyformat_image::EncodeOptions::Png(png))
+            }
+            ImageFormat::Jpeg => {
+                reject_options(
+                    ImageFormat::Jpeg,
+                    &[
+                        ("compression", self.compression.is_some()),
+                        ("filter", self.filter.is_some()),
+                    ],
+                )?;
+                let mut jpeg = JpegEncodeOptions::default();
+                jpeg.background = parse_color("background", self.background)?;
+                if let Some(quality) = self.quality {
+                    if quality.fract() != 0.0 || !(1.0..=100.0).contains(&quality) {
+                        return Err(argument(format!(
+                            "quality must be an integer from 1 to 100, not {quality}"
+                        )));
+                    }
+                    jpeg.quality = quality as u8;
+                }
+                if let Some(progressive) = self.progressive {
+                    jpeg.progressive = progressive;
+                }
+                if let Some(chroma_subsampling) = parse_name(
+                    "chromaSubsampling",
+                    self.chroma_subsampling,
+                    JpegChromaSubsampling::ALL,
+                    JpegChromaSubsampling::as_str,
+                )? {
+                    jpeg.chroma_subsampling = chroma_subsampling;
+                }
+                if let Some(color_type) = parse_name(
+                    "colorType",
+                    self.color_type,
+                    JpegEncodeColorType::ALL,
+                    JpegEncodeColorType::as_str,
+                )? {
+                    jpeg.color_type = color_type;
+                }
+                Ok(anyformat_image::EncodeOptions::Jpeg(jpeg))
             }
             format => Err(BindingError::Image(ImageError::UnsupportedFormat {
                 format: Some(format),
@@ -556,8 +622,9 @@ impl RawImage {
     }
 }
 
-/// The header and the metadata of an encoded image.
-#[napi(object, use_nullable = true)]
+/// The header and the metadata of an encoded image. The object has only the
+/// format-specific fields of its format.
+#[napi(object)]
 pub struct ImageInfo {
     /// The format of the file.
     pub format: String,
@@ -582,7 +649,11 @@ pub struct ImageInfo {
     /// PNG: the file uses Adam7 interlacing.
     pub interlaced: Option<bool>,
     /// PNG: the value of the gAMA chunk, or null when there is none or its value is 0.
-    pub gamma: Option<f64>,
+    pub gamma: Option<Either<f64, Null>>,
+    /// JPEG: the file uses progressive coding.
+    pub progressive: Option<bool>,
+    /// JPEG: the color space of the samples.
+    pub color_space: Option<String>,
 }
 
 impl From<anyformat_image::ImageInfo> for ImageInfo {
@@ -600,12 +671,21 @@ impl From<anyformat_image::ImageInfo> for ImageInfo {
             color_type: None,
             interlaced: None,
             gamma: None,
+            progressive: None,
+            color_space: None,
         };
-        if let FormatDetails::Png(png) = info.details {
-            result.bit_depth = Some(u32::from(png.bit_depth));
-            result.color_type = Some(png.color_type.as_str().to_owned());
-            result.interlaced = Some(png.interlaced);
-            result.gamma = png.gamma;
+        match info.details {
+            FormatDetails::Png(png) => {
+                result.bit_depth = Some(u32::from(png.bit_depth));
+                result.color_type = Some(png.color_type.as_str().to_owned());
+                result.interlaced = Some(png.interlaced);
+                result.gamma = Some(png.gamma.map_or(Either::B(Null), Either::A));
+            }
+            FormatDetails::Jpeg(jpeg) => {
+                result.progressive = Some(jpeg.progressive);
+                result.color_space = Some(jpeg.color_space.as_str().to_owned());
+            }
+            _ => {}
         }
         result
     }
@@ -731,7 +811,7 @@ pub fn read_image_info(
 
 /// Reads the header and the metadata of the image in the file at `path`.
 /// Reads only the byte ranges that it needs. For PNG, it stops at the first
-/// `IDAT` chunk.
+/// `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
 #[napi(catch_unwind)]
 pub fn read_image_info_file_sync(
     env: Env,
@@ -773,7 +853,8 @@ impl Task for ReadImageInfoFileTask {
 
 /// Reads the header and the metadata of the image in the file at `path` on
 /// the thread pool. Reads only the byte ranges that it needs. For PNG, it
-/// stops at the first `IDAT` chunk.
+/// stops at the first `IDAT` chunk. For JPEG, it stops at the end of the
+/// first `SOS` header.
 #[napi(catch_unwind, ts_return_type = "Promise<ImageInfo>")]
 pub fn read_image_info_file(
     env: Env,

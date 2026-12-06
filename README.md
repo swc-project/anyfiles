@@ -28,12 +28,12 @@ from the leading bytes of a file. The packages of each family use it for
 `detect`. Decoding, encoding, and conversion are added per family, in the
 crate of the family (`crates/anyformat_<family>`).
 
-The image family also decodes and encodes PNG, compares images pixel by
-pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0,
-calculates the structural similarity (SSIM) of images, resizes and crops
-images, and computes perceptual hashes with the same results as imagehash
-4.3.2. It replaces pngjs and pixelmatch in Node.js and pixelmatch-py in
-Python. See the [image API reference](https://anyformat.swc.rs/api/image),
+The image family also decodes and encodes PNG and JPEG, compares images
+pixel by pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or
+5.3.0, calculates the structural similarity (SSIM) of images, resizes and
+crops images, and computes perceptual hashes with the same results as
+imagehash 4.3.2. It replaces pngjs and pixelmatch in Node.js and
+pixelmatch-py in Python. See the [image API reference](https://anyformat.swc.rs/api/image),
 [Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/node/migrate-from-pngjs-and-pixelmatch),
 and [Migrate from pixelmatch-py](https://anyformat.swc.rs/guide/python/migrate-from-pixelmatch-py).
 
@@ -41,7 +41,10 @@ The audio family also reads the codec, the duration, the sample rate, the
 channels, the bitrate, the tags, and the pictures of MP3, M4A, FLAC, WAV,
 AIFF, Ogg Vorbis, Opus, and Ogg FLAC files, without decoding the audio. It
 replaces pure-Python tag readers such as tinytag, and it releases the GIL, so
-Python threads read files in parallel. See the [audio API reference](https://anyformat.swc.rs/api/audio).
+Python threads read files in parallel. See the [audio API reference](https://anyformat.swc.rs/api/audio),
+[Migrate from music-metadata](https://anyformat.swc.rs/guide/node/migrate-from-music-metadata),
+[Migrate from tinytag](https://anyformat.swc.rs/guide/python/migrate-from-tinytag),
+and [Migrate from mutagen](https://anyformat.swc.rs/guide/python/migrate-from-mutagen).
 
 The Rust crates are not published to crates.io yet.
 

@@ -169,8 +169,8 @@ Do these steps:
 | `ValueError` when `win_size` is larger than the image | `ValueError` when a side is less than 11 pixels                              |
 
 `ssim` also accepts encoded files and decodes the two files at the same
-time. Only PNG files can be decoded today. To compare files of other
-formats, decode them with Pillow and use `to_raw` from
+time. Only PNG and JPEG files can be decoded today. To compare files of
+other formats, decode them with Pillow and use `to_raw` from
 [Compare NumPy arrays](#compare-numpy-arrays).
 
 ## Color and alpha

@@ -1,0 +1,227 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
+# Migrate from tinytag
+
+[tinytag](https://github.com/tinytag/tinytag) reads the tags and the
+duration of audio files in pure Python. `read_audio_info_file` of
+`anyformat-audio` reads the same data in native code:
+
+- It reads the codec, the duration, the sample rate, the channels, the bit
+  depth, the bitrate, the tags, and the pictures. It does not decode the
+  audio.
+- It releases the GIL while it reads, so threads read files in parallel. In
+  the [measurement below](#performance), 4 threads read 4 to 8 times more
+  files per second than 4 threads of tinytag.
+- It reads only the byte ranges that it needs, for example the headers and
+  the tags.
+
+See the [audio API reference](../../api/audio) for the full API. To migrate
+from mutagen, read [Migrate from mutagen](./migrate-from-mutagen). To
+migrate from music-metadata in Node.js, read
+[Migrate from music-metadata](../node/migrate-from-music-metadata).
+
+## Before you migrate
+
+`read_audio_info_file` reads MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus,
+Ogg FLAC, and Speex in Ogg. tinytag also reads WMA (ASF) files. Keep tinytag
+for these files. Use [`FORMAT_SUPPORT`](../../api/audio#formatsupport) to
+find the formats that `read_audio_info_file` can read.
+
+Install the package:
+
+```sh
+pip install anyformat-audio
+```
+
+## Read a file
+
+With tinytag:
+
+```python
+from tinytag import TinyTag
+
+tag = TinyTag.get("song.mp3")
+print(tag.title, tag.artist, tag.track, tag.track_total)
+print(tag.duration, tag.samplerate, tag.bitrate)
+```
+
+With `anyformat-audio`:
+
+```python
+import anyformat_audio
+
+info = anyformat_audio.read_audio_info_file("song.mp3", pictures="none")
+print(info.common.title, info.common.artist)
+print(info.common.track_number, info.common.track_total)
+print(info.duration, info.sample_rate, info.bitrate / 1000)
+```
+
+tinytag does not read pictures unless you set `image=True`. By default,
+`read_audio_info_file` reads the type, the MIME type, and the size of each
+picture. `pictures="none"` skips the pictures, as tinytag does by default.
+In Ogg files, this also makes the call faster. See
+[Performance](#performance).
+
+The common tags are in `info.common`. `info.tags` has all of the values of
+each normalized key, and `info.tag_blocks` has the native entries. See
+[Tags](../../api/audio#tags).
+
+To read a file object, read its bytes and call `read_audio_info`:
+
+```python
+# tinytag: TinyTag.get(file_obj=f)
+info = anyformat_audio.read_audio_info(f.read())
+```
+
+## API mapping
+
+| tinytag                                | `anyformat-audio`                                                       |
+| -------------------------------------- | ----------------------------------------------------------------------- |
+| `TinyTag.get(path)`                    | `read_audio_info_file(path, pictures="none")`                           |
+| `TinyTag.get(file_obj=f)`              | `read_audio_info(f.read())`                                             |
+| `TinyTag.get(path, tags=False)`        | `read_audio_info_file(path, tags=False)`                                |
+| `TinyTag.get(path, image=True)`        | `read_audio_info_file(path, pictures="data")`                           |
+| `TinyTag.get(path, duration=False)`    | No option. The duration is read from the headers                        |
+| `TinyTag.get(path, ignore_errors=True)` | No option. A tag that is not valid does not make the call fail         |
+| `TinyTag.get(path, encoding=...)`      | No option                                                               |
+| `TinyTag.is_supported(path)`           | `detect_file(path)`, and check that `read_info` is true for the format in `FORMAT_SUPPORT` |
+| `TinyTag.SUPPORTED_FILE_EXTENSIONS`    | No replacement. The format comes from the bytes, not from the extension |
+| `UnsupportedFormatError`               | `anyformat_audio.UnsupportedFormatError`                                |
+| `ParseError`                           | `AudioDecodeError`                                                      |
+| `TinyTagException`                     | `ValueError`, the base class of the three exceptions                   |
+
+## Attribute mapping
+
+| tinytag                         | `anyformat-audio`                                                    |
+| ------------------------------- | -------------------------------------------------------------------- |
+| `tag.title`, `tag.artist`, ...  | `info.common.title`, `info.common.artist`, ...                       |
+| `tag.albumartist`               | `info.common.album_artist`                                           |
+| `tag.track`, `tag.track_total`  | `info.common.track_number`, `info.common.track_total`                |
+| `tag.disc`, `tag.disc_total`    | `info.common.disc_number`, `info.common.disc_total`                  |
+| `tag.year`                      | `info.common.date` (as stored) or `info.common.year` (an `int`)      |
+| `tag.genre`, `tag.composer`     | `info.common.genre`, `info.common.composer`                          |
+| `tag.comment`                   | `info.common.comment`                                                |
+| `tag.other`                     | `info.tags` and `info.tag_blocks`                                    |
+| `tag.as_dict()`                 | `info.tags`                                                          |
+| `tag.images.front_cover`        | The `Picture` in `info.pictures` with `picture_type == "front-cover"` |
+| `tag.images.any`                | `info.pictures[0]`                                                   |
+| `tag.duration`                  | `info.duration`                                                      |
+| `tag.samplerate`                | `info.sample_rate`                                                   |
+| `tag.channels`                  | `info.channels`                                                      |
+| `tag.bitdepth`                  | `info.bits_per_sample`                                               |
+| `tag.bitrate` (kbit/s)          | `info.bitrate / 1000` (`bitrate` is in bit/s)                        |
+| `tag.is_lossless`               | `info.codec in ("alac", "flac", "pcm", "pcm-float")`                 |
+| `tag.mime_type`                 | `info.mime_type`. It has no `codecs` parameter. The codec is `info.codec` |
+| `tag.filesize`                  | `os.path.getsize(path)`                                              |
+| `tag.filename`                  | No replacement. Keep the path                                        |
+
+A tinytag `Image` has `data`, `mime_type`, and `description`. A `Picture`
+has `data`, `mime_type`, `description`, `picture_type`, and `size`. `data`
+is `None` unless `pictures` is `"data"`:
+
+```python
+from pathlib import Path
+
+import anyformat_audio
+
+info = anyformat_audio.read_audio_info_file("song.flac", pictures="data")
+cover = next(
+    (p for p in info.pictures if p.picture_type == "front-cover"),
+    info.pictures[0] if info.pictures else None,
+)
+if cover is not None:
+    Path("cover.jpg").write_bytes(cover.data)
+```
+
+## Differences in the results
+
+These differences were found with tinytag 2.3.2 on 22 sample files from the
+test suite of music-metadata: MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus,
+and Ogg FLAC. The sample rate and the number of channels were the same for
+every file. The title, the artist, and the track number were the same for
+every file, except the file with keyed MP4 metadata.
+
+- **MP3 and M4A duration.** For an MP3 file with a LAME tag and for an M4A
+  file with an edit list, the duration does not include the encoder delay
+  and padding. For one MP3 file, `duration` was 2.123 s, and tinytag gave
+  2.168 s.
+- **Ogg Vorbis bitrate.** `bitrate` is the average bitrate of the audio
+  pages. The header pages, for example a cover picture in the comments, are
+  not counted. tinytag gives the nominal bitrate of the header. For one file,
+  `bitrate` was 142648 bit/s, and tinytag gave 160 kbit/s.
+- **Missing values.** For 2 of the 4 M4A files, tinytag gave no bitrate.
+  For an Ogg FLAC file, tinytag gave a duration of 0 and no bitrate.
+  `read_audio_info_file` gave these values.
+- **Year.** tinytag gives the date tag in `year`, for example `2011-09-27`
+  for a FLAC file. For an ID3v2.3 tag, it gives the `TYER` frame, for example
+  `2011`. `common.date` combines the `TYER` and `TDAT` frames of ID3v2.3, for
+  example `2011-09-27`. `common.year` is always the year as an `int`.
+- **Bit depth.** `bits_per_sample` is `None` for A-law and µ-law. tinytag
+  gives 8 for an A-law WAV file.
+- **Keyed MP4 metadata.** `read_audio_info_file` reads the keyed metadata of
+  QuickTime (`com.apple.quicktime.*`). tinytag gave no tags for an M4B file
+  with this metadata.
+- **Errors.** An unknown format raises `UnsupportedFormatError`, and a file
+  that is not valid raises `AudioDecodeError`. Both are subclasses of
+  `ValueError`, not of a tinytag exception.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Python 3.12, tinytag 2.3.2, and mutagen 1.48.1. The inputs were
+the 22 sample files of [Differences in the results](#differences-in-the-results),
+from 1 KB to 600 KB, in the page cache. Each value is the median of three
+runs of the mean time for each file. With 4 threads, a `ThreadPoolExecutor`
+read the files, and the value is the total time divided by the number of
+files.
+
+<BenchmarkBars
+  title="Mean time to read the info of one audio file"
+  legend={{ highlight: 'anyformat-audio', other: 'tinytag or mutagen' }}
+  unit="µs"
+  digits={0}
+  groups={[
+    {
+      label: 'One thread, without pictures',
+      bars: [
+        { label: 'TinyTag.get', value: 79.5, digits: 1 },
+        { label: 'read_audio_info_file, pictures="none"', value: 18.3, digits: 1, highlight: true },
+      ],
+    },
+    {
+      label: 'One thread, with picture data',
+      bars: [
+        { label: 'TinyTag.get, image=True', value: 101.6, digits: 1 },
+        { label: 'mutagen.File', value: 307.6, digits: 1 },
+        { label: 'read_audio_info_file, pictures="data"', value: 101.8, digits: 1, highlight: true },
+      ],
+    },
+    {
+      label: '4 threads, without pictures',
+      bars: [
+        { label: 'TinyTag.get', value: 125.8, digits: 1 },
+        { label: 'read_audio_info_file, pictures="none"', value: 16.0, digits: 1, highlight: true },
+      ],
+    },
+    {
+      label: '4 threads, with picture data',
+      bars: [
+        { label: 'TinyTag.get, image=True', value: 150.7, digits: 1 },
+        { label: 'mutagen.File', value: 418.6, digits: 1 },
+        { label: 'read_audio_info_file, pictures="data"', value: 36.2, digits: 1, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+tinytag holds the GIL. With 4 threads, it took more time for each file than
+with one thread.
+
+With picture data, one thread of `read_audio_info_file` took about the same
+time as tinytag. Most of this time was for one Ogg Vorbis file. Its comment
+header has two pictures of 218 KB in total, in base64, and the function
+decodes them. With the default `pictures="info"`, the function also decodes
+them to find their size: the mean time was 93 µs with one thread. When you
+do not need the pictures, set `pictures="none"`.
+
+These numbers are from small sample files. Measure with your own files.

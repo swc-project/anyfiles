@@ -90,7 +90,11 @@ test('reports format support', () => {
     formatSupport.find((support) => support.format === 'png'),
     { format: 'png', mimeType: 'image/png', readInfo: true, decode: true, encode: true },
   )
-  assert.equal(formatSupport.find((support) => support.format === 'jpeg').decode, false)
+  assert.deepEqual(
+    formatSupport.find((support) => support.format === 'jpeg'),
+    { format: 'jpeg', mimeType: 'image/jpeg', readInfo: true, decode: true, encode: true },
+  )
+  assert.equal(formatSupport.find((support) => support.format === 'gif').decode, false)
 })
 
 test('encodes and decodes png', async () => {
@@ -154,6 +158,64 @@ test('reads image info', async () => {
   assert.equal(info.hasAlpha, false)
 })
 
+test('encodes and decodes jpeg', async () => {
+  const image = solid(19, 7, [200, 100, 50, 255])
+  const jpeg = await encode(image, { format: 'jpeg', quality: 95 })
+  assert.ok(Buffer.isBuffer(jpeg))
+  assert.equal(detectSync(jpeg).format, 'jpeg')
+  const decoded = decodeSync(jpeg)
+  assert.equal(decoded.width, 19)
+  assert.equal(decoded.height, 7)
+  for (let i = 0; i < decoded.data.length; i += 4) {
+    const pixel = [...decoded.data.subarray(i, i + 4)]
+    assert.ok(pixel.every((value, channel) => Math.abs(value - image.data[i + channel]) <= 3), `${pixel}`)
+  }
+  // The object has the fields of JPEG only, not the fields of PNG.
+  assert.deepEqual(await readImageInfo(jpeg), {
+    format: 'jpeg',
+    mimeType: 'image/jpeg',
+    width: 19,
+    height: 7,
+    hasAlpha: false,
+    frameCount: 1,
+    orientation: 1,
+    hasIccProfile: false,
+    progressive: false,
+    colorSpace: 'ycbcr',
+  })
+})
+
+test('applies the jpeg encode options', () => {
+  const image = checkered(16, 16)
+  const progressive = encodeSync(image, { format: 'jpeg', progressive: true, chromaSubsampling: '4:4:4' })
+  assert.equal(readImageInfoSync(progressive).progressive, true)
+  const gray = encodeSync(image, { format: 'jpeg', colorType: 'gray', background: [0, 0, 0] })
+  assert.equal(readImageInfoSync(gray).colorSpace, 'gray')
+  const low = encodeSync(image, { format: 'jpeg', quality: 1 })
+  const high = encodeSync(image, { format: 'jpeg', quality: 100 })
+  assert.ok(low.length < high.length)
+})
+
+test('rejects invalid jpeg encode options', () => {
+  const image = solid(2, 2, [1, 2, 3, 255])
+  for (const quality of [0, 101, 1.5]) {
+    assert.throws(() => encodeSync(image, { format: 'jpeg', quality }), { code: 'ERR_INVALID_ARG_VALUE' })
+  }
+  assert.throws(() => encodeSync(image, { format: 'jpeg', quality: 'high' }), { code: 'ERR_INVALID_ARG_TYPE' })
+  assert.throws(() => encodeSync(image, { format: 'jpeg', chromaSubsampling: '4:1:1' }), {
+    code: 'ERR_INVALID_ARG_VALUE',
+  })
+  assert.throws(() => encodeSync(image, { format: 'jpeg', colorType: 'rgba' }), { code: 'ERR_INVALID_ARG_VALUE' })
+  assert.throws(() => encodeSync(image, { format: 'jpeg', compression: 'high' }), {
+    code: 'ERR_INVALID_ARG_VALUE',
+    message: 'compression is not an option of jpeg',
+  })
+  assert.throws(() => encodeSync(image, { format: 'png', quality: 80 }), {
+    code: 'ERR_INVALID_ARG_VALUE',
+    message: 'quality is not an option of png',
+  })
+})
+
 test('reports decode errors with codes', async () => {
   const png = encodeSync(checkered(8, 8), { format: 'png' })
   assert.throws(() => decodeSync(png.subarray(0, png.length - 20)), {
@@ -161,9 +223,9 @@ test('reports decode errors with codes', async () => {
     format: 'png',
   })
   assert.throws(() => decodeSync(encoder.encode('plain text')), { code: 'ERR_UNSUPPORTED_FORMAT' })
-  assert.throws(() => decodeSync(Buffer.from('\xff\xd8\xff\xe0', 'latin1')), {
+  assert.throws(() => decodeSync(Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1')), {
     code: 'ERR_UNSUPPORTED_FORMAT',
-    format: 'jpeg',
+    format: 'gif',
   })
   assert.throws(() => decodeSync(png, { formats: ['jpeg'] }), { code: 'ERR_UNSUPPORTED_FORMAT' })
   assert.throws(() => decodeSync(png, { maxPixels: 63 }), { code: 'ERR_IMAGE_LIMIT' })

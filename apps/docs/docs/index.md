@@ -21,10 +21,10 @@ hero:
 
 features:
   - title: Image
-    details: Decodes, encodes, and compares PNG. Calculates SSIM. Resizes and crops images, and computes perceptual hashes.
+    details: Decodes, encodes, and compares PNG and JPEG. Calculates SSIM. Resizes and crops images, and computes perceptual hashes.
     link: /api/image
   - title: Audio
-    details: Coming soon.
+    details: Reads the duration, sample rate, channels, bitrate, tags, and cover art of MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, and Opus files without decoding the audio.
     link: /api/audio
   - title: Video
     details: Coming soon.

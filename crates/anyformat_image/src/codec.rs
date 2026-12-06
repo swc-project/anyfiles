@@ -6,6 +6,7 @@ use std::path::Path;
 use anyformat::source::{ByteSource, FileSource, read_prefix, read_to};
 
 use crate::error::{Dimensions, ImageError, Operation};
+use crate::jpeg::{JpegDetails, JpegEncodeOptions};
 use crate::png::{PngDecodeOptions, PngDetails, PngEncodeOptions};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 use crate::{ImageFormat, detect, detect_prefix_len};
@@ -26,12 +27,12 @@ pub struct FormatSupport {
 
 /// Returns the operations that are available for `format`.
 pub const fn format_support(format: ImageFormat) -> FormatSupport {
-    let png = matches!(format, ImageFormat::Png);
+    let supported = matches!(format, ImageFormat::Png | ImageFormat::Jpeg);
     FormatSupport {
         format,
-        read_info: png,
-        decode: png,
-        encode: png,
+        read_info: supported,
+        decode: supported,
+        encode: supported,
     }
 }
 
@@ -41,6 +42,8 @@ pub const fn format_support(format: ImageFormat) -> FormatSupport {
 pub enum FormatDetails {
     /// The fields of a PNG file.
     Png(PngDetails),
+    /// The fields of a JPEG file.
+    Jpeg(JpegDetails),
 }
 
 /// The header and the metadata of an encoded image.
@@ -162,6 +165,8 @@ pub struct DecodedImage {
 pub enum EncodeOptions {
     /// Encode a PNG file.
     Png(PngEncodeOptions),
+    /// Encode a JPEG file.
+    Jpeg(JpegEncodeOptions),
 }
 
 impl EncodeOptions {
@@ -169,6 +174,7 @@ impl EncodeOptions {
     pub const fn format(&self) -> ImageFormat {
         match self {
             Self::Png(_) => ImageFormat::Png,
+            Self::Jpeg(_) => ImageFormat::Jpeg,
         }
     }
 }
@@ -203,6 +209,7 @@ fn select_format(
 pub fn read_info(data: &[u8], options: &ReadInfoOptions) -> Result<ImageInfo, ImageError> {
     match select_format(data, options.formats.as_deref(), Operation::ReadInfo)? {
         ImageFormat::Png => crate::png::read_info(data),
+        ImageFormat::Jpeg => crate::jpeg::read_info(data),
         format => Err(ImageError::UnsupportedFormat {
             format: Some(format),
             operation: Operation::ReadInfo,
@@ -214,17 +221,21 @@ pub fn read_info(data: &[u8], options: &ReadInfoOptions) -> Result<ImageInfo, Im
 /// [`read_info`] does on the bytes of the whole input.
 ///
 /// Reads only the ranges that [`read_info`] needs. For PNG, the function
-/// stops at the header of the first `IDAT` chunk. It reads at most 16 MiB:
-/// when the chunks before the first `IDAT` chunk are longer, the result is a
-/// decode error. The outer result has the I/O errors, and the inner result
-/// has the errors of [`read_info`].
+/// stops at the header of the first `IDAT` chunk. For JPEG, it stops at the
+/// end of the header of the first scan (`SOS`). It reads at most 16 MiB:
+/// when the data before that point is longer, the result is a decode error.
+/// The outer result has the I/O errors, and the inner result has the errors
+/// of [`read_info`].
 pub fn read_info_source<S: ByteSource + ?Sized>(
     source: &mut S,
     options: &ReadInfoOptions,
 ) -> io::Result<Result<ImageInfo, ImageError>> {
     let mut data = read_prefix(source, detect_prefix_len)?;
-    if detect(&data) == Some(ImageFormat::Png) {
-        crate::png::read_to_image_data(source, &mut data)?;
+    // Read the headers only for a format that `read_info` accepts.
+    match select_format(&data, options.formats.as_deref(), Operation::ReadInfo) {
+        Ok(ImageFormat::Png) => crate::png::read_to_image_data(source, &mut data)?,
+        Ok(ImageFormat::Jpeg) => crate::jpeg::read_to_scan(source, &mut data)?,
+        _ => {}
     }
     Ok(read_info(&data, options))
 }
@@ -266,6 +277,7 @@ pub(crate) fn read_decode_header(
 pub fn decode(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, ImageError> {
     match select_format(data, options.formats.as_deref(), Operation::Decode)? {
         ImageFormat::Png => crate::png::decode(data, options),
+        ImageFormat::Jpeg => crate::jpeg::decode(data, options),
         format => Err(ImageError::UnsupportedFormat {
             format: Some(format),
             operation: Operation::Decode,
@@ -308,6 +320,7 @@ pub fn decode_file(
 pub fn encode(image: RawImageRef<'_>, options: &EncodeOptions) -> Result<Vec<u8>, ImageError> {
     match options {
         EncodeOptions::Png(options) => crate::png::encode(image, options),
+        EncodeOptions::Jpeg(options) => crate::jpeg::encode(image, options),
     }
 }
 
@@ -317,11 +330,11 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_formats() {
-        let jpeg = b"\xff\xd8\xff\xe0\0\x10JFIF\0";
+        let gif = b"GIF89a\x01\0\x01\0";
         assert_eq!(
-            decode(jpeg, &DecodeOptions::default()),
+            decode(gif, &DecodeOptions::default()),
             Err(ImageError::UnsupportedFormat {
-                format: Some(ImageFormat::Jpeg),
+                format: Some(ImageFormat::Gif),
                 operation: Operation::Decode,
             })
         );
@@ -353,6 +366,8 @@ mod tests {
     #[test]
     fn reports_format_support() {
         assert!(format_support(ImageFormat::Png).decode);
-        assert!(!format_support(ImageFormat::Jpeg).decode);
+        assert!(format_support(ImageFormat::Jpeg).decode);
+        assert!(format_support(ImageFormat::Jpeg).encode);
+        assert!(!format_support(ImageFormat::Gif).decode);
     }
 }

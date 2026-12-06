@@ -104,6 +104,9 @@ const ENCODE_OPTIONS = {
   colorType: STRING,
   compression: STRING,
   filter: STRING,
+  quality: NUMBER,
+  progressive: BOOLEAN,
+  chromaSubsampling: STRING,
   background: COLOR,
 }
 // An encoded output must name its format.

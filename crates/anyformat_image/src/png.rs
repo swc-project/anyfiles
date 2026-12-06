@@ -15,6 +15,7 @@ use self::filter::{FilterMode, RowFilter, filter_image};
 
 use crate::ImageFormat;
 use crate::codec::{DecodeOptions, DecodedImage, FormatDetails, ImageInfo, Orientation};
+use crate::color::{WHITE, flatten, gray};
 use crate::error::ImageError;
 use crate::orientation::{apply_orientation, parse_exif_orientation};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
@@ -280,8 +281,6 @@ pub struct PngEncodeOptions {
     /// The background color for a color type without alpha. Default: white.
     pub background: Option<[u8; 3]>,
 }
-
-const WHITE: [u8; 3] = [255, 255, 255];
 
 /// The `png` crate writes a chunk type in its debug form, for example
 /// `ChunkType { type: IDAT, critical: true, ... }`. Keeps only the name.
@@ -576,19 +575,6 @@ fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage
     Ok(DecodedImage { image, info })
 }
 
-/// Blends a color channel with the background as pngjs does:
-/// `round((1 - a) * background + a * color)` with `a = alpha / 255`.
-fn blend(color: u8, alpha: f64, background: u8) -> u8 {
-    ((1.0 - alpha) * f64::from(background) + alpha * f64::from(color))
-        .round()
-        .clamp(0.0, 255.0) as u8
-}
-
-/// The gray value of pngjs: `trunc((r + g + b) / 3)`.
-const fn gray(r: u8, g: u8, b: u8) -> u8 {
-    ((r as u16 + g as u16 + b as u16) / 3) as u8
-}
-
 /// The pixels and the PNG settings of an image to encode.
 struct Packed<'a> {
     color_type: ColorType,
@@ -609,23 +595,6 @@ impl<'a> Packed<'a> {
             trns: None,
         }
     }
-}
-
-fn pack_flattened(rgba: &[u8], background: [u8; 3], gray_output: bool) -> Vec<u8> {
-    let samples = if gray_output { 1 } else { 3 };
-    let mut out = Vec::with_capacity(rgba.len() / 4 * samples);
-    for pixel in rgba.as_chunks::<4>().0.iter() {
-        let alpha = f64::from(pixel[3]) / 255.0;
-        let r = blend(pixel[0], alpha, background[0]);
-        let g = blend(pixel[1], alpha, background[1]);
-        let b = blend(pixel[2], alpha, background[2]);
-        if gray_output {
-            out.push(gray(r, g, b));
-        } else {
-            out.extend_from_slice(&[r, g, b]);
-        }
-    }
-    out
 }
 
 /// Packs indexed pixels with `bits` bits for each pixel. Each row starts on
@@ -765,11 +734,9 @@ pub(crate) fn encode(
     let background = options.background.unwrap_or(WHITE);
     let packed = match options.color_type {
         PngEncodeColorType::Rgba => Packed::simple(ColorType::Rgba, rgba),
-        PngEncodeColorType::Rgb => {
-            Packed::simple(ColorType::Rgb, pack_flattened(rgba, background, false))
-        }
+        PngEncodeColorType::Rgb => Packed::simple(ColorType::Rgb, flatten(rgba, background, false)),
         PngEncodeColorType::Gray => {
-            Packed::simple(ColorType::Grayscale, pack_flattened(rgba, background, true))
+            Packed::simple(ColorType::Grayscale, flatten(rgba, background, true))
         }
         PngEncodeColorType::GrayAlpha => Packed::simple(
             ColorType::GrayscaleAlpha,
@@ -841,6 +808,7 @@ impl ImageInfo {
     pub fn png(&self) -> Option<&PngDetails> {
         match &self.details {
             FormatDetails::Png(details) => Some(details),
+            _ => None,
         }
     }
 }

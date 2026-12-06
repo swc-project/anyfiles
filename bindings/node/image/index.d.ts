@@ -192,13 +192,24 @@ export interface PngInfo extends ImageInfoBase {
   gamma: number | null
 }
 
+export type JpegColorSpace = 'gray' | 'ycbcr' | 'rgb' | 'cmyk' | 'ycck'
+
+/** The info of a JPEG file. */
+export interface JpegInfo extends ImageInfoBase {
+  format: 'jpeg'
+  /** True when the file uses progressive coding. */
+  progressive: boolean
+  /** The color space of the samples in the file. */
+  colorSpace: JpegColorSpace
+}
+
 /** The info of a format that has no format-specific fields yet. */
 export interface OtherImageInfo extends ImageInfoBase {
-  format: Exclude<ImageFormat, 'png'>
+  format: Exclude<ImageFormat, 'png' | 'jpeg'>
 }
 
 /** The header and the metadata of an encoded image. `format` selects the type. */
-export type ImageInfo = PngInfo | OtherImageInfo
+export type ImageInfo = PngInfo | JpegInfo | OtherImageInfo
 
 export interface ReadImageInfoOptions {
   /** Accept only these formats. Default: every format that readImageInfo can read. */
@@ -215,7 +226,8 @@ export declare function readImageInfoSync(data: Uint8Array, options?: ReadImageI
 /**
  * Reads the header and the metadata of the image in the file at `path` on the
  * thread pool. Reads only the byte ranges that it needs. For PNG, it stops at
- * the first `IDAT` chunk.
+ * the first `IDAT` chunk. For JPEG, it stops at the end of the first `SOS`
+ * header.
  *
  * Rejects with an `Error` whose `code` is the errno name, for example
  * `ENOENT`, when the file cannot be read, and with the error of
@@ -299,8 +311,20 @@ export interface PngEncodeOptions extends EncodeOptionsBase {
   filter?: 'adaptive' | 'none' | 'sub' | 'up' | 'average' | 'paeth' | null | undefined
 }
 
+export interface JpegEncodeOptions extends EncodeOptionsBase {
+  format: 'jpeg'
+  /** The quality, an integer from 1 to 100. Default: 80. */
+  quality?: number | null | undefined
+  /** Use progressive coding. Default: false. */
+  progressive?: boolean | null | undefined
+  /** The chroma subsampling. The encoder ignores it for 'gray'. Default: '4:2:0'. */
+  chromaSubsampling?: '4:4:4' | '4:2:2' | '4:2:0' | null | undefined
+  /** Default: 'rgb'. The file stores YCbCr samples for 'rgb'. */
+  colorType?: 'rgb' | 'gray' | null | undefined
+}
+
 /** Encode options. `format` selects the output format. */
-export type EncodeOptions = PngEncodeOptions
+export type EncodeOptions = PngEncodeOptions | JpegEncodeOptions
 
 /** Encodes a raw image in the format that `options.format` selects. */
 export declare function encode(image: RawImage, options: EncodeOptions): Promise<OwnedBuffer>

@@ -1,0 +1,377 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
+# Migrate from music-metadata
+
+[music-metadata](https://github.com/Borewit/music-metadata) reads the format
+properties and the tags of audio files in JavaScript.
+[`readAudioInfoFile`](../../api/audio#readaudioinfofile) and
+[`readAudioInfo`](../../api/audio#readaudioinfo) of `@swc/anyformat-audio`
+read the same data in native code:
+
+- They read the codec, the duration, the sample rate, the channels, the bit
+  depth, the bitrate, the tags, and the pictures. They do not decode the
+  audio.
+- `readAudioInfoFile` reads only the byte ranges that it needs, for example
+  the headers and the tags. The size of the audio data does not change the
+  time of the call.
+- The asynchronous functions run on the libuv thread pool, so they do not
+  block the event loop. In the [measurement below](#performance), a call
+  took 3 to 14 times less time than `parseFile` of music-metadata 13.0.5.
+
+See the [audio API reference](../../api/audio) for the full API. To migrate
+from tinytag or mutagen in Python, read
+[Migrate from tinytag](../python/migrate-from-tinytag) or
+[Migrate from mutagen](../python/migrate-from-mutagen).
+
+## Before you migrate
+
+`@swc/anyformat-audio` does not do all of the tasks of music-metadata. Keep
+music-metadata for these tasks:
+
+- **Other formats.** `readAudioInfo` reads MP3, M4A, FLAC, WAV, AIFF, Ogg
+  Vorbis, Opus, Ogg FLAC, and Speex in Ogg. music-metadata also reads other
+  formats, for example APE, ASF (WMA), DSF, DSDIFF, Matroska and WebM,
+  Musepack, WavPack, CAF, AAC in an ADTS stream, and MP4 video files. Use
+  [`formatSupport`](../../api/audio#formatsupport) to find the formats that
+  `readAudioInfo` can read.
+- **Writing tags.** music-metadata 13 writes tags with `updateFile` and
+  `updateBuffer`. `@swc/anyformat-audio` cannot write tags yet.
+- **Browsers.** music-metadata runs in browsers. `@swc/anyformat-audio` is a
+  package for Node.js.
+- **Chapters and track lists.** `@swc/anyformat-audio` does not read chapters
+  (`includeChapters`) or `format.trackInfo`.
+- **Streams without a file.** `@swc/anyformat-audio` does not parse a stream
+  while it arrives. Read the stream into memory first. See
+  [Read a buffer, a stream, or a Blob](#read-a-buffer-a-stream-or-a-blob).
+
+Install the package:
+
+```sh
+npm install @swc/anyformat-audio
+```
+
+`@swc/anyformat-audio` requires Node.js 18 or later. music-metadata 13
+requires Node.js 22 or later.
+
+## Read a file
+
+With music-metadata:
+
+```js
+import { parseFile } from 'music-metadata'
+
+const metadata = await parseFile('song.mp3')
+console.log(metadata.format.duration, metadata.format.sampleRate)
+console.log(metadata.common.title, metadata.common.artist)
+console.log(metadata.common.trackNumber, metadata.common.trackTotal)
+```
+
+With `@swc/anyformat-audio`:
+
+```js
+import { readAudioInfoFile } from '@swc/anyformat-audio'
+
+const info = await readAudioInfoFile('song.mp3')
+console.log(info.duration, info.sampleRate)
+console.log(info.common.title, info.common.artist)
+console.log(info.common.trackNumber, info.common.trackTotal)
+```
+
+The result is flat: the stream properties are at the top level, not in
+`format`. The tags have three views:
+
+- `common` has the first value of each common tag, for example
+  `info.common.title`.
+- `tags` has all of the values of each normalized key, for example
+  `info.tags.artist` or `info.tags['album-artist']`. A value is always a
+  string.
+- `tagBlocks` has each tag block of the file with its native keys, for
+  example `TIT2` or `©nam`. It replaces `native`.
+
+See [Tags](../../api/audio#tags) for the keys of each view.
+
+## Read a buffer, a stream, or a Blob
+
+`readAudioInfo` replaces `parseBuffer`. It detects the format from the bytes,
+so it does not need the MIME type or the file name:
+
+```js
+import { readAudioInfo } from '@swc/anyformat-audio'
+
+// music-metadata: await parseBuffer(buffer, { mimeType: 'audio/mpeg' })
+const info = await readAudioInfo(buffer)
+```
+
+For a stream or a `Blob`, read all of the bytes first. `buffer` of
+`node:stream/consumers` accepts a Node.js `Readable`, a web `ReadableStream`,
+and an async iterable:
+
+```js
+import { buffer } from 'node:stream/consumers'
+import { readAudioInfo } from '@swc/anyformat-audio'
+
+// music-metadata: await parseStream(stream) or await parseWebStream(stream)
+const info = await readAudioInfo(await buffer(stream))
+
+// music-metadata: await parseBlob(blob)
+const blobInfo = await readAudioInfo(new Uint8Array(await blob.arrayBuffer()))
+```
+
+This reads the whole file into memory. When the data is in a file on disk,
+use `readAudioInfoFile`: it reads only the byte ranges that it needs.
+
+## API mapping
+
+| music-metadata                              | `@swc/anyformat-audio`                                                           |
+| ------------------------------------------- | -------------------------------------------------------------------------------- |
+| `parseFile(path)`                           | `readAudioInfoFile(path)` or `readAudioInfoFileSync(path)`                       |
+| `parseBuffer(data)`                         | `readAudioInfo(data)` or `readAudioInfoSync(data)`                               |
+| `parseBuffer(data, { mimeType })`           | `readAudioInfo(data)`. To accept only some formats, use `formats`                |
+| `parseStream`, `parseWebStream`             | `readAudioInfo(await buffer(stream))`                                            |
+| `parseBlob(blob)`                           | `readAudioInfo(new Uint8Array(await blob.arrayBuffer()))`                        |
+| `parseFromTokenizer`                        | No replacement                                                                   |
+| `duration: true`                            | `duration: 'exact'`                                                              |
+| `skipCovers: true`                          | `pictures: 'none'`                                                               |
+| Picture data, which is the default          | `pictures: 'data'`. The default `'info'` does not read the data                  |
+| `skipPostHeaders`                           | No option. `readAudioInfoFile` reads only the byte ranges that it needs          |
+| `maxMemoryAllocation`                       | `maxTagBytes`. The default is also 64 MiB                                        |
+| `includeChapters`, `maxChapterCount`        | No replacement                                                                   |
+| `observer`                                  | No replacement                                                                   |
+| `selectCover(common.picture)`               | `info.pictures.find((p) => p.pictureType === 'front-cover') ?? info.pictures[0]` |
+| `getSupportedMimeTypes()`                   | `formatSupport.filter((f) => f.readInfo).map((f) => f.mimeType)`                 |
+| `orderTags`, `ratingToStars`                | No replacement                                                                   |
+| `updateFile`, `updateBuffer`                | No replacement. Tags cannot be written yet                                       |
+| `CouldNotDetermineFileTypeError`            | An error with `code` `ERR_UNSUPPORTED_FORMAT`                                    |
+| `UnsupportedFileTypeError`                  | An error with `code` `ERR_UNSUPPORTED_FORMAT`                                    |
+| An error of a parser, for example `FlacContentError` | An error with `code` `ERR_AUDIO_DECODE`                                 |
+
+The package does not export error classes. Check the `code` property of the
+error. See [Errors](../../api/audio#errors).
+
+## Result mapping
+
+### `format`
+
+| music-metadata                       | `@swc/anyformat-audio`                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `format.container`                   | `info.format`, for example `'mp3'` or `'m4a'`, and `info.mimeType`                         |
+| `format.codec`                       | `info.codec`, for example `'mp3'`, `'aac'`, `'alac'`, or `'flac'`                          |
+| `format.lossless`                    | `['alac', 'flac', 'pcm', 'pcm-float'].includes(info.codec)`                                |
+| `format.duration`                    | `info.duration`                                                                            |
+| `format.numberOfSamples`             | `info.sampleFrames`                                                                        |
+| `format.sampleRate`                  | `info.sampleRate`                                                                          |
+| `format.numberOfChannels`            | `info.channels`                                                                            |
+| `format.bitsPerSample`               | `info.bitsPerSample`. Only for a lossless codec                                            |
+| `format.bitrate`                     | `info.bitrate`, in bits per second                                                         |
+| `format.tool`                        | `info.encoder` for the LAME tag of an MP3 file, `info.common.encoder` for the encoder tag  |
+| `format.codecProfile`                | No replacement. For MP3, `info.vbrHeader` tells which header stores the number of frames   |
+| `format.tagTypes`                    | `info.tagBlocks.map((block) => block.kind)`                                                |
+| `format.trackGain`, `format.albumGain` | The ReplayGain entries in `tagBlocks`, for example `TXXX:REPLAYGAIN_TRACK_GAIN`          |
+| `format.chapters`, `format.trackInfo` | No replacement                                                                            |
+| `format.hasAudio`, `format.hasVideo` | No replacement. `readAudioInfo` reads only audio files                                     |
+
+An MP3 result also has `mpegVersion`, `layer`, `channelMode`, `vbrHeader`, and
+`encoder`. A FLAC result also has `md5`. See [`AudioInfo`](../../api/audio#audioinfo).
+
+### `common`
+
+| music-metadata                                      | `@swc/anyformat-audio`                                                                   |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `common.title`, `common.album`                      | `info.common.title`, `info.common.album`                                                 |
+| `common.artist`                                     | `info.common.artist`                                                                     |
+| `common.artists`                                    | `info.tags.artist`. See [Differences in the results](#differences-in-the-results)        |
+| `common.albumArtist`                                | `info.common.albumArtist`                                                                |
+| `common.albumArtists`                               | `info.tags['album-artist']`                                                              |
+| `common.trackNumber`, `common.trackTotal`           | `info.common.trackNumber`, `info.common.trackTotal`                                      |
+| `common.discNumber`, `common.discTotal`             | `info.common.discNumber`, `info.common.discTotal`                                        |
+| `common.year`, `common.date`                        | `info.common.year`, `info.common.date`                                                   |
+| `common.genres`                                     | `info.tags.genre`. The first genre is `info.common.genre`                                |
+| `common.composers`                                  | `info.tags.composer`                                                                     |
+| `common.comments`                                   | `info.tags.comment`. Each value is a string, not an object                               |
+| `common.lyrics`                                     | `info.tags.lyrics`. Each value is a string                                               |
+| `common.compilation`, `common.bpm`                  | `info.common.compilation`, `info.common.bpm`                                             |
+| `common.isrcs`                                      | `info.tags.isrc`                                                                         |
+| `common.copyright`                                  | `info.common.copyright`                                                                  |
+| `common.labels`                                     | `info.tags.publisher`                                                                    |
+| `common.encodedBy`                                  | `info.common.encoder`                                                                    |
+| `common.picture`                                    | `info.pictures`. See [Pictures](#pictures)                                               |
+| Other fields, for example `mbRecordingId` or `artistSort` | The native entries in `info.tagBlocks`                                             |
+
+`@swc/anyformat-audio` normalizes fewer keys than music-metadata. For the
+other fields, read the native entries. For example, the MusicBrainz track ID
+is `TXXX:MusicBrainz Release Track Id` in ID3v2, `MUSICBRAINZ_RELEASETRACKID`
+in a Vorbis comment, and `----:com.apple.iTunes:MusicBrainz Release Track Id`
+in MP4:
+
+```js
+function nativeValues(info, keys) {
+  for (const block of info.tagBlocks) {
+    for (const entry of block.entries) {
+      if (keys.includes(entry.key)) return entry.values
+    }
+  }
+  return []
+}
+
+nativeValues(info, [
+  'TXXX:MusicBrainz Release Track Id',
+  'MUSICBRAINZ_RELEASETRACKID',
+  '----:com.apple.iTunes:MusicBrainz Release Track Id',
+])
+```
+
+The keys of a Vorbis comment keep the case of the file, for example `TITLE`
+or `Title`. Compare them without case.
+
+### `native`
+
+`native` maps each tag type to a list of `{ id, value }`. `tagBlocks` is a
+list of blocks, each with `kind`, `version`, and `entries` of
+`{ key, values }`:
+
+| music-metadata                        | `@swc/anyformat-audio`                                                     |
+| ------------------------------------- | -------------------------------------------------------------------------- |
+| `native['ID3v2.3']`, `native['ID3v2.4']` | The block with `kind: 'id3v2'` and `version: '2.3'` or `'2.4'`          |
+| `native.ID3v1`                        | `kind: 'id3v1'`                                                            |
+| `native.APEv2`                        | `kind: 'ape'`                                                              |
+| `native.vorbis`                       | `kind: 'vorbis-comment'`                                                   |
+| `native.iTunes`                       | `kind: 'mp4-ilst'`                                                         |
+| `native.exif` (RIFF `INFO`)           | `kind: 'riff-info'`                                                        |
+| `native.AIFF`                         | `kind: 'aiff-text'`                                                        |
+| `{ id: 'COMM', value: { descriptor, text } }` | `{ key: 'COMM', values: [text] }`, or `COMM:descriptor` when the descriptor is not empty |
+| `{ id: 'TXXX:name', value }`          | `{ key: 'TXXX:name', values }`                                             |
+
+`entries` has only text entries. Binary entries, for example `APIC`, `POPM`,
+`UFID`, and `GEOB`, are not in the list. The pictures are in `pictures`.
+
+The keys of an ID3v2.2 tag are the three-character frame IDs of the file, for
+example `TT2` and `TP1`.
+
+## Pictures
+
+music-metadata reads the picture data by default. `readAudioInfo` reads only
+the type, the MIME type, the description, and the size by default. To get the
+data, set `pictures: 'data'`:
+
+```js
+import { writeFile } from 'node:fs/promises'
+import { readAudioInfoFile } from '@swc/anyformat-audio'
+
+// music-metadata:
+//   const { common } = await parseFile('song.flac')
+//   const cover = selectCover(common.picture)
+//   await writeFile('cover.jpg', cover.data)
+
+const info = await readAudioInfoFile('song.flac', { pictures: 'data' })
+const cover =
+  info.pictures.find((p) => p.pictureType === 'front-cover') ?? info.pictures[0]
+if (cover) await writeFile('cover.jpg', cover.data)
+```
+
+| music-metadata `IPicture` | `Picture`                                              |
+| ------------------------- | ------------------------------------------------------ |
+| `format`                  | `mimeType`                                             |
+| `type`, `'Cover (front)'` | `pictureType`, `'front-cover'`                         |
+| `description`             | `description`                                          |
+| `data`                    | `data`, a `Buffer` when `pictures` is `'data'`         |
+| `data.length`             | `size`, also when `pictures` is `'info'`               |
+
+## Differences in the results
+
+These differences were found with music-metadata 13.0.5 on 22 sample files
+from the test suite of music-metadata: MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis,
+Opus, and Ogg FLAC. The sample rate and the number of channels were the same
+for every file.
+
+- **MP3 and M4A duration.** For an MP3 file with a LAME tag and for an M4A
+  file with an edit list, the duration does not include the encoder delay
+  and padding. For one MP3 file, `duration` was 2.123 s, and music-metadata
+  gave 2.168 s. The value of `readAudioInfo` is the length of the original
+  audio.
+- **Ogg Vorbis bitrate.** `bitrate` is the average bitrate of the audio
+  pages. music-metadata gives the nominal bitrate of the header. For one
+  file, `bitrate` was 142648, and music-metadata gave 160000.
+- **Ogg duration.** For 2 of the 5 Ogg files, music-metadata gave no
+  duration. `readAudioInfo` gave the duration from the last page.
+- **Bit depth.** `bitsPerSample` is `null` for a lossy codec and for A-law
+  and µ-law. music-metadata gives 16 for AAC in M4A, and 8 for A-law.
+- **Artists.** music-metadata fills `common.artists` from a separate
+  `ARTISTS` tag when the file has one, for example
+  `['Beth Hart', 'Joe Bonamassa']`. `info.tags.artist` has the values of the
+  artist tag only, for example `['Beth Hart & Joe Bonamassa']`. The `ARTISTS`
+  values are in `tagBlocks`.
+- **Files with more than one tag block.** When the blocks have different
+  values, the two packages can take a value from a different block. The
+  order of `readAudioInfo` is ID3v2, Vorbis comment, and MP4; then APE; then
+  RIFF `INFO` and AIFF text; then ID3v1. In an MP3 file with ID3v2.4 and
+  APEv2 tags, music-metadata took the title from the APEv2 tag, and
+  `readAudioInfo` took it from the ID3v2 tag.
+- **Pictures of every block.** `pictures` has the pictures of every tag
+  block. When an MP3 file has a cover in its ID3v2 tag and in its APE tag,
+  both are in the list. In a FLAC file with an ID3v2 tag, music-metadata did
+  not return the ID3v2 picture.
+- **MP4 cover type.** music-metadata gives no `type` for an MP4 cover.
+  `pictureType` is `'front-cover'`.
+- **iTunes comments.** `COMM` frames whose description starts with `iTun`,
+  for example `iTunNORM` and `iTunSMPB`, are not in `tags.comment`. They are
+  in `tagBlocks`.
+- **Keyed MP4 metadata.** `readAudioInfo` maps the keyed metadata of
+  QuickTime (`com.apple.quicktime.*`) to the normalized keys, also the
+  description. For an M4B file with this metadata, `common.comment` had the
+  description of the file, and music-metadata gave no comment.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22 and music-metadata 13.0.5. The inputs were 22 of
+the sample files of [Differences in the results](#differences-in-the-results),
+from 1 KB to 600 KB, in the page cache. Each value is the median of three
+runs of the mean time for each file. "Sequential" waits for each call before
+the next call. "Concurrent" starts the calls for all 22 files at the same
+time.
+
+<BenchmarkBars
+  title="Mean time to read the info of one audio file"
+  legend={{ highlight: '@swc/anyformat-audio', other: 'music-metadata' }}
+  unit="µs"
+  digits={0}
+  groups={[
+    {
+      label: 'Sequential, with picture data',
+      bars: [
+        { label: 'parseFile', value: 540 },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 168, highlight: true },
+      ],
+    },
+    {
+      label: 'Sequential, without pictures',
+      bars: [
+        { label: 'parseFile, skipCovers: true', value: 436 },
+        { label: "readAudioInfoFile, pictures: 'none'", value: 44, highlight: true },
+      ],
+    },
+    {
+      label: 'Concurrent, with picture data',
+      bars: [
+        { label: 'parseFile', value: 358 },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 90, highlight: true },
+      ],
+    },
+    {
+      label: 'Concurrent, without pictures',
+      bars: [
+        { label: 'parseFile, skipCovers: true', value: 288 },
+        { label: "readAudioInfoFile, pictures: 'none'", value: 20, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+With the default `pictures: 'info'`, the sequential time was 120 µs and the
+concurrent time was 84 µs. Most of this time was for one Ogg Vorbis file. Its
+comment header has two pictures of 218 KB in total, in base64. To find the
+size of these pictures, the function decodes them, so the call took 1.6 ms.
+With `pictures: 'none'`, it took 0.08 ms. When you do not need the pictures,
+set `pictures: 'none'`.
+
+These numbers are from small sample files. Measure with your own files.

@@ -1,0 +1,241 @@
+# Migrate from mutagen
+
+[mutagen](https://github.com/quodlibet/mutagen) reads and writes the tags of
+audio files in pure Python. When your program only reads the stream
+properties and the tags, `read_audio_info_file` of `anyformat-audio` can
+replace mutagen:
+
+- It reads the codec, the duration, the sample rate, the channels, the bit
+  depth, the bitrate, the tags, and the pictures. It does not decode the
+  audio.
+- It gives one result type for every format. The normalized tags in
+  `info.tags` have the same keys for ID3v2, Vorbis comments, MP4, and the
+  other tag formats.
+- It releases the GIL while it reads, so threads read files in parallel. In
+  the [measurement of the tinytag guide](./migrate-from-tinytag#performance),
+  one thread read a file in about one third of the time of `mutagen.File`,
+  and 4 threads read about 11 times more files per second than 4 threads of
+  mutagen.
+
+See the [audio API reference](../../api/audio) for the full API. To migrate
+from tinytag, read [Migrate from tinytag](./migrate-from-tinytag).
+
+## Before you migrate
+
+`anyformat-audio` does not do all of the tasks of mutagen. Keep mutagen for
+these tasks:
+
+- **Writing tags.** mutagen changes, adds, and deletes tags with `save`,
+  `delete`, and `add_tags`. `anyformat-audio` cannot write tags yet. Read
+  `write_tags` in [`FORMAT_SUPPORT`](../../api/audio#formatsupport): it is
+  false for every format in this version.
+- **Other formats.** `read_audio_info_file` reads MP3, M4A, FLAC, WAV, AIFF,
+  Ogg Vorbis, Opus, Ogg FLAC, and Speex in Ogg. mutagen also reads other
+  formats, for example ASF (WMA), Monkey's Audio, Musepack, WavPack,
+  TrueAudio, OptimFROG, AAC in an ADTS stream, AC-3, DSF, DSDIFF, and
+  Standard MIDI Files.
+- **Binary frames.** `tag_blocks` has only text entries. It does not have
+  binary ID3v2 frames such as `POPM` (rating), `UFID`, `PRIV`, or `GEOB`.
+  The pictures are in `pictures`.
+
+Install the package:
+
+```sh
+pip install anyformat-audio
+```
+
+## Read a file
+
+With mutagen:
+
+```python
+import mutagen
+
+f = mutagen.File("song.flac", easy=True)
+if f is None:
+    raise ValueError("unknown format")
+print(f.info.length, f.info.sample_rate, f.info.channels)
+print(f.get("title"), f.get("artist"), f.get("tracknumber"))
+```
+
+With `anyformat-audio`:
+
+```python
+import anyformat_audio
+
+info = anyformat_audio.read_audio_info_file("song.flac")
+print(info.duration, info.sample_rate, info.channels)
+print(info.tags.get("title"), info.tags.get("artist"))
+print(info.common.track_number, info.common.track_total)
+```
+
+`read_audio_info_file` raises `UnsupportedFormatError` for an unknown format.
+`mutagen.File` returns `None`.
+
+The tags have three views:
+
+- `info.common` has the first value of each common tag, for example
+  `info.common.title`. The numbers are `int`: `info.common.track_number` is
+  `1`, not `"1/10"`.
+- `info.tags` maps each normalized key to a list of strings, as the easy
+  interface of mutagen does.
+- `info.tag_blocks` has each tag block with its native keys, for example
+  `TIT2` or `©nam`. It replaces the format-specific tag objects of mutagen.
+
+See [Tags](../../api/audio#tags) for the keys of each view.
+
+To read a file object, read its bytes and call `read_audio_info`:
+
+```python
+# mutagen: mutagen.File(fileobj)
+info = anyformat_audio.read_audio_info(fileobj.read())
+```
+
+## API mapping
+
+| mutagen                                              | `anyformat-audio`                                                      |
+| ---------------------------------------------------- | ---------------------------------------------------------------------- |
+| `mutagen.File(path)`                                 | `read_audio_info_file(path, pictures="data")`                          |
+| `mutagen.File(path, easy=True)`                      | `read_audio_info_file(path)` and `info.tags`                           |
+| `mutagen.File(fileobj)`                              | `read_audio_info(fileobj.read())`                                      |
+| `mutagen.mp3.MP3(path)`, `mutagen.flac.FLAC(path)`, ... | `read_audio_info_file(path, formats=["mp3"])`, ...                  |
+| `None` from `mutagen.File`                           | `UnsupportedFormatError`                                               |
+| `MutagenError`, for example `HeaderNotFoundError`    | `AudioDecodeError`                                                     |
+| `f.mime`, a list of MIME types                       | `info.mime_type`, one MIME type                                        |
+| `f.pictures` (FLAC), `APIC` frames, `covr`, `metadata_block_picture` | `info.pictures`                                        |
+| `f.save()`, `f.delete()`, `f.add_tags()`             | No replacement. Tags cannot be written yet                             |
+
+`mutagen.File` loads the picture data. `read_audio_info_file` reads only the
+type, the MIME type, the description, and the size by default. Set
+`pictures="data"` to get the data, or `pictures="none"` to skip the pictures.
+
+The three exceptions of `anyformat-audio` are subclasses of `ValueError`,
+not of `MutagenError`. An I/O error raises the `OSError` subclass of the
+error, for example `FileNotFoundError`.
+
+## Stream properties
+
+| mutagen `f.info`                      | `AudioInfo`                                                            |
+| ------------------------------------- | ---------------------------------------------------------------------- |
+| `length`                              | `duration`                                                             |
+| `bitrate`                             | `bitrate`                                                              |
+| `sample_rate`                         | `sample_rate`. For Opus, always 48000                                  |
+| `channels`                            | `channels`                                                             |
+| `bits_per_sample`                     | `bits_per_sample`. Only for a lossless codec                           |
+| `total_samples` (FLAC)                | `sample_frames`                                                        |
+| `md5_signature` (FLAC), an `int`      | `md5`, a hexadecimal `str`: `format(md5_signature, "032x")`            |
+| `version` (MP3), `1`, `2`, or `2.5`   | `mpeg_version`, `"1"`, `"2"`, or `"2.5"`                               |
+| `layer` (MP3)                         | `layer`                                                                |
+| `mode` (MP3), `STEREO`, `JOINTSTEREO`, `DUALCHANNEL`, or `MONO` | `channel_mode`, `"stereo"`, `"joint-stereo"`, `"dual-channel"`, or `"mono"` |
+| `encoder_info` (MP3), `"LAME 3.99.1+"` | `encoder`, the version string of the LAME tag, `"LAME3.99r"`          |
+| `bitrate_mode` (MP3)                  | No replacement. `vbr_header` tells which header stores the number of frames |
+| `track_gain`, `album_gain` (MP3)      | No replacement                                                         |
+| `codec` (MP4), `"mp4a.40.2"` or `"alac"` | `codec`, `"aac"` or `"alac"`                                        |
+| `codec_description` (MP4)             | No replacement                                                         |
+
+`codec` tells the codec for every format, for example `"flac"` for an Ogg
+FLAC file. mutagen tells it with the class of the result, for example
+`OggFLAC`.
+
+## Tags
+
+### Easy interface
+
+The easy interface of mutagen (`easy=True`, `EasyID3`, and `EasyMP4`) and
+`info.tags` both map tags to lists of strings. Some keys have other names:
+
+| mutagen easy key | `info.tags` key                                  | `info.common` field                  |
+| ---------------- | ------------------------------------------------ | ------------------------------------ |
+| `title`, `artist`, `album`, `date`, `genre`, `composer`, `bpm`, `isrc`, `copyright`, `compilation` | The same key | The same name |
+| `albumartist`    | `album-artist`                                   | `album_artist`                       |
+| `tracknumber`, `"1/10"` | `track-number`, `"1"`, and `track-total`, `"10"` | `track_number`, `track_total` |
+| `discnumber`, `"1/1"`   | `disc-number` and `disc-total`            | `disc_number`, `disc_total`          |
+| `organization`   | `publisher`                                      | `publisher`                          |
+| `encodedby`      | `encoder`                                        | `encoder`                            |
+| `comment` (MP4)  | `comment`                                        | `comment`                            |
+
+Other easy keys, for example `musicbrainz_trackid`, `albumartistsort`, or
+`replaygain_track_gain`, have no normalized key. Read the native entries in
+`info.tag_blocks`.
+
+### Native tags
+
+`info.tag_blocks` has one `TagBlock` for each tag block of the file. Each
+entry has a native `key` and a list of string `values`:
+
+```python
+def native_values(info, key):
+    for block in info.tag_blocks:
+        for entry in block.entries:
+            if entry.key == key:
+                return entry.values
+    return []
+
+
+# mutagen: f.tags["TXXX:MusicBrainz Release Track Id"].text
+native_values(info, "TXXX:MusicBrainz Release Track Id")
+```
+
+The native keys are not always the keys of mutagen:
+
+- **ID3v2.2 and ID3v2.3 frames.** By default, mutagen changes the frames of
+  ID3v2.2 and ID3v2.3 to ID3v2.4 frames when it loads a tag, for example
+  `TT2` to `TIT2`, and `TYER` to `TDRC`. `tag_blocks` keeps the frame IDs of
+  the file. An ID3v2.2 title is `TT2`, and an ID3v2.3 year is `TYER`. The
+  normalized keys in `info.tags` are the same for every version.
+- **`COMM` and `USLT`.** mutagen adds the description and the language, for
+  example `COMM::eng` or `COMM:iTunNORM:eng`. The key in `tag_blocks` has
+  only the description: `COMM` when the description is empty, and
+  `COMM:iTunNORM` when it is not.
+- **Vorbis comments.** mutagen compares the keys without case. `tag_blocks`
+  keeps the case of the file, for example `TITLE` or `Title`.
+- **MP4 values.** mutagen gives typed values, for example `[(1, 10)]` for
+  `trkn` and `MP4FreeForm` bytes for a `----` atom. `tag_blocks` gives
+  strings, for example `"1/10"`.
+- **Keyed MP4 metadata.** For keyed metadata (`com.apple.quicktime.*`),
+  mutagen gave keys of index numbers, for example `"\x00\x00\x00\x01"`.
+  `tag_blocks` gives the key names, and `info.tags` maps them to the
+  normalized keys.
+
+### Pictures
+
+| mutagen                                           | `Picture`                                     |
+| ------------------------------------------------- | --------------------------------------------- |
+| `type`, for example `PictureType.COVER_FRONT` or `3` | `picture_type`, for example `"front-cover"` |
+| `mime`                                            | `mime_type`                                   |
+| `desc`                                            | `description`                                 |
+| `data`                                            | `data`, when `pictures` is `"data"`           |
+| `len(data)`                                       | `size`, also when `pictures` is `"info"`      |
+| `MP4Cover.imageformat`                            | `mime_type`                                   |
+
+In Ogg files, mutagen gives the pictures as base64 text in
+`metadata_block_picture`. `info.pictures` has the decoded pictures. An MP4
+cover has the type `"front-cover"`.
+
+## Differences in the results
+
+These differences were found with mutagen 1.48.1 on 22 sample files from the
+test suite of music-metadata: MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus,
+and Ogg FLAC. The duration was the same for every MP3 file with a LAME tag:
+both packages remove the encoder delay and padding.
+
+- **M4A bitrate.** For 2 of the 4 M4A files, mutagen gave a bitrate of 0.
+  For a mono 16-bit ALAC file, mutagen gave 705600, the same value as for
+  uncompressed audio.
+  `bitrate` is the average bitrate of the audio data, for example 147600 for
+  the ALAC file.
+- **Ogg bitrate.** For Ogg Vorbis, `bitrate` is the average bitrate of the
+  audio pages. mutagen gives the nominal bitrate of the header. For one file,
+  `bitrate` was 142648, and mutagen gave 160000. For an Ogg FLAC file,
+  mutagen gave no bitrate.
+- **Opus sample rate.** mutagen gives no `sample_rate` for Opus.
+  `sample_rate` is 48000.
+- **Bit depth.** `bits_per_sample` is `None` for A-law and µ-law. mutagen
+  gives 8 for an A-law WAV file.
+- **MP3 bitrate.** For MP3 files with a Xing header, the bitrate was
+  different by up to 7 percent. For one file, `bitrate` was 207857, and
+  mutagen gave 203527.
+- **WAV and AIFF tags.** mutagen has no easy interface for WAV and AIFF
+  files. With `easy=True`, it gave no tags for WAV and AIFF files with an
+  ID3v2 chunk. `info.tags` has the normalized tags of the ID3v2 chunk and of
+  the RIFF `INFO` chunk.
