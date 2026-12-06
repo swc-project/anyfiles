@@ -323,12 +323,16 @@ fn split_terminated(encoding: u8, data: &[u8]) -> (&[u8], &[u8]) {
     }
 }
 
-/// Decodes a list of terminated strings.
+/// Decodes a list of terminated strings. Skips the empty strings, so that
+/// a run of terminators makes no values.
 fn decode_list(encoding: u8, mut data: &[u8]) -> Vec<String> {
     let mut values = Vec::new();
     while !data.is_empty() {
         let (value, rest) = split_terminated(encoding, data);
-        values.push(decode(encoding, value));
+        let value = decode(encoding, value);
+        if !crate::text::trim_end(&value).is_empty() {
+            values.push(value);
+        }
         data = rest;
     }
     values
@@ -730,6 +734,18 @@ pub(crate) mod tests {
             ..OPTIONS
         };
         assert!(parse(&data, none).unwrap().unwrap().pictures.is_empty());
+    }
+
+    #[test]
+    fn skips_empty_list_values() {
+        let mut body = vec![3];
+        body.extend(b"A\0\0\0B\0");
+        body.extend([0; 1000]);
+        let parsed = parse(&tag(4, &[frame(4, "TPE1", &body)], 0), OPTIONS)
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.tags[&TagKey::Artist], ["A", "B"]);
+        assert_eq!(parsed.block.entries[0].values, ["A", "B"]);
     }
 
     #[test]
