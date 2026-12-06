@@ -7,6 +7,8 @@
 
 use std::f64::consts::PI;
 
+use fearless_simd::{Level, Simd, dispatch};
+
 use crate::raw::RawImageRef;
 
 /// A grayscale image with one byte for each pixel, row by row.
@@ -20,17 +22,31 @@ pub(crate) struct Gray {
 /// `convert("L")` of an RGBA image: ITU-R 601-2 luma with the fixed-point
 /// weights of Pillow. The alpha channel has no effect.
 pub(crate) fn luma(image: RawImageRef<'_>) -> Gray {
-    let data = image
-        .data()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|&[r, g, b, _]| luma_of(r, g, b))
-        .collect();
+    let width = image.width() as usize;
+    let height = image.height() as usize;
+    let mut data = vec![0; width * height];
+    dispatch!(Level::new(), simd => luma_into(simd, image.data(), &mut data));
     Gray {
-        width: image.width() as usize,
-        height: image.height() as usize,
+        width,
+        height,
         data,
+    }
+}
+
+// The loops below are plain scalar code. `dispatch!` compiles each of them
+// for every SIMD level that the CPU can have, for example SSE2 and AVX2 on
+// x86-64, and runs the best level of the CPU. The compiler vectorizes the
+// loops with the instructions of that level. The loops use integer
+// arithmetic, so the results are the same on every level.
+//
+// The functions must be `#[inline(always)]`, so that their code is compiled
+// inside `dispatch!` with the target features of the level.
+
+/// The loop of [`luma`]: the luma of each RGBA pixel of `rgba` in `out`.
+#[inline(always)]
+fn luma_into<S: Simd>(_simd: S, rgba: &[u8], out: &mut [u8]) {
+    for (out, &[r, g, b, _]) in out.iter_mut().zip(rgba.as_chunks::<4>().0) {
+        *out = luma_of(r, g, b);
     }
 }
 
@@ -155,8 +171,36 @@ fn resample_horizontal(
 ) -> Gray {
     let out_width = coefficients.bounds.len();
     let mut data = vec![0u8; out_width * out_height];
-    for (yy, out_row) in data.chunks_exact_mut(out_width).enumerate() {
-        let row = &src.data[(yy + first_row) * src.width..(yy + first_row + 1) * src.width];
+    let rows = &src.data[first_row * src.width..(first_row + out_height) * src.width];
+    dispatch!(Level::new(), simd => resample_horizontal_into(
+        simd,
+        rows,
+        src.width,
+        coefficients,
+        &mut data,
+    ));
+    Gray {
+        width: out_width,
+        height: out_height,
+        data,
+    }
+}
+
+/// The loop of [`resample_horizontal`]. `rows` holds the input rows with
+/// `width` pixels each, and `out` the output rows.
+#[inline(always)]
+fn resample_horizontal_into<S: Simd>(
+    _simd: S,
+    rows: &[u8],
+    width: usize,
+    coefficients: &Coefficients,
+    out: &mut [u8],
+) {
+    let out_width = coefficients.bounds.len();
+    for (row, out_row) in rows
+        .chunks_exact(width)
+        .zip(out.chunks_exact_mut(out_width))
+    {
         for (xx, out) in out_row.iter_mut().enumerate() {
             let (xmin, count) = coefficients.bounds[xx];
             let k = &coefficients.kk[xx * coefficients.ksize..];
@@ -167,11 +211,6 @@ fn resample_horizontal(
             *out = clip8(ss);
         }
     }
-    Gray {
-        width: out_width,
-        height: out_height,
-        data,
-    }
 }
 
 /// The vertical pass. `shift` is subtracted from the first input row of
@@ -180,10 +219,34 @@ fn resample_vertical(src: &Gray, coefficients: &Coefficients, shift: usize) -> G
     let width = src.width;
     let out_height = coefficients.bounds.len();
     let mut data = vec![0u8; width * out_height];
+    dispatch!(Level::new(), simd => resample_vertical_into(
+        simd,
+        src,
+        coefficients,
+        shift,
+        &mut data,
+    ));
+    Gray {
+        width,
+        height: out_height,
+        data,
+    }
+}
+
+/// The loop of [`resample_vertical`].
+#[inline(always)]
+fn resample_vertical_into<S: Simd>(
+    _simd: S,
+    src: &Gray,
+    coefficients: &Coefficients,
+    shift: usize,
+    out: &mut [u8],
+) {
+    let width = src.width;
     // The sums are integers, so the order of the additions does not change
     // them. Add row by row, which reads the memory in order.
     let mut sums = vec![0i32; width];
-    for (yy, out_row) in data.chunks_exact_mut(width).enumerate() {
+    for (yy, out_row) in out.chunks_exact_mut(width).enumerate() {
         let (ymin, count) = coefficients.bounds[yy];
         let ymin = ymin - shift;
         let k = &coefficients.kk[yy * coefficients.ksize..];
@@ -197,11 +260,6 @@ fn resample_vertical(src: &Gray, coefficients: &Coefficients, shift: usize) -> G
         for (out, sum) in out_row.iter_mut().zip(&sums) {
             *out = clip8(*sum);
         }
-    }
-    Gray {
-        width,
-        height: out_height,
-        data,
     }
 }
 

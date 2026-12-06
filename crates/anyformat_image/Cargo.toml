@@ -11,6 +11,7 @@ version.workspace = true
 [dependencies]
 anyformat = { workspace = true }
 crc32fast = { workspace = true }
+fearless_simd = { workspace = true }
 flate2 = { workspace = true }
 jpeg-encoder = { workspace = true }
 png = { workspace = true }
