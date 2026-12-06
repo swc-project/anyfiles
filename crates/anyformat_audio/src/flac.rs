@@ -123,8 +123,29 @@ fn read_picture(cx: &mut Context<'_, '_>, offset: u64, len: u64) -> Result<Optio
         let data = cx.read_tag(offset, len)?;
         return Ok(vorbis::picture_block(&data, PictureMode::Data));
     }
-    // The fields before the data are usually short. Read up to 64 KiB.
-    let head = cx.input.peek(offset, len.min(64 * 1024) as usize)?;
+    // The fields before the data are usually short, so a read of 64 KiB
+    // has them and the start of the data. A long MIME type or description
+    // needs a larger read.
+    const HEAD: u64 = 64 * 1024;
+    let be32 = |bytes: &[u8]| -> Option<u64> {
+        Some(u64::from(u32::from_be_bytes(
+            bytes.get(..4)?.try_into().ok()?,
+        )))
+    };
+    let Some(mime_len) = be32(cx.input.peek(offset + 4, 4)?) else {
+        return Ok(None);
+    };
+    let Some(description_len) = be32(cx.input.peek(offset + 8 + mime_len, 4)?) else {
+        return Ok(None);
+    };
+    let fields_len = 32 + mime_len + description_len;
+    let owned;
+    let head = if fields_len <= HEAD {
+        cx.input.peek(offset, len.min(HEAD) as usize)?
+    } else {
+        owned = cx.read_tag(offset, len.min(fields_len + HEAD))?;
+        &owned[..]
+    };
     let Some(header) = vorbis::picture_header(head) else {
         return Ok(None);
     };
@@ -226,6 +247,28 @@ pub(crate) mod tests {
         };
         let info = read_info(&data, &no_tags).unwrap();
         assert!(info.tags.is_empty() && info.pictures.is_empty() && info.tag_blocks.is_empty());
+    }
+
+    #[test]
+    fn reads_pictures_with_long_fields() {
+        // A description of 70,000 bytes, longer than the first read.
+        let mut body = 3u32.to_be_bytes().to_vec();
+        body.extend(9u32.to_be_bytes());
+        body.extend(b"image/png");
+        body.extend(70_000u32.to_be_bytes());
+        body.resize(body.len() + 70_000, b'd');
+        body.extend([0; 16]);
+        body.extend(8u32.to_be_bytes());
+        body.extend(b"\x89PNG\r\n\x1a\n");
+        let mut data = b"fLaC".to_vec();
+        data.extend(block(0, false, &stream_info(441_000, 0)));
+        data.extend(block(6, true, &body));
+        data.extend([0; 1000]);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.pictures.len(), 1);
+        assert_eq!(info.pictures[0].description.len(), 70_000);
+        assert_eq!(info.pictures[0].size, 8);
+        assert_eq!(info.pictures[0].data, None);
     }
 
     #[test]
