@@ -491,8 +491,9 @@ pub fn hash_image(image: RawImageRef<'_>, options: &HashOptions) -> Result<Image
 }
 
 /// Computes several hashes of an image, in the order of `options`. The
-/// function converts the image to grayscale once, and resizes it once for
-/// each size that the hashes need.
+/// function converts the image to grayscale once, counts the colors of
+/// `colorhash` once, and resizes the image once for each size that the
+/// hashes need.
 pub fn hash_image_many(
     image: RawImageRef<'_>,
     options: &[HashOptions],
@@ -514,6 +515,7 @@ struct Images<'a> {
     image: RawImageRef<'a>,
     gray: Option<Gray>,
     resized: Vec<Gray>,
+    color: Option<ColorCounts>,
 }
 
 impl<'a> Images<'a> {
@@ -522,6 +524,7 @@ impl<'a> Images<'a> {
             image,
             gray: None,
             resized: Vec::new(),
+            color: None,
         }
     }
 
@@ -633,7 +636,12 @@ impl<'a> Images<'a> {
                 ImageHash::from_bits(algorithm, low.rows, low.columns, &bits)
             }
             Plan::Color { bin_bits } => {
-                let bits = color(self.image, bin_bits);
+                if self.color.is_none() {
+                    let image = self.image;
+                    let counts = ColorCounts::new(image, &self.gray().data);
+                    self.color = Some(counts);
+                }
+                let bits = self.color.as_ref().expect("counted above").bits(bin_bits);
                 ImageHash::from_bits(algorithm, 14, bin_bits as usize, &bits)
             }
         })
@@ -684,58 +692,81 @@ fn perceptual_simple(pixels: &[u8], size: usize, n: usize) -> Vec<bool> {
     low.iter().map(|&value| value > mean).collect()
 }
 
-/// `colorhash`: the bits of 14 values of `bin_bits` bits each.
-fn color(image: RawImageRef<'_>, bin_bits: u32) -> Vec<bool> {
-    let mut black = 0u64;
-    let mut gray = 0u64;
-    let mut colors = 0u64;
-    let mut faint = [0u64; 6];
-    let mut bright = [0u64; 6];
-    for &[r, g, b, _] in image.data().as_chunks::<4>().0 {
-        if u32::from(pillow::luma_of(r, g, b)) < 256 / 8 {
-            black += 1;
-            continue;
-        }
-        let (h, s, _) = hsv_of(r, g, b);
-        if u32::from(s) < 256 / 3 {
-            gray += 1;
-            continue;
-        }
-        colors += 1;
-        // The bins of `numpy.histogram` with the edges
-        // `numpy.linspace(0, 255, 7)`: 0, 42.5, 85, 127.5, 170, 212.5, 255.
-        let bin = match h {
-            0..=42 => 0,
-            43..=84 => 1,
-            85..=127 => 2,
-            128..=169 => 3,
-            170..=212 => 4,
-            _ => 5,
+/// The pixel counts of `colorhash`, which do not depend on `bin_bits`.
+struct ColorCounts {
+    pixels: u64,
+    black: u64,
+    gray: u64,
+    colors: u64,
+    faint: [u64; 6],
+    bright: [u64; 6],
+}
+
+impl ColorCounts {
+    /// Counts the pixels of `image`. `luma` is the grayscale of the image.
+    fn new(image: RawImageRef<'_>, luma: &[u8]) -> Self {
+        let mut counts = Self {
+            pixels: luma.len() as u64,
+            black: 0,
+            gray: 0,
+            colors: 0,
+            faint: [0; 6],
+            bright: [0; 6],
         };
-        // A saturation of exactly 170 is in neither bin, as in imagehash.
-        if u32::from(s) < 256 * 2 / 3 {
-            faint[bin] += 1;
-        } else if u32::from(s) > 256 * 2 / 3 {
-            bright[bin] += 1;
+        for (&[r, g, b, _], &intensity) in image.data().as_chunks::<4>().0.iter().zip(luma) {
+            if u32::from(intensity) < 256 / 8 {
+                counts.black += 1;
+                continue;
+            }
+            let (h, s, _) = hsv_of(r, g, b);
+            if u32::from(s) < 256 / 3 {
+                counts.gray += 1;
+                continue;
+            }
+            counts.colors += 1;
+            // The bins of `numpy.histogram` with the edges
+            // `numpy.linspace(0, 255, 7)`: 0, 42.5, 85, 127.5, 170, 212.5, 255.
+            let bin = match h {
+                0..=42 => 0,
+                43..=84 => 1,
+                85..=127 => 2,
+                128..=169 => 3,
+                170..=212 => 4,
+                _ => 5,
+            };
+            // A saturation of exactly 170 is in neither bin, as in imagehash.
+            if u32::from(s) < 256 * 2 / 3 {
+                counts.faint[bin] += 1;
+            } else if u32::from(s) > 256 * 2 / 3 {
+                counts.bright[bin] += 1;
+            }
         }
+        counts
     }
-    let pixels = (image.data().len() / 4) as f64;
-    let max_value = 1u64 << bin_bits;
-    let scaled = |fraction: f64| ((fraction * max_value as f64) as u64).min(max_value - 1);
-    let c = colors.max(1);
-    let mut values = vec![scaled(black as f64 / pixels), scaled(gray as f64 / pixels)];
-    for count in faint.iter().chain(&bright) {
-        let value = ((count * max_value) as f64 / c as f64) as u64;
-        values.push(value.min(max_value - 1));
-    }
-    let mut bits = Vec::with_capacity(14 * bin_bits as usize);
-    for value in values {
-        for i in 0..bin_bits {
-            // `v // 2**(binbits - i - 1) % 2**(binbits - i) > 0`
-            bits.push(!(value >> (bin_bits - i - 1)).is_multiple_of(1u64 << (bin_bits - i)));
+
+    /// `colorhash`: the bits of 14 values of `bin_bits` bits each.
+    fn bits(&self, bin_bits: u32) -> Vec<bool> {
+        let pixels = self.pixels as f64;
+        let max_value = 1u64 << bin_bits;
+        let scaled = |fraction: f64| ((fraction * max_value as f64) as u64).min(max_value - 1);
+        let c = self.colors.max(1);
+        let mut values = vec![
+            scaled(self.black as f64 / pixels),
+            scaled(self.gray as f64 / pixels),
+        ];
+        for count in self.faint.iter().chain(&self.bright) {
+            let value = ((count * max_value) as f64 / c as f64) as u64;
+            values.push(value.min(max_value - 1));
         }
+        let mut bits = Vec::with_capacity(14 * bin_bits as usize);
+        for value in values {
+            for i in 0..bin_bits {
+                // `v // 2**(binbits - i - 1) % 2**(binbits - i) > 0`
+                bits.push(!(value >> (bin_bits - i - 1)).is_multiple_of(1u64 << (bin_bits - i)));
+            }
+        }
+        bits
     }
-    bits
 }
 
 #[cfg(test)]
