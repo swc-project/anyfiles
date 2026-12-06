@@ -88,7 +88,7 @@ function normalizeImageInput(name, value) {
   return normalizeRawImage(name, value)
 }
 
-// Normalizes an input of `compareImages`, and names the input in an error, as
+// Normalizes an input of `compareImages` or `ssim`, and names the input in an error, as
 // the errors of the native code do.
 function normalizeCompareInput(name, value) {
   try {
@@ -161,6 +161,7 @@ const COMPARE_OPTIONS = {
   diff: { or: STRING, options: ENCODE_OPTIONS },
   decoded: BOOLEAN,
 }
+const SSIM_OPTIONS = { map: BOOLEAN, decode: DECODE_OPTIONS }
 const OUTPUT = { or: STRING, options: ENCODE_OPTIONS }
 const RESIZE_OPTIONS = {
   width: NUMBER,
@@ -293,6 +294,8 @@ module.exports.encode = wrap(binding.encode, true, checkImage, 1, ENCODE_OPTIONS
 module.exports.encodeSync = wrap(binding.encodeSync, false, checkImage, 1, ENCODE_OPTIONS, true)
 module.exports.compareImages = wrap(binding.compareImages, true, checkInputs, 2, COMPARE_OPTIONS)
 module.exports.compareImagesSync = wrap(binding.compareImagesSync, false, checkInputs, 2, COMPARE_OPTIONS)
+module.exports.ssim = wrap(binding.ssim, true, checkInputs, 2, SSIM_OPTIONS)
+module.exports.ssimSync = wrap(binding.ssimSync, false, checkInputs, 2, SSIM_OPTIONS)
 module.exports.resize = wrap(binding.resize, true, checkInput, 1, RESIZE_OPTIONS, true)
 module.exports.resizeSync = wrap(binding.resizeSync, false, checkInput, 1, RESIZE_OPTIONS, true)
 module.exports.crop = wrap(binding.crop, true, checkInputAndRect, 2, CROP_OPTIONS)
