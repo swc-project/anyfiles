@@ -378,6 +378,13 @@ fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage
             max_pixels: options.max_pixels,
         });
     }
+    // Strict mode does not find a file that ends in the last bytes of the
+    // scan data: the decoder fills the missing bits with zeros.
+    if !has_eoi(data) {
+        return Err(decode_error(
+            "the file has no EOI marker after the scan data, so it is incomplete",
+        ));
+    }
     let mut rgba = crate::raw::alloc_data(info.width, info.height, PixelFormat::Rgba8)?;
     let rgb_len = decoder
         .output_buffer_size()
@@ -393,6 +400,22 @@ fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage
     };
     let image = RawImage::new(width, height, PixelFormat::Rgba8, rgba)?;
     Ok(DecodedImage { image, info })
+}
+
+/// Returns `true` when `data` has an EOI marker after the start of the first
+/// scan. The scan data cannot contain the bytes of the marker, but data after
+/// the EOI marker can follow it.
+fn has_eoi(data: &[u8]) -> bool {
+    let mut headers = Vec::new();
+    let mut source = data;
+    // A read from a slice does not fail.
+    if read_to(&mut source, &mut headers, 2).is_err()
+        || read_to_scan(&mut source, &mut headers).is_err()
+    {
+        return false;
+    }
+    data.get(headers.len()..)
+        .is_some_and(|scan| scan.windows(2).rev().any(|bytes| bytes == [0xff, 0xd9]))
 }
 
 /// Converts the RGB samples at the start of `data` to RGBA in place, with an
@@ -804,7 +827,12 @@ mod tests {
                 .position(|bytes| bytes == [0xff, 0xda])
                 .unwrap();
             let sos_end = sos + 2 + usize::from(u16::from_be_bytes([jpeg[sos + 2], jpeg[sos + 3]]));
-            for data in [&jpeg[..sos_end], &jpeg[..jpeg.len() / 2]] {
+            for data in [
+                &jpeg[..sos_end],
+                &jpeg[..jpeg.len() / 2],
+                &jpeg[..jpeg.len() - 8],
+                &jpeg[..jpeg.len() - 2],
+            ] {
                 let result = decode_any(data, &DecodeOptions::default());
                 assert!(
                     matches!(result, Err(ImageError::Decode { .. })),
@@ -813,6 +841,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn accepts_data_after_the_eoi_marker() {
+        let jpeg = encode_jpeg(&gradient(16, 16), JpegEncodeOptions::default());
+        let mut data = jpeg.clone();
+        data.extend_from_slice(b"trailer");
+        assert_eq!(decode_jpeg(&data).image, decode_jpeg(&jpeg).image);
     }
 
     #[test]
