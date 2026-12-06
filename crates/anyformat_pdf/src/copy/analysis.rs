@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
+use super::forms::FieldTree;
 use super::labels::PageLabels;
 use super::names::Names;
 use super::optional::OptionalContent;
@@ -51,6 +52,8 @@ pub(crate) struct Source<'a> {
     pub(crate) optional: Option<OptionalContent<'a>>,
     /// The structure tree, or `None` when the document has none.
     pub(crate) structure: Option<StructTree<'a>>,
+    /// The form fields.
+    pub(crate) fields: FieldTree<'a>,
 }
 
 impl<'a> Source<'a> {
@@ -90,6 +93,7 @@ impl<'a> Source<'a> {
         let labels = PageLabels::read(doc, catalog_dict);
         let threads = read_threads(doc, catalog_dict, |id| page_ids.contains(&id));
         let optional = OptionalContent::read(doc, catalog_dict);
+        let fields = FieldTree::read(doc, catalog_dict, &loaded.pages, &annots, skip);
         Self {
             doc,
             pages: &loaded.pages,
@@ -104,6 +108,7 @@ impl<'a> Source<'a> {
             threads,
             optional,
             structure,
+            fields,
         }
     }
 }
