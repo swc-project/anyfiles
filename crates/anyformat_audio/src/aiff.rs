@@ -43,10 +43,11 @@ fn extended_to_u32(bytes: [u8; 10]) -> Option<u32> {
     (value.is_finite() && value >= 1.0 && value < f64::from(u32::MAX)).then(|| value.round() as u32)
 }
 
-pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
+/// Reads the FORM file at `start`, after an ID3v2 tag when there is one.
+pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let len = cx.input.len();
-    let aifc = cx.input.peek(8, 4)? == b"AIFC";
-    let mut pos = 12;
+    let aifc = cx.input.peek(start + 8, 4)? == b"AIFC";
+    let mut pos = start + 12;
     let mut common = None;
     let mut sound_len = None;
     let mut text = ParsedBlock::new(TagBlockKind::AiffText, None);
@@ -202,5 +203,17 @@ mod tests {
         for len in 0..data.len() {
             let _ = read_info(&data[..len], &ReadInfoOptions::default());
         }
+
+        // The same file after an ID3v2 tag.
+        let mut tagged = crate::id3v2::tests::tag(
+            4,
+            &[crate::id3v2::tests::text_frame(4, "TIT2", "Leading")],
+            0,
+        );
+        tagged.extend(&data);
+        let info = read_info(&tagged, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::Aiff);
+        assert_eq!(info.bitrate, Some(8000));
+        assert_eq!(info.tags[&TagKey::Title], ["Leading"]);
     }
 }

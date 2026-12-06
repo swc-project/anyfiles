@@ -57,13 +57,19 @@ fn codec(tag: u16) -> Option<Codec> {
     }
 }
 
-pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
+/// Reads the RIFF file at `start`, after an ID3v2 tag when there is one.
+pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let len = cx.input.len();
     // A writer that streams can leave the sizes of the RIFF chunk and of
     // the data chunk at 0 or at the maximum value.
-    let riff_size = cx.input.peek(4, 4)?.try_into().ok().map(u32::from_le_bytes);
+    let riff_size = cx
+        .input
+        .peek(start + 4, 4)?
+        .try_into()
+        .ok()
+        .map(u32::from_le_bytes);
     let streamed = matches!(riff_size, Some(0 | u32::MAX));
-    let mut pos = 12;
+    let mut pos = start + 12;
     let mut format = None;
     let mut data_len = None;
     let mut fact = None;
@@ -291,6 +297,16 @@ mod tests {
             .unwrap();
         assert_eq!(info.sample_frames, Some(500_008));
         assert!(source.bytes_read() < 10_000);
+    }
+
+    #[test]
+    fn reads_files_after_an_id3v2_tag() {
+        let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Leading")], 0);
+        data.extend(file(&[fmt(1, 1, 8000, 16), chunk(b"data", &[0; 16_000])]));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::Wav);
+        assert_eq!(info.duration, Some(1.0));
+        assert_eq!(info.tags[&TagKey::Title], ["Leading"]);
     }
 
     #[test]

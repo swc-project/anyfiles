@@ -337,9 +337,9 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         AudioFormat::Mp3 => crate::mp3::read(&mut cx, id3_len)?,
         AudioFormat::Flac => crate::flac::read(&mut cx, id3_len)?,
         AudioFormat::Ogg | AudioFormat::Opus => crate::ogg::read(&mut cx, id3_len)?,
-        AudioFormat::M4a => crate::mp4::read(&mut cx)?,
-        AudioFormat::Wav => crate::wav::read(&mut cx)?,
-        AudioFormat::Aiff => crate::aiff::read(&mut cx)?,
+        AudioFormat::M4a => crate::mp4::read(&mut cx, id3_len)?,
+        AudioFormat::Wav => crate::wav::read(&mut cx, id3_len)?,
+        AudioFormat::Aiff => crate::aiff::read(&mut cx, id3_len)?,
         _ => {
             return Err(AudioError::UnsupportedFormat {
                 format: Some(format),

@@ -529,9 +529,10 @@ fn trun_units(body: &[u8], default_duration: u32) -> u64 {
         .sum()
 }
 
-pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
+/// Reads the boxes from `start`, after an ID3v2 tag when there is one.
+pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let len = cx.input.len();
-    let top = children(cx, 0, len)?;
+    let top = children(cx, start, len)?;
     let mdat_len: u64 = top
         .iter()
         .filter(|b| &b.kind == b"mdat")
@@ -1126,6 +1127,16 @@ mod tests {
         for len in 0..data.len() {
             let _ = read_info(&data[..len], &ReadInfoOptions::default());
         }
+    }
+
+    #[test]
+    fn reads_files_after_an_id3v2_tag() {
+        let mut data = crate::id3v2::tests::tag(4, &[], 100);
+        data.extend(file(&items(), true));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::M4a);
+        assert_eq!(info.duration, Some(10.0));
+        assert_eq!(info.tags[&TagKey::Title], ["M4A song"]);
     }
 
     #[test]
