@@ -108,7 +108,14 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             .then_some(common.bits_per_sample),
         ..Stream::default()
     };
-    stream.set_sample_frames(u64::from(common.sample_frames));
+    // The COMM chunk of IMA 4:1 has the number of packets. Each packet has
+    // 64 samples of each channel.
+    let frames_per_count = if common.compression == Some(*b"ima4") {
+        64
+    } else {
+        1
+    };
+    stream.set_sample_frames(u64::from(common.sample_frames) * frames_per_count);
     if is_pcm {
         let bits = match codec {
             Some(Codec::Alaw | Codec::Ulaw) => 8,
@@ -209,8 +216,9 @@ mod tests {
 
     #[test]
     fn reads_aifc() {
+        // 700 packets of IMA 4:1: 44,800 samples.
         let mut comm = 1u16.to_be_bytes().to_vec();
-        comm.extend(44_100u32.to_be_bytes());
+        comm.extend(700u32.to_be_bytes());
         comm.extend(16u16.to_be_bytes());
         comm.extend(RATE_44100);
         comm.extend(b"ima4\x0cIMA ADPCM 4:1\0");
@@ -220,7 +228,9 @@ mod tests {
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.codec, None);
         assert_eq!(info.bits_per_sample, None);
-        assert_eq!(info.bitrate, Some(8000));
+        assert_eq!(info.sample_frames, Some(44_800));
+        // 1000 bytes in 44,800 / 44,100 seconds.
+        assert_eq!(info.bitrate, Some(7875));
         for len in 0..data.len() {
             let _ = read_info(&data[..len], &ReadInfoOptions::default());
         }
@@ -234,7 +244,7 @@ mod tests {
         tagged.extend(&data);
         let info = read_info(&tagged, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.format, AudioFormat::Aiff);
-        assert_eq!(info.bitrate, Some(8000));
+        assert_eq!(info.bitrate, Some(7875));
         assert_eq!(info.tags[&TagKey::Title], ["Leading"]);
     }
 }
