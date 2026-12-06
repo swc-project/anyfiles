@@ -468,11 +468,12 @@ fn track_id(body: &[u8]) -> Option<u32> {
     reader.u32_be()
 }
 
-/// The default duration of the samples of a track in the fragments of a
-/// fragmented file.
+/// The default duration and size of the samples of a track in the
+/// fragments of a fragmented file.
 #[derive(Clone, Copy, Debug, Default)]
 struct SampleDefaults {
     duration: u32,
+    size: u32,
 }
 
 /// The totals of the samples of a track in the fragments of a fragmented
@@ -481,6 +482,8 @@ struct SampleDefaults {
 struct FragmentTotals {
     /// The sum of the sample durations, in the time scale of the media.
     units: u64,
+    /// The sum of the sample sizes.
+    bytes: u64,
     /// False when a `trun` box ends before its last sample.
     complete: bool,
 }
@@ -489,6 +492,7 @@ impl Default for FragmentTotals {
     fn default() -> Self {
         Self {
             units: 0,
+            bytes: 0,
             complete: true,
         }
     }
@@ -497,12 +501,13 @@ impl Default for FragmentTotals {
 impl FragmentTotals {
     fn add(&mut self, other: FragmentTotals) {
         self.units = self.units.saturating_add(other.units);
+        self.bytes = self.bytes.saturating_add(other.bytes);
         self.complete &= other.complete;
     }
 }
 
-/// Returns the default sample duration of the track `id` in the `trex`
-/// boxes of an `mvex` box.
+/// Returns the default sample duration and size of the track `id` in the
+/// `trex` boxes of an `mvex` box.
 fn trex_defaults(cx: &mut Context<'_, '_>, mvex: &BoxHeader, id: u32) -> Result<SampleDefaults> {
     for trex in children(cx, mvex.body, mvex.end)? {
         if &trex.kind != b"trex" {
@@ -511,10 +516,11 @@ fn trex_defaults(cx: &mut Context<'_, '_>, mvex: &BoxHeader, id: u32) -> Result<
         let body = read_body(cx, &trex)?;
         let mut reader = Reader::new(&body);
         if reader.skip(4).and_then(|()| reader.u32_be()) == Some(id) {
-            // The sample description index, then the duration.
+            // The sample description index, the duration, and the size.
             reader.skip(4);
             let duration = reader.u32_be().unwrap_or(0);
-            return Ok(SampleDefaults { duration });
+            let size = reader.u32_be().unwrap_or(0);
+            return Ok(SampleDefaults { duration, size });
         }
     }
     Ok(SampleDefaults::default())
@@ -546,7 +552,8 @@ fn fragment_totals(
             continue;
         }
         // The optional fields: the base data offset, the sample
-        // description index, and the default sample duration.
+        // description index, the default sample duration, and the default
+        // sample size.
         let mut defaults = trex;
         let skip = if flags & 0x01 != 0 { 8 } else { 0 } + if flags & 0x02 != 0 { 4 } else { 0 };
         reader.skip(skip);
@@ -555,6 +562,11 @@ fn fragment_totals(
         {
             defaults.duration = duration;
         }
+        if flags & 0x10 != 0
+            && let Some(size) = reader.u32_be()
+        {
+            defaults.size = size;
+        }
         for trun in boxes.iter().filter(|b| &b.kind == b"trun") {
             total.add(trun_totals(cx, trun, defaults)?);
         }
@@ -562,7 +574,7 @@ fn fragment_totals(
     Ok(total)
 }
 
-/// Sums the sample durations of a `trun` box. Reads the table of
+/// Sums the sample durations and sizes of a `trun` box. Reads the table of
 /// samples in parts, because a long fragment can have a large table.
 fn trun_totals(
     cx: &mut Context<'_, '_>,
@@ -580,10 +592,12 @@ fn trun_totals(
     // Each sample has a duration, a size, flags, and a composition time
     // offset when the flags say so.
     let has_duration = flags & 0x100 != 0;
+    let has_size = flags & 0x200 != 0;
     let sample_len = 4 * u64::from((flags & 0xf00).count_ones());
     if sample_len == 0 {
         return Ok(FragmentTotals {
             units: count * u64::from(defaults.duration),
+            bytes: count * u64::from(defaults.size),
             complete: true,
         });
     }
@@ -610,7 +624,13 @@ fn trun_totals(
             } else {
                 defaults.duration
             };
+            let size = if has_size {
+                field(if has_duration { 4 } else { 0 })
+            } else {
+                defaults.size
+            };
             total.units = total.units.saturating_add(u64::from(duration));
+            total.bytes = total.bytes.saturating_add(u64::from(size));
             samples += 1;
         }
         if (data.len() as u64) < len {
@@ -798,10 +818,10 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     }
     // The size of the audio data. The mdat boxes of a movie with other
     // tracks also have the samples of those tracks, so count the samples of
-    // the sound track.
+    // the sound track in the sample table and in the fragments.
     let tracks = moov.iter().filter(|b| &b.kind == b"trak").count();
     let audio_len = if tracks > 1 {
-        sample_bytes(cx, &stbl)?
+        sample_bytes(cx, &stbl)?.saturating_add(fragment_total.bytes)
     } else {
         mdat_len
     };
@@ -1657,6 +1677,24 @@ mod tests {
         assert!(!info.duration_exact);
         let duration = info.duration.unwrap();
         assert!(duration > 3000.0 && duration < frames as f64 / 44100.0);
+    }
+
+    #[test]
+    fn counts_the_samples_of_the_sound_track_in_fragments() {
+        // A video track before the sound track.
+        let mut hdlr = vec![0; 8];
+        hdlr.extend(b"vide");
+        hdlr.extend([0; 12]);
+        let video = mp4_box(b"trak", &mp4_box(b"mdia", &mp4_box(b"hdlr", &hdlr)));
+        let data = fragmented_movie(alac(), &video, 0, 0);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.codec, Some(Codec::Alac));
+        // Three samples of 100 bytes, then 42 samples of the default size
+        // of trex, 10 bytes.
+        let frames = 2560 + 40 * 1024 + 2 * 2048;
+        assert_eq!(info.sample_frames, Some(frames));
+        let bitrate = (720.0 * 8.0 * 44100.0 / frames as f64).round() as u32;
+        assert_eq!(info.bitrate, Some(bitrate));
     }
 
     #[test]
