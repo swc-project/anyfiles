@@ -780,10 +780,12 @@ def skimage_ssim(a: object, b: object) -> float:
 def luma(image: RawImage) -> object:
     """The luma of the pixels over white, as `ssim` calculates it."""
     pixels = np.frombuffer(image.data, dtype=np.uint8).reshape(image.height, image.width, 4)
-    pixels = pixels.astype(np.float64)
-    alpha = pixels[..., 3:] / 255.0
-    over_white = pixels[..., :3] * alpha + 255.0 * (1.0 - alpha)
-    return (299.0 * over_white[..., 0] + 587.0 * over_white[..., 1] + 114.0 * over_white[..., 2]) / 1000.0
+    pixels = pixels.astype(np.int64)
+    alpha = pixels[..., 3:]
+    # 255 times each channel over white.
+    over_white = pixels[..., :3] * alpha + 255 * (255 - alpha)
+    luma = 299 * over_white[..., 0] + 587 * over_white[..., 1] + 114 * over_white[..., 2]
+    return luma / 255000.0
 
 
 def gray_image(pixels: object) -> RawImage:

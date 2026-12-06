@@ -211,11 +211,14 @@ fn luma(image: RawImageRef<'_>, rows_per_job: usize) -> Result<Vec<f64>, ImageEr
     let mut luma = zeros(width * image.height() as usize)?;
     let convert = |(out, row): (&mut [f64], &[u8])| {
         for (out, &[r, g, b, a]) in out.iter_mut().zip(row.as_chunks::<4>().0) {
-            let alpha = f64::from(a) / 255.0;
-            let over_white = |c: u8| f64::from(c) * alpha + 255.0 * (1.0 - alpha);
-            // Integer weights, so that an opaque gray pixel gives its exact
-            // value.
-            *out = (299.0 * over_white(r) + 587.0 * over_white(g) + 114.0 * over_white(b)) / 1000.0;
+            // `255 * c'` for each channel `c'` over white, and the luma
+            // times 255000, in integers. Pixels that look the same over
+            // white get exactly the same luma, and an opaque gray pixel gets
+            // its exact value.
+            let a = u32::from(a);
+            let over_white = |c: u8| u32::from(c) * a + 255 * (255 - a);
+            let sum = 299 * over_white(r) + 587 * over_white(g) + 114 * over_white(b);
+            *out = f64::from(sum) / 255_000.0;
         }
     };
     if image.height() as usize > rows_per_job {
@@ -510,6 +513,19 @@ mod tests {
         });
         let result = ssim(transparent.as_ref(), opaque.as_ref(), false).unwrap();
         assert_eq!(result.ssim, 1.0);
+    }
+
+    #[test]
+    fn gives_1_for_pixels_that_look_the_same_over_white() {
+        // Translucent pixels and the opaque pixels that they give over white.
+        for (translucent, opaque) in [
+            ([255, 255, 255, 43], [255, 255, 255, 255]),
+            ([0, 0, 0, 52], [203, 203, 203, 255]),
+        ] {
+            let a = image(11, 11, |_| translucent);
+            let b = image(11, 11, |_| opaque);
+            assert_eq!(ssim(a.as_ref(), b.as_ref(), false).unwrap().ssim, 1.0);
+        }
     }
 
     #[test]
