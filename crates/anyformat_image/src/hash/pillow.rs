@@ -5,6 +5,7 @@
 //! the fixed-point arithmetic of the 8-bit resampling, so that the results
 //! are the same, byte for byte.
 
+use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use crate::raw::RawImageRef;
@@ -113,6 +114,12 @@ fn coefficients(in_size: usize, out_size: usize) -> Coefficients {
     let mut bounds = Vec::with_capacity(out_size);
     let mut kk = vec![0i32; out_size * ksize];
     let mut weights = vec![0.0f64; ksize];
+    // The exact `sin` of `lanczos` is slow, and the output pixels share most
+    // of the filter arguments. For example, when the scale is an exact binary
+    // fraction, the arguments repeat after a few output pixels. Keep the
+    // result for each argument. The key is the bits of the argument, so a
+    // kept value is the value that a new call gives.
+    let mut lanczos_values: HashMap<u64, f64> = HashMap::new();
     for xx in 0..out_size {
         let center = f64::from(in0) + (xx as f64 + 0.5) * scale;
         // `(int)` truncates toward zero.
@@ -122,7 +129,10 @@ fn coefficients(in_size: usize, out_size: usize) -> Coefficients {
         let xmin = xmin as usize;
         let mut ww = 0.0;
         for (x, weight) in weights.iter_mut().enumerate().take(xmax) {
-            let w = lanczos(((x + xmin) as f64 - center + 0.5) * inv_filterscale);
+            let argument = ((x + xmin) as f64 - center + 0.5) * inv_filterscale;
+            let w = *lanczos_values
+                .entry(argument.to_bits())
+                .or_insert_with(|| lanczos(argument));
             *weight = w;
             ww += w;
         }
