@@ -327,6 +327,11 @@ struct Bits<'a> {
 }
 
 impl Bits<'_> {
+    /// The number of bits after the position.
+    fn remaining(&self) -> usize {
+        (self.data.len() * 8).saturating_sub(self.pos)
+    }
+
     fn read(&mut self, n: u32) -> Option<u32> {
         let mut value = 0;
         for _ in 0..n {
@@ -360,11 +365,46 @@ fn audio_specific_config(entry: &mut SampleEntry, data: &[u8]) {
             object_type = 32 + bits.read(6)?;
         }
         let mut rate = bits.sample_rate()?;
-        let channels = bits.read(4)?;
-        // Explicit SBR or PS signaling (object types 5 and 29): the
-        // extension sampling frequency is the output sample rate.
+        let mut channels = bits.read(4)?;
+        // Parametric Stereo makes two output channels from one channel.
+        let mut ps = false;
+        // Explicit hierarchical SBR or PS signaling (object types 5 and
+        // 29): the extension sampling frequency is the output sample rate.
         if matches!(object_type, 5 | 29) {
             rate = bits.sample_rate()?;
+            ps = object_type == 29;
+        } else if (1..=4).contains(&object_type) && channels != 0 {
+            // The GASpecificConfig: the frame length flag, the core coder
+            // flag and delay, and the extension flag. Then an optional
+            // backward-compatible extension. A configuration that ends
+            // early has no extension.
+            let extension = (|| {
+                bits.read(1)?;
+                if bits.read(1)? == 1 {
+                    bits.read(14)?;
+                }
+                if bits.read(1)? == 1 {
+                    // extensionFlag3
+                    bits.read(1)?;
+                }
+                if bits.remaining() < 16 || bits.read(11)? != 0x2b7 || bits.read(5)? != 5 {
+                    return None;
+                }
+                // SBR, with its output rate, then maybe the PS extension.
+                if bits.read(1)? == 0 {
+                    return None;
+                }
+                let rate = bits.sample_rate()?;
+                let ps = bits.remaining() >= 12 && bits.read(11)? == 0x548 && bits.read(1)? == 1;
+                Some((rate, ps))
+            })();
+            if let Some((extension_rate, extension_ps)) = extension {
+                rate = extension_rate;
+                ps = extension_ps;
+            }
+        }
+        if ps && channels == 1 {
+            channels = 2;
         }
         Some((rate, channels))
     })();
@@ -1491,6 +1531,61 @@ mod tests {
             ..SampleEntry::default()
         };
         audio_specific_config(&mut entry, &[0x13, 0x90]);
+        assert_eq!(entry.sample_rate, Some(44_100));
+
+        // HE-AAC v2: Parametric Stereo makes two channels from one.
+        let config = |fields: &[(u32, u32)]| {
+            let mut bytes = Vec::new();
+            let mut pos = 0;
+            for &(value, n) in fields {
+                for i in (0..n).rev() {
+                    if pos % 8 == 0 {
+                        bytes.push(0);
+                    }
+                    *bytes.last_mut().unwrap() |= (((value >> i) & 1) as u8) << (7 - pos % 8);
+                    pos += 1;
+                }
+            }
+            bytes
+        };
+        // Explicit hierarchical signaling: object type 29, 22.05 kHz, 1
+        // channel, an extension rate of 44.1 kHz, then AAC LC.
+        let explicit = config(&[(29, 5), (7, 4), (1, 4), (4, 4), (2, 5), (0, 3)]);
+        // Backward-compatible signaling: AAC LC at 22.05 kHz, 1 channel,
+        // the GASpecificConfig, the SBR extension at 44.1 kHz, and the PS
+        // extension.
+        let compatible = config(&[
+            (2, 5),
+            (7, 4),
+            (1, 4),
+            (0, 3),
+            (0x2b7, 11),
+            (5, 5),
+            (1, 1),
+            (4, 4),
+            (0x548, 11),
+            (1, 1),
+        ]);
+        for data in [explicit, compatible] {
+            let mut entry = SampleEntry::default();
+            audio_specific_config(&mut entry, &data);
+            assert_eq!(entry.channels, Some(2), "{data:x?}");
+            assert_eq!(entry.sample_rate, Some(44_100), "{data:x?}");
+        }
+        // Without the PS extension, the stream has one channel.
+        let sbr = config(&[
+            (2, 5),
+            (7, 4),
+            (1, 4),
+            (0, 3),
+            (0x2b7, 11),
+            (5, 5),
+            (1, 1),
+            (4, 4),
+        ]);
+        let mut entry = SampleEntry::default();
+        audio_specific_config(&mut entry, &sbr);
+        assert_eq!(entry.channels, Some(1));
         assert_eq!(entry.sample_rate, Some(44_100));
     }
 
