@@ -619,6 +619,29 @@ def test_read_image_info_file_checks_the_options(tmp_path: Path) -> None:
         MODULE.read_image_info_file(tmp_path / "missing.png")
 
 
+def test_decode_file_gives_the_result_of_decode() -> None:
+    paths = sorted(PNGSUITE.glob("*.png"))
+    assert len(paths) > 100
+    for path in paths:
+        data = path.read_bytes()
+        expected = _outcome(lambda: MODULE.decode(data))
+        assert _outcome(lambda: MODULE.decode_file(path)) == expected, path.name
+        assert _outcome(lambda: MODULE.decode_file(str(path))) == expected, path.name
+
+
+def test_decode_file_checks_the_options(tmp_path: Path) -> None:
+    png = PNGSUITE / "basn0g01.png"
+    with pytest.raises(MODULE.UnsupportedFormatError):
+        MODULE.decode_file(png, formats=["jpeg"])
+    with pytest.raises(MODULE.ImageLimitError):
+        MODULE.decode_file(png, max_pixels=1)
+    with pytest.raises(FileNotFoundError) as info:
+        MODULE.decode_file(tmp_path / "missing.png")
+    assert info.value.filename == tmp_path / "missing.png"
+    with pytest.raises(TypeError):
+        MODULE.decode_file(42)  # type: ignore[arg-type]
+
+
 def test_detect_stream_reads_a_png_fixture() -> None:
     with (PNGSUITE / "basn0g01.png").open("rb") as f:
         f.seek(0)

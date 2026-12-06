@@ -1062,6 +1062,48 @@ fn decode(
     Py::new(py, initializer)
 }
 
+/// Decodes the image in the file at `path`. Reads the whole file only when
+/// the format has a decoder and is in `formats`.
+#[pyfunction]
+#[pyo3(
+    text_signature = "(path, *, formats=None, max_pixels=268435456, orientation='apply', pixel_format='rgba8', png=None)"
+)]
+#[pyo3(signature = (
+    path,
+    *,
+    formats = None,
+    max_pixels = None,
+    orientation = None,
+    pixel_format = None,
+    png = None,
+))]
+fn decode_file(
+    py: Python<'_>,
+    path: &Bound<'_, PyAny>,
+    formats: Option<&Bound<'_, PyAny>>,
+    max_pixels: Option<&Bound<'_, PyAny>>,
+    orientation: Option<&str>,
+    pixel_format: Option<&str>,
+    png: Option<PyRef<'_, PngDecodeOptions>>,
+) -> PyResult<Py<DecodedImage>> {
+    let options = decode_options(
+        formats,
+        max_pixels,
+        orientation,
+        pixel_format,
+        png.as_deref(),
+    )?;
+    let file: PathBuf = path.extract()?;
+    let decoded = py
+        .detach(|| anyformat_image::decode_file(&file, &options))
+        .map_err(|error| io_error(error, path))?
+        .map_err(|error| to_py_err(py, error))?;
+    let info = info_to_py(py, decoded.info)?;
+    let initializer = PyClassInitializer::from(RawImage::from_core(py, decoded.image))
+        .add_subclass(DecodedImage { info });
+    Py::new(py, initializer)
+}
+
 /// Encodes a raw image in the format that `options` selects.
 #[pyfunction]
 fn encode(
@@ -1509,6 +1551,7 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(read_image_info, m)?)?;
     m.add_function(wrap_pyfunction!(read_image_info_file, m)?)?;
     m.add_function(wrap_pyfunction!(decode, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_file, m)?)?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
     m.add_function(wrap_pyfunction!(compare_images, m)?)?;
     m.add_function(wrap_pyfunction!(resize, m)?)?;

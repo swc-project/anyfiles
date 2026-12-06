@@ -374,6 +374,19 @@ def decode(
 ) -> DecodedImage:
     """Decodes an encoded image. Detects the format with `detect`."""
 
+def decode_file(
+    path: str | os.PathLike[str],
+    *,
+    formats: Sequence[ImageFormat] | None = None,
+    max_pixels: int | None = 268435456,
+    orientation: Literal["apply", "ignore"] | None = "apply",
+    pixel_format: Literal["rgba8"] | None = "rgba8",
+    png: PngDecodeOptions | None = None,
+) -> DecodedImage:
+    """Decodes the image in the file at `path`. Reads the whole file only when
+    the format has a decoder and is in `formats`.
+    """
+
 def encode(image: RawImage, options: EncodeOptions) -> bytes:
     """Encodes a raw image in the format that `options` selects."""
 
