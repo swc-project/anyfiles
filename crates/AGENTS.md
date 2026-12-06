@@ -29,7 +29,7 @@ Instructions for the crates in `crates/`. Also read the
   sets `publish = false`. Add new dependencies to `[workspace.dependencies]` in
   the root `Cargo.toml`, and refer to them with `{ workspace = true }`.
 - Keep the code compatible with the `rust-version` in the root `Cargo.toml`
-  (1.88). `rust-toolchain.toml` selects Rust 1.100.1. When you change the
+  (1.100). `rust-toolchain.toml` selects Rust 1.100.1. When you change the
   toolchain version, also change `rust-version`, so that the MSRV is the same
   minor release as the toolchain.
 - Parsing code must not panic on any input. Use the checked readers of
