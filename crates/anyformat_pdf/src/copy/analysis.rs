@@ -8,6 +8,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::labels::PageLabels;
 use super::names::Names;
+use super::optional::OptionalContent;
 use super::outlines::Outline;
 use super::threads::{Thread, read_threads};
 use crate::load::Loaded;
@@ -45,6 +46,8 @@ pub(crate) struct Source<'a> {
     pub(crate) labels: Option<PageLabels>,
     /// The article threads.
     pub(crate) threads: Vec<Thread<'a>>,
+    /// The optional content, or `None` when the document has none.
+    pub(crate) optional: Option<OptionalContent<'a>>,
 }
 
 impl<'a> Source<'a> {
@@ -83,6 +86,7 @@ impl<'a> Source<'a> {
         });
         let labels = PageLabels::read(doc, catalog_dict);
         let threads = read_threads(doc, catalog_dict, |id| page_ids.contains(&id));
+        let optional = OptionalContent::read(doc, catalog_dict);
         Self {
             doc,
             pages: &loaded.pages,
@@ -95,6 +99,7 @@ impl<'a> Source<'a> {
             outline,
             labels,
             threads,
+            optional,
         }
     }
 }

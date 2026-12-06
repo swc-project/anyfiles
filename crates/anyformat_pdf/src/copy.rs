@@ -61,13 +61,18 @@
 //! - **Article threads.** The threads of each scope keep the beads of the
 //!   pages in the output, linked again (see `threads`).
 //!
+//! - **Optional content.** After the pages and the objects that they use
+//!   are copied, the groups that they use (and all groups of the base
+//!   document) go to the output `/OCProperties` (see `optional`).
+//!
 //! The document-level structures of the later layers plug in at the places
-//! marked `TODO(layer 4b)` (optional content, the structure tree) and `TODO(layer 5)` (form fields).
+//! marked `TODO(layer 4b)` (the structure tree) and `TODO(layer 5)` (form fields).
 
 mod actions;
 mod analysis;
 mod labels;
 mod names;
+mod optional;
 mod outlines;
 #[cfg(test)]
 mod testing;
@@ -86,7 +91,7 @@ use crate::info::read_rotation;
 use crate::rotate::{RotateMode, rotated};
 use crate::tree::{Inheritable, PageRef, get};
 use crate::write::{
-    BaseLayout, WriteOptions, document_version, resolve_write_params, write_document,
+    BaseLayout, PdfVersion, WriteOptions, document_version, resolve_write_params, write_document,
 };
 
 /// The pages that one part copies.
@@ -136,8 +141,12 @@ pub(crate) fn copy_and_write(
         .iter()
         .filter_map(|source| document_version(source.doc))
         .collect();
-    // TODO(layer 4b): at least 1.5 when the output has optional content.
-    let params = resolve_write_params(options, base.as_ref(), &versions, None)?;
+    // Optional content needs PDF 1.5.
+    let optional = document
+        .catalog()
+        .is_ok_and(|catalog| catalog.has(b"OCProperties"));
+    let min_version = optional.then_some(PdfVersion::V1_5);
+    let params = resolve_write_params(options, base.as_ref(), &versions, min_version)?;
     write_document(&document, &params)
 }
 
@@ -230,6 +239,13 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
     copier.set_names(dests, tree);
     copier.page_tree(root, &page_ids)?;
     copier.drain()?;
+    // The groups that the copied objects use are known now.
+    if let Some(properties) = copier.optional_content()? {
+        if let Ok(catalog) = copier.out.get_dictionary_mut(copier.catalog) {
+            catalog.set("OCProperties", properties);
+        }
+        copier.drain()?;
+    }
     let catalog = copier.catalog;
     copier.out.trailer.set("Root", catalog);
     Ok(copier.out)
@@ -639,8 +655,9 @@ impl<'s, 'a> Copier<'s, 'a> {
         remove_key(&mut catalog, b"Outlines");
         remove_key(&mut catalog, b"PageLabels");
         remove_key(&mut catalog, b"Threads");
-        // TODO(layer 4b): optional content, and the structure tree (elements
-        // of pages that are not in the output). Until then, the references to
+        remove_key(&mut catalog, b"OCProperties");
+        // TODO(layer 4b): the structure tree (elements of pages that are not
+        // in the output). Until then, the references to
         // pages that are not in the output in these structures are null.
         // TODO(layer 5): the form fields of the base document and of the
         // other sources.
