@@ -28,6 +28,10 @@ Use the naming style of each language: `supportedFormats` in JavaScript and
 `supported_formats` in Python. A `null` result in JavaScript is `None` in
 Python.
 
+To design the public API of a new feature, or a large change to the API, use
+the `design-binding-api` skill in `.agents/skills`. It validates the design
+against the major npm and PyPI packages that the feature replaces.
+
 To add or change a binding function, make the change in both languages:
 
 1. Implement the function in `crates/`: detection in the family module of the
