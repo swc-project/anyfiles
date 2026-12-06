@@ -1,4 +1,5 @@
-"""Detect image formats, decode and encode PNG, compare, resize, and crop images.
+"""Detect image formats, decode and encode PNG, compare images, calculate their
+SSIM, and resize and crop images.
 
 The comparison gives the same results as pixelmatch. See
 https://anyformat.swc.rs/api/image for the API reference.
@@ -28,6 +29,7 @@ from ._native import (
     PngInfo,
     RawImage,
     Rect,
+    SsimResult,
     UnsupportedFormatError,
     alpha_bounds,
     compare_images,
@@ -42,6 +44,7 @@ from ._native import (
     read_image_info,
     read_image_info_file,
     resize,
+    ssim,
     supported_formats,
 )
 
@@ -81,6 +84,7 @@ __all__ = [
     "Rect",
     "ResizeFilter",
     "ResizeFit",
+    "SsimResult",
     "UnsupportedFormatError",
     "alpha_bounds",
     "compare_images",
@@ -95,5 +99,6 @@ __all__ = [
     "read_image_info",
     "read_image_info_file",
     "resize",
+    "ssim",
     "supported_formats",
 ]
