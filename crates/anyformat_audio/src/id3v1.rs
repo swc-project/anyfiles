@@ -1,7 +1,7 @@
 //! ID3v1 and ID3v1.1 tags: the last 128 bytes of a file.
 
 use crate::tags::{ParsedBlock, TagBlockKind, TagKey, push};
-use crate::text::{genre_name, latin1};
+use crate::text::{genre_name, utf8_or_latin1};
 
 /// The size of an ID3v1 tag.
 pub(crate) const LEN: u64 = 128;
@@ -16,7 +16,14 @@ pub(crate) fn parse(data: &[u8]) -> Option<ParsedBlock> {
     if !is_tag(data) {
         return None;
     }
-    let field = |start: usize, len: usize| latin1(&data[start..start + len]);
+    // The specification says ISO-8859-1, but many writers use UTF-8. Text
+    // that is valid UTF-8 is almost never ISO-8859-1 text with non-ASCII
+    // characters.
+    let field = |start: usize, len: usize| {
+        let bytes = &data[start..start + len];
+        let end = bytes.iter().position(|&b| b == 0).unwrap_or(len);
+        utf8_or_latin1(&bytes[..end])
+    };
     // ID3v1.1: a zero byte before the last byte of the comment, and a track
     // number in the last byte.
     let track = (data[125] == 0 && data[126] != 0).then_some(data[126]);
@@ -79,6 +86,15 @@ pub(crate) mod tests {
         assert_eq!(parsed.tags[&TagKey::Genre], ["Rock"]);
         assert_eq!(parsed.tags[&TagKey::Date], ["1999"]);
         assert_eq!(parsed.block.entries[0].key, "title");
+    }
+
+    #[test]
+    fn decodes_utf8_and_latin1() {
+        let mut data = tag("Caf\u{e9}", 1, 0);
+        assert_eq!(parse(&data).unwrap().tags[&TagKey::Title], ["Café"]);
+        data[6] = 0xe9;
+        data[7] = 0;
+        assert_eq!(parse(&data).unwrap().tags[&TagKey::Title], ["Café"]);
     }
 
     #[test]
