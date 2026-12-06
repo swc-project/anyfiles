@@ -62,8 +62,6 @@ const MAX_DECOMPRESSED_SIZE: usize = 256 << 20;
 const HELD_OBJECT_STREAM: &[u8] = b"AnyformatEncryptedObjStm";
 
 /// A loaded and decrypted PDF file.
-// Only the tests use it until `read_pdf_info` does.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Loaded {
     /// The document. It is not encrypted: its trailer has no `/Encrypt`, and
     /// its strings and streams are decrypted.
@@ -88,7 +86,6 @@ pub(crate) struct Loaded {
 /// without `password`) does not open an encrypted file,
 /// [`Error::unsupported`] for a security handler other than the standard
 /// one, and [`Error::parse`] for a file that cannot be read.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn load(data: &[u8], password: Option<&Password>) -> Result<Loaded> {
     guard(|| load_unguarded(data, password))
 }

@@ -118,8 +118,6 @@ pub(crate) struct PageRef {
     pub(crate) inherited: Inherited,
 }
 
-// Only the tests use some of these until the copy engine does.
-#[cfg_attr(not(test), allow(dead_code))]
 impl PageRef {
     /// The value of `entry` for the page: the page's own value, or else the
     /// value of the nearest `/Pages` node above it. References are resolved,
@@ -135,6 +133,8 @@ impl PageRef {
     /// The value of `entry` that the nearest `/Pages` node above the page
     /// defines, as the file has it: a reference is not resolved. The copy
     /// engine writes it on a copy of a page that does not define `entry`.
+    // Only the tests use it until the copy engine does.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn inherited_value<'a>(
         &self,
         document: &'a Document,
