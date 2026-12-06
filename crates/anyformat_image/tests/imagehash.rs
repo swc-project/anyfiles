@@ -67,6 +67,7 @@ fn matches_imagehash() {
         let image = decode(&data, &DecodeOptions::default()).unwrap().image;
         let options: Vec<HashOptions> = cases.iter().map(|case| case.options.clone()).collect();
         let hashes = hash_image_many(image.as_ref(), &options).unwrap();
+        assert_eq!(hashes.len(), cases.len(), "{file}: one hash for each case");
         for (case, hash) in cases.iter().zip(&hashes) {
             if (hash.rows(), hash.columns(), hash.hex()) != (case.rows, case.columns, &case.hex[..])
             {

@@ -964,7 +964,7 @@ def test_hash_image_matches_imagehash() -> None:
     for file, cases in imagehash_cases().items():
         data = (IMAGEHASH / file).read_bytes()
         hashes = hash_image(data, hashes=[spec for spec, _, _, _ in cases])
-        for (spec, rows, columns, hex), result in zip(cases, hashes):
+        for (spec, rows, columns, hex), result in zip(cases, hashes, strict=True):
             assert (result.rows, result.columns, result.hex) == (rows, columns, hex), (file, spec)
             assert result.algorithm == spec.algorithm
 
