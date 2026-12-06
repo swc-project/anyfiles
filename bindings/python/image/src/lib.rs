@@ -7,6 +7,10 @@ use anyformat::image::ImageFormat;
 use anyformat_image::compare::{
     Algorithm, CompareImagesOptions, CompareImagesResult, DiffOutput, ImageInput,
 };
+use anyformat_image::hash::{
+    HashAlgorithm, HashOptions, ImageHash as CoreImageHash, MAX_BIN_BITS, MAX_HASH_IMAGE_SIZE,
+    MAX_HASH_SIZE, Wavelet,
+};
 use anyformat_image::jpeg::{
     JpegChromaSubsampling, JpegEncodeColorType, JpegEncodeOptions as CoreJpegEncodeOptions,
 };
@@ -18,10 +22,11 @@ use anyformat_image::{
     CompareInput, FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat,
     ResizeFilter, ResizeFit,
 };
+use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::{PyBlockingIOError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyString, PyTuple};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple};
 
 create_exception!(
     anyformat_image,
@@ -1611,6 +1616,461 @@ fn alpha_bounds(
     Ok(rect.map(Rect::from))
 }
 
+// ---------------------------------------------------------------------------
+// Perceptual hashes
+// ---------------------------------------------------------------------------
+
+/// Makes the options of one hash from the keyword arguments.
+#[allow(clippy::too_many_arguments)]
+fn hash_options(
+    algorithm: &str,
+    hash_size: Option<&Bound<'_, PyAny>>,
+    high_freq_factor: Option<&Bound<'_, PyAny>>,
+    image_scale: Option<&Bound<'_, PyAny>>,
+    wavelet: Option<&str>,
+    remove_max_haar_ll: Option<bool>,
+    bin_bits: Option<&Bound<'_, PyAny>>,
+) -> PyResult<HashOptions> {
+    let algorithm = parse_name(
+        "algorithm",
+        algorithm,
+        HashAlgorithm::ALL,
+        HashAlgorithm::as_str,
+    )?;
+    let mut options = HashOptions::new(algorithm);
+    options.hash_size = hash_size
+        .map(|value| int_in_range("hash_size", value, 2, MAX_HASH_SIZE))
+        .transpose()?;
+    options.high_freq_factor = high_freq_factor
+        .map(|value| int_in_range("high_freq_factor", value, 1, MAX_HASH_IMAGE_SIZE))
+        .transpose()?;
+    options.image_scale = image_scale
+        .map(|value| int_in_range("image_scale", value, 1, MAX_HASH_IMAGE_SIZE))
+        .transpose()?;
+    options.wavelet = wavelet
+        .map(|value| parse_name("wavelet", value, Wavelet::ALL, Wavelet::as_str))
+        .transpose()?;
+    options.remove_max_haar_ll = remove_max_haar_ll;
+    options.bin_bits = bin_bits
+        .map(|value| int_in_range("bin_bits", value, 1, MAX_BIN_BITS))
+        .transpose()?;
+    Ok(options)
+}
+
+/// The algorithm and the options of one hash of `hash_image`.
+#[pyclass(frozen, module = "anyformat_image")]
+struct HashSpec {
+    options: HashOptions,
+}
+
+#[pymethods]
+impl HashSpec {
+    #[new]
+    #[pyo3(
+        text_signature = "(algorithm, *, hash_size=None, high_freq_factor=None, image_scale=None, wavelet=None, remove_max_haar_ll=None, bin_bits=None)"
+    )]
+    #[pyo3(signature = (
+        algorithm,
+        *,
+        hash_size = None,
+        high_freq_factor = None,
+        image_scale = None,
+        wavelet = None,
+        remove_max_haar_ll = None,
+        bin_bits = None,
+    ))]
+    fn new(
+        algorithm: &str,
+        hash_size: Option<&Bound<'_, PyAny>>,
+        high_freq_factor: Option<&Bound<'_, PyAny>>,
+        image_scale: Option<&Bound<'_, PyAny>>,
+        wavelet: Option<&str>,
+        remove_max_haar_ll: Option<bool>,
+        bin_bits: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            options: hash_options(
+                algorithm,
+                hash_size,
+                high_freq_factor,
+                image_scale,
+                wavelet,
+                remove_max_haar_ll,
+                bin_bits,
+            )?,
+        })
+    }
+
+    /// The algorithm.
+    #[getter]
+    fn algorithm(&self) -> &'static str {
+        self.options.algorithm.as_str()
+    }
+
+    /// The hash size, or `None` for the default.
+    #[getter]
+    fn hash_size(&self) -> Option<u32> {
+        self.options.hash_size
+    }
+
+    /// The high-frequency factor, or `None` for the default.
+    #[getter]
+    fn high_freq_factor(&self) -> Option<u32> {
+        self.options.high_freq_factor
+    }
+
+    /// The image scale, or `None` for the default.
+    #[getter]
+    fn image_scale(&self) -> Option<u32> {
+        self.options.image_scale
+    }
+
+    /// The wavelet, or `None` for the default.
+    #[getter]
+    fn wavelet(&self) -> Option<&'static str> {
+        self.options.wavelet.map(Wavelet::as_str)
+    }
+
+    /// Whether to remove the lowest Haar frequency, or `None` for the default.
+    #[getter]
+    fn remove_max_haar_ll(&self) -> Option<bool> {
+        self.options.remove_max_haar_ll
+    }
+
+    /// The bits of each bin, or `None` for the default.
+    #[getter]
+    fn bin_bits(&self) -> Option<u32> {
+        self.options.bin_bits
+    }
+
+    /// The arguments of the constructor, for `pickle` and `copy`.
+    fn __getnewargs_ex__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<((&'static str,), Bound<'py, PyDict>)> {
+        let options = &self.options;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("hash_size", options.hash_size)?;
+        kwargs.set_item("high_freq_factor", options.high_freq_factor)?;
+        kwargs.set_item("image_scale", options.image_scale)?;
+        kwargs.set_item("wavelet", options.wavelet.map(Wavelet::as_str))?;
+        kwargs.set_item("remove_max_haar_ll", options.remove_max_haar_ll)?;
+        kwargs.set_item("bin_bits", options.bin_bits)?;
+        Ok(((options.algorithm.as_str(),), kwargs))
+    }
+
+    fn __repr__(&self) -> String {
+        let options = &self.options;
+        let mut text = format!("HashSpec('{}'", options.algorithm.as_str());
+        let mut add = |name: &str, value: Option<String>| {
+            if let Some(value) = value {
+                text.push_str(&format!(", {name}={value}"));
+            }
+        };
+        add("hash_size", options.hash_size.map(|v| v.to_string()));
+        add(
+            "high_freq_factor",
+            options.high_freq_factor.map(|v| v.to_string()),
+        );
+        add("image_scale", options.image_scale.map(|v| v.to_string()));
+        add(
+            "wavelet",
+            options.wavelet.map(|v| format!("'{}'", v.as_str())),
+        );
+        add(
+            "remove_max_haar_ll",
+            options.remove_max_haar_ll.map(|v| py_bool(v).to_owned()),
+        );
+        add("bin_bits", options.bin_bits.map(|v| v.to_string()));
+        text.push(')');
+        text
+    }
+}
+
+/// A perceptual hash: a matrix of bits.
+#[pyclass(frozen, module = "anyformat_image")]
+struct ImageHash {
+    hash: CoreImageHash,
+}
+
+/// A hash or a hash in hexadecimal form, as `hash_distance` takes it.
+enum HashOperand {
+    Hash(CoreImageHash),
+    Hex(String),
+}
+
+impl HashOperand {
+    fn new(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(hash) = value.cast::<ImageHash>() {
+            return Ok(Self::Hash(hash.get().hash.clone()));
+        }
+        if let Ok(hex) = value.cast::<PyString>() {
+            return Ok(Self::Hex(hex.to_str()?.to_owned()));
+        }
+        Err(PyTypeError::new_err(format!(
+            "{name} must be an ImageHash or a str, not {}",
+            value.get_type().name()?
+        )))
+    }
+}
+
+/// Counts the bits that differ. Releases the GIL while it compares.
+fn distance(py: Python<'_>, a: &HashOperand, b: &HashOperand) -> PyResult<u32> {
+    let result = py.detach(|| match (a, b) {
+        (HashOperand::Hash(a), HashOperand::Hash(b)) => a.distance(b),
+        (HashOperand::Hash(a), HashOperand::Hex(b)) => a.distance_to_hex(b),
+        (HashOperand::Hex(a), HashOperand::Hash(b)) => b.distance_to_hex(a),
+        (HashOperand::Hex(a), HashOperand::Hex(b)) => anyformat_image::hash::hex_distance(a, b),
+    });
+    result.map_err(|error| to_py_err(py, error))
+}
+
+#[pymethods]
+impl ImageHash {
+    #[new]
+    #[pyo3(text_signature = "(hex, *, rows=None, columns=None, algorithm=None)")]
+    #[pyo3(signature = (hex, *, rows = None, columns = None, algorithm = None))]
+    fn new(
+        py: Python<'_>,
+        hex: &str,
+        rows: Option<&Bound<'_, PyAny>>,
+        columns: Option<&Bound<'_, PyAny>>,
+        algorithm: Option<&str>,
+    ) -> PyResult<Self> {
+        let rows = rows
+            .map(|value| int_in_range("rows", value, 1, u32::MAX))
+            .transpose()?;
+        let columns = columns
+            .map(|value| int_in_range("columns", value, 1, u32::MAX))
+            .transpose()?;
+        let algorithm = algorithm
+            .map(|value| {
+                parse_name(
+                    "algorithm",
+                    value,
+                    HashAlgorithm::ALL,
+                    HashAlgorithm::as_str,
+                )
+            })
+            .transpose()?;
+        let hash = CoreImageHash::from_hex(hex, rows, columns, algorithm)
+            .map_err(|error| to_py_err(py, error))?;
+        Ok(Self { hash })
+    }
+
+    /// The algorithm that made the hash, or `None` when it is unknown.
+    #[getter]
+    fn algorithm(&self) -> Option<&'static str> {
+        self.hash.algorithm().map(HashAlgorithm::as_str)
+    }
+
+    /// The number of rows of the bit matrix.
+    #[getter]
+    fn rows(&self) -> u32 {
+        self.hash.rows()
+    }
+
+    /// The number of columns of the bit matrix.
+    #[getter]
+    fn columns(&self) -> u32 {
+        self.hash.columns()
+    }
+
+    /// The hexadecimal form, the same string as `str()` of an imagehash
+    /// `ImageHash`.
+    #[getter]
+    fn hex(&self) -> &str {
+        self.hash.hex()
+    }
+
+    /// Returns the number of bits that differ from `other`.
+    fn distance(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<u32> {
+        let other = HashOperand::new("other", other)?;
+        distance(py, &HashOperand::Hash(self.hash.clone()), &other)
+    }
+
+    fn __sub__(&self, py: Python<'_>, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        if !other.is_instance_of::<ImageHash>() && !other.is_instance_of::<PyString>() {
+            return Ok(py.NotImplemented());
+        }
+        Ok(self
+            .distance(py, other)?
+            .into_pyobject(py)?
+            .into_any()
+            .unbind())
+    }
+
+    fn __richcmp__(&self, other: &Bound<'_, PyAny>, op: CompareOp) -> Py<PyAny> {
+        let py = other.py();
+        let Ok(other) = other.cast::<ImageHash>() else {
+            return py.NotImplemented();
+        };
+        let other = &other.get().hash;
+        let equal = (self.hash.rows(), self.hash.columns(), self.hash.hex())
+            == (other.rows(), other.columns(), other.hex());
+        match op {
+            CompareOp::Eq => PyBool::new(py, equal).to_owned().into_any().unbind(),
+            CompareOp::Ne => PyBool::new(py, !equal).to_owned().into_any().unbind(),
+            _ => py.NotImplemented(),
+        }
+    }
+
+    fn __hash__(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (self.hash.rows(), self.hash.columns(), self.hash.hex()).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn __str__(&self) -> &str {
+        self.hash.hex()
+    }
+
+    /// The arguments of the constructor, for `pickle` and `copy`.
+    fn __getnewargs_ex__<'py>(&self, py: Python<'py>) -> PyResult<((String,), Bound<'py, PyDict>)> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("rows", self.hash.rows())?;
+        kwargs.set_item("columns", self.hash.columns())?;
+        kwargs.set_item(
+            "algorithm",
+            self.hash.algorithm().map(HashAlgorithm::as_str),
+        )?;
+        Ok(((self.hash.hex().to_owned(),), kwargs))
+    }
+
+    fn __repr__(&self) -> String {
+        let algorithm = match self.hash.algorithm() {
+            Some(algorithm) => format!("'{}'", algorithm.as_str()),
+            None => "None".to_owned(),
+        };
+        format!(
+            "ImageHash('{}', rows={}, columns={}, algorithm={algorithm})",
+            self.hash.hex(),
+            self.hash.rows(),
+            self.hash.columns()
+        )
+    }
+}
+
+/// Computes the perceptual hash of an image with the algorithm of
+/// imagehash, or several hashes with `hashes`.
+///
+/// The input is a `RawImage` or an encoded file.
+#[pyfunction]
+#[pyo3(
+    text_signature = "(image, *, algorithm=None, hash_size=None, high_freq_factor=None, image_scale=None, wavelet=None, remove_max_haar_ll=None, bin_bits=None, hashes=None, decode=None)"
+)]
+#[pyo3(signature = (
+    image,
+    *,
+    algorithm = None,
+    hash_size = None,
+    high_freq_factor = None,
+    image_scale = None,
+    wavelet = None,
+    remove_max_haar_ll = None,
+    bin_bits = None,
+    hashes = None,
+    decode = None,
+))]
+#[allow(clippy::too_many_arguments)]
+fn hash_image(
+    py: Python<'_>,
+    image: &Bound<'_, PyAny>,
+    algorithm: Option<&str>,
+    hash_size: Option<&Bound<'_, PyAny>>,
+    high_freq_factor: Option<&Bound<'_, PyAny>>,
+    image_scale: Option<&Bound<'_, PyAny>>,
+    wavelet: Option<&str>,
+    remove_max_haar_ll: Option<bool>,
+    bin_bits: Option<&Bound<'_, PyAny>>,
+    hashes: Option<&Bound<'_, PyAny>>,
+    decode: Option<PyRef<'_, DecodeOptions>>,
+) -> PyResult<Py<PyAny>> {
+    let single_options = hash_size.is_some()
+        || high_freq_factor.is_some()
+        || image_scale.is_some()
+        || wavelet.is_some()
+        || remove_max_haar_ll.is_some()
+        || bin_bits.is_some();
+    let options = match (algorithm, hashes) {
+        (Some(_), Some(_)) => {
+            return Err(PyValueError::new_err("give algorithm or hashes, not both"));
+        }
+        (None, Some(_)) if single_options => {
+            return Err(PyValueError::new_err(
+                "with hashes, give the options of each hash in its HashSpec",
+            ));
+        }
+        (None, None) => {
+            return Err(PyValueError::new_err("give algorithm or hashes"));
+        }
+        (Some(algorithm), None) => vec![hash_options(
+            algorithm,
+            hash_size,
+            high_freq_factor,
+            image_scale,
+            wavelet,
+            remove_max_haar_ll,
+            bin_bits,
+        )?],
+        (None, Some(hashes)) => {
+            if hashes.is_instance_of::<PyString>() || hashes.is_instance_of::<HashSpec>() {
+                return Err(PyTypeError::new_err(
+                    "hashes must be a sequence of HashSpec",
+                ));
+            }
+            let mut options = Vec::new();
+            for item in hashes.try_iter()? {
+                let item = item?;
+                let spec = item.cast::<HashSpec>().map_err(|_| {
+                    PyTypeError::new_err(format!(
+                        "each item of hashes must be a HashSpec, not {}",
+                        item.get_type()
+                            .name()
+                            .map(|n| n.to_string())
+                            .unwrap_or_default()
+                    ))
+                })?;
+                options.push(spec.get().options.clone());
+            }
+            options
+        }
+    };
+    for options in &options {
+        options.check().map_err(|error| to_py_err(py, error))?;
+    }
+    let input = Input::new(image)?;
+    let decode = decode
+        .map(|decode| decode.options.clone())
+        .unwrap_or_default();
+    let input = input.core();
+    let results = py
+        .detach(|| {
+            let loaded = input.load(&decode)?;
+            anyformat_image::hash::hash_image_many(loaded.image(), &options)
+        })
+        .map_err(|error| to_py_err(py, error))?;
+    if hashes.is_none() {
+        let hash = results.into_iter().next().expect("one hash");
+        return Ok(Py::new(py, ImageHash { hash })?.into_any());
+    }
+    let items = results
+        .into_iter()
+        .map(|hash| Py::new(py, ImageHash { hash }))
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(PyList::new(py, items)?.into_any().unbind())
+}
+
+/// Returns the number of bits that differ between two hashes. Each hash is
+/// an `ImageHash` or its hexadecimal form.
+#[pyfunction]
+fn hash_distance(py: Python<'_>, a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<u32> {
+    let a = HashOperand::new("a", a)?;
+    let b = HashOperand::new("b", b)?;
+    distance(py, &a, &b)
+}
+
 pyo3::import_exception!(io, UnsupportedOperation);
 
 /// Makes the `OSError` subclass for an I/O error on the file at `path`, as
@@ -1701,6 +2161,8 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Rect>()?;
     m.add_class::<CompareResult>()?;
     m.add_class::<SsimResult>()?;
+    m.add_class::<HashSpec>()?;
+    m.add_class::<ImageHash>()?;
     m.add(
         "UnsupportedFormatError",
         py.get_type::<UnsupportedFormatError>(),
@@ -1761,5 +2223,7 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resize, m)?)?;
     m.add_function(wrap_pyfunction!(crop, m)?)?;
     m.add_function(wrap_pyfunction!(alpha_bounds, m)?)?;
+    m.add_function(wrap_pyfunction!(hash_image, m)?)?;
+    m.add_function(wrap_pyfunction!(hash_distance, m)?)?;
     Ok(())
 }

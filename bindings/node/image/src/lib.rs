@@ -9,6 +9,10 @@ use anyformat::source::errno_name;
 use anyformat_image::compare::{
     Algorithm, CompareImagesOptions, DiffOutput, ImageInput as CoreImageInput,
 };
+use anyformat_image::hash::{
+    HashAlgorithm, HashOptions, ImageHash as CoreImageHash, MAX_BIN_BITS, MAX_HASH_IMAGE_SIZE,
+    MAX_HASH_SIZE, Wavelet,
+};
 use anyformat_image::jpeg::{JpegChromaSubsampling, JpegEncodeColorType, JpegEncodeOptions};
 use anyformat_image::png::{
     PngCompression, PngDecodeOptions, PngEncodeColorType, PngEncodeOptions, PngFilter,
@@ -1824,4 +1828,308 @@ pub fn alpha_bounds(
             ..job
         },
     }))
+}
+
+// ---------------------------------------------------------------------------
+// Perceptual hashes
+// ---------------------------------------------------------------------------
+
+/// The algorithm and the options of one hash of `hashImage`.
+#[napi(object, object_to_js = false)]
+pub struct HashSpec {
+    /// The name of the imagehash function, for example 'phash'.
+    pub algorithm: String,
+    /// The number of rows and columns of the hash. Default: 8.
+    pub hash_size: Option<f64>,
+    /// The factor of the image size of 'phash' and 'phash_simple'. Default: 4.
+    pub high_freq_factor: Option<f64>,
+    /// The image size of 'whash'.
+    pub image_scale: Option<f64>,
+    /// The wavelet of 'whash': 'haar' or 'db4'. Default: 'haar'.
+    pub wavelet: Option<String>,
+    /// Remove the lowest Haar frequency in 'whash'. Default: true.
+    #[napi(js_name = "removeMaxHaarLL")]
+    pub remove_max_haar_ll: Option<bool>,
+    /// The bits of each bin of 'colorhash'. Default: 3.
+    pub bin_bits: Option<f64>,
+}
+
+impl HashSpec {
+    fn into_core(self) -> BindingResult<HashOptions> {
+        let algorithm = parse_name(
+            "algorithm",
+            Some(self.algorithm),
+            HashAlgorithm::ALL,
+            HashAlgorithm::as_str,
+        )?
+        .expect("a name");
+        let mut options = HashOptions::new(algorithm);
+        options.hash_size = self
+            .hash_size
+            .map(|value| parse_integer("hashSize", value, 2, MAX_HASH_SIZE))
+            .transpose()?;
+        options.high_freq_factor = self
+            .high_freq_factor
+            .map(|value| parse_integer("highFreqFactor", value, 1, MAX_HASH_IMAGE_SIZE))
+            .transpose()?;
+        options.image_scale = self
+            .image_scale
+            .map(|value| parse_integer("imageScale", value, 1, MAX_HASH_IMAGE_SIZE))
+            .transpose()?;
+        options.wavelet = parse_name("wavelet", self.wavelet, Wavelet::ALL, Wavelet::as_str)?;
+        options.remove_max_haar_ll = self.remove_max_haar_ll;
+        options.bin_bits = self
+            .bin_bits
+            .map(|value| parse_integer("binBits", value, 1, MAX_BIN_BITS))
+            .transpose()?;
+        Ok(options)
+    }
+}
+
+/// Options of `hashImage`: one algorithm and its options, or `hashes`.
+#[napi(object, object_to_js = false)]
+pub struct HashImageOptions {
+    /// The name of the imagehash function, for example 'phash'.
+    pub algorithm: Option<String>,
+    /// The number of rows and columns of the hash. Default: 8.
+    pub hash_size: Option<f64>,
+    /// The factor of the image size of 'phash' and 'phash_simple'. Default: 4.
+    pub high_freq_factor: Option<f64>,
+    /// The image size of 'whash'.
+    pub image_scale: Option<f64>,
+    /// The wavelet of 'whash': 'haar' or 'db4'. Default: 'haar'.
+    pub wavelet: Option<String>,
+    /// Remove the lowest Haar frequency in 'whash'. Default: true.
+    #[napi(js_name = "removeMaxHaarLL")]
+    pub remove_max_haar_ll: Option<bool>,
+    /// The bits of each bin of 'colorhash'. Default: 3.
+    pub bin_bits: Option<f64>,
+    /// Several hashes. The result is an array in the same order.
+    pub hashes: Option<Vec<HashSpec>>,
+    /// The decode options for an input that is an encoded file.
+    pub decode: Option<DecodeOptions>,
+}
+
+/// A perceptual hash.
+#[napi(object)]
+pub struct ImageHash {
+    /// The algorithm that made the hash.
+    pub algorithm: String,
+    /// The number of rows of the bit matrix.
+    pub rows: u32,
+    /// The number of columns of the bit matrix.
+    pub columns: u32,
+    /// The hexadecimal form, the same string as `str()` of an imagehash
+    /// `ImageHash`.
+    pub hex: String,
+}
+
+impl From<CoreImageHash> for ImageHash {
+    fn from(hash: CoreImageHash) -> Self {
+        Self {
+            algorithm: hash
+                .algorithm()
+                .map(HashAlgorithm::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            rows: hash.rows(),
+            columns: hash.columns(),
+            hex: hash.hex().to_owned(),
+        }
+    }
+}
+
+/// A hash as `hashDistanceSync` takes it: an object with `hex`, `rows`, and
+/// `columns`, and optionally `algorithm`.
+#[napi(object, object_to_js = false)]
+pub struct ImageHashInput {
+    /// The hexadecimal form.
+    pub hex: String,
+    /// The number of rows of the bit matrix.
+    pub rows: f64,
+    /// The number of columns of the bit matrix.
+    pub columns: f64,
+    /// The algorithm that made the hash, when it is known.
+    pub algorithm: Option<String>,
+}
+
+impl ImageHashInput {
+    fn into_core(self) -> BindingResult<CoreImageHash> {
+        let rows = parse_integer("rows", self.rows, 1, u32::MAX)?;
+        let columns = parse_integer("columns", self.columns, 1, u32::MAX)?;
+        let algorithm = parse_name(
+            "algorithm",
+            self.algorithm,
+            HashAlgorithm::ALL,
+            HashAlgorithm::as_str,
+        )?;
+        Ok(CoreImageHash::from_hex(
+            &self.hex,
+            Some(rows),
+            Some(columns),
+            algorithm,
+        )?)
+    }
+}
+
+/// A job of `hashImage`.
+struct HashJob {
+    input: InputHandle,
+    decode: anyformat_image::DecodeOptions,
+    options: Vec<HashOptions>,
+    many: bool,
+}
+
+impl HashJob {
+    fn new(image: ImageInput, options: HashImageOptions) -> BindingResult<Self> {
+        let HashImageOptions {
+            algorithm,
+            hash_size,
+            high_freq_factor,
+            image_scale,
+            wavelet,
+            remove_max_haar_ll,
+            bin_bits,
+            hashes,
+            decode,
+        } = options;
+        let single_options = hash_size.is_some()
+            || high_freq_factor.is_some()
+            || image_scale.is_some()
+            || wavelet.is_some()
+            || remove_max_haar_ll.is_some()
+            || bin_bits.is_some();
+        let many = hashes.is_some();
+        let options = match (algorithm, hashes) {
+            (Some(_), Some(_)) => return Err(argument("give algorithm or hashes, not both")),
+            (None, Some(_)) if single_options => {
+                return Err(argument(
+                    "with hashes, give the options of each hash in its object in hashes",
+                ));
+            }
+            (None, None) => return Err(argument("give algorithm or hashes")),
+            (Some(algorithm), None) => vec![
+                HashSpec {
+                    algorithm,
+                    hash_size,
+                    high_freq_factor,
+                    image_scale,
+                    wavelet,
+                    remove_max_haar_ll,
+                    bin_bits,
+                }
+                .into_core()?,
+            ],
+            (None, Some(hashes)) => hashes
+                .into_iter()
+                .map(HashSpec::into_core)
+                .collect::<BindingResult<_>>()?,
+        };
+        for options in &options {
+            options.check()?;
+        }
+        Ok(Self {
+            input: InputHandle::new(image)?,
+            decode: DecodeOptions::to_core(decode)?,
+            options,
+            many,
+        })
+    }
+
+    fn run(&self) -> BindingResult<Vec<CoreImageHash>> {
+        let loaded = self.input.core()?.load(&self.decode)?;
+        Ok(anyformat_image::hash::hash_image_many(
+            loaded.image(),
+            &self.options,
+        )?)
+    }
+}
+
+/// The result of `hashImage`: one hash, or an array with `hashes`.
+type HashResult = Either<ImageHash, Vec<ImageHash>>;
+
+fn hash_result(many: bool, hashes: Vec<CoreImageHash>) -> HashResult {
+    let mut hashes: Vec<ImageHash> = hashes.into_iter().map(ImageHash::from).collect();
+    if many {
+        Either::B(hashes)
+    } else {
+        Either::A(hashes.remove(0))
+    }
+}
+
+pub struct HashTask {
+    job: HashJob,
+}
+
+impl Task for HashTask {
+    type Output = std::result::Result<Vec<CoreImageHash>, BindingError>;
+    type JsValue = HashResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(self.job.run())
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        let hashes = output.map_err(|error| to_js_error(&env, error))?;
+        Ok(hash_result(self.job.many, hashes))
+    }
+}
+
+/// Computes the perceptual hash of an image with the algorithm of
+/// imagehash, or several hashes with `hashes`. The input is a raw image or
+/// an encoded file.
+#[napi(
+    catch_unwind,
+    ts_args_type = "image: Uint8Array | RawImageInput, options: HashImageOptions",
+    ts_return_type = "ImageHash | Array<ImageHash>"
+)]
+pub fn hash_image_sync(
+    env: Env,
+    image: ImageInput,
+    options: HashImageOptions,
+) -> Result<HashResult> {
+    let job = sync_result(&env, HashJob::new(image, options))?;
+    let hashes = sync_result(&env, job.run())?;
+    Ok(hash_result(job.many, hashes))
+}
+
+/// Computes perceptual hashes on the thread pool.
+#[napi(
+    catch_unwind,
+    ts_args_type = "image: Uint8Array | RawImageInput, options: HashImageOptions",
+    ts_return_type = "Promise<ImageHash | Array<ImageHash>>"
+)]
+pub fn hash_image(
+    env: Env,
+    image: ImageInput,
+    options: HashImageOptions,
+) -> Result<AsyncTask<PanicSafe<HashTask>>> {
+    let job = sync_result(&env, HashJob::new(image, options))?;
+    Ok(async_task(HashTask {
+        job: HashJob {
+            input: job.input.into_owned(),
+            ..job
+        },
+    }))
+}
+
+/// A hash or a hash in hexadecimal form.
+type HashOperand = Either<String, ImageHashInput>;
+
+/// Returns the number of bits that differ between two hashes. Each hash is
+/// an `ImageHash` or its hexadecimal form.
+#[napi(
+    catch_unwind,
+    ts_args_type = "a: string | ImageHashInput, b: string | ImageHashInput"
+)]
+pub fn hash_distance_sync(env: Env, a: HashOperand, b: HashOperand) -> Result<u32> {
+    let run = || -> BindingResult<u32> {
+        Ok(match (a, b) {
+            (Either::B(a), Either::B(b)) => a.into_core()?.distance(&b.into_core()?)?,
+            (Either::A(a), Either::A(b)) => anyformat_image::hash::hex_distance(&a, &b)?,
+            (Either::A(a), Either::B(b)) => b.into_core()?.distance_to_hex(&a)?,
+            (Either::B(a), Either::A(b)) => a.into_core()?.distance_to_hex(&b)?,
+        })
+    };
+    sync_result(&env, run())
 }

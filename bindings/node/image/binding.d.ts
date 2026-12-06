@@ -237,6 +237,92 @@ export interface FormatSupport {
 }
 
 /**
+ * Returns the number of bits that differ between two hashes. Each hash is
+ * an `ImageHash` or its hexadecimal form.
+ */
+export declare function hashDistanceSync(a: string | ImageHashInput, b: string | ImageHashInput): number
+
+/** Computes perceptual hashes on the thread pool. */
+export declare function hashImage(image: Uint8Array | RawImageInput, options: HashImageOptions): Promise<ImageHash | Array<ImageHash>>
+
+/** Options of `hashImage`: one algorithm and its options, or `hashes`. */
+export interface HashImageOptions {
+  /** The name of the imagehash function, for example 'phash'. */
+  algorithm?: string
+  /** The number of rows and columns of the hash. Default: 8. */
+  hashSize?: number
+  /** The factor of the image size of 'phash' and 'phash_simple'. Default: 4. */
+  highFreqFactor?: number
+  /** The image size of 'whash'. */
+  imageScale?: number
+  /** The wavelet of 'whash': 'haar' or 'db4'. Default: 'haar'. */
+  wavelet?: string
+  /** Remove the lowest Haar frequency in 'whash'. Default: true. */
+  removeMaxHaarLL?: boolean
+  /** The bits of each bin of 'colorhash'. Default: 3. */
+  binBits?: number
+  /** Several hashes. The result is an array in the same order. */
+  hashes?: Array<HashSpec>
+  /** The decode options for an input that is an encoded file. */
+  decode?: DecodeOptions
+}
+
+/**
+ * Computes the perceptual hash of an image with the algorithm of
+ * imagehash, or several hashes with `hashes`. The input is a raw image or
+ * an encoded file.
+ */
+export declare function hashImageSync(image: Uint8Array | RawImageInput, options: HashImageOptions): ImageHash | Array<ImageHash>
+
+/** The algorithm and the options of one hash of `hashImage`. */
+export interface HashSpec {
+  /** The name of the imagehash function, for example 'phash'. */
+  algorithm: string
+  /** The number of rows and columns of the hash. Default: 8. */
+  hashSize?: number
+  /** The factor of the image size of 'phash' and 'phash_simple'. Default: 4. */
+  highFreqFactor?: number
+  /** The image size of 'whash'. */
+  imageScale?: number
+  /** The wavelet of 'whash': 'haar' or 'db4'. Default: 'haar'. */
+  wavelet?: string
+  /** Remove the lowest Haar frequency in 'whash'. Default: true. */
+  removeMaxHaarLL?: boolean
+  /** The bits of each bin of 'colorhash'. Default: 3. */
+  binBits?: number
+}
+
+/** A perceptual hash. */
+export interface ImageHash {
+  /** The algorithm that made the hash. */
+  algorithm: string
+  /** The number of rows of the bit matrix. */
+  rows: number
+  /** The number of columns of the bit matrix. */
+  columns: number
+  /**
+   * The hexadecimal form, the same string as `str()` of an imagehash
+   * `ImageHash`.
+   */
+  hex: string
+}
+
+/**
+ * A hash as `hashDistanceSync` takes it: an object with `hex`, `rows`, and
+ * `columns`, and optionally `algorithm`.
+ */
+export interface ImageHashInput {
+  /** The hexadecimal form. */
+  hex: string
+  /** The number of rows of the bit matrix. */
+  rows: number
+  /** The number of columns of the bit matrix. */
+  columns: number
+  /** The algorithm that made the hash, when it is known. */
+  algorithm?: string
+}
+
+/**
  * The header and the metadata of an encoded image. The object has only the
  * format-specific fields of its format.
  */

@@ -10,7 +10,7 @@ duration of audio files in pure Python. `read_audio_info_file` of
   depth, the bitrate, the tags, and the pictures. It does not decode the
   audio.
 - It releases the GIL while it reads, so threads read files in parallel. In
-  the [measurement below](#performance), 4 threads read 4 to 8 times more
+  the [measurement below](#performance), 4 threads read 6 to 8 times more
   files per second than 4 threads of tinytag.
 - It reads only the byte ranges that it needs, for example the headers and
   the tags.
@@ -59,8 +59,6 @@ print(info.duration, info.sample_rate, info.bitrate / 1000)
 tinytag does not read pictures unless you set `image=True`. By default,
 `read_audio_info_file` reads the type, the MIME type, and the size of each
 picture. `pictures="none"` skips the pictures, as tinytag does by default.
-In Ogg files, this also makes the call faster. See
-[Performance](#performance).
 
 The common tags are in `info.common`. `info.tags` has all of the values of
 each normalized key, and `info.tag_blocks` has the native entries. See
@@ -193,7 +191,7 @@ files.
       bars: [
         { label: 'TinyTag.get, image=True', value: 101.6, digits: 1 },
         { label: 'mutagen.File', value: 307.6, digits: 1 },
-        { label: 'read_audio_info_file, pictures="data"', value: 101.8, digits: 1, highlight: true },
+        { label: 'read_audio_info_file, pictures="data"', value: 39.0, digits: 1, highlight: true },
       ],
     },
     {
@@ -208,7 +206,7 @@ files.
       bars: [
         { label: 'TinyTag.get, image=True', value: 150.7, digits: 1 },
         { label: 'mutagen.File', value: 418.6, digits: 1 },
-        { label: 'read_audio_info_file, pictures="data"', value: 36.2, digits: 1, highlight: true },
+        { label: 'read_audio_info_file, pictures="data"', value: 24.1, digits: 1, highlight: true },
       ],
     },
   ]}
@@ -217,11 +215,8 @@ files.
 tinytag holds the GIL. With 4 threads, it took more time for each file than
 with one thread.
 
-With picture data, one thread of `read_audio_info_file` took about the same
-time as tinytag. Most of this time was for one Ogg Vorbis file. Its comment
-header has two pictures of 218 KB in total, in base64, and the function
-decodes them. With the default `pictures="info"`, the function also decodes
-them to find their size: the mean time was 93 µs with one thread. When you
-do not need the pictures, set `pictures="none"`.
+With the default `pictures="info"`, the mean time was 22.0 µs with one
+thread and 13.7 µs with 4 threads. With `"info"`, the function does not read
+the picture data.
 
 These numbers are from small sample files. Measure with your own files.

@@ -13,8 +13,8 @@ replace mutagen:
   other tag formats.
 - It releases the GIL while it reads, so threads read files in parallel. In
   the [measurement of the tinytag guide](./migrate-from-tinytag#performance),
-  one thread read a file in about one third of the time of `mutagen.File`,
-  and 4 threads read about 11 times more files per second than 4 threads of
+  one thread read a file in about one eighth of the time of `mutagen.File`,
+  and 4 threads read about 17 times more files per second than 4 threads of
   mutagen.
 
 See the [audio API reference](../../api/audio) for the full API. To migrate

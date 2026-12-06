@@ -6,6 +6,9 @@ build-backend = "maturin"
 name = "anyformat-image"
 description = "High-performance image processing for Python"
 license = "Apache-2.0"
+# The notices of the code that the perceptual hashes port. A copy of
+# crates/anyformat_image/THIRD_PARTY_NOTICES.md; a test checks that it is the same.
+license-files = ["THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.10"
 dynamic = ["version"]
 classifiers = [
@@ -31,6 +34,7 @@ cache-keys = [
     { file = "pyproject.toml" },
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
+    { file = "THIRD_PARTY_NOTICES.md" },
     { file = "../../../Cargo.toml" },
     { file = "../../../crates/**/*.rs" },
 ]

@@ -16,7 +16,7 @@ read the same data in native code:
   time of the call.
 - The asynchronous functions run on the libuv thread pool, so they do not
   block the event loop. In the [measurement below](#performance), a call
-  took 3 to 14 times less time than `parseFile` of music-metadata 13.0.5.
+  took 5 to 14 times less time than `parseFile` of music-metadata 13.0.5.
 
 See the [audio API reference](../../api/audio) for the full API. To migrate
 from tinytag or mutagen in Python, read
@@ -340,7 +340,7 @@ time.
       label: 'Sequential, with picture data',
       bars: [
         { label: 'parseFile', value: 540 },
-        { label: "readAudioInfoFile, pictures: 'data'", value: 168, highlight: true },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 106, highlight: true },
       ],
     },
     {
@@ -354,7 +354,7 @@ time.
       label: 'Concurrent, with picture data',
       bars: [
         { label: 'parseFile', value: 358 },
-        { label: "readAudioInfoFile, pictures: 'data'", value: 90, highlight: true },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 35, highlight: true },
       ],
     },
     {
@@ -367,11 +367,8 @@ time.
   ]}
 />
 
-With the default `pictures: 'info'`, the sequential time was 120 µs and the
-concurrent time was 84 µs. Most of this time was for one Ogg Vorbis file. Its
-comment header has two pictures of 218 KB in total, in base64. To find the
-size of these pictures, the function decodes them, so the call took 1.6 ms.
-With `pictures: 'none'`, it took 0.08 ms. When you do not need the pictures,
-set `pictures: 'none'`.
+With the default `pictures: 'info'`, the sequential time was 52 µs and the
+concurrent time was 20 µs. With `'info'`, the function does not read the
+picture data.
 
 These numbers are from small sample files. Measure with your own files.

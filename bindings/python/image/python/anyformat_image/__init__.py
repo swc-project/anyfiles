@@ -1,7 +1,8 @@
 """Detect image formats, decode and encode PNG and JPEG, compare images,
-calculate their SSIM, and resize and crop images.
+calculate their SSIM, resize and crop images, and compute perceptual hashes.
 
-The comparison gives the same results as pixelmatch. See
+The comparison gives the same results as pixelmatch, and the perceptual
+hashes give the same results as imagehash. See
 https://anyformat.swc.rs/api/image for the API reference.
 """
 
@@ -18,8 +19,10 @@ from ._native import (
     DecodeOptions,
     DetectedFormat,
     FormatSupport,
+    HashSpec,
     ImageDecodeError,
     ImageEncodeError,
+    ImageHash,
     ImageInfo,
     ImageLimitError,
     ImageSizeMismatchError,
@@ -43,6 +46,8 @@ from ._native import (
     detect_prefix_len,
     detect_stream,
     encode,
+    hash_distance,
+    hash_image,
     read_image_info,
     read_image_info_file,
     resize,
@@ -62,6 +67,14 @@ ResizeFit = Literal["fill", "inside", "outside"]
 # The `filter` of `resize`.
 ResizeFilter = Literal["box", "nearest"]
 
+# The `algorithm` of `hash_image`: the name of the imagehash function.
+HashAlgorithm = Literal[
+    "average_hash", "phash", "phash_simple", "dhash", "dhash_vertical", "whash", "colorhash"
+]
+
+# The `wavelet` of `whash`.
+HashWavelet = Literal["haar", "db4"]
+
 __all__ = [
     "DEFAULT_MAX_PIXELS",
     "FORMAT_SUPPORT",
@@ -71,9 +84,13 @@ __all__ = [
     "DetectedFormat",
     "EncodeOptions",
     "FormatSupport",
+    "HashAlgorithm",
+    "HashSpec",
+    "HashWavelet",
     "ImageFormat",
     "ImageDecodeError",
     "ImageEncodeError",
+    "ImageHash",
     "ImageInfo",
     "ImageLimitError",
     "ImageSizeMismatchError",
@@ -99,6 +116,8 @@ __all__ = [
     "detect_prefix_len",
     "detect_stream",
     "encode",
+    "hash_distance",
+    "hash_image",
     "read_image_info",
     "read_image_info_file",
     "resize",

@@ -196,6 +196,20 @@ jobs:
               # optionalDependencies of the main package.
               pnpm napi create-npm-dirs
               pnpm napi artifacts --output-dir ../../../artifacts
+              # The platform packages also contain the compiled code, so they
+              # need the third-party notices of the binding too.
+              if [ -f THIRD_PARTY_NOTICES.md ]; then
+                for platform in npm/*/; do
+                  cp THIRD_PARTY_NOTICES.md "$platform"
+                  node -e '
+                    const fs = require("fs")
+                    const file = process.argv[1] + "package.json"
+                    const pkg = JSON.parse(fs.readFileSync(file, "utf8"))
+                    pkg.files = [...(pkg.files ?? []), "THIRD_PARTY_NOTICES.md"]
+                    fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n")
+                  ' "$platform"
+                done
+              fi
               if [ "$DRY_RUN" = true ]; then
                 pnpm napi prepublish --tag-style npm --no-gh-release --skip-optional-publish
                 for platform in npm/*/; do

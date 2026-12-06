@@ -1,0 +1,316 @@
+//! The Pillow operations that imagehash uses: `convert("L")`,
+//! `convert("HSV")`, and `resize` with the `LANCZOS` filter on an `L` image.
+//!
+//! The code follows `Convert.c` and `Resample.c` of Pillow 13.0, including
+//! the fixed-point arithmetic of the 8-bit resampling, so that the results
+//! are the same, byte for byte.
+
+use std::f64::consts::PI;
+
+use crate::raw::RawImageRef;
+
+/// A grayscale image with one byte for each pixel, row by row.
+#[derive(Clone, Debug)]
+pub(crate) struct Gray {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) data: Vec<u8>,
+}
+
+/// `convert("L")` of an RGBA image: ITU-R 601-2 luma with the fixed-point
+/// weights of Pillow. The alpha channel has no effect.
+pub(crate) fn luma(image: RawImageRef<'_>) -> Gray {
+    let data = image
+        .data()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[r, g, b, _]| luma_of(r, g, b))
+        .collect();
+    Gray {
+        width: image.width() as usize,
+        height: image.height() as usize,
+        data,
+    }
+}
+
+/// The `L24` macro of Pillow, shifted right by 16 bits.
+#[inline]
+pub(crate) fn luma_of(r: u8, g: u8, b: u8) -> u8 {
+    ((u32::from(r) * 19595 + u32::from(g) * 38470 + u32::from(b) * 7471 + 0x8000) >> 16) as u8
+}
+
+/// `rgb2hsv_row` of Pillow: the hue, the saturation, and the value of a
+/// color. The function mixes `float` and `double` arithmetic as the C code
+/// does.
+pub(crate) fn hsv_of(r: u8, g: u8, b: u8) -> (u8, u8, u8) {
+    let maxc = r.max(g).max(b);
+    let minc = r.min(g).min(b);
+    if minc == maxc {
+        return (0, 0, maxc);
+    }
+    let cr = f32::from(maxc - minc);
+    let s = cr / f32::from(maxc);
+    let rc = f32::from(maxc - r) / cr;
+    let gc = f32::from(maxc - g) / cr;
+    let bc = f32::from(maxc - b) / cr;
+    let h: f32 = if r == maxc {
+        bc - gc
+    } else if g == maxc {
+        (2.0 + f64::from(rc) - f64::from(bc)) as f32
+    } else {
+        (4.0 + f64::from(gc) - f64::from(rc)) as f32
+    };
+    let h = ((f64::from(h) / 6.0 + 1.0) % 1.0) as f32;
+    let clip8 = |value: i32| value.clamp(0, 255) as u8;
+    let uh = clip8((f64::from(h) * 255.0) as i32);
+    let us = clip8((f64::from(s) * 255.0) as i32);
+    (uh, us, maxc)
+}
+
+/// The number of fractional bits of the 8-bit resampling coefficients.
+const PRECISION_BITS: u32 = 32 - 8 - 2;
+
+/// The coefficients of one resampling pass.
+struct Coefficients {
+    /// The number of coefficients for each output pixel.
+    ksize: usize,
+    /// The first input pixel and the number of input pixels of each output
+    /// pixel.
+    bounds: Vec<(usize, usize)>,
+    /// `ksize` fixed-point coefficients for each output pixel.
+    kk: Vec<i32>,
+}
+
+fn sinc(x: f64) -> f64 {
+    if x == 0.0 {
+        return 1.0;
+    }
+    let x = x * PI;
+    super::trig::sin(x) / x
+}
+
+fn lanczos(x: f64) -> f64 {
+    if (-3.0..3.0).contains(&x) {
+        sinc(x) * sinc(x / 3.0)
+    } else {
+        0.0
+    }
+}
+
+/// `precompute_coeffs` and `normalize_coeffs_8bpc` of Pillow, for the box
+/// `(0, in_size)`.
+fn coefficients(in_size: usize, out_size: usize) -> Coefficients {
+    // Pillow keeps the box in `float`.
+    let in1 = in_size as f32;
+    let in0 = 0.0f32;
+    let scale = f64::from(in1 - in0) / out_size as f64;
+    let filterscale = scale.max(1.0);
+    let support = 3.0 * filterscale;
+    let ksize = support.ceil() as usize * 2 + 1;
+    let inv_filterscale = 1.0 / filterscale;
+
+    let mut bounds = Vec::with_capacity(out_size);
+    let mut kk = vec![0i32; out_size * ksize];
+    let mut weights = vec![0.0f64; ksize];
+    for xx in 0..out_size {
+        let center = f64::from(in0) + (xx as f64 + 0.5) * scale;
+        // `(int)` truncates toward zero.
+        let xmin = ((center - support + 0.5) as i64).max(0);
+        let xmax = ((center + support + 0.5) as i64).min(in_size as i64) - xmin;
+        let xmax = xmax.max(0) as usize;
+        let xmin = xmin as usize;
+        let mut ww = 0.0;
+        for (x, weight) in weights.iter_mut().enumerate().take(xmax) {
+            let w = lanczos(((x + xmin) as f64 - center + 0.5) * inv_filterscale);
+            *weight = w;
+            ww += w;
+        }
+        let k = &mut kk[xx * ksize..(xx + 1) * ksize];
+        for (x, weight) in weights.iter().enumerate().take(xmax) {
+            let w = if ww == 0.0 { *weight } else { *weight / ww };
+            let scaled = w * f64::from(1u32 << PRECISION_BITS);
+            k[x] = if w < 0.0 {
+                (-0.5 + scaled) as i32
+            } else {
+                (0.5 + scaled) as i32
+            };
+        }
+        bounds.push((xmin, xmax));
+    }
+    Coefficients { ksize, bounds, kk }
+}
+
+#[inline]
+fn clip8(sum: i32) -> u8 {
+    (sum >> PRECISION_BITS).clamp(0, 255) as u8
+}
+
+/// The horizontal pass over the rows `first_row..first_row + out_height`.
+fn resample_horizontal(
+    src: &Gray,
+    first_row: usize,
+    out_height: usize,
+    coefficients: &Coefficients,
+) -> Gray {
+    let out_width = coefficients.bounds.len();
+    let mut data = vec![0u8; out_width * out_height];
+    for (yy, out_row) in data.chunks_exact_mut(out_width).enumerate() {
+        let row = &src.data[(yy + first_row) * src.width..(yy + first_row + 1) * src.width];
+        for (xx, out) in out_row.iter_mut().enumerate() {
+            let (xmin, count) = coefficients.bounds[xx];
+            let k = &coefficients.kk[xx * coefficients.ksize..];
+            let mut ss: i32 = 1 << (PRECISION_BITS - 1);
+            for (pixel, weight) in row[xmin..xmin + count].iter().zip(k) {
+                ss = ss.wrapping_add(i32::from(*pixel).wrapping_mul(*weight));
+            }
+            *out = clip8(ss);
+        }
+    }
+    Gray {
+        width: out_width,
+        height: out_height,
+        data,
+    }
+}
+
+/// The vertical pass. `shift` is subtracted from the first input row of
+/// each output row.
+fn resample_vertical(src: &Gray, coefficients: &Coefficients, shift: usize) -> Gray {
+    let width = src.width;
+    let out_height = coefficients.bounds.len();
+    let mut data = vec![0u8; width * out_height];
+    // The sums are integers, so the order of the additions does not change
+    // them. Add row by row, which reads the memory in order.
+    let mut sums = vec![0i32; width];
+    for (yy, out_row) in data.chunks_exact_mut(width).enumerate() {
+        let (ymin, count) = coefficients.bounds[yy];
+        let ymin = ymin - shift;
+        let k = &coefficients.kk[yy * coefficients.ksize..];
+        sums.fill(1 << (PRECISION_BITS - 1));
+        for (y, weight) in k.iter().enumerate().take(count) {
+            let row = &src.data[(y + ymin) * width..(y + ymin + 1) * width];
+            for (sum, pixel) in sums.iter_mut().zip(row) {
+                *sum = sum.wrapping_add(i32::from(*pixel).wrapping_mul(*weight));
+            }
+        }
+        for (out, sum) in out_row.iter_mut().zip(&sums) {
+            *out = clip8(*sum);
+        }
+    }
+    Gray {
+        width,
+        height: out_height,
+        data,
+    }
+}
+
+/// `Image.resize((width, height), Image.Resampling.LANCZOS)` of an `L`
+/// image: `ImagingResampleInner` with the 8-bit passes.
+pub(crate) fn resize_lanczos(src: &Gray, width: usize, height: usize) -> Gray {
+    if src.width == width && src.height == height {
+        return src.clone();
+    }
+    let need_horizontal = width != src.width;
+    let need_vertical = height != src.height;
+    // Pillow runs the vertical pass first when the height shrinks more than
+    // twice as much as the width.
+    let dy = src.height as i64 - height as i64;
+    let dx = src.width as i64 - width as i64;
+    let horizontal_first = !(dy > 0 && dy > dx * 2);
+
+    let vertical = ((need_horizontal && horizontal_first) || need_vertical)
+        .then(|| coefficients(src.height, height));
+    if horizontal_first {
+        let mut image = None;
+        let mut shift = 0;
+        if need_horizontal {
+            let vertical = vertical.as_ref().expect("computed above");
+            let first = vertical.bounds[0].0;
+            let (last_min, last_count) = vertical.bounds[height - 1];
+            let last = last_min + last_count;
+            shift = first;
+            let horizontal = coefficients(src.width, width);
+            image = Some(resample_horizontal(src, first, last - first, &horizontal));
+        }
+        let image = image.as_ref().unwrap_or(src);
+        if need_vertical {
+            let vertical = vertical.as_ref().expect("computed above");
+            return resample_vertical(image, vertical, shift);
+        }
+        image.clone()
+    } else {
+        let mut image = None;
+        if need_vertical {
+            let vertical = vertical.as_ref().expect("computed above");
+            image = Some(resample_vertical(src, vertical, 0));
+        }
+        let image = image.as_ref().unwrap_or(src);
+        if need_horizontal {
+            let horizontal = coefficients(src.width, width);
+            return resample_horizontal(image, 0, image.height, &horizontal);
+        }
+        image.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_to_luma() {
+        assert_eq!(luma_of(0, 0, 0), 0);
+        assert_eq!(luma_of(255, 255, 255), 255);
+        assert_eq!(luma_of(255, 0, 0), 76);
+        assert_eq!(luma_of(0, 255, 0), 150);
+        assert_eq!(luma_of(0, 0, 255), 29);
+    }
+
+    #[test]
+    fn converts_to_hsv() {
+        assert_eq!(hsv_of(10, 10, 10), (0, 0, 10));
+        assert_eq!(hsv_of(255, 0, 0), (0, 255, 255));
+        assert_eq!(hsv_of(0, 255, 0), (85, 255, 255));
+        assert_eq!(hsv_of(0, 0, 255), (170, 255, 255));
+        // The pixel of the RGBA image in the module test of imagehash.
+        assert_eq!(hsv_of(10, 200, 30), (89, 242, 200));
+    }
+
+    /// Checks every RGB color against `convert("L")` and `convert("HSV")` of
+    /// Pillow 13.0. The expected values are weighted sums of the results of
+    /// Pillow, color `i = r << 16 | g << 8 | b` with the weight
+    /// `i * 0x9E3779B97F4A7C15 + 1`, and the channels of HSV at `3 * i + c`.
+    #[test]
+    fn converts_every_color_as_pillow() {
+        const K: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut luma_sum = 0u64;
+        let mut hsv_sum = 0u64;
+        for i in 0..1u64 << 24 {
+            let (r, g, b) = ((i >> 16) as u8, (i >> 8) as u8, i as u8);
+            let weight = i.wrapping_mul(K).wrapping_add(1);
+            luma_sum = luma_sum.wrapping_add(u64::from(luma_of(r, g, b)).wrapping_mul(weight));
+            let (h, s, v) = hsv_of(r, g, b);
+            for (c, value) in [h, s, v].into_iter().enumerate() {
+                let weight = (3 * i + c as u64).wrapping_mul(K).wrapping_add(1);
+                hsv_sum = hsv_sum.wrapping_add(u64::from(value).wrapping_mul(weight));
+            }
+        }
+        assert_eq!(luma_sum, 0x177c_466b_3e7f_fb1a);
+        assert_eq!(hsv_sum, 0x5c87_df64_baff_3e57);
+    }
+
+    #[test]
+    fn keeps_a_constant_image() {
+        let src = Gray {
+            width: 37,
+            height: 23,
+            data: vec![77; 37 * 23],
+        };
+        for (width, height) in [(8, 8), (9, 8), (8, 9), (32, 32), (64, 50), (3, 40)] {
+            let out = resize_lanczos(&src, width, height);
+            assert_eq!((out.width, out.height), (width, height));
+            assert!(out.data.iter().all(|&value| value == 77));
+        }
+    }
+}

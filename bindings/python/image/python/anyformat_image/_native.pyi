@@ -556,3 +556,127 @@ def alpha_bounds(
 
     The input is a `RawImage` or an encoded file.
     """
+
+HashAlgorithm = Literal[
+    "average_hash", "phash", "phash_simple", "dhash", "dhash_vertical", "whash", "colorhash"
+]
+HashWavelet = Literal["haar", "db4"]
+
+@final
+class HashSpec:
+    """The algorithm and the options of one hash of `hash_image`."""
+
+    def __init__(
+        self,
+        algorithm: HashAlgorithm,
+        *,
+        hash_size: int | None = None,
+        high_freq_factor: int | None = None,
+        image_scale: int | None = None,
+        wavelet: HashWavelet | None = None,
+        remove_max_haar_ll: bool | None = None,
+        bin_bits: int | None = None,
+    ) -> None: ...
+    @property
+    def algorithm(self) -> HashAlgorithm:
+        """The algorithm."""
+
+    @property
+    def hash_size(self) -> int | None:
+        """The hash size, or `None` for the default."""
+
+    @property
+    def high_freq_factor(self) -> int | None:
+        """The high-frequency factor, or `None` for the default."""
+
+    @property
+    def image_scale(self) -> int | None:
+        """The image scale, or `None` for the default."""
+
+    @property
+    def wavelet(self) -> HashWavelet | None:
+        """The wavelet, or `None` for the default."""
+
+    @property
+    def remove_max_haar_ll(self) -> bool | None:
+        """Whether to remove the lowest Haar frequency, or `None` for the default."""
+
+    @property
+    def bin_bits(self) -> int | None:
+        """The bits of each bin, or `None` for the default."""
+
+@final
+class ImageHash:
+    """A perceptual hash: a matrix of bits."""
+
+    def __init__(
+        self,
+        hex: str,
+        *,
+        rows: int | None = None,
+        columns: int | None = None,
+        algorithm: HashAlgorithm | None = None,
+    ) -> None: ...
+    @property
+    def algorithm(self) -> HashAlgorithm | None:
+        """The algorithm that made the hash, or `None` when it is unknown."""
+
+    @property
+    def rows(self) -> int:
+        """The number of rows of the bit matrix."""
+
+    @property
+    def columns(self) -> int:
+        """The number of columns of the bit matrix."""
+
+    @property
+    def hex(self) -> str:
+        """The hexadecimal form, the same string as `str()` of an imagehash
+        `ImageHash`.
+        """
+
+    def distance(self, other: ImageHash | str) -> int:
+        """Returns the number of bits that differ from `other`."""
+
+    def __sub__(self, other: ImageHash | str) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+
+@overload
+def hash_image(
+    image: RawImage | Buffer,
+    *,
+    algorithm: HashAlgorithm,
+    hash_size: int | None = None,
+    high_freq_factor: int | None = None,
+    image_scale: int | None = None,
+    wavelet: HashWavelet | None = None,
+    remove_max_haar_ll: bool | None = None,
+    bin_bits: int | None = None,
+    hashes: None = None,
+    decode: DecodeOptions | None = None,
+) -> ImageHash:
+    """Computes the perceptual hash of an image with the algorithm of
+    imagehash, or several hashes with `hashes`.
+
+    The input is a `RawImage` or an encoded file.
+    """
+@overload
+def hash_image(
+    image: RawImage | Buffer,
+    *,
+    algorithm: None = None,
+    hash_size: None = None,
+    high_freq_factor: None = None,
+    image_scale: None = None,
+    wavelet: None = None,
+    remove_max_haar_ll: None = None,
+    bin_bits: None = None,
+    hashes: Sequence[HashSpec],
+    decode: DecodeOptions | None = None,
+) -> list[ImageHash]: ...
+
+def hash_distance(a: ImageHash | str, b: ImageHash | str) -> int:
+    """Returns the number of bits that differ between two hashes. Each hash is
+    an `ImageHash` or its hexadecimal form.
+    """

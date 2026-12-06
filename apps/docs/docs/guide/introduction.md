@@ -35,10 +35,10 @@ use the file name or the file extension.
 
 The image family also decodes and encodes PNG and JPEG files, compares two
 images pixel by pixel with the same results as pixelmatch, calculates the
-structural similarity (SSIM) of two images, and resizes and crops images. It
-replaces pngjs, jpeg-js, pixelmatch, and ssim.js in Node.js, and
-pixelmatch-py and the SSIM of scikit-image in Python. See the migration
-guides:
+structural similarity (SSIM) of two images, resizes and crops images, and
+computes perceptual hashes with the same results as imagehash. It replaces
+pngjs, jpeg-js, pixelmatch, and ssim.js in Node.js, and pixelmatch-py and the
+SSIM of scikit-image in Python. See the migration guides:
 
 - Node.js:
   [Migrate from pngjs and pixelmatch](./node/migrate-from-pngjs-and-pixelmatch),
