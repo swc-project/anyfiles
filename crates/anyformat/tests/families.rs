@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyformat::{Family, detect};
+use anyformat::{Family, detect, detect_file, detect_file_in};
 
 /// Returns the families whose `detect` function identifies `data`.
 fn matching_families(data: &[u8]) -> Vec<Family> {
@@ -53,5 +53,15 @@ fn no_fixture_matches_more_than_one_family() {
             "{}",
             path.display()
         );
+        // The file functions read a prefix and give the same result.
+        assert_eq!(detect_file(&path).unwrap(), detected, "{}", path.display());
+        for &family in Family::ALL {
+            assert_eq!(
+                detect_file_in(&path, &[family]).unwrap(),
+                family.detect(&data),
+                "{}: {family}",
+                path.display()
+            );
+        }
     }
 }

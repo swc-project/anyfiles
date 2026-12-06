@@ -24,6 +24,8 @@ pub mod video;
 
 use std::error::Error;
 use std::fmt;
+use std::io;
+use std::path::Path;
 use std::str::FromStr;
 
 pub use audio::AudioFormat;
@@ -32,6 +34,8 @@ pub use image::ImageFormat;
 pub use office::OfficeFormat;
 pub use pdf::{PdfFormat, PdfVersion};
 pub use video::VideoFormat;
+
+use source::{ByteSource, FileSource, read_prefix};
 
 /// A four-character code, such as an ISO BMFF brand or a RIFF form type.
 type FourCc = [u8; 4];
@@ -296,6 +300,54 @@ pub fn detect_in(data: &[u8], families: &[Family]) -> Option<Format> {
         .find_map(|family| family.detect(data))
 }
 
+/// The number of leading bytes that [`detect`] needs to give its final
+/// result for this input: the largest value of the `detect_prefix_len`
+/// functions of the families. The value can grow when more bytes are
+/// available. The maximum value is 16 MiB ([`source::MAX_PREFIX_LEN`]).
+pub fn detect_prefix_len(data: &[u8]) -> usize {
+    detect_prefix_len_in(data, Family::ALL)
+}
+
+/// The number of leading bytes that [`detect_in`] needs to give its final
+/// result for this input with the families in `families`. Returns 0 when
+/// `families` is empty.
+pub fn detect_prefix_len_in(data: &[u8], families: &[Family]) -> usize {
+    families
+        .iter()
+        .map(|family| family.detect_prefix_len(data))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Identifies the format of `source`. Reads only the leading bytes that
+/// [`detect_prefix_len`] asks for.
+pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<Format>> {
+    detect_source_in(source, Family::ALL)
+}
+
+/// Identifies the format of `source` with the families in `families` only.
+/// Reads only the leading bytes that [`detect_prefix_len_in`] asks for.
+pub fn detect_source_in<S: ByteSource + ?Sized>(
+    source: &mut S,
+    families: &[Family],
+) -> io::Result<Option<Format>> {
+    let data = read_prefix(source, |data| detect_prefix_len_in(data, families))?;
+    Ok(detect_in(&data, families))
+}
+
+/// Identifies the format of the file at `path`. Reads only the leading bytes
+/// that [`detect_prefix_len`] asks for.
+pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<Format>> {
+    detect_file_in(path, Family::ALL)
+}
+
+/// Identifies the format of the file at `path` with the families in
+/// `families` only. Reads only the leading bytes that
+/// [`detect_prefix_len_in`] asks for.
+pub fn detect_file_in(path: impl AsRef<Path>, families: &[Family]) -> io::Result<Option<Format>> {
+    detect_source_in(&mut FileSource::open(path)?, families)
+}
+
 /// Returns every format that [`detect`] can return, grouped by family in the
 /// order of [`Family::ALL`].
 pub fn supported_formats() -> Vec<Format> {
@@ -307,6 +359,8 @@ pub fn supported_formats() -> Vec<Format> {
 
 #[cfg(test)]
 mod tests {
+    use source::CountingSource;
+
     use super::*;
 
     /// Returns the detection samples of every family, with the format that
@@ -373,6 +427,25 @@ mod tests {
                 Some(*expected),
                 "{family}/{expected}"
             );
+            // The prefix that every family asks for gives the same result,
+            // and the source functions read no more than that prefix.
+            let len = detect_prefix_len(data).min(data.len());
+            assert_eq!(detect(&data[..len]), Some(*expected), "{family}/{expected}");
+            let mut source = CountingSource::new(data.as_slice());
+            assert_eq!(
+                detect_source(&mut source).unwrap(),
+                Some(*expected),
+                "{family}/{expected}"
+            );
+            assert!(source.end() <= len as u64, "{family}/{expected}");
+            let mut source = CountingSource::new(data.as_slice());
+            assert_eq!(
+                detect_source_in(&mut source, &[family]).unwrap(),
+                Some(*expected),
+                "{family}/{expected}"
+            );
+            let family_len = family.detect_prefix_len(data).min(data.len());
+            assert!(source.end() <= family_len as u64, "{family}/{expected}");
         }
     }
 
@@ -402,6 +475,24 @@ mod tests {
             detect_in(png, &[Family::Audio, Family::Image]),
             Some(Format::Image(ImageFormat::Png))
         );
+    }
+
+    #[test]
+    fn limits_the_prefix_to_the_families() {
+        // An ID3v2 tag with a body of 100000 bytes: the audio family asks for
+        // the whole tag, and the other families ask for fewer bytes.
+        let mut data = b"ID3\x04\0\0".to_vec();
+        data.extend_from_slice(&[0x00, 0x06, 0x0d, 0x20]);
+        assert_eq!(
+            detect_prefix_len(&data),
+            Family::Audio.detect_prefix_len(&data)
+        );
+        assert!(detect_prefix_len_in(&data, &[Family::Image]) < detect_prefix_len(&data));
+        assert_eq!(detect_prefix_len_in(&data, &[]), 0);
+
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source_in(&mut source, &[]).unwrap(), None);
+        assert_eq!(source.bytes_read(), 0);
     }
 
     #[test]

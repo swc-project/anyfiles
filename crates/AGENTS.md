@@ -10,7 +10,8 @@ Instructions for the crates in `crates/`. Also read the
   function. The PDF module also has `detect_version`. Each family module
   also has `detect_prefix_len` and the file and source variants of its
   functions, for example `detect_file`. The crate-level `detect` tries every
-  family. The public module `source` holds the random-access inputs
+  family, and it also has `detect_prefix_len` and the file and source
+  variants. The public module `source` holds the random-access inputs
   (`ByteSource`). Private modules hold the shared helpers: the
   `define_formats!` macro (`macros`), ISO BMFF (`isobmff`), RIFF (`riff`), and
   the checked byte readers in `lib.rs`.
