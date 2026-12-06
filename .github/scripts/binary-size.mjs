@@ -8,6 +8,8 @@
 //     Node.js package that has the wasm32-wasip1-threads target, it also
 //     builds the WebAssembly module with `napi build` and writes its size.
 //     The WebAssembly build needs the installed workspace (`pnpm install`).
+//     When the checkout has .github/release-build.env, the builds use its
+//     environment, as the Publish workflow does.
 //
 //   node binary-size.mjs report <base.json> <head.json> <out.md>
 //     Compares two measurements and writes a Markdown report to <out.md>.
@@ -68,6 +70,35 @@ function publishedName(binding, packageDir) {
   return match[1]
 }
 
+// Returns the variables of .github/release-build.env, or an empty object when
+// the checkout does not have the file. The base branch of a pull request can
+// have another file than the head, so the script reads it from each checkout.
+function readReleaseEnv(root) {
+  let text
+  try {
+    text = readFileSync(join(root, '.github', 'release-build.env'), 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return {}
+    throw error
+  }
+  const env = {}
+  for (const line of text.split(/\r?\n/)) {
+    if (line === '' || line.startsWith('#')) continue
+    const index = line.indexOf('=')
+    if (index <= 0) throw new Error(`Invalid line in release-build.env: ${line}`)
+    env[line.slice(0, index)] = line.slice(index + 1)
+  }
+  return env
+}
+
+// Returns the target triple of the host.
+function hostTarget() {
+  const output = execFileSync('rustc', ['-vV'], { encoding: 'utf8' })
+  const match = /^host: (\S+)$/m.exec(output)
+  if (!match) throw new Error('No host in the output of rustc -vV')
+  return match[1]
+}
+
 function measure(outFile) {
   const metadata = JSON.parse(
     execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], {
@@ -85,20 +116,28 @@ function measure(outFile) {
   }
   packages.sort((a, b) => a.crate.localeCompare(b.crate))
 
+  // build-std needs an explicit target. Cargo puts the output of a build
+  // with --target in target/<triple>/release.
+  const host = hostTarget()
+  const env = { ...process.env, ...readReleaseEnv(metadata.workspace_root) }
+
   const results = []
   for (const { crate, binding, packageDir } of packages) {
     // Build each crate alone, as the release builds do, so that Cargo does
     // not unify the features of other packages into it.
-    console.log(`::group::cargo build --release -p ${crate}`)
-    execFileSync('cargo', ['build', '--release', '--locked', '-p', crate], { stdio: 'inherit' })
+    console.log(`::group::cargo build --release --target ${host} -p ${crate}`)
+    execFileSync('cargo', ['build', '--release', '--locked', '--target', host, '-p', crate], {
+      stdio: 'inherit',
+      env,
+    })
     console.log('::endgroup::')
-    const file = join(metadata.target_directory, 'release', libraryFileName(crate))
+    const file = join(metadata.target_directory, host, 'release', libraryFileName(crate))
     const size = statSync(file).size
     console.log(`${crate}: ${size} bytes`)
     results.push({ id: crate, binding: binding.label, package: publishedName(binding, packageDir), size })
 
     if (binding.dir === 'node') {
-      const wasm = measureWasm(packageDir)
+      const wasm = measureWasm(packageDir, env)
       if (wasm) {
         console.log(`${crate} (${WASI_TARGET}): ${wasm.size} bytes`)
         results.push({ id: `${crate}:${WASI_TARGET}`, binding: binding.label, ...wasm })
@@ -112,7 +151,7 @@ function measure(outFile) {
 // Publish workflow does. Returns undefined when the package does not have the
 // WebAssembly target. The build writes to a temporary directory, so it does
 // not change the files of the package.
-function measureWasm(packageDir) {
+function measureWasm(packageDir, env) {
   const packageJson = readPackageJson(packageDir)
   const napi = packageJson.napi ?? {}
   if (!napi.targets?.includes(WASI_TARGET)) return undefined
@@ -122,7 +161,7 @@ function measureWasm(packageDir) {
     execFileSync(
       'pnpm',
       ['exec', 'napi', 'build', '--platform', '--release', '--target', WASI_TARGET, '--output-dir', outDir],
-      { cwd: packageDir, stdio: 'inherit' },
+      { cwd: packageDir, stdio: 'inherit', env },
     )
     console.log('::endgroup::')
     const size = statSync(join(outDir, `${napi.binaryName}.${WASI_PLATFORM}.wasm`)).size
