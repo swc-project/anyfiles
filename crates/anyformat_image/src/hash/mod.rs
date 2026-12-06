@@ -146,6 +146,14 @@ impl HashOptions {
         }
     }
 
+    /// Checks the options without an image. A binding calls it before it
+    /// decodes the input, so that a bad option fails first. The default
+    /// image scale of `whash` depends on the image, so [`hash_image`] can
+    /// still fail for it.
+    pub fn check(&self) -> Result<(), ImageError> {
+        self.plan().map(|_| ())
+    }
+
     /// Checks the options and fills in the defaults.
     fn plan(&self) -> Result<Plan, ImageError> {
         use HashAlgorithm::*;

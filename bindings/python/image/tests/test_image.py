@@ -1008,6 +1008,9 @@ def test_hash_image_checks_the_options() -> None:
         hash_image(image, algorithm="phash", hash_size=137)
     with pytest.raises(TypeError, match="HashSpec"):
         hash_image(image, hashes=["phash"])  # type: ignore[list-item]
+    # The options are checked before the input is decoded.
+    with pytest.raises(ValueError, match="prime factor"):
+        hash_image(b"not an image", algorithm="phash", hash_size=137)
     assert hash_image(image, hashes=[]) == []
 
 

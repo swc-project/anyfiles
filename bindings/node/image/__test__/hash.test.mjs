@@ -79,6 +79,10 @@ test('hashImage checks the options', async () => {
   assert.throws(() => hashImageSync(image, { hashes: [null] }), { code: 'ERR_INVALID_ARG_TYPE' })
   assert.throws(() => hashImageSync(image), { code: 'ERR_INVALID_ARG_TYPE' })
   await assert.rejects(hashImage(image, { algorithm: 'md5' }), invalid(/algorithm must be/))
+  // The options are checked before the input is decoded.
+  const garbage = Buffer.from('not an image')
+  assert.throws(() => hashImageSync(garbage, { algorithm: 'dhash', binBits: 3 }), invalid(/not an option of dhash/))
+  await assert.rejects(hashImage(garbage, { algorithm: 'phash', hashSize: 137 }), invalid(/prime factor/))
 })
 
 test('hashDistanceSync counts the bits that differ', () => {

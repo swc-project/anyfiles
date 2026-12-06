@@ -1944,6 +1944,9 @@ impl HashJob {
                 .map(HashSpec::into_core)
                 .collect::<BindingResult<_>>()?,
         };
+        for options in &options {
+            options.check()?;
+        }
         Ok(Self {
             input: InputHandle::new(image)?,
             decode: DecodeOptions::to_core(decode)?,

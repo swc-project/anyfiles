@@ -1860,6 +1860,9 @@ fn hash_image(
             options
         }
     };
+    for options in &options {
+        options.check().map_err(|error| to_py_err(py, error))?;
+    }
     let input = Input::new(image)?;
     let decode = decode
         .map(|decode| decode.options.clone())
