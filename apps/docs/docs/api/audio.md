@@ -284,7 +284,8 @@ the codec, the duration, the sample rate, the channels, the bit depth, the
 bitrate, the tags, and the pictures. The function detects the format with
 `detect` and does not decode the audio. When `detect` finds no format, the
 function also reads an MP3 file with other data between the ID3v2 tag and the
-first frame.
+first frame, and an MPEG-4 file with another brand, for example `isom`, that
+has a sound track and no video track.
 
 A tag that is not valid does not make the function fail: the result keeps
 the entries before the problem. A stream header that is not valid is a decode

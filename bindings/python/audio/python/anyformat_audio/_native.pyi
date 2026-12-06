@@ -360,7 +360,8 @@ def read_audio_info(
     """Reads the properties of the audio stream and the tags of an audio file.
     Detects the format with `detect`. Does not decode the audio. When `detect`
     finds no format, also reads an MP3 file with other data between the ID3v2
-    tag and the first frame.
+    tag and the first frame, and an MPEG-4 file with another brand, for
+    example `isom`, that has a sound track and no video track.
 
     A tag that is not valid does not make the function fail: the result keeps
     the entries before the problem. A stream header that is not valid raises

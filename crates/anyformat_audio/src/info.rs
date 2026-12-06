@@ -250,7 +250,9 @@ pub const fn format_support(format: AudioFormat) -> FormatSupport {
 /// Reads the properties of the audio stream and the tags of an audio file.
 /// Detects the format with `anyformat::audio::detect`. Does not decode the
 /// audio. When `detect` finds no format, also reads an MP3 file with other
-/// data between the ID3v2 tag and the first frame.
+/// data between the ID3v2 tag and the first frame, and an MPEG-4 file with
+/// another brand, for example `isom`, that has a sound track and no video
+/// track.
 ///
 /// A tag that is not valid does not make the function fail: the function
 /// keeps the entries before the problem. A stream header that is not valid
@@ -323,6 +325,9 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
     // format is a guess, so a decode error means an unknown format.
     let (format, guess) = match anyformat::audio::detect(probe) {
         Some(format) => (format, false),
+        // An MPEG-4 file whose brand is not an audio brand, for example
+        // `isom`.
+        None if probe.get(4..8) == Some(b"ftyp") => (AudioFormat::M4a, true),
         // An MP3 file with other data between the ID3v2 tag and the first
         // frame. The MP3 reader searches for the frame.
         None if id3_len > 0 => (AudioFormat::Mp3, true),
@@ -348,6 +353,9 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         format,
         blocks: Vec::new(),
     };
+    if guess && format == AudioFormat::M4a && !crate::mp4::has_only_audio(&mut cx, id3_len)? {
+        return unknown();
+    }
     // Read the tags of a guessed format after its stream, so that the
     // stream decides the format first.
     if !guess {

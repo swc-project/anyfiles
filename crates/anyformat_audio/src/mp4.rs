@@ -549,6 +549,36 @@ fn trun_units(body: &[u8], default_duration: u32) -> u64 {
         .sum()
 }
 
+/// Returns true when the movie at `start` has a sound track and no video
+/// track. A file whose brand is not an audio brand, for example `isom`, is
+/// an audio file only when this is true.
+pub(crate) fn has_only_audio(cx: &mut Context<'_, '_>, start: u64) -> Result<bool> {
+    let len = cx.input.len();
+    let top = children(cx, start, len)?;
+    let Some(moov) = find(&top, b"moov") else {
+        return Ok(false);
+    };
+    let mut has_sound = false;
+    for trak in children(cx, moov.body, moov.end)?
+        .iter()
+        .filter(|b| &b.kind == b"trak")
+    {
+        let trak = children(cx, trak.body, trak.end)?;
+        let Some(mdia) = find(&trak, b"mdia") else {
+            continue;
+        };
+        let Some(hdlr) = find(&children(cx, mdia.body, mdia.end)?, b"hdlr") else {
+            continue;
+        };
+        match read_body(cx, &hdlr)?.get(8..12) {
+            Some(b"soun") => has_sound = true,
+            Some(b"vide") => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(has_sound)
+}
+
 /// Reads the boxes from `start`, after an ID3v2 tag when there is one.
 pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let len = cx.input.len();
@@ -1444,6 +1474,27 @@ mod tests {
             "{}",
             source.bytes_read()
         );
+    }
+
+    #[test]
+    fn reads_files_with_another_brand() {
+        // FFmpeg can write an audio file with the brand isom.
+        let mut data = file(&items(), true);
+        data[8..12].copy_from_slice(b"isom");
+        assert_eq!(anyformat::audio::detect(&data), None);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::M4a);
+        assert_eq!(info.duration, Some(10.0));
+        assert_eq!(info.tags[&TagKey::Title], ["M4A song"]);
+        // A file with a video track is not an audio file.
+        let mut hdlr = vec![0; 8];
+        hdlr.extend(b"vide");
+        hdlr.extend([0; 12]);
+        let video = mp4_box(b"trak", &mp4_box(b"mdia", &mp4_box(b"hdlr", &hdlr)));
+        let mut data = file_with(mp4a(), &[], &video, &[], true);
+        data[8..12].copy_from_slice(b"isom");
+        let err = read_info(&data, &ReadInfoOptions::default()).unwrap_err();
+        assert_eq!(err, crate::AudioError::UnsupportedFormat { format: None });
     }
 
     #[test]
