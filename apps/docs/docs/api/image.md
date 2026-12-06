@@ -1560,8 +1560,8 @@ An option that the algorithm does not use fails with `ERR_INVALID_ARG_VALUE`
 imagehash has no limits. This function limits the sizes, so that a large
 option value cannot use too much memory:
 
-- `hashSize` is from 2 to 256. imagehash accepts 1 for `phash_simple` and
-  `dhash_vertical`.
+- `hashSize` is from 2 to 256. imagehash accepts 1 for `phash_simple`,
+  `dhash_vertical`, and `whash`.
 - For `'phash'` and `'phash_simple'`, `hashSize * highFreqFactor` is 1000 or
   less, or 1024, and has no prime factor over 131. With the default factor
   4, every `hashSize` up to 250 and 256 is valid, except the prime numbers
