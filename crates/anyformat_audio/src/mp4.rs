@@ -819,8 +819,14 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     // The size of the audio data. The mdat boxes of a movie with other
     // tracks also have the samples of those tracks, so count the samples of
     // the sound track in the sample table and in the fragments.
+    // Count them only when the bitrate comes from the size: the decoder
+    // configuration of AAC usually has the bitrate, and the sample table
+    // of a long file is large.
     let tracks = moov.iter().filter(|b| &b.kind == b"trak").count();
-    let audio_len = if tracks > 1 {
+    let uses_size = stream.bitrate.is_none() || stream.codec == Some(Codec::Alac);
+    let audio_len = if !uses_size {
+        0
+    } else if tracks > 1 {
         sample_bytes(cx, &stbl)?.saturating_add(fragment_total.bytes)
     } else {
         mdat_len
@@ -1338,6 +1344,26 @@ mod tests {
         let data = file_with(alac(), &[], &video, &[], true);
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.bitrate, Some(1_411_200));
+    }
+
+    #[test]
+    fn skips_the_sample_table_when_the_bitrate_is_known() {
+        // An AAC track with a bitrate in its decoder configuration, after a
+        // video track. The sample size table has 100,000 entries.
+        let mut hdlr = vec![0; 8];
+        hdlr.extend(b"vide");
+        hdlr.extend([0; 12]);
+        let video = mp4_box(b"trak", &mp4_box(b"mdia", &mp4_box(b"hdlr", &hdlr)));
+        let mut stsz = vec![0; 8];
+        stsz.extend(100_000u32.to_be_bytes());
+        stsz.resize(stsz.len() + 400_000, 1);
+        let data = file_with(mp4a(), &mp4_box(b"stsz", &stsz), &video, &[], true);
+        let mut source = anyformat::source::CountingSource::new(data.as_slice());
+        let info = crate::read_info_source(&mut source, &ReadInfoOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.bitrate, Some(128_000));
+        assert!(source.bytes_read() < 100_000, "{}", source.bytes_read());
     }
 
     #[test]
