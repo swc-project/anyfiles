@@ -103,8 +103,8 @@ use crate::tree::resolve;
 /// entries of all fields, of variable-text fields, of choice fields, of
 /// text fields, and of signature fields (ISO 32000-2, 12.7.4). `/T`,
 /// `/Parent`, `/Kids`, and `/AA` are handled on their own.
-const FIELD_KEYS: [&[u8]; 16] = [
-    b"FT", b"Ff", b"V", b"DV", b"DA", b"DR", b"Q", b"DS", b"RV", b"Opt", b"TI", b"TU", b"TM",
+const FIELD_KEYS: [&[u8]; 17] = [
+    b"FT", b"Ff", b"V", b"DV", b"DA", b"DR", b"Q", b"DS", b"RV", b"Opt", b"TI", b"I", b"TU", b"TM",
     b"MaxLen", b"Lock", b"SV",
 ];
 
@@ -1684,6 +1684,41 @@ mod tests {
                 .len(),
             3
         );
+    }
+
+    #[test]
+    fn moves_the_selected_options_of_a_split_choice_field() {
+        // A list box that is its own widget. Two options have the export
+        // value `v`; `/I` tells which one is selected.
+        let data = PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R] >> >>",
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R /Annots [10 0 R] >>")
+            .object(
+                10,
+                "<< /Type /Annot /Subtype /Widget /FT /Ch /T (list) \
+                 /Opt [[(v) (One)] [(v) (Two)]] /V (v) /I [1] /P 3 0 R /Rect [0 0 10 10] >>",
+            )
+            .build("/Root 1 0 R");
+        let out = join(&[&data], &[part(0, &[0, 0])], None);
+        let output = Output::new(&out);
+        let list = field(&output, "list");
+        assert_eq!(
+            list.get(b"I").unwrap(),
+            &Object::Array(vec![Object::Integer(1)])
+        );
+        assert!(list.has(b"Opt"));
+        let kids = list.get(b"Kids").unwrap().as_array().unwrap();
+        assert_eq!(kids.len(), 2);
+        for kid in kids {
+            let widget = output.deref(kid).as_dict().unwrap();
+            for key in [b"I".as_slice(), b"Opt", b"V"] {
+                assert!(!widget.has(key));
+            }
+        }
     }
 
     /// Two pages with a flat radio-button group `choice`, as LaTeX
