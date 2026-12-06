@@ -647,6 +647,11 @@ ICC profile. A file without an EOI marker after the scan data, for example
 a partly downloaded file, fails with `ERR_IMAGE_DECODE`. Data after the EOI
 marker is allowed.
 
+The info of a JPEG file has a `frameCount` of 1. The decoder decodes only
+the primary image, and the info does not count the other pictures of an
+MPF (MPO) file, for example a gain map or the second picture of a stereo
+pair.
+
 The decoder does not give byte-identical pixels to libjpeg or a browser.
 Decoders use different IDCT and chroma upsampling, so a sample can differ
 by a few values.
