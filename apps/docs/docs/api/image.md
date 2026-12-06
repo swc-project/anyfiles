@@ -1442,7 +1442,12 @@ function hashImage(image: ImageInput, options: HashImageManyOptions): Promise<Im
 function hashImageSync(image: ImageInput, options: HashImageOptions): ImageHash
 function hashImageSync(image: ImageInput, options: HashImageManyOptions): ImageHash[]
 
-type HashImageOptions = HashSpec & { decode?: DecodeOptions | null }
+// `algorithm` and the options of the algorithm. See Hash algorithms.
+type HashAlgorithmOptions = { algorithm: HashAlgorithm /* , options */ }
+type HashImageOptions = HashAlgorithmOptions & { decode?: DecodeOptions | null }
+
+// One hash of `hashes`. The decode options are not in each hash.
+type HashSpec = HashAlgorithmOptions & { decode?: null }
 interface HashImageManyOptions {
   hashes: readonly HashSpec[]
   decode?: DecodeOptions | null
@@ -1456,8 +1461,9 @@ interface ImageHash {
 }
 ```
 
-`HashSpec` is an object with `algorithm` and the options of the algorithm.
-See [Hash algorithms](#hash-algorithms).
+`HashImageOptions` and `HashSpec` are exported types. Each has `algorithm`
+and the options of the algorithm. See [Hash algorithms](#hash-algorithms).
+`HashAlgorithmOptions` above only shows the shape; it is not exported.
 
 ```js
 import { readFile } from 'node:fs/promises'
