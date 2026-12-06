@@ -26,6 +26,7 @@
 //!   dictionary that is not on a page is a field without widgets.
 //!
 //! Each kid has a larger index than its parent in [`FieldTree::nodes`].
+//! The calculation order (`/CO`) keeps the items that are nodes, each once.
 //!
 //! The reader also finds the flat radio-button groups of the source
 //! ([`FieldTree::groups`]), as LaTeX hyperref writes them: top-level fields
@@ -107,6 +108,9 @@ pub(crate) struct FieldTree<'a> {
     pub(crate) groups: Vec<Group>,
     /// The group of each member.
     pub(crate) group_of: HashMap<usize, usize>,
+    /// The nodes of the calculation order (`/AcroForm /CO`), in order,
+    /// each once.
+    pub(crate) order: Vec<usize>,
 }
 
 impl<'a> FieldTree<'a> {
@@ -184,6 +188,19 @@ impl<'a> FieldTree<'a> {
             };
         }
         tree.find_groups(doc, &order);
+        if let Some((_, form)) = form
+            && let Some(Object::Array(items)) = get(doc, form, b"CO")
+        {
+            let mut seen = HashSet::new();
+            for item in items {
+                if let Object::Reference(id) = item
+                    && let Some(&node) = tree.index.get(id)
+                    && seen.insert(node)
+                {
+                    tree.order.push(node);
+                }
+            }
+        }
         tree
     }
 

@@ -58,6 +58,13 @@
 //!   `/NeedAppearances` from the forms of the sources, the copied top-level
 //!   fields get the `/DA` and `/Q` of their source where it differs, and
 //!   `/DA` strings change with renamed fonts (see `resources`).
+//! - **Calculation order.** The output `/CO` has, for each instance in
+//!   output order (the base document first, then the order of the first
+//!   top-level field of each instance in `/Fields`), the fields of the
+//!   source `/CO` that the instance has, in the order of the source `/CO`.
+//!   A field that leaves the output, or that joins another field, is not in
+//!   `/CO`; a member of a flat radio-button group stands for its group. The
+//!   output has no `/CO` when it is empty.
 //! - **The form.** The output `/AcroForm` is a copy of the base form (its
 //!   settings, for example `/SigFlags`), or a new dictionary, with the new
 //!   `/Fields` and defaults. The output has no `/AcroForm` when it has no
@@ -202,7 +209,7 @@ struct Instance {
     /// The top-level fields of the instance that are in the output.
     handled: HashSet<NodeRef>,
     /// The output field of each node.
-    out: HashMap<usize, usize>,
+    out: HashMap<NodeRef, usize>,
 }
 
 /// A kid of an output field.
@@ -517,6 +524,38 @@ impl Form<'_, '_> {
         }
     }
 
+    /// The output `/CO`: the ids of the fields of the source `/CO` of each
+    /// instance, with the instances in output order.
+    fn calculation_order(&self) -> Vec<ObjectId> {
+        let mut instances = Vec::new();
+        for &field in &self.top {
+            let instance = self.fields[field].instance;
+            if !instances.contains(&instance) {
+                instances.push(instance);
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut order = Vec::new();
+        for instance in instances {
+            let state = &self.instances[instance];
+            let tree = self.trees[state.scope];
+            for &node in &tree.order {
+                let node = match tree.group_of.get(&node) {
+                    Some(&group) if state.grouped => NodeRef::Group(group),
+                    _ => NodeRef::Node(node),
+                };
+                let Some(&field) = state.out.get(&node) else {
+                    continue;
+                };
+                let field = &self.fields[field];
+                if field.joined.is_none() && seen.insert(field.id) {
+                    order.push(field.id);
+                }
+            }
+        }
+        order
+    }
+
     /// The field that `field` is in the output: itself, or the field that
     /// it joins.
     fn target(&self, mut field: usize) -> usize {
@@ -560,9 +599,7 @@ impl Form<'_, '_> {
                         .filter(|&&kid| state.kept[kid])
                         .map(|&kid| (NodeRef::Node(kid), Some(index))),
                 );
-                if let NodeRef::Node(node) = node {
-                    self.instances[instance].out.insert(node, index);
-                }
+                self.instances[instance].out.insert(node, index);
             } else if let (Some(parent), Some(widget)) = (parent, widget) {
                 // A member of a flat radio-button group loses its field
                 // entries.
@@ -664,7 +701,8 @@ impl<'s, 'a> Copier<'s, 'a> {
 
         let defaults = self.form_defaults(&form)?;
         self.write_fields(&mut form, &main, &defaults)?;
-        self.write_form(&form, defaults)
+        let order = form.calculation_order();
+        self.write_form(&form, defaults, order)
     }
 
     /// Gives each output field its id, registers the fields of the main
@@ -691,7 +729,7 @@ impl<'s, 'a> Copier<'s, 'a> {
                 if node.widget {
                     continue;
                 }
-                match state.out.get(&index) {
+                match state.out.get(&NodeRef::Node(index)) {
                     Some(&field) => {
                         let id = form.fields[form.target(field)].id;
                         self.scopes[scope].objects.insert(node.id, id);
@@ -784,7 +822,12 @@ impl<'s, 'a> Copier<'s, 'a> {
     }
 
     /// Writes the output `/AcroForm`, and returns its id.
-    fn write_form(&mut self, form: &Form<'s, 'a>, defaults: Defaults) -> Result<Option<ObjectId>> {
+    fn write_form(
+        &mut self,
+        form: &Form<'s, 'a>,
+        defaults: Defaults,
+        order: Vec<ObjectId>,
+    ) -> Result<Option<ObjectId>> {
         let base = self
             .base
             .and_then(|scope| Some((scope, self.source(scope).fields.form?)));
@@ -798,7 +841,14 @@ impl<'s, 'a> Copier<'s, 'a> {
                     self.scopes[scope].objects.insert(form_id, id);
                 }
                 let mut dict = dict.clone();
-                for key in [b"Fields".as_slice(), b"DA", b"Q", b"DR", b"NeedAppearances"] {
+                for key in [
+                    b"Fields".as_slice(),
+                    b"CO",
+                    b"DA",
+                    b"Q",
+                    b"DR",
+                    b"NeedAppearances",
+                ] {
                     remove_key(&mut dict, key);
                 }
                 let mut object = Object::Dictionary(dict);
@@ -817,6 +867,10 @@ impl<'s, 'a> Copier<'s, 'a> {
             dict.set("Fields", Object::Array(fields));
             for (key, value) in defaults.entries {
                 dict.set(key, value);
+            }
+            if !order.is_empty() {
+                let order = order.into_iter().map(Object::Reference).collect();
+                dict.set("CO", Object::Array(order));
             }
         }
         self.out.objects.insert(id, object);
@@ -1452,6 +1506,11 @@ mod tests {
     /// `/K` and `/E` on the first), and one on page 1 (on, `/b`). Each
     /// widget is a top-level field with `/T (choice)`.
     pub(crate) fn hyperref() -> Vec<u8> {
+        hyperref_with("b")
+    }
+
+    /// [`hyperref`] with the state `on` of the widget of page 1.
+    fn hyperref_with(on: &str) -> Vec<u8> {
         let radio = |state: &str, page: u32, extra: &str| {
             format!(
                 "<< /Type /Annot /Subtype /Widget /T (choice) /FT /Btn /Ff 49152 \
@@ -1476,7 +1535,7 @@ mod tests {
                 ),
             )
             .object(11, &radio("Off", 3, "/TU (Pick)"))
-            .object(12, &radio("b", 4, ""))
+            .object(12, &radio(on, 4, ""))
             .build("/Root 1 0 R")
     }
 
@@ -1516,10 +1575,8 @@ mod tests {
         assert_eq!(terminals(&output), [terminal("choice", name("b"), &[0, 0])]);
 
         // A group with no widget on has the value `/Off`.
-        let off = String::from_utf8(data.clone())
-            .unwrap()
-            .replace("/AS /b", "/AS /Off");
-        let out = merge(&[off.as_bytes()], &[part(0, &[0, 1])], None);
+        let off = hyperref_with("Off");
+        let out = merge(&[&off], &[part(0, &[0, 1])], None);
         let output = Output::new(&out);
         assert_eq!(
             terminals(&output),
@@ -1741,6 +1798,84 @@ mod tests {
         let out = merge(&[&plain, &styled], &[part(0, &[0])], Some(0));
         let output = Output::new(&out);
         assert!(!output.catalog().has(b"AcroForm"));
+    }
+
+    /// Two pages with the text fields `a` and `total` on page 0 and `b` on
+    /// page 1, each its own widget. The calculation order is `total`, `b`.
+    pub(crate) fn calculated() -> Vec<u8> {
+        let widget = |name: &str, page: u32| {
+            format!("<< /Type /Annot /Subtype /Widget /FT /Tx /T ({name}) /P {page} 0 R >>")
+        };
+        PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << \
+                 /Fields [10 0 R 11 0 R 12 0 R] /CO [12 0 R 11 0 R 3 0 R] >> >>",
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R /Annots [10 0 R 12 0 R] >>")
+            .object(4, "<< /Type /Page /Parent 2 0 R /Annots [11 0 R] >>")
+            .object(10, &widget("a", 3))
+            .object(11, &widget("b", 4))
+            .object(12, &widget("total", 3))
+            .build("/Root 1 0 R")
+    }
+
+    /// The full names of the fields of the output `/CO`.
+    pub(crate) fn calculation_order(output: &Output) -> Option<Vec<String>> {
+        let order = acroform(output).get(b"CO").ok()?.as_array().unwrap();
+        Some(
+            order
+                .iter()
+                .map(|item| {
+                    let dict = output.deref(item).as_dict().unwrap();
+                    String::from_utf8_lossy(dict.get(b"T").unwrap().as_str().unwrap()).into_owned()
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn copies_the_calculation_order() {
+        let data = calculated();
+        let names = |names: &[&str]| Some(names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        // The base document keeps the entries whose fields stay.
+        let output = Output::new(&select(&data, &[0]));
+        assert_eq!(calculation_order(&output), names(&["total"]));
+        let output = Output::new(&select(&data, &[1]));
+        assert_eq!(calculation_order(&output), names(&["b"]));
+        // A later occurrence adds its own entries.
+        let output = Output::new(&select(&data, &[1, 0, 1, 0]));
+        assert_eq!(
+            calculation_order(&output),
+            names(&["total", "b", "b_2", "total_2"])
+        );
+        // The base document comes first, then the other sources in output
+        // order.
+        let other = calculated();
+        let parts = [part(1, &[0, 1]), part(0, &[0, 1])];
+        let output = Output::new(&merge(&[&data, &other], &parts, Some(1)));
+        assert_eq!(
+            calculation_order(&output),
+            names(&["total", "b", "total_2", "b_2"])
+        );
+        let output = Output::new(&merge(&[&data, &other], &parts, None));
+        let first: Vec<_> = terminals(&output).into_iter().map(|t| t.name).collect();
+        assert_eq!(first, ["a", "total", "b", "a_2", "total_2", "b_2"]);
+        // Joined fields are not in `/CO`.
+        let output = Output::new(&join(&[&data, &other], &parts, None));
+        assert_eq!(calculation_order(&output), names(&["total", "b"]));
+        let output = Output::new(&merge(&[&data], &[part(0, &[1])], None));
+        assert_eq!(calculation_order(&output), names(&["b"]));
+        // No entry, no `/CO`: the fields of the `/CO` of a base document
+        // leave, or a source has none.
+        let empty = String::from_utf8(data.clone())
+            .unwrap()
+            .replace("/CO [12 0 R 11 0 R 3 0 R]", "/CO [11 0 R]             ");
+        let output = Output::new(&select(empty.as_bytes(), &[0]));
+        assert_eq!(calculation_order(&output), None);
+        let output = Output::new(&select(&form(), &[0]));
+        assert_eq!(calculation_order(&output), None);
     }
 
     #[test]
