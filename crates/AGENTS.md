@@ -47,10 +47,13 @@ Instructions for the crates in `crates/`. Also read the
   `slice::get`. Do not index a slice with an offset that
   comes from the input.
 - When code needs SIMD, use
-  [`swc_next_simd`](https://crates.io/crates/swc_next_simd). Do not use
+  [`fearless_simd`](https://crates.io/crates/fearless_simd). Do not use
   `core::arch` intrinsics, the unstable `std::simd`, or a different SIMD crate.
-  `swc_next_simd` follows the `std::simd` API on stable Rust, so the code can
-  change to `std::simd` when portable SIMD becomes stable. Add it to
+  `fearless_simd` detects the CPU features at runtime on x86 and x86-64 and
+  selects SSE2, SSE4.2, AVX2, or AVX-512. Get the level with `Level::new()`,
+  and run the SIMD code with `dispatch!`. On AArch64 it uses NEON. On
+  WebAssembly it cannot detect features at runtime: it uses SIMD only when
+  the build enables the `simd128` target feature. Add it to
   `[workspace.dependencies]` like other dependencies.
 - In `anyformat`, put a detection helper at the crate level only when more
   than one family needs it. Keep a family-specific helper in a private
