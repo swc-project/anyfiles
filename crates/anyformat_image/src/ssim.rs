@@ -154,7 +154,9 @@ pub fn ssim(a: RawImageRef<'_>, b: RawImageRef<'_>, map: bool) -> Result<SsimRes
     let sum: f64 = row_sums[RADIUS..height - RADIUS].iter().sum();
     let count = (width - 2 * RADIUS) * (height - 2 * RADIUS);
     Ok(SsimResult {
-        ssim: sum / count as f64,
+        // Rounding in the variances can move the mean of nearly uniform
+        // images a little outside the range.
+        ssim: (sum / count as f64).clamp(-1.0, 1.0),
         map,
     })
 }
@@ -526,6 +528,14 @@ mod tests {
             let b = image(11, 11, |_| opaque);
             assert_eq!(ssim(a.as_ref(), b.as_ref(), false).unwrap().ssim, 1.0);
         }
+    }
+
+    #[test]
+    fn keeps_the_mean_in_the_range() {
+        let a = image(11, 11, |_| [255, 255, 250, 10]);
+        let b = image(11, 11, |_| [250, 249, 249, 1]);
+        let result = ssim(a.as_ref(), b.as_ref(), false).unwrap().ssim;
+        assert!((0.99..=1.0).contains(&result), "{result}");
     }
 
     #[test]
