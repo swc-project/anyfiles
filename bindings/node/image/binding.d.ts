@@ -205,12 +205,18 @@ export interface EncodeOptions {
   format: string
   /** The background color for an output without alpha. */
   background?: Array<number>
-  /** PNG: the color type. */
+  /** PNG and JPEG: the color type. */
   colorType?: string
   /** PNG: the compression level. */
   compression?: string
   /** PNG: the scanline filter. */
   filter?: string
+  /** JPEG: the quality from 1 to 100. */
+  quality?: number
+  /** JPEG: use progressive coding. */
+  progressive?: boolean
+  /** JPEG: the chroma subsampling. */
+  chromaSubsampling?: string
 }
 
 /** Encodes a raw image in the format that `options.format` selects. */
@@ -230,7 +236,10 @@ export interface FormatSupport {
   encode: boolean
 }
 
-/** The header and the metadata of an encoded image. */
+/**
+ * The header and the metadata of an encoded image. The object has only the
+ * format-specific fields of its format.
+ */
 export interface ImageInfo {
   /** The format of the file. */
   format: string
@@ -249,13 +258,17 @@ export interface ImageInfo {
   /** The file contains an ICC profile. */
   hasIccProfile: boolean
   /** PNG: the bit depth of each sample. */
-  bitDepth: number | null
+  bitDepth?: number
   /** PNG: the color type. */
-  colorType: string | null
+  colorType?: string
   /** PNG: the file uses Adam7 interlacing. */
-  interlaced: boolean | null
+  interlaced?: boolean
   /** PNG: the value of the gAMA chunk, or null when there is none or its value is 0. */
-  gamma: number | null
+  gamma?: number | null
+  /** JPEG: the file uses progressive coding. */
+  progressive?: boolean
+  /** JPEG: the color space of the samples. */
+  colorSpace?: string
 }
 
 /**
@@ -304,14 +317,15 @@ export declare function readImageInfo(data: Uint8Array, options?: ReadImageInfoO
 /**
  * Reads the header and the metadata of the image in the file at `path` on
  * the thread pool. Reads only the byte ranges that it needs. For PNG, it
- * stops at the first `IDAT` chunk.
+ * stops at the first `IDAT` chunk. For JPEG, it stops at the end of the
+ * first `SOS` header.
  */
 export declare function readImageInfoFile(path: string, options?: ReadImageInfoOptions | undefined | null): Promise<ImageInfo>
 
 /**
  * Reads the header and the metadata of the image in the file at `path`.
  * Reads only the byte ranges that it needs. For PNG, it stops at the first
- * `IDAT` chunk.
+ * `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
  */
 export declare function readImageInfoFileSync(path: string, options?: ReadImageInfoOptions | undefined | null): ImageInfo
 

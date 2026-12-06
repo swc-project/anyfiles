@@ -143,6 +143,9 @@ const ENCODE_OPTIONS = {
   colorType: STRING,
   compression: STRING,
   filter: STRING,
+  quality: NUMBER,
+  progressive: BOOLEAN,
+  chromaSubsampling: STRING,
   background: COLOR,
 }
 const COMPARE_OPTIONS = {
