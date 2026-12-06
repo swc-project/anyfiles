@@ -1,3 +1,6 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+import { ScatterChart } from '../../../components/ScatterChart'
+
 # Migrate from pngjs and pixelmatch
 
 Visual regression tools often use [pngjs](https://github.com/pngjs/pngjs) to
@@ -174,8 +177,8 @@ finds only matches at distance 1, and the level has almost no effect: levels
   `'balanced'` is usually smaller than the pngjs default. On images with
   large flat areas, the pngjs default can be smaller. Measure with your own
   images if the file size matters.
-- With `deflateStrategy: 0`, the levels in the table above are the same
-  zlib levels. The files are not identical, because zlib-rs and the zlib of
+- With `deflateStrategy: 0`, the pngjs levels in the
+  [chart below](#performance) are the same zlib levels. The files are not identical, because zlib-rs and the zlib of
   Node.js are different implementations. `'fastest'` uses the `'up'` filter
   by default, and pngjs selects the filter of each row. Add
   `filter: 'adaptive'` to select the filter of each row.
@@ -187,38 +190,80 @@ A measurement on one Apple Silicon Mac with Node.js 24, with one synthetic
 Both packages used one thread. Since this measurement, `compareImages` uses
 all CPU cores (see
 [Asynchronous calls and threads](../../api/image#asynchronous-calls-and-threads)),
-so the two comparison rows can be faster on a computer with more than one core.
+so the two comparisons can be faster on a computer with more than one core.
 
-| Operation                                  | pngjs and pixelmatch 8 | `@swc/anyformat-image` |
-| ------------------------------------------ | ---------------------- | ---------------------- |
-| Decode PNG                                 | 33.0 ms                | 8.3 ms                 |
-| Encode PNG (`'balanced'`)                  | 70.3 ms                | 21.1 ms                |
-| Compare raw images with a diff image       | 14.2 ms                | 3.6 ms                 |
-| Decode two files, compare, encode the diff | 132.0 ms               | 41.1 ms                |
+<BenchmarkBars
+  title="Time of each operation with one 1920 × 1080 screenshot"
+  legend={{ highlight: '@swc/anyformat-image', other: 'pngjs and pixelmatch 8' }}
+  groups={[
+    {
+      label: 'Decode PNG',
+      bars: [
+        { label: 'pngjs', value: 33.0 },
+        { label: '@swc/anyformat-image', value: 8.3, highlight: true },
+      ],
+    },
+    {
+      label: "Encode PNG ('balanced')",
+      bars: [
+        { label: 'pngjs', value: 70.3 },
+        { label: '@swc/anyformat-image', value: 21.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Compare raw images with a diff image',
+      bars: [
+        { label: 'pixelmatch 8', value: 14.2 },
+        { label: '@swc/anyformat-image', value: 3.6, highlight: true },
+      ],
+    },
+    {
+      label: 'Decode two files, compare, encode the diff',
+      bars: [
+        { label: 'pngjs and pixelmatch 8', value: 132.0 },
+        { label: '@swc/anyformat-image', value: 41.1, highlight: true },
+      ],
+    },
+  ]}
+/>
 
 The diff counts were identical. pngjs writes with the RLE strategy, which
 gives many short matches and makes the inflate slow. A file from this
 encoder decodes in 2.6 ms; pngjs decodes the same file in 17 ms.
 
-The encoder with each `compression` value:
+The size and the encode time of each `compression` value and of pngjs with
+some options, with the same image. For pngjs, the time also includes the
+filters, which pngjs runs in JavaScript, so even the fastest setting takes
+55 ms. RLE is `deflateStrategy: 3`. The other pngjs points use
+`deflateStrategy: 0`.
 
-| `compression` | Size    | Time     |
-| ------------- | ------- | -------- |
-| `'fastest'`   | 468 KiB | 3.9 ms   |
-| `'fast'`      | 254 KiB | 8.0 ms   |
-| `'balanced'`  | 208 KiB | 21.9 ms  |
-| `'high'`      | 175 KiB | 132.7 ms |
-
-pngjs with the same image. The time also includes the filters, which pngjs
-runs in JavaScript, so even the fastest setting takes 55 ms.
-
-| pngjs options                                     | Size     | Time     |
-| ------------------------------------------------- | -------- | -------- |
-| Default (`deflateLevel: 9`, `deflateStrategy: 3`) | 1118 KiB | 68.4 ms  |
-| `deflateLevel: 1`, `deflateStrategy: 3`           | 1118 KiB | 68.8 ms  |
-| `deflateLevel: 1`, `deflateStrategy: 0`           | 290 KiB  | 55.0 ms  |
-| `deflateLevel: 6`, `deflateStrategy: 0`           | 183 KiB  | 83.8 ms  |
-| `deflateLevel: 9`, `deflateStrategy: 0`           | 165 KiB  | 311.1 ms |
+<ScatterChart
+  title="PNG encoder: file size against encode time"
+  subtitle="Lower and further left is better."
+  x={{ label: 'Time', unit: 'ms', min: 2, max: 500, ticks: [2, 5, 10, 20, 50, 100, 200, 500], log: true, digits: 1 }}
+  y={{ label: 'Size', unit: 'KiB', min: 0, max: 1200, ticks: [0, 300, 600, 900, 1200] }}
+  series={[
+    {
+      name: '@swc/anyformat-image',
+      points: [
+        { label: "'fastest'", name: "compression: 'fastest'", x: 3.9, y: 468, labelPosition: 'right' },
+        { label: "'fast'", name: "compression: 'fast'", x: 8.0, y: 254 },
+        { label: "'balanced'", name: "compression: 'balanced'", x: 21.9, y: 208 },
+        { label: "'high'", name: "compression: 'high'", x: 132.7, y: 175, labelPosition: 'bottom' },
+      ],
+    },
+    {
+      name: 'pngjs',
+      points: [
+        { label: 'default (level 9, RLE)', name: 'default (deflateLevel: 9, deflateStrategy: 3)', x: 68.4, y: 1118, labelPosition: 'bottom' },
+        { label: 'level 1, RLE', name: 'deflateLevel: 1, deflateStrategy: 3', x: 68.8, y: 1118 },
+        { label: 'level 1', name: 'deflateLevel: 1, deflateStrategy: 0', x: 55.0, y: 290 },
+        { label: 'level 6', name: 'deflateLevel: 6, deflateStrategy: 0', x: 83.8, y: 183, labelPosition: 'top' },
+        { label: 'level 9', name: 'deflateLevel: 9, deflateStrategy: 0', x: 311.1, y: 165 },
+      ],
+    },
+  ]}
+/>
 
 At the same zlib level and with the adaptive filter, `@swc/anyformat-image`
 was faster than pngjs: level 6 took 22 ms against 84 ms, and level 9 took

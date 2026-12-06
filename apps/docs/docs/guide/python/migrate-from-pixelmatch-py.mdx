@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from pixelmatch-py
 
 Python visual regression tests often use
@@ -218,12 +220,45 @@ and rectangles, and a changed copy with 1933 different pixels. Each value is
 the median of several calls. A range shows the medians of three runs
 when they were not close.
 
-| Operation                                  | pixelmatch-py, Pillow, or pypng | `anyformat-image`                 |
-| ------------------------------------------ | ------------------------------- | --------------------------------- |
-| Decode PNG to RGBA                         | pypng: 750 ms, Pillow: 18 ms    | 6 ms                              |
-| Encode PNG                                 | pypng: 31 ms, Pillow: 56 ms     | 17 ms                             |
-| Compare raw images with a diff image       | 1610 ms                         | 1.0–2.3 ms (3.2 ms on one thread) |
-| Decode two files, compare, encode the diff | 1690 ms (Pillow, `contrib.PIL`) | 25–35 ms (37 ms on one thread)    |
+<BenchmarkBars
+  title="Time of each operation with one 1920 × 1080 screenshot"
+  legend={{ highlight: 'anyformat-image', other: 'pixelmatch-py, Pillow, or pypng' }}
+  digits={0}
+  groups={[
+    {
+      label: 'Decode PNG to RGBA',
+      bars: [
+        { label: 'pypng', value: 750 },
+        { label: 'Pillow', value: 18 },
+        { label: 'anyformat-image', value: 6, highlight: true },
+      ],
+    },
+    {
+      label: 'Encode PNG',
+      bars: [
+        { label: 'pypng', value: 31 },
+        { label: 'Pillow', value: 56 },
+        { label: 'anyformat-image', value: 17, highlight: true },
+      ],
+    },
+    {
+      label: 'Compare raw images with a diff image',
+      bars: [
+        { label: 'pixelmatch-py', value: 1610 },
+        { label: 'anyformat-image', value: 1.0, max: 2.3, digits: 1, highlight: true },
+        { label: 'anyformat-image, one thread', value: 3.2, digits: 1, highlight: true },
+      ],
+    },
+    {
+      label: 'Decode two files, compare, encode the diff',
+      bars: [
+        { label: 'pixelmatch-py (Pillow, contrib.PIL)', value: 1690 },
+        { label: 'anyformat-image', value: 25, max: 35, highlight: true },
+        { label: 'anyformat-image, one thread', value: 37, highlight: true },
+      ],
+    },
+  ]}
+/>
 
 The diff counts and the diff images were identical. "One thread" is the
 time with `RAYON_NUM_THREADS=1`. The encoded files had different sizes:
