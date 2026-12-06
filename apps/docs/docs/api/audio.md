@@ -553,6 +553,15 @@ values in `tags` are always strings: a track number of `3/12` becomes
 `track-number: ['3']` and `track-total: ['12']`, and an ID3 genre reference
 such as `(17)` becomes its name, `Rock`.
 
+An MP4 file can also have keyed metadata: a `meta` box with a `keys` box, as
+QuickTime writes and FFmpeg writes with `-movflags use_metadata_tags`. Its
+entries in `tagBlocks` have the key names, for example
+`com.apple.quicktime.title`. The names `title`, `artist`, `album`,
+`album_artist`, `track`, `disc`, `date`, `year`, `creationdate`, `genre`,
+`composer`, `comment`, `description`, `copyright`, `publisher`, `encoder`,
+and `software`, with or without the prefix `com.apple.quicktime.`, map to the
+normalized keys.
+
 ### `Picture`
 
 | Node.js       | Python         | Type                    | Description                                                                                           |

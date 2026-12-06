@@ -883,16 +883,27 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     }
 
     if cx.tags() {
-        let mut meta = find(&moov, b"meta");
+        // iTunes writes its metadata in udta. QuickTime, and FFmpeg for
+        // keyed metadata, write a meta box in moov. Read both.
+        let mut metas = Vec::new();
         if let Some(udta) = find(&moov, b"udta") {
-            meta = find(&children(cx, udta.body, udta.end)?, b"meta").or(meta);
+            metas.extend(find(&children(cx, udta.body, udta.end)?, b"meta"));
         }
-        if let Some(meta) = meta {
+        metas.extend(find(&moov, b"meta"));
+        for meta in metas {
             // The ISO meta box is a full box; the QuickTime meta box is not.
             let is_full_box = cx.input.peek(meta.body + 4, 4)? != b"hdlr";
             let start = meta.body + if is_full_box { 4 } else { 0 };
-            if let Some(ilst) = find(&children(cx, start, meta.end)?, b"ilst") {
-                let block = read_ilst(cx, &ilst)?;
+            let boxes = children(cx, start, meta.end)?;
+            if let Some(ilst) = find(&boxes, b"ilst") {
+                let keys = match find(&boxes, b"keys") {
+                    Some(keys) => {
+                        cx.check_limit(keys.end - keys.body)?;
+                        parse_keys(&read_body(cx, &keys)?)
+                    }
+                    None => Vec::new(),
+                };
+                let block = read_ilst(cx, &ilst, &keys)?;
                 cx.blocks.push(block);
             }
         }
@@ -961,7 +972,26 @@ fn sample_bytes(cx: &mut Context<'_, '_>, stbl: &[BoxHeader]) -> Result<u64> {
     Ok(total)
 }
 
-fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader) -> Result<ParsedBlock> {
+/// Parses a QuickTime `keys` box: the names of the items of keyed
+/// metadata. The type of an `ilst` item is the index of its name, from 1.
+fn parse_keys(body: &[u8]) -> Vec<String> {
+    let mut reader = Reader::new(body);
+    let Some(count) = reader.skip(4).and_then(|()| reader.u32_be()) else {
+        return Vec::new();
+    };
+    // Each entry has a size, a namespace, and the name.
+    std::iter::from_fn(|| {
+        let size = reader.u32_be()? as usize;
+        reader.skip(4)?;
+        Some(utf8(reader.bytes(size.checked_sub(8)?)?))
+    })
+    .take(count as usize)
+    .collect()
+}
+
+/// Reads an `ilst` box. `keys` has the names of keyed metadata, or is
+/// empty.
+fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader, keys: &[String]) -> Result<ParsedBlock> {
     let mut parsed = ParsedBlock::new(TagBlockKind::Mp4Ilst, None);
     // The tag limit applies to the whole block: the bytes of the values and
     // the free-form names that the reader keeps. A picture has its own
@@ -969,7 +999,8 @@ fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader) -> Result<ParsedBlock> 
     let mut used = 0u64;
     for item in children(cx, ilst.body, ilst.end)? {
         let boxes = children(cx, item.body, item.end)?;
-        let key = if &item.kind == b"----" {
+        // The key, and whether it is a name of keyed metadata.
+        let (key, keyed) = if &item.kind == b"----" {
             let mut text = |cx: &mut Context<'_, '_>, kind: &[u8; 4]| -> Result<String> {
                 Ok(match find(&boxes, kind) {
                     Some(b) => {
@@ -982,9 +1013,14 @@ fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader) -> Result<ParsedBlock> 
             };
             let mean = text(cx, b"mean")?;
             let name = text(cx, b"name")?;
-            format!("----:{mean}:{name}")
+            (format!("----:{mean}:{name}"), false)
+        } else if let Some(name) = (u32::from_be_bytes(item.kind) as usize)
+            .checked_sub(1)
+            .and_then(|i| keys.get(i))
+        {
+            (name.clone(), true)
         } else {
-            latin1(&item.kind)
+            (latin1(&item.kind), false)
         };
         for data in boxes.iter().filter(|b| &b.kind == b"data") {
             let value_start = data.body + 8;
@@ -1004,7 +1040,11 @@ fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader) -> Result<ParsedBlock> 
             cx.check_limit(used)?;
             let value = cx.read_tag(value_start, value_len)?;
             if let Some(text) = decode_value(&item.kind, type_code, &value) {
-                map(&mut parsed, &key, &text);
+                if keyed {
+                    map_keyed(&mut parsed, &key, &text);
+                } else {
+                    map(&mut parsed, &key, &text);
+                }
                 parsed.push_entry(&key, [text]);
             }
         }
@@ -1079,6 +1119,36 @@ fn decode_value(kind: &[u8; 4], type_code: u32, value: &[u8]) -> Option<String> 
         }
         _ => None,
     }
+}
+
+/// Maps a name of keyed metadata, with or without the prefix
+/// `com.apple.quicktime.`, to a normalized key.
+fn map_keyed(parsed: &mut ParsedBlock, name: &str, value: &str) {
+    let tags = &mut parsed.tags;
+    let name = name.strip_prefix("com.apple.quicktime.").unwrap_or(name);
+    let tag_key = match name.to_ascii_lowercase().as_str() {
+        "title" => TagKey::Title,
+        "artist" => TagKey::Artist,
+        "album" => TagKey::Album,
+        "album_artist" | "albumartist" => TagKey::AlbumArtist,
+        "track" => {
+            push_pair(tags, TagKey::TrackNumber, TagKey::TrackTotal, value);
+            return;
+        }
+        "disc" => {
+            push_pair(tags, TagKey::DiscNumber, TagKey::DiscTotal, value);
+            return;
+        }
+        "date" | "year" | "creationdate" => TagKey::Date,
+        "genre" => TagKey::Genre,
+        "composer" => TagKey::Composer,
+        "comment" | "description" => TagKey::Comment,
+        "copyright" => TagKey::Copyright,
+        "publisher" => TagKey::Publisher,
+        "encoder" | "software" => TagKey::Encoder,
+        _ => return,
+    };
+    push(tags, tag_key, value);
 }
 
 fn map(parsed: &mut ParsedBlock, key: &str, value: &str) {
@@ -1269,6 +1339,61 @@ mod tests {
             assert_eq!(info.pictures[0].mime_type, "image/jpeg");
             assert_eq!(info.pictures[0].size, 8);
         }
+    }
+
+    #[test]
+    fn reads_keyed_metadata() {
+        // A QuickTime meta box in moov with an mdta handler, a keys box,
+        // and items whose types are the indexes of the keys. An iTunes
+        // item can also be in the list.
+        let mut hdlr = vec![0; 8];
+        hdlr.extend(b"mdta");
+        hdlr.extend([0; 12]);
+        let mut keys = vec![0, 0, 0, 0, 0, 0, 0, 3];
+        for name in ["com.apple.quicktime.title", "artist", "com.example.mood"] {
+            keys.extend((name.len() as u32 + 8).to_be_bytes());
+            keys.extend(b"mdta");
+            keys.extend(name.as_bytes());
+        }
+        let ilst = [
+            mp4_box(&1u32.to_be_bytes(), &data_box(1, b"Keyed song")),
+            mp4_box(&2u32.to_be_bytes(), &data_box(1, b"Keyed artist")),
+            mp4_box(&3u32.to_be_bytes(), &data_box(1, b"calm")),
+            mp4_box(b"\xa9alb", &data_box(1, b"Album")),
+        ]
+        .concat();
+        let meta = mp4_box(
+            b"meta",
+            &[
+                mp4_box(b"hdlr", &hdlr),
+                mp4_box(b"keys", &keys),
+                mp4_box(b"ilst", &ilst),
+            ]
+            .concat(),
+        );
+        // The file also has an iTunes block in udta.
+        let itunes = [mp4_box(b"\xa9too", &data_box(1, b"Encoder"))];
+        let data = file_with(mp4a(), &[], &meta, &itunes, false);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.tags[&TagKey::Title], ["Keyed song"]);
+        assert_eq!(info.tags[&TagKey::Artist], ["Keyed artist"]);
+        assert_eq!(info.tags[&TagKey::Album], ["Album"]);
+        assert_eq!(info.tags[&TagKey::Encoder], ["Encoder"]);
+        assert_eq!(info.tag_blocks.len(), 2);
+        let keys: Vec<&str> = info.tag_blocks[1]
+            .entries
+            .iter()
+            .map(|e| e.key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "com.apple.quicktime.title",
+                "artist",
+                "com.example.mood",
+                "\u{a9}alb"
+            ]
+        );
     }
 
     #[test]
