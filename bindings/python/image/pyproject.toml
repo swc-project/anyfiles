@@ -7,7 +7,7 @@ name = "anyfiles-image"
 description = "Fast image processing for Python, written in Rust: PNG and JPEG codecs, pixelmatch image diffs, SSIM, resize, and imagehash perceptual hashes"
 readme = "README.md"
 license = "Apache-2.0"
-# The notices of the code that the perceptual hashes port. A copy of
+# The notices of the code that the crate ports from other projects. A copy of
 # crates/anyfiles_image/THIRD_PARTY_NOTICES.md; a test checks that it is the same.
 license-files = ["THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.10"
