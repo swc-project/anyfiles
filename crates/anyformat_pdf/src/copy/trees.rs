@@ -1,6 +1,6 @@
-//! A reader of number trees (ISO 32000-1, 7.9.7).
+//! Readers of name trees and number trees (ISO 32000-1, 7.9.6 and 7.9.7).
 //!
-//! The reader follows `/Kids` without recursion and reads each node once, so
+//! The readers follow `/Kids` without recursion and read each node once, so
 //! a damaged tree with a cycle or a shared node ends.
 
 use std::collections::HashSet;
@@ -22,6 +22,18 @@ pub(crate) fn number_tree<'a>(doc: &'a Document, root: &'a Object) -> Vec<(i64, 
     // A stable sort keeps the first value of each key first.
     entries.sort_by_key(|&(key, _)| key);
     entries.dedup_by_key(|&mut (key, _)| key);
+    entries
+}
+
+/// The entries of the name tree `root`, in the order of the tree. Keys that
+/// are not strings are skipped.
+pub(crate) fn name_tree<'a>(doc: &'a Document, root: &'a Object) -> Vec<(&'a [u8], &'a Object)> {
+    let mut entries = Vec::new();
+    walk(doc, root, b"Names", |key, value| {
+        if let Object::String(key, _) = key {
+            entries.push((key.as_slice(), value));
+        }
+    });
     entries
 }
 
@@ -87,6 +99,8 @@ mod tests {
             numbers,
             [(1, b"one".as_slice()), (3, b"three"), (5, b"five")]
         );
+        let names: Vec<&[u8]> = name_tree(doc, &root).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(names, [b"b".as_slice(), b"a"]);
         assert!(number_tree(doc, &Object::Null).is_empty());
     }
 }

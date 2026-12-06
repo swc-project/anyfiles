@@ -10,6 +10,7 @@ use super::labels::PageLabels;
 use super::names::Names;
 use super::optional::OptionalContent;
 use super::outlines::Outline;
+use super::structure::StructTree;
 use super::threads::{Thread, read_threads};
 use crate::load::Loaded;
 use crate::tree::{PageRef, get, resolve};
@@ -48,6 +49,8 @@ pub(crate) struct Source<'a> {
     pub(crate) threads: Vec<Thread<'a>>,
     /// The optional content, or `None` when the document has none.
     pub(crate) optional: Option<OptionalContent<'a>>,
+    /// The structure tree, or `None` when the document has none.
+    pub(crate) structure: Option<StructTree<'a>>,
 }
 
 impl<'a> Source<'a> {
@@ -81,9 +84,9 @@ impl<'a> Source<'a> {
         let dependent = dependent(doc, seeds);
         let names = Names::read(doc, catalog, &page_ids);
         let catalog_dict = catalog.and_then(|id| doc.get_dictionary(id).ok());
-        let outline = Outline::read(doc, catalog_dict, |id| {
-            page_ids.contains(&id) || nodes.contains(&id) || Some(id) == catalog
-        });
+        let skip = |id| page_ids.contains(&id) || nodes.contains(&id) || Some(id) == catalog;
+        let outline = Outline::read(doc, catalog_dict, skip);
+        let structure = StructTree::read(doc, catalog_dict, skip);
         let labels = PageLabels::read(doc, catalog_dict);
         let threads = read_threads(doc, catalog_dict, |id| page_ids.contains(&id));
         let optional = OptionalContent::read(doc, catalog_dict);
@@ -100,6 +103,7 @@ impl<'a> Source<'a> {
             labels,
             threads,
             optional,
+            structure,
         }
     }
 }

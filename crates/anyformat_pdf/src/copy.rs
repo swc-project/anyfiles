@@ -49,24 +49,34 @@
 //!   afterwards (`set_document_data`). A rule that writes an object itself
 //!   registers its id in the scope ([`Scope::objects`]), so that the other
 //!   references to it map to the new object; an object that a rule removes
-//!   is in [`Scope::removed`], and references to it become null.
+//!   is in [`Scope::removed`], and references to it become null. So the
+//!   structures are built before the pages are copied, the structure tree
+//!   first (the outline needs its removed elements). Only the optional
+//!   content is built after the copy, because it needs to know which
+//!   objects the copied pages use.
 //! - **Outlines.** The outline items of each scope are copied once, at
 //!   their part, without the items of pages that are not in the output, and
 //!   each part with `outline` gets an item (see `outlines`).
-//!
 //! - **Page labels.** Each copied page keeps the label of its source, and
 //!   a page from a source without labels gets its page number (see
 //!   `labels`).
-//!
 //! - **Article threads.** The threads of each scope keep the beads of the
 //!   pages in the output, linked again (see `threads`).
-//!
 //! - **Optional content.** After the pages and the objects that they use
 //!   are copied, the groups that they use (and all groups of the base
 //!   document) go to the output `/OCProperties` (see `optional`).
+//! - **The structure tree.** The base document keeps its structure tree,
+//!   without the elements of pages that are not in the output (see
+//!   `structure`). The other pages, and the later occurrences of a page,
+//!   are not tagged.
 //!
-//! The document-level structures of the later layers plug in at the places
-//! marked `TODO(layer 4b)` (the structure tree) and `TODO(layer 5)` (form fields).
+//! The form fields of layer 5 plug in at the places marked `TODO(layer 5)`:
+//! the `formFields` option in [`Plan`], the widgets of later occurrences in
+//! `copy_page`, and the `/AcroForm` of the catalogs. Like the structures
+//! above, layer 5 can build the output form in a function of [`Copier`]
+//! that runs before the pages are copied (registering the fields that it
+//! writes or removes in the scopes), and set `/AcroForm` in
+//! `set_document_data`.
 
 mod actions;
 mod analysis;
@@ -74,6 +84,7 @@ mod labels;
 mod names;
 mod optional;
 mod outlines;
+mod structure;
 #[cfg(test)]
 mod testing;
 mod threads;
@@ -205,6 +216,8 @@ pub(crate) fn copy_pages(sources: &[Source<'_>], plan: Plan<'_>) -> Result<Docum
     }
     let names = copier.assign_names();
     let data = DocumentData {
+        // The structure tree first: the outline needs its removed elements.
+        structure: copier.structure()?,
         threads: copier.threads()?,
         outline: copier.outline(plan, &scope_of_part, &occurrences)?,
         labels: plan
@@ -259,6 +272,8 @@ struct DocumentData {
     labels: Option<Dictionary>,
     /// The article threads.
     threads: Vec<ObjectId>,
+    /// The structure tree root of the base document.
+    structure: Option<ObjectId>,
 }
 
 /// The two kinds of copies of an object.
@@ -554,7 +569,10 @@ impl<'s, 'a> Copier<'s, 'a> {
                 Object::Integer(rotated(current, part.rotate, part.rotate_mode)),
             );
         }
-        if !from_base {
+        // Only the first occurrence of a page of the base document is in
+        // the structure tree.
+        let tagged = from_base && first;
+        if !tagged {
             remove_key(&mut page, b"StructParents");
         }
         // The beads of the threads that stay, on the first occurrence of
@@ -591,7 +609,7 @@ impl<'s, 'a> Copier<'s, 'a> {
             // page follow `formFields`.
             let mut annot = dict.clone();
             let had_page = annot.has(b"P");
-            if !from_base {
+            if !tagged {
                 remove_key(&mut annot, b"StructParent");
             }
             let popup = matches!(annot.get(b"Subtype"), Ok(Object::Name(name)) if name == b"Popup");
@@ -656,9 +674,7 @@ impl<'s, 'a> Copier<'s, 'a> {
         remove_key(&mut catalog, b"PageLabels");
         remove_key(&mut catalog, b"Threads");
         remove_key(&mut catalog, b"OCProperties");
-        // TODO(layer 4b): the structure tree (elements of pages that are not
-        // in the output). Until then, the references to
-        // pages that are not in the output in these structures are null.
+        remove_key(&mut catalog, b"StructTreeRoot");
         // TODO(layer 5): the form fields of the base document and of the
         // other sources.
         if !unchanged
@@ -707,6 +723,9 @@ impl<'s, 'a> Copier<'s, 'a> {
         }
         if let Some(labels) = data.labels {
             catalog.set("PageLabels", labels);
+        }
+        if let Some(structure) = data.structure {
+            catalog.set("StructTreeRoot", structure);
         }
         if !data.threads.is_empty() {
             let threads = data.threads.into_iter().map(Object::Reference).collect();
@@ -1143,8 +1162,9 @@ mod tests {
             assert_eq!(get(0).get(b"Popup").unwrap(), &Object::Reference(ids[1]));
             assert_eq!(get(1).get(b"Parent").unwrap(), &Object::Reference(ids[0]));
             assert_eq!(get(2).get(b"IRT").unwrap(), &Object::Reference(ids[0]));
-            // The page comes from the base document.
-            assert!(get(0).has(b"StructParent"));
+            // The page comes from the base document; only its first
+            // occurrence is in the structure tree.
+            assert_eq!(get(0).has(b"StructParent"), index == 0);
         }
         let all: std::collections::HashSet<_> = annots(0).into_iter().chain(annots(1)).collect();
         assert_eq!(all.len(), 8);
