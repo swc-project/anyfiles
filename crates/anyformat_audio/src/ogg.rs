@@ -60,33 +60,68 @@ fn read_page(cx: &mut Context<'_, '_>, offset: u64) -> Result<Option<Page>> {
     }))
 }
 
-/// Reads the first `count` packets of the logical stream of the first page.
-/// Stops early at the end of the file or at a page that is not valid.
-fn read_packets(cx: &mut Context<'_, '_>, start: u64, count: usize) -> Result<(u32, Vec<Vec<u8>>)> {
+/// The maximum size of the identification header packet. The header is
+/// short in each codec: at most 276 bytes for Opus.
+const FIRST_PACKET_MAX: usize = 64 * 1024;
+
+/// Reads the header packets of the logical stream of the first page. For
+/// each packet, `want` gets the index and the first byte of the packet, and
+/// returns `Some(true)` to keep the packet, `Some(false)` to skip it, or
+/// `None` to stop. Returns the serial number and the kept packets. Stops
+/// early at the end of the file or at a page that is not valid.
+///
+/// The kept packets after the first count against the tag limit: they are
+/// comment and picture packets. The first packet is the identification
+/// header.
+fn read_packets(
+    cx: &mut Context<'_, '_>,
+    start: u64,
+    mut want: impl FnMut(usize, u8) -> Option<bool>,
+) -> Result<(u32, Vec<Vec<u8>>)> {
     let mut packets = Vec::new();
-    let mut current = Vec::new();
+    // The current packet, when it is kept.
+    let mut current: Option<Vec<u8>> = None;
+    let mut index = 0;
+    let mut in_packet = false;
     let mut offset = start;
     let mut serial = None;
-    let mut total = 0u64;
-    while packets.len() < count {
-        let Some(page) = read_page(cx, offset)? else {
-            break;
-        };
+    let mut tag_bytes = 0u64;
+    'pages: while let Some(page) = read_page(cx, offset)? {
         offset = page.end();
         if *serial.get_or_insert(page.serial) != page.serial {
             continue;
         }
         let mut pos = page.body;
         for &len in &page.segments {
-            total += u64::from(len);
-            cx.check_limit(total)?;
-            current.extend(cx.input.read(pos, u64::from(len))?);
+            let segment = pos;
             pos += u64::from(len);
-            if len < 255 {
-                packets.push(std::mem::take(&mut current));
-                if packets.len() == count {
-                    break;
+            if !in_packet {
+                let first = cx.input.peek(segment, 1)?.first().copied().unwrap_or(0);
+                let Some(keep) = (if len == 0 {
+                    Some(false)
+                } else {
+                    want(index, first)
+                }) else {
+                    break 'pages;
+                };
+                current = keep.then(Vec::new);
+                in_packet = true;
+            }
+            if let Some(packet) = &mut current {
+                if index == 0 {
+                    if packet.len() + usize::from(len) > FIRST_PACKET_MAX {
+                        break 'pages;
+                    }
+                } else {
+                    tag_bytes += u64::from(len);
+                    cx.check_limit(tag_bytes)?;
                 }
+                packet.extend(cx.input.read(segment, u64::from(len))?);
+            }
+            if len < 255 {
+                packets.extend(current.take());
+                index += 1;
+                in_packet = false;
             }
         }
         if page.header_type & 0x04 != 0 {
@@ -120,8 +155,13 @@ fn last_granule(cx: &mut Context<'_, '_>, serial: u32) -> Result<Option<u64>> {
 }
 
 pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
-    let wanted = if cx.tags() { 2 } else { 1 };
-    let (serial, packets) = read_packets(cx, start, wanted)?;
+    let tags = cx.tags();
+    // The identification header, then the comment header.
+    let (serial, packets) = read_packets(cx, start, |index, _| match index {
+        0 => Some(true),
+        1 if tags => Some(true),
+        _ => None,
+    })?;
     let Some(first) = packets.first() else {
         return cx.invalid("the first page is not valid");
     };
@@ -300,6 +340,25 @@ mod tests {
         assert_eq!(info.bits_per_sample, Some(16));
         assert_eq!(info.duration, Some(1.0));
         assert_eq!(info.tags[&TagKey::Album], ["Ogg FLAC"]);
+    }
+
+    #[test]
+    fn limits_only_the_comment_packets() {
+        let data = opus_file();
+        let options = ReadInfoOptions {
+            tags: false,
+            max_tag_bytes: 0,
+            ..ReadInfoOptions::default()
+        };
+        assert_eq!(read_info(&data, &options).unwrap().duration, Some(3.0));
+        let options = ReadInfoOptions {
+            max_tag_bytes: 100,
+            ..ReadInfoOptions::default()
+        };
+        assert_eq!(
+            read_info(&data, &options).unwrap_err().code(),
+            "ERR_AUDIO_LIMIT"
+        );
     }
 
     #[test]
