@@ -1,10 +1,13 @@
 //! Color conversions that the encoders share.
 
+use fearless_simd::{Level, Simd, dispatch};
+
 /// The default background color of an output without alpha.
 pub(crate) const WHITE: [u8; 3] = [255, 255, 255];
 
 /// Blends a color channel with the background as pngjs does:
 /// `round((1 - a) * background + a * color)` with `a = alpha / 255`.
+#[inline(always)]
 fn blend(color: u8, alpha: f64, background: u8) -> u8 {
     ((1.0 - alpha) * f64::from(background) + alpha * f64::from(color))
         .round()
@@ -20,17 +23,81 @@ pub(crate) const fn gray(r: u8, g: u8, b: u8) -> u8 {
 /// Returns RGB samples, or gray samples when `gray_output` is true.
 pub(crate) fn flatten(rgba: &[u8], background: [u8; 3], gray_output: bool) -> Vec<u8> {
     let samples = if gray_output { 1 } else { 3 };
-    let mut out = Vec::with_capacity(rgba.len() / 4 * samples);
-    for pixel in rgba.as_chunks::<4>().0.iter() {
-        let alpha = f64::from(pixel[3]) / 255.0;
-        let r = blend(pixel[0], alpha, background[0]);
-        let g = blend(pixel[1], alpha, background[1]);
-        let b = blend(pixel[2], alpha, background[2]);
-        if gray_output {
-            out.push(gray(r, g, b));
-        } else {
-            out.extend_from_slice(&[r, g, b]);
-        }
+    let mut out = vec![0; rgba.len() / 4 * samples];
+    if gray_output {
+        dispatch!(Level::new(), simd => flatten_gray(simd, rgba, background, &mut out));
+    } else {
+        dispatch!(Level::new(), simd => flatten_rgb(simd, rgba, background, &mut out));
     }
     out
+}
+
+// `dispatch!` compiles the loops below for each SIMD level of the CPU, and
+// the compiler vectorizes them. Each value is calculated with the same
+// operations on each level, so the results are the same.
+
+/// Blends one RGBA pixel with `background`.
+#[inline(always)]
+fn blend_pixel(pixel: [u8; 4], background: [u8; 3]) -> [u8; 3] {
+    let alpha = f64::from(pixel[3]) / 255.0;
+    [
+        blend(pixel[0], alpha, background[0]),
+        blend(pixel[1], alpha, background[1]),
+        blend(pixel[2], alpha, background[2]),
+    ]
+}
+
+/// The RGB loop of [`flatten`].
+#[inline(always)]
+fn flatten_rgb<S: Simd>(_simd: S, rgba: &[u8], background: [u8; 3], out: &mut [u8]) {
+    for (out, pixel) in out
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(rgba.as_chunks::<4>().0)
+    {
+        *out = blend_pixel(*pixel, background);
+    }
+}
+
+/// The gray loop of [`flatten`].
+#[inline(always)]
+fn flatten_gray<S: Simd>(_simd: S, rgba: &[u8], background: [u8; 3], out: &mut [u8]) {
+    for (out, pixel) in out.iter_mut().zip(rgba.as_chunks::<4>().0) {
+        let [r, g, b] = blend_pixel(*pixel, background);
+        *out = gray(r, g, b);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flatten_matches_the_blend_of_each_pixel() {
+        // Every color and alpha, with 3 backgrounds.
+        let rgba: Vec<u8> = (0..=255u8)
+            .flat_map(|alpha| (0..=255u8).flat_map(move |c| [c, 255 - c, c / 2, alpha]))
+            .collect();
+        for background in [WHITE, [0, 0, 0], [12, 200, 77]] {
+            let rgb = flatten(&rgba, background, false);
+            let luma = flatten(&rgba, background, true);
+            for ((pixel, rgb), luma) in rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(rgb.as_chunks::<3>().0)
+                .zip(&luma)
+            {
+                let alpha = f64::from(pixel[3]) / 255.0;
+                let expected: [u8; 3] = std::array::from_fn(|i| {
+                    ((1.0 - alpha) * f64::from(background[i]) + alpha * f64::from(pixel[i]))
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                });
+                assert_eq!(*rgb, expected, "{pixel:?}");
+                assert_eq!(*luma, gray(expected[0], expected[1], expected[2]));
+            }
+        }
+    }
 }
