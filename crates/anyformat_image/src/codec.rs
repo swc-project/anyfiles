@@ -3,7 +3,7 @@
 use std::io;
 use std::path::Path;
 
-use anyformat::source::{ByteSource, FileSource, read_prefix};
+use anyformat::source::{ByteSource, FileSource, read_prefix, read_to};
 
 use crate::error::{Dimensions, ImageError, Operation};
 use crate::png::{PngDecodeOptions, PngDetails, PngEncodeOptions};
@@ -271,6 +271,37 @@ pub fn decode(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, Imag
             operation: Operation::Decode,
         }),
     }
+}
+
+/// Decodes the image in `source`, as [`decode`] does on the bytes of the
+/// whole input.
+///
+/// Reads the leading bytes that [`detect`] needs first. When the format is
+/// not recognized, has no decoder, or is not in `options.formats`, the
+/// function returns the error of [`decode`] and does not read the rest of the
+/// input. The outer result has the I/O errors, and the inner result has the
+/// errors of [`decode`].
+pub fn decode_source<S: ByteSource + ?Sized>(
+    source: &mut S,
+    options: &DecodeOptions,
+) -> io::Result<Result<DecodedImage, ImageError>> {
+    let mut data = read_prefix(source, detect_prefix_len)?;
+    if let Err(error) = select_format(&data, options.formats.as_deref(), Operation::Decode) {
+        return Ok(Err(error));
+    }
+    let Ok(len) = usize::try_from(source.len()) else {
+        return Err(io::Error::from(io::ErrorKind::FileTooLarge));
+    };
+    read_to(source, &mut data, len)?;
+    Ok(decode(&data, options))
+}
+
+/// Decodes the image in the file at `path`. See [`decode_source`].
+pub fn decode_file(
+    path: impl AsRef<Path>,
+    options: &DecodeOptions,
+) -> io::Result<Result<DecodedImage, ImageError>> {
+    decode_source(&mut FileSource::open(path)?, options)
 }
 
 /// Encodes a raw image in the format that `options` selects.

@@ -21,8 +21,8 @@ use anyformat::image::{ImageFormat, detect, detect_prefix_len};
 
 pub use codec::{
     DEFAULT_MAX_PIXELS, DecodeOptions, DecodedImage, EncodeOptions, FormatDetails, FormatSupport,
-    ImageInfo, Orientation, ReadInfoOptions, decode, encode, format_support, read_info,
-    read_info_file, read_info_source,
+    ImageInfo, Orientation, ReadInfoOptions, decode, decode_file, decode_source, encode,
+    format_support, read_info, read_info_file, read_info_source,
 };
 pub use error::{CompareInput, Dimensions, ImageError, Operation};
 pub use io::{ImageInput, ImageOutput, LoadedImage, OutputImage};
@@ -128,5 +128,41 @@ mod tests {
         let actual = read_info_source(&mut source, &ReadInfoOptions::default()).unwrap();
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         assert!(source.end() <= 64.max(idat as u64 + 4));
+    }
+
+    #[test]
+    fn decode_source_rejects_formats_before_the_whole_read() {
+        let jpeg = b"\xff\xd8\xff\xe0\0\x10JFIF\0".to_vec();
+        let mut source = CountingSource::new(ZeroPadded {
+            prefix: jpeg,
+            len: 4 << 30,
+        });
+        let result = decode_source(&mut source, &DecodeOptions::default()).unwrap();
+        assert_eq!(
+            result,
+            Err(ImageError::UnsupportedFormat {
+                format: Some(ImageFormat::Jpeg),
+                operation: Operation::Decode,
+            })
+        );
+        assert!(source.end() <= 64, "{}", source.end());
+
+        let mut source = CountingSource::new(ZeroPadded {
+            prefix: png_before_idat(),
+            len: 4 << 30,
+        });
+        let options = DecodeOptions {
+            formats: Some(vec![ImageFormat::Jpeg]),
+            ..DecodeOptions::default()
+        };
+        let result = decode_source(&mut source, &options).unwrap();
+        assert_eq!(
+            result,
+            Err(ImageError::UnsupportedFormat {
+                format: Some(ImageFormat::Png),
+                operation: Operation::Decode,
+            })
+        );
+        assert!(source.end() <= 64, "{}", source.end());
     }
 }

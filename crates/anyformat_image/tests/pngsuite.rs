@@ -8,7 +8,8 @@ use std::path::Path;
 
 use anyformat::source::CountingSource;
 use anyformat_image::{
-    DecodeOptions, ImageError, ReadInfoOptions, decode, read_info, read_info_file, read_info_source,
+    DecodeOptions, ImageError, ReadInfoOptions, decode, decode_file, decode_source, read_info,
+    read_info_file, read_info_source,
 };
 
 #[test]
@@ -82,5 +83,26 @@ fn reads_info_from_source() {
                 source.end()
             );
         }
+    }
+}
+
+/// `decode_source` and `decode_file` give the result of `decode` on the whole
+/// file.
+#[test]
+fn decodes_from_source() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pngsuite");
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "png") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        let data = fs::read(&path).unwrap();
+        let options = DecodeOptions::default();
+        let expected = decode(&data, &options);
+        let actual = decode_source(&mut data.as_slice(), &options).unwrap();
+        assert_eq!(actual, expected, "{name}: the result differs");
+        let actual = decode_file(&path, &options).unwrap();
+        assert_eq!(actual, expected, "{name}: the file result differs");
     }
 }
