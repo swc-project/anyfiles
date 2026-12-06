@@ -277,34 +277,61 @@ fn esds(entry: &mut SampleEntry, data: &[u8]) {
     }
 }
 
-/// Reads the sample rate and the channels of an AAC AudioSpecificConfig.
-fn audio_specific_config(entry: &mut SampleEntry, data: &[u8]) {
-    let mut bits = data
-        .iter()
-        .flat_map(|&byte| (0..8).rev().map(move |i| u32::from((byte >> i) & 1)));
-    let mut read = |n: u32| -> Option<u32> {
+/// Reads bits from a byte slice, the most significant bit first.
+struct Bits<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl Bits<'_> {
+    fn read(&mut self, n: u32) -> Option<u32> {
         let mut value = 0;
         for _ in 0..n {
-            value = (value << 1) | bits.next()?;
+            let byte = self.data.get(self.pos / 8)?;
+            value = (value << 1) | u32::from((byte >> (7 - self.pos % 8)) & 1);
+            self.pos += 1;
         }
         Some(value)
-    };
-    let parsed = (|| {
-        if read(5)? == 31 {
-            read(6)?;
-        }
-        let rate = match read(4)? {
-            15 => read(24)?,
-            index => *[
+    }
+
+    /// Reads a sampling frequency index and, for index 15, the frequency.
+    fn sample_rate(&mut self) -> Option<u32> {
+        match self.read(4)? {
+            15 => self.read(24),
+            index => [
                 96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000,
                 7350,
             ]
-            .get(index as usize)?,
-        };
-        Some((rate, read(4)?))
+            .get(index as usize)
+            .copied(),
+        }
+    }
+}
+
+/// Reads the sample rate and the channels of an AAC AudioSpecificConfig.
+fn audio_specific_config(entry: &mut SampleEntry, data: &[u8]) {
+    let mut bits = Bits { data, pos: 0 };
+    let parsed = (|| {
+        let mut object_type = bits.read(5)?;
+        if object_type == 31 {
+            object_type = 32 + bits.read(6)?;
+        }
+        let mut rate = bits.sample_rate()?;
+        let channels = bits.read(4)?;
+        // Explicit SBR or PS signaling (object types 5 and 29): the
+        // extension sampling frequency is the output sample rate.
+        if matches!(object_type, 5 | 29) {
+            rate = bits.sample_rate()?;
+        }
+        Some((rate, channels))
     })();
     if let Some((rate, channels)) = parsed {
-        if entry.sample_rate.is_none() && rate > 0 {
+        // The rate field of the sample entry has 16 bits, so a writer
+        // stores a smaller rate there for 88.2 kHz and 96 kHz. With
+        // implicit SBR signaling, the sample entry has the output rate and
+        // the configuration has the lower core rate. Thus the higher rate
+        // is correct in both cases.
+        if rate > 0 && entry.sample_rate.is_none_or(|current| rate > current) {
             entry.sample_rate = Some(rate);
         }
         match channels {
@@ -697,6 +724,29 @@ mod tests {
         audio_specific_config(&mut entry, &[0x16, 0x08]);
         assert_eq!(entry.sample_rate, Some(7350));
         assert_eq!(entry.channels, Some(1));
+
+        // AAC LC at 96 kHz. The sample entry has 48 kHz.
+        let mut entry = SampleEntry {
+            sample_rate: Some(48_000),
+            ..SampleEntry::default()
+        };
+        audio_specific_config(&mut entry, &[0x10, 0x08]);
+        assert_eq!(entry.sample_rate, Some(96_000));
+
+        // HE-AAC with explicit signaling: SBR, 24 kHz core, 1 channel, and
+        // an extension rate of 48 kHz.
+        let mut entry = SampleEntry::default();
+        audio_specific_config(&mut entry, &[0x2b, 0x09, 0x80]);
+        assert_eq!(entry.sample_rate, Some(48_000));
+
+        // HE-AAC with implicit signaling: the configuration has the core
+        // rate, and the sample entry has the output rate.
+        let mut entry = SampleEntry {
+            sample_rate: Some(44_100),
+            ..SampleEntry::default()
+        };
+        audio_specific_config(&mut entry, &[0x13, 0x90]);
+        assert_eq!(entry.sample_rate, Some(44_100));
     }
 
     #[test]
