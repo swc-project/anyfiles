@@ -193,7 +193,10 @@ dependencies = [
 name = "anyformat_pdf"
 version = "0.2.1"
 dependencies = [
+ "aes",
  "lopdf",
+ "sha2",
+ "stringprep",
 ]
 
 [[package]]

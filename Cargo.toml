@@ -31,6 +31,7 @@ anyformat_audio = { path = "crates/anyformat_audio" }
 anyformat_image = { path = "crates/anyformat_image" }
 anyformat_napi = { path = "crates/anyformat_napi" }
 
+aes = "0.9"
 crc32fast = "1.4"
 # CodSpeed measures the benchmarks. Outside of CodSpeed, the compatibility
 # layer runs them as normal Divan benchmarks.
@@ -45,6 +46,8 @@ png = "0.18"
 pyo3 = { version = "0.30.1", features = ["abi3-py310"] }
 pyo3-build-config = "0.30.1"
 rayon = "1.11"
+sha2 = "0.11"
+stringprep = "0.1.5"
 zune-jpeg = "0.5.15"
 
 [profile.release]
