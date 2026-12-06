@@ -435,7 +435,7 @@ export interface SsimOptions {
 }
 
 export interface SsimResult {
-  /** The mean SSIM, from -1 to 1. 1 means identical. */
+  /** The mean SSIM, from -1 to 1. 1 means that the luma of the images is identical. */
   ssim: number
   /**
    * A raw 'rgba8' image of the same size as the inputs, where each pixel is

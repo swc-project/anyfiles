@@ -1267,7 +1267,7 @@ pub struct SsimOptions {
 /// The result of `ssim`.
 #[napi(object, use_nullable = true)]
 pub struct SsimResult {
-    /// The mean SSIM, from -1 to 1. 1 means identical.
+    /// The mean SSIM, from -1 to 1. 1 means that the luma of the images is identical.
     pub ssim: f64,
     /// The SSIM map when `map` is true.
     pub map: Option<RawImage>,

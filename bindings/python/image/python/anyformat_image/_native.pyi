@@ -420,7 +420,7 @@ class SsimResult:
 
     @property
     def ssim(self) -> float:
-        """The mean SSIM, from -1 to 1. 1 means identical."""
+        """The mean SSIM, from -1 to 1. 1 means that the luma of the images is identical."""
 
     @property
     def map(self) -> RawImage | None:
