@@ -23,7 +23,7 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/swc-project/anyformat"
 rust-version = "1.101"
-version = "0.2.0"
+version = "0.2.1"
 
 [workspace.dependencies]
 anyformat = { path = "crates/anyformat" }

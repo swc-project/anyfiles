@@ -71,7 +71,7 @@ and options. Each language uses its own naming style:
 
 ## Status
 
-The packages are at version 0.2.0. The API can change before version 1.0. The
+The packages are at version 0.2.1. The API can change before version 1.0. The
 Rust crates are not published to crates.io yet.
 
 ## Next steps
