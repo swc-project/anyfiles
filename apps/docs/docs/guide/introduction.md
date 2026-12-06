@@ -33,8 +33,8 @@ Each family starts with format detection. The `detect` function reads the
 leading bytes of a file and returns the format and its MIME type. It does not
 use the file name or the file extension.
 
-The image family also decodes and encodes PNG files, compares two images
-pixel by pixel with the same results as pixelmatch, calculates the
+The image family also decodes and encodes PNG and JPEG files, compares two
+images pixel by pixel with the same results as pixelmatch, calculates the
 structural similarity (SSIM) of two images, and resizes and crops images. It
 replaces pngjs, pixelmatch, and ssim.js in Node.js, and pixelmatch-py and the
 SSIM of scikit-image in Python. See the migration guides:

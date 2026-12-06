@@ -1,7 +1,7 @@
 # Image
 
 The image family identifies image formats from the leading bytes of a file.
-For PNG, it also reads the metadata, decodes, and encodes. It compares two
+For PNG and JPEG, it also reads the metadata, decodes, and encodes. It compares two
 images pixel by pixel with the same results as pixelmatch, calculates the
 structural similarity (SSIM) of two images, and resizes and crops images.
 Together, these functions replace pngjs and pixelmatch. See
@@ -17,7 +17,7 @@ Together, these functions replace pngjs and pixelmatch. See
 | Identifier | MIME type                  | Format                                                    | Read info, decode, encode |
 | ---------- | -------------------------- | --------------------------------------------------------- | ------------------------- |
 | `png`      | `image/png`                | Portable Network Graphics                                 | Yes                       |
-| `jpeg`     | `image/jpeg`               | JPEG (JFIF or Exif)                                       | No                        |
+| `jpeg`     | `image/jpeg`               | JPEG (JFIF or Exif)                                       | Yes                       |
 | `gif`      | `image/gif`                | Graphics Interchange Format                               | No                        |
 | `webp`     | `image/webp`               | WebP                                                      | No                        |
 | `avif`     | `image/avif`               | AV1 Image File Format                                     | No                        |
@@ -348,14 +348,14 @@ constant `FORMAT_SUPPORT`.
 import { formatSupport } from '@swc/anyformat-image'
 
 formatSupport.filter((entry) => entry.decode).map((entry) => entry.format)
-// => ['png']
+// => ['png', 'jpeg']
 ```
 
 ```python
 import anyformat_image
 
 [entry.format for entry in anyformat_image.FORMAT_SUPPORT if entry.decode]
-# => ['png']
+# => ['png', 'jpeg']
 ```
 
 ## Raw images
@@ -427,14 +427,14 @@ converts some PNG files in other ways than `decode` (see
 - Pillow does not make the transparent color of a gray file with a `tRNS`
   chunk `0, 0, 0, 0`.
 
-To compare PNG files, give the files to `compare_images` or decode them with
-`decode`.
+To compare PNG or JPEG files, give the files to `compare_images` or decode
+them with `decode`.
 
 ## `readImageInfo`
 
 Parses the header and the metadata of an encoded image. It does not
 decompress the pixel data. Use it to check the format and the dimensions
-before a full decode. Only PNG files are supported now.
+before a full decode. PNG and JPEG files are supported now.
 
 ### Node.js
 
@@ -483,11 +483,11 @@ info.width, info.height
 Reads the header and the metadata of the image in the file at `path`. The
 result is the same as the result of [`readImageInfo`](#readimageinfo) on the
 bytes of the file, but the function reads only the byte ranges that it needs.
-For a PNG file, it stops at the first `IDAT` chunk, so the size of the pixel
-data does not change the time or the memory of the call. The function reads
-at most 16 MiB of a PNG file. When the chunks before the first `IDAT` chunk
-are longer, the function gives a decode error, but `readImageInfo` can read
-the file.
+For a PNG file, it stops at the first `IDAT` chunk, and for a JPEG file, it
+stops at the end of the first `SOS` header. So the size of the pixel data does
+not change the time or the memory of the call. The function reads at most
+16 MiB of a file. When the data before that point is longer, the function
+gives a decode error, but `readImageInfo` can read the file.
 
 ### Node.js
 
@@ -561,10 +561,23 @@ A PNG file also has these fields. In Node.js, the object has
 | `interlaced` | `interlaced` | `boolean`        | The file uses Adam7 interlacing.                                               |
 | `gamma`      | `gamma`      | `number \| null` | The value of the `gAMA` chunk, or `null` when there is none or its value is 0. |
 
+A JPEG file also has these fields. In Node.js, the object has
+`format: 'jpeg'`. In Python, the object is a `JpegInfo`, a subclass of
+`ImageInfo`. A JPEG file has no alpha channel, so `hasAlpha` is always
+`false`.
+
+| Node.js       | Python        | Type      | Description                                                                           |
+| ------------- | ------------- | --------- | ------------------------------------------------------------------------------------- |
+| `progressive` | `progressive` | `boolean` | The file uses progressive coding.                                                     |
+| `colorSpace`  | `color_space` | `string`  | The color space of the samples: `'gray'`, `'ycbcr'`, `'rgb'`, `'cmyk'`, or `'ycck'`. |
+
+In Node.js, the object has only the fields of its own format. For example, a
+PNG info object has no `progressive` field.
+
 ## `decode`
 
-Decodes an encoded image to a raw image. `detect` selects the decoder. Only
-PNG files are supported now.
+Decodes an encoded image to a raw image. `detect` selects the decoder. PNG
+and JPEG files are supported now.
 
 ### Node.js
 
@@ -622,6 +635,19 @@ image = anyformat_image.decode(Path("screenshot.png").read_bytes())
 len(image.data) == image.width * image.height * 4
 # => True
 ```
+
+### JPEG decoding
+
+The JPEG decoder is [zune-jpeg](https://crates.io/crates/zune-jpeg). It
+decodes baseline and progressive files with Huffman coding. It does not
+decode arithmetic coding, lossless JPEG, or 12-bit samples. It converts
+grayscale, YCbCr, RGB, CMYK, and YCCK files to `rgba8`, with an alpha of 255.
+It reads the EXIF orientation from the `APP1` segment and does not apply the
+ICC profile.
+
+The decoder does not give byte-identical pixels to libjpeg or a browser.
+Decoders use different IDCT and chroma upsampling, so a sample can differ
+by a few values.
 
 ### Decode options
 
@@ -772,7 +798,7 @@ the `OSError` subclass of the error, as for [`detect_file`](#detectfile).
 ## `encode`
 
 Encodes a raw image. The `format` of the options selects the output format.
-Only PNG is supported now.
+PNG and JPEG are supported now.
 
 ### Node.js
 
@@ -799,7 +825,7 @@ def encode(image: RawImage, options: EncodeOptions) -> bytes
 ```
 
 In Python, the class of the options selects the format. `PngEncodeOptions`
-encodes PNG.
+encodes PNG, and `JpegEncodeOptions` encodes JPEG.
 
 ```python
 from pathlib import Path
@@ -863,6 +889,40 @@ filter with the smallest sum of absolute values, as libpng does.
 The encoded bytes are not identical to the bytes of pngjs. The decoded pixels
 are identical. The default of pngjs does not correspond to a zlib level. See
 [PNG compression](../guide/node/migrate-from-pngjs-and-pixelmatch#png-compression).
+
+### JPEG options
+
+| Node.js             | Python               | Default        | Description                                                                         |
+| ------------------- | -------------------- | -------------- | ----------------------------------------------------------------------------------- |
+| `format`            | (the class)          | Required       | `'jpeg'`.                                                                           |
+| `quality`           | `quality`            | `80`           | An integer from 1 to 100. A higher value keeps more detail and makes a larger file. |
+| `progressive`       | `progressive`        | `false`        | Use progressive coding.                                                             |
+| `chromaSubsampling` | `chroma_subsampling` | `'4:2:0'`      | `'4:4:4'`, `'4:2:2'`, or `'4:2:0'`. The encoder ignores it for `'gray'`.            |
+| `colorType`         | `color_type`         | `'rgb'`        | `'rgb'` (the file stores YCbCr samples) or `'gray'`.                                |
+| `background`        | `background`         | `null` (white) | The color that the encoder blends each pixel with. JPEG has no alpha channel.       |
+
+```js
+await encode(image, { format: 'jpeg', quality: 90, progressive: true })
+```
+
+```python
+anyformat_image.encode(image, anyformat_image.JpegEncodeOptions(quality=90, progressive=True))
+```
+
+The encoder is [jpeg-encoder](https://crates.io/crates/jpeg-encoder). It
+removes the alpha channel with the same formula as the PNG encoder:
+`round((1 - a) * background + a * color)`. `'gray'` then uses
+`trunc((r + g + b) / 3)`. For a subsampled file, the encoder averages the
+chroma of each block, as libjpeg does.
+
+The encoder uses the standard Huffman tables of the JPEG specification. It
+does not calculate optimized tables, so the file is a few percent larger than
+the file of an encoder that does, for example mozjpeg. It writes the `APP0`
+(JFIF) segment and the image data. It does not write EXIF data or an ICC
+profile.
+
+In Node.js, an option of the other format is an error. For example,
+`{ format: 'png', quality: 80 }` fails with `ERR_INVALID_ARG_VALUE`.
 
 ## `compareImages`
 

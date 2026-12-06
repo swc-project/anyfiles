@@ -28,10 +28,10 @@ from the leading bytes of a file. The packages of each family use it for
 `detect`. Decoding, encoding, and conversion are added per family, in the
 crate of the family (`crates/anyformat_<family>`).
 
-The image family also decodes and encodes PNG, compares images pixel by
-pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0,
-calculates the structural similarity (SSIM) of images, and resizes and crops
-images. It replaces pngjs and pixelmatch in Node.js and pixelmatch-py in
+The image family also decodes and encodes PNG and JPEG, compares images
+pixel by pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or
+5.3.0, calculates the structural similarity (SSIM) of images, and resizes and
+crops images. It replaces pngjs and pixelmatch in Node.js and pixelmatch-py in
 Python. See the [image API reference](https://anyformat.swc.rs/api/image),
 [Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/node/migrate-from-pngjs-and-pixelmatch),
 and [Migrate from pixelmatch-py](https://anyformat.swc.rs/guide/python/migrate-from-pixelmatch-py).
