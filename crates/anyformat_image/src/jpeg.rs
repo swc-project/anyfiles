@@ -225,8 +225,15 @@ fn image_info(decoder: &JpegDecoder<ZCursor<&[u8]>>) -> Result<ImageInfo, ImageE
     let info = decoder
         .info()
         .ok_or_else(|| decode_error("the decoder did not read the headers"))?;
-    let color_space = decoder
-        .input_colorspace()
+    // The Adobe segment gives the color space, but the decoder checks it
+    // against the number of components only when it decodes the scan. Make
+    // the same correction here.
+    let color_space = match (decoder.input_colorspace(), info.components) {
+        (Some(ColorSpace::CMYK), 3) => Some(ColorSpace::RGB),
+        (Some(ColorSpace::YCCK), 3) => Some(ColorSpace::YCbCr),
+        (color_space, _) => color_space,
+    };
+    let color_space = color_space
         .and_then(JpegColorSpace::from_zune)
         .ok_or_else(|| {
             decode_error(format!(
@@ -641,6 +648,9 @@ mod tests {
         ];
         for (name, data) in files {
             let decoded = decode_jpeg(&data);
+            let color_space = decoded.info.jpeg().unwrap().color_space;
+            assert_eq!(color_space.as_str(), name);
+            assert_eq!(read_info(&data).unwrap(), decoded.info, "{name}");
             let pixels = decoded.image.data().as_chunks::<4>().0;
             assert_eq!(pixels.len(), 64, "{name}");
             for (index, pixel) in pixels.iter().enumerate() {
