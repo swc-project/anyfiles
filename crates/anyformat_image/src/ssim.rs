@@ -59,8 +59,8 @@ pub struct SsimOptions {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct SsimResult {
-    /// The mean SSIM, from -1 to 1. 1 means that the luma of the images is
-    /// identical.
+    /// The mean SSIM, from -1 to 1. Images with identical luma give 1, and
+    /// images with a very small difference in luma can also round to 1.
     pub ssim: f64,
     /// The SSIM map: an `Rgba8` image of the same size as the inputs. The R,
     /// G, and B values of each pixel are `round(clamp(ssim, 0, 1) * 255)`

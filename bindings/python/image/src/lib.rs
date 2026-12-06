@@ -981,7 +981,7 @@ impl CompareResult {
 /// The result of `ssim`.
 #[pyclass(frozen, get_all, module = "anyformat_image")]
 struct SsimResult {
-    /// The mean SSIM, from -1 to 1. 1 means that the luma of the images is identical.
+    /// The mean SSIM, from -1 to 1. Images with identical luma give 1.
     ssim: f64,
     /// The SSIM map when `map` is True, otherwise None.
     map: Option<Py<RawImage>>,

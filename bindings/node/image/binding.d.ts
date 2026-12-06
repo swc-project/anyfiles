@@ -383,7 +383,7 @@ export interface SsimOptions {
 
 /** The result of `ssim`. */
 export interface SsimResult {
-  /** The mean SSIM, from -1 to 1. 1 means that the luma of the images is identical. */
+  /** The mean SSIM, from -1 to 1. Images with identical luma give 1. */
   ssim: number
   /** The SSIM map when `map` is true. */
   map: RawImage | null

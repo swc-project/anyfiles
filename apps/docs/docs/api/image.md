@@ -1081,8 +1081,9 @@ in the image data.
 ## `ssim`
 
 Calculates the structural similarity (SSIM) of two images. Each input is a
-raw image or an encoded file. The result is one score from -1 to 1, where 1
-means that the luma of the images is identical. Use it to test image codecs and rendering, with a pass
+raw image or an encoded file. The result is one score from -1 to 1. Images
+with identical luma give 1, and images with a very small difference in luma
+can also round to 1. Use it to test image codecs and rendering, with a pass
 threshold that is less sensitive to noise than a count of different pixels.
 
 ### Node.js
@@ -1146,7 +1147,7 @@ The inputs are the same as the inputs of [`compareImages`](#compareimages).
 
 | Node.js | Python | Type                | Description                                                                                                                                                   |
 | ------- | ------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ssim`  | `ssim` | `number`            | The mean SSIM, from -1 to 1. 1 means that the luma of the images is identical.                                                                                |
+| `ssim`  | `ssim` | `number`            | The mean SSIM, from -1 to 1. Images with identical luma give 1.                                                                                               |
 | `map`   | `map`  | Raw image or `null` | An `rgba8` image of the same size as the inputs. Each pixel is `round(clamp(ssim, 0, 1) * 255)` in R, G, and B, and 255 in A. `null` unless `map` is `true`. |
 
 The map shows the SSIM of the window around each pixel: white where the
