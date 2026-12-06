@@ -604,6 +604,7 @@ def hash_image(
     wavelet: Wavelet | None = None,
     remove_max_haar_ll: bool | None = None,
     bin_bits: int | None = None,
+    hashes: None = None,
     decode: DecodeOptions | None = None,
 ) -> ImageHash:
     """Computes the perceptual hash of an image with the algorithm of
@@ -615,6 +616,13 @@ def hash_image(
 def hash_image(
     image: RawImage | Buffer,
     *,
+    algorithm: None = None,
+    hash_size: None = None,
+    high_freq_factor: None = None,
+    image_scale: None = None,
+    wavelet: None = None,
+    remove_max_haar_ll: None = None,
+    bin_bits: None = None,
     hashes: Sequence[HashSpec],
     decode: DecodeOptions | None = None,
 ) -> list[ImageHash]: ...
