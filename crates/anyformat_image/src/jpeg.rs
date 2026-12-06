@@ -197,20 +197,27 @@ fn encode_error(message: String) -> ImageError {
 }
 
 fn jpeg_decoder(data: &[u8]) -> JpegDecoder<ZCursor<&[u8]>> {
+    jpeg_decoder_with_output(data, ColorSpace::RGB)
+}
+
+/// Makes a decoder that writes `output` samples. The decoder selects its
+/// color conversion when it reads the headers, so set `output` before.
+fn jpeg_decoder_with_output(data: &[u8], output: ColorSpace) -> JpegDecoder<ZCursor<&[u8]>> {
     // The callers check the pixel limit, so allow every size that the
     // format can store.
     //
-    // The output is RGB, and `decode` adds the alpha. `zune-jpeg` 0.5.15
-    // converts only YCbCr and grayscale to RGBA correctly: it cannot convert
-    // RGB to RGBA, and it writes CMYK and YCCK with 3 bytes for each RGBA
-    // pixel.
+    // The output is RGB. `decode` changes it to RGBA for YCbCr and
+    // grayscale files, and adds the alpha itself for the other color spaces.
+    // `zune-jpeg` 0.5.15 converts only YCbCr and grayscale to RGBA
+    // correctly: it cannot convert RGB to RGBA, and it writes CMYK and YCCK
+    // with 3 bytes for each RGBA pixel.
     //
     // Strict mode makes missing scan data an error, as the PNG decoder does.
     // Without it, the decoder fills the missing blocks with gray.
     let options = ZuneOptions::default()
         .set_max_width(usize::from(u16::MAX))
         .set_max_height(usize::from(u16::MAX))
-        .jpeg_set_out_colorspace(ColorSpace::RGB)
+        .jpeg_set_out_colorspace(output)
         .set_strict_mode(true);
     JpegDecoder::new_with_options(ZCursor::new(data), options)
 }
@@ -392,14 +399,30 @@ fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage
             "the file has no EOI marker after the scan data, so it is incomplete",
         ));
     }
+    // For YCbCr and grayscale, a decoder with RGBA output writes the alpha
+    // itself. This saves the pass of `add_alpha` over the image. The decoder
+    // selects its color conversion when it reads the headers, so make a new
+    // decoder and read the headers again. The color space of the decoder is
+    // the color space before the correction in `image_info`, so a file that
+    // needs the correction keeps the RGB output.
+    let direct_rgba = matches!(
+        decoder.input_colorspace(),
+        Some(ColorSpace::YCbCr | ColorSpace::Luma)
+    );
+    if direct_rgba {
+        decoder = jpeg_decoder_with_output(data, ColorSpace::RGBA);
+        decoder.decode_headers().map_err(zune_error)?;
+    }
     let mut rgba = crate::raw::alloc_data(info.width, info.height, PixelFormat::Rgba8)?;
-    let rgb_len = decoder
+    let output_len = decoder
         .output_buffer_size()
         .ok_or_else(|| decode_error("the image is too large"))?;
-    rgba.resize(rgb_len, 0);
+    rgba.resize(output_len, 0);
     decoder.decode_into(&mut rgba).map_err(zune_error)?;
-    rgba.resize(rgb_len / 3 * 4, 0);
-    add_alpha(&mut rgba);
+    if !direct_rgba {
+        rgba.resize(output_len / 3 * 4, 0);
+        add_alpha(&mut rgba);
+    }
 
     let (width, height, rgba) = match options.orientation {
         Orientation::Apply => apply_orientation(info.orientation, info.width, info.height, rgba),
@@ -704,6 +727,38 @@ mod tests {
                     .all(|(actual, expected)| actual.abs_diff(expected) <= 8);
                 assert!(close && pixel[3] == 255, "{name} {index}: {pixel:?}");
             }
+        }
+    }
+
+    /// Checks that the RGBA output of the decoder for YCbCr and grayscale
+    /// files has the samples of its RGB output.
+    #[test]
+    fn decodes_rgba_as_rgb() {
+        let mut files = Vec::new();
+        for (width, height) in [(1, 1), (7, 5), (17, 9), (33, 31), (64, 48)] {
+            let image = gradient(width, height);
+            for &chroma_subsampling in JpegChromaSubsampling::ALL {
+                for progressive in [false, true] {
+                    for color_type in [JpegEncodeColorType::Rgb, JpegEncodeColorType::Gray] {
+                        let options = JpegEncodeOptions {
+                            quality: 90,
+                            progressive,
+                            chroma_subsampling,
+                            color_type,
+                            ..JpegEncodeOptions::default()
+                        };
+                        files.push(encode_jpeg(&image, options));
+                    }
+                }
+            }
+        }
+        for data in files {
+            let mut decoder = jpeg_decoder(&data);
+            decoder.decode_headers().unwrap();
+            let mut expected = vec![0; decoder.output_buffer_size().unwrap() / 3 * 4];
+            decoder.decode_into(&mut expected).unwrap();
+            add_alpha(&mut expected);
+            assert_eq!(decode_jpeg(&data).image.data(), expected);
         }
     }
 
