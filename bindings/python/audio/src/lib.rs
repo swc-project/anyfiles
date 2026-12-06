@@ -523,7 +523,8 @@ impl AudioInfo {
             "AudioInfo(format='{}', codec={}, duration={})",
             self.format,
             self.codec.map_or("None".to_owned(), |c| format!("'{c}'")),
-            self.duration.map_or("None".to_owned(), |d| d.to_string())
+            self.duration
+                .map_or("None".to_owned(), |d| format!("{d:?}"))
         )
     }
 }

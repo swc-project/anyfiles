@@ -272,6 +272,7 @@ def test_read_audio_info_reads_flac_details() -> None:
     info = MODULE.read_audio_info(_flac_file())
     assert isinstance(info, MODULE.FlacInfo)
     assert info.duration == 10.0
+    assert "duration=10.0)" in repr(info)
     assert info.duration_exact is True
     assert info.sample_frames == 441_000
     assert info.bits_per_sample == 16
