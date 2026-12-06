@@ -146,7 +146,12 @@ fn sample_entry(stsd: &[u8]) -> Option<SampleEntry> {
     entry.channels = Some(channels);
     entry.sample_rate = Some(rate).filter(|&r| r > 0);
     let mut children_offset = 28;
+    // The ISO AudioSampleEntryV1 (ISO/IEC 14496-12) has its boxes after the
+    // common fields, for example an srat box with a rate above 65535 Hz.
+    // The QuickTime sound description version 1 has 16 more bytes first.
+    let iso_v1 = matches!(&kind, b"ipcm" | b"fpcm") || body.get(32..36) == Some(b"srat".as_slice());
     match version {
+        1 if iso_v1 => {}
         1 => children_offset += 16,
         2 => {
             // QuickTime sound description version 2: a 64-bit floating-point
@@ -209,6 +214,14 @@ fn config_boxes(entry: &mut SampleEntry, boxes: &[u8], wave: bool) {
     for (child, data) in inner_boxes(boxes) {
         match &child {
             b"wave" if wave => config_boxes(entry, data, false),
+            // The sampling rate box of AudioSampleEntryV1: version and
+            // flags, then the rate.
+            b"srat" => {
+                let mut reader = Reader::new(data);
+                if let Some(rate) = reader.skip(4).and_then(|()| reader.u32_be()) {
+                    entry.sample_rate = Some(rate).filter(|&r| r > 0).or(entry.sample_rate);
+                }
+            }
             // The PCM configuration of ipcm and fpcm (ISO/IEC 23003-5):
             // version and flags, format flags, and the sample size.
             b"pcmC" => {
@@ -1596,6 +1609,30 @@ mod tests {
         assert_eq!(fpcm.bits_per_sample, Some(32));
         // AAC has no bit depth.
         assert_eq!(entry(b"mp4a", 16, &[]).bits_per_sample, None);
+        // An AudioSampleEntryV1 at 192 kHz: the rate is in an srat box.
+        let v1 = |kind: &[u8; 4]| {
+            let mut body = vec![0; 8];
+            body.extend(1u16.to_be_bytes());
+            body.extend([0; 6]);
+            body.extend(2u16.to_be_bytes());
+            body.extend(32u16.to_be_bytes());
+            body.extend([0; 4]);
+            body.extend((48_000u32 << 16).to_be_bytes());
+            body.extend(mp4_box(
+                b"srat",
+                &[[0; 4], 192_000u32.to_be_bytes()].concat(),
+            ));
+            body.extend(mp4_box(b"pcmC", &[0, 0, 0, 0, 1, 32]));
+            let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+            stsd.extend(mp4_box(kind, &body));
+            sample_entry(&stsd).unwrap()
+        };
+        for (kind, codec) in [(b"fpcm", Codec::PcmFloat), (b"ipcm", Codec::Pcm)] {
+            let entry = v1(kind);
+            assert_eq!(entry.codec, Some(codec));
+            assert_eq!(entry.sample_rate, Some(192_000));
+            assert_eq!(entry.bits_per_sample, Some(32));
+        }
         // A version 2 lpcm entry: the bits of each channel and the format
         // flags come after the sample rate and the channel count.
         let lpcm = |bits: u32, flags: u32| {
