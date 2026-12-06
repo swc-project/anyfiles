@@ -74,7 +74,7 @@ const FIRST_PACKET_MAX: usize = 64 * 1024;
 /// `None` to stop. Returns the serial number and the kept packets. Stops
 /// early at the end of the file or at a page that is not valid.
 ///
-/// The kept packets after the first count against the tag limit: they are
+/// The tag limit applies to each kept packet after the first: they are
 /// comment and picture packets. The first packet is the identification
 /// header.
 fn read_packets(
@@ -89,7 +89,6 @@ fn read_packets(
     let mut in_packet = false;
     let mut offset = start;
     let mut serial = None;
-    let mut tag_bytes = 0u64;
     'pages: while let Some(page) = read_page(cx, offset)? {
         offset = page.end();
         if *serial.get_or_insert(page.serial) != page.serial {
@@ -117,8 +116,7 @@ fn read_packets(
                         break 'pages;
                     }
                 } else {
-                    tag_bytes += u64::from(len);
-                    cx.check_limit(tag_bytes)?;
+                    cx.check_limit((packet.len() + usize::from(len)) as u64)?;
                 }
                 let data = cx.input.read(segment, u64::from(len))?;
                 // A packet that the end of the file cuts is not complete.
@@ -548,6 +546,31 @@ mod tests {
         assert_eq!(read_info(&data, &options).unwrap().duration, Some(3.0));
         let options = ReadInfoOptions {
             max_tag_bytes: 100,
+            ..ReadInfoOptions::default()
+        };
+        assert_eq!(
+            read_info(&data, &options).unwrap_err().code(),
+            "ERR_AUDIO_LIMIT"
+        );
+
+        // Ogg FLAC: the limit applies to each metadata block, as in a
+        // native FLAC file.
+        let mut head = b"\x7fFLAC\x01\x00\x00\x01fLaC\x00\x00\x00\x22".to_vec();
+        head.extend(flac::tests::stream_info(0, 0));
+        let mut tags = vec![0x04, 0, 0, 0];
+        tags.extend(comment(&["ALBUM=Ogg FLAC"]));
+        let mut picture = vec![0x86, 0, 0, 0];
+        picture.extend(vorbis::tests::picture("image/png", b"PNG data"));
+        let mut data = page(0x02, 0, 3, &[&head]);
+        data.extend(page(0, 0, 3, &[&tags, &picture]));
+        let largest = tags.len().max(picture.len()) as u64;
+        let options = ReadInfoOptions {
+            max_tag_bytes: largest,
+            ..ReadInfoOptions::default()
+        };
+        assert_eq!(read_info(&data, &options).unwrap().pictures.len(), 1);
+        let options = ReadInfoOptions {
+            max_tag_bytes: largest - 1,
             ..ReadInfoOptions::default()
         };
         assert_eq!(
