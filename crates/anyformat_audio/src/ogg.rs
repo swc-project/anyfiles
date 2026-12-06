@@ -120,7 +120,12 @@ fn read_packets(
                     tag_bytes += u64::from(len);
                     cx.check_limit(tag_bytes)?;
                 }
-                packet.extend(cx.input.read(segment, u64::from(len))?);
+                let data = cx.input.read(segment, u64::from(len))?;
+                // A packet that the end of the file cuts is not complete.
+                if data.len() < usize::from(len) {
+                    break 'pages;
+                }
+                packet.extend(data);
             }
             if len < 255 {
                 packets.extend(current.take());
@@ -322,8 +327,10 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     } else {
         None
     };
-    if stream.sample_rate == Some(0) {
-        return cx.invalid("the sample rate is 0");
+    if stream.codec.is_some()
+        && (stream.sample_rate.is_none_or(|r| r == 0) || stream.channels.is_none_or(|c| c == 0))
+    {
+        return cx.invalid("the identification header has no valid sample rate or channels");
     }
 
     if cx.tags() && (comment.is_some() || !flac_pictures.is_empty()) {
@@ -463,6 +470,11 @@ mod tests {
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.duration, Some(0.0));
         assert_eq!(info.bitrate, Some(64_000));
+
+        // An identification header that the end of the file cuts.
+        let data = page(0x02, 0, 1, &[&ident]);
+        let error = read_info(&data[..data.len() - 10], &ReadInfoOptions::default()).unwrap_err();
+        assert_eq!(error.code(), "ERR_AUDIO_DECODE");
     }
 
     #[test]

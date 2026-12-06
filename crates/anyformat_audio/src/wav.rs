@@ -108,6 +108,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
     if format.sample_rate == 0 {
         return cx.invalid("the sample rate is 0");
     }
+    if format.channels == 0 {
+        return cx.invalid("the number of channels is 0");
+    }
     let codec = codec(format.tag);
     let is_pcm = matches!(
         codec,
@@ -294,6 +297,11 @@ mod tests {
             let _ = read_info(&data[..len], &ReadInfoOptions::default());
         }
         let error = read_info(&data[..20], &ReadInfoOptions::default()).unwrap_err();
+        assert_eq!(error.code(), "ERR_AUDIO_DECODE");
+
+        // A fmt chunk with no channels.
+        let data = file(&[fmt(1, 0, 8000, 8), chunk(b"data", &[0; 100])]);
+        let error = read_info(&data, &ReadInfoOptions::default()).unwrap_err();
         assert_eq!(error.code(), "ERR_AUDIO_DECODE");
     }
 }

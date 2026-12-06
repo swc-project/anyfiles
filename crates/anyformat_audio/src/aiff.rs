@@ -84,6 +84,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
     let Some(sample_rate) = common.sample_rate else {
         return cx.invalid("the sample rate is not valid");
     };
+    if common.channels == 0 {
+        return cx.invalid("the number of channels is 0");
+    }
     let codec = match common.compression.as_ref() {
         None | Some(b"NONE" | b"twos" | b"sowt" | b"raw ") => Some(Codec::Pcm),
         Some(b"fl32" | b"FL32" | b"fl64" | b"FL64") => Some(Codec::PcmFloat),
