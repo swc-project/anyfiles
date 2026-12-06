@@ -126,12 +126,11 @@ struct SampleEntry {
     mpeg_audio: bool,
 }
 
-/// Parses the first sample entry of an `stsd` box.
-fn sample_entry(stsd: &[u8]) -> SampleEntry {
+/// Parses the first sample entry of an `stsd` box. Returns `None` when the
+/// box has no complete entry.
+fn sample_entry(stsd: &[u8]) -> Option<SampleEntry> {
     let mut entry = SampleEntry::default();
-    let Some((kind, body)) = stsd.get(8..).and_then(|d| inner_boxes(d).next()) else {
-        return entry;
-    };
+    let (kind, body) = stsd.get(8..).and_then(|d| inner_boxes(d).next())?;
     let mut reader = Reader::new(body);
     let fields = reader.skip(8).and_then(|()| {
         let version = reader.u16_be()?;
@@ -142,9 +141,7 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
         let rate = reader.u32_be()? >> 16;
         Some((version, channels, sample_size, rate))
     });
-    let Some((version, channels, mut sample_size, rate)) = fields else {
-        return entry;
-    };
+    let (version, channels, mut sample_size, rate) = fields?;
     let mut lpcm_flags = None;
     entry.channels = Some(channels);
     entry.sample_rate = Some(rate).filter(|&r| r > 0);
@@ -203,7 +200,7 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
         entry.bits_per_sample = Some(sample_size);
     }
     config_boxes(&mut entry, body.get(children_offset..).unwrap_or(&[]), true);
-    entry
+    Some(entry)
 }
 
 /// Reads the codec configuration boxes of a sample entry. QuickTime puts
@@ -630,9 +627,16 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         {
             stbl = children(cx, b.body, b.end)?;
         }
-        if let Some(stsd) = find(&stbl, b"stsd") {
-            entry = sample_entry(&read_body(cx, &stsd)?);
-        }
+        // A sound track without a complete sample description has an
+        // invalid stream header.
+        let stsd = match find(&stbl, b"stsd") {
+            Some(stsd) => sample_entry(&read_body(cx, &stsd)?),
+            None => None,
+        };
+        let Some(stsd) = stsd else {
+            return cx.invalid("the sound track has no sample description");
+        };
+        entry = stsd;
         break;
     }
     if !has_sound {
@@ -1209,7 +1213,7 @@ mod tests {
         body.extend(mp4_box(b"wave", &wave));
         let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
         stsd.extend(mp4_box(b"alac", &body));
-        let entry = sample_entry(&stsd);
+        let entry = sample_entry(&stsd).unwrap();
         assert_eq!(entry.codec, Some(Codec::Alac));
         assert_eq!(entry.bits_per_sample, Some(24));
         assert_eq!(entry.channels, Some(2));
@@ -1285,7 +1289,7 @@ mod tests {
             body.extend(children);
             let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
             stsd.extend(mp4_box(kind, &body));
-            sample_entry(&stsd)
+            sample_entry(&stsd).unwrap()
         };
         let twos = entry(b"twos", 16, &[]);
         assert_eq!(twos.codec, Some(Codec::Pcm));
@@ -1330,7 +1334,7 @@ mod tests {
             body.extend([0; 8]);
             let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
             stsd.extend(mp4_box(b"lpcm", &body));
-            sample_entry(&stsd)
+            sample_entry(&stsd).unwrap()
         };
         let float = lpcm(32, 0x09);
         assert_eq!(float.codec, Some(Codec::PcmFloat));
@@ -1608,6 +1612,24 @@ mod tests {
         let err = read_info(&data, &ReadInfoOptions::default()).unwrap_err();
         assert_eq!(err.code(), "ERR_AUDIO_DECODE");
         assert!(err.to_string().contains("no sound track"), "{err}");
+    }
+
+    #[test]
+    fn rejects_sound_tracks_without_a_sample_entry() {
+        // The sample description ends after its entry count, or in the
+        // fields of its entry.
+        let mut cut = mp4a();
+        cut.truncate(20);
+        cut[..4].copy_from_slice(&20u32.to_be_bytes());
+        for entry in [Vec::new(), cut] {
+            let data = file_with_entry(entry, &[], true);
+            assert_eq!(
+                read_info(&data, &ReadInfoOptions::default())
+                    .unwrap_err()
+                    .code(),
+                "ERR_AUDIO_DECODE"
+            );
+        }
     }
 
     #[test]
