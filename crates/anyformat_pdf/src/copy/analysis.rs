@@ -33,7 +33,8 @@ pub(crate) struct Source<'a> {
     /// The indirect annotations of the pages.
     pub(crate) annots: HashSet<ObjectId>,
     /// The objects whose copy depends on the pages of the output: the
-    /// pages, the nodes, the annotations, the catalog, the objects that
+    /// pages, the nodes, the annotations, the catalog, the form fields
+    /// (which the form engine writes for each copy scope), the objects that
     /// hold a destination or a GoTo action, and every object that refers
     /// to one of these, directly or through other objects. The engine
     /// copies them once for each copy scope. It copies the other objects,
@@ -77,23 +78,27 @@ impl<'a> Source<'a> {
             .filter_map(|(id, _)| id)
             .filter(|id| !page_ids.contains(id) && !nodes.contains(id) && Some(*id) != catalog)
             .collect();
+        let catalog_dict = catalog.and_then(|id| doc.get_dictionary(id).ok());
+        let skip = |id| page_ids.contains(&id) || nodes.contains(&id) || Some(id) == catalog;
+        // The fields are seeds too: an object that refers to a field, for
+        // example an indirect ResetForm action, must refer to the field
+        // that the form engine writes in its scope.
+        let fields = FieldTree::read(doc, catalog_dict, &loaded.pages, &annots, skip);
         let seeds = page_ids
             .iter()
             .chain(&nodes)
             .chain(&annots)
             .chain(&catalog)
             .copied()
+            .chain(fields.nodes.iter().map(|node| node.id))
             .collect();
         let dependent = dependent(doc, seeds);
         let names = Names::read(doc, catalog, &page_ids);
-        let catalog_dict = catalog.and_then(|id| doc.get_dictionary(id).ok());
-        let skip = |id| page_ids.contains(&id) || nodes.contains(&id) || Some(id) == catalog;
         let outline = Outline::read(doc, catalog_dict, skip);
         let structure = StructTree::read(doc, catalog_dict, skip);
         let labels = PageLabels::read(doc, catalog_dict);
         let threads = read_threads(doc, catalog_dict, |id| page_ids.contains(&id));
         let optional = OptionalContent::read(doc, catalog_dict);
-        let fields = FieldTree::read(doc, catalog_dict, &loaded.pages, &annots, skip);
         Self {
             doc,
             pages: &loaded.pages,

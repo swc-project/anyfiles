@@ -1355,6 +1355,51 @@ mod tests {
     }
 
     #[test]
+    fn maps_indirect_actions_to_the_written_fields() {
+        // The widget of `check` resets the field `hidden`, which has no
+        // widget, with an indirect action that refers to nothing else.
+        let data = PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R 11 0 R] >> >>",
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R /Annots [10 0 R] >>")
+            .object(
+                10,
+                "<< /Type /Annot /Subtype /Widget /FT /Btn /T (check) /P 3 0 R /A 20 0 R >>",
+            )
+            .object(11, "<< /FT /Tx /T (hidden) /V (h) >>")
+            .object(20, "<< /S /ResetForm /Fields [11 0 R] >>")
+            .build("/Root 1 0 R");
+        let out = merge(&[&data], &[part(0, &[0])], Some(0));
+        let output = Output::new(&out);
+        let fields = acroform(&output)
+            .get(b"Fields")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        let hidden = fields
+            .iter()
+            .find(|field| {
+                output
+                    .deref(field)
+                    .as_dict()
+                    .unwrap()
+                    .get(b"T")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    == b"hidden"
+            })
+            .unwrap();
+        let check = field(&output, "check");
+        let action = output.deref(check.get(b"A").unwrap()).as_dict().unwrap();
+        let targets = action.get(b"Fields").unwrap().as_array().unwrap();
+        assert_eq!(targets, std::slice::from_ref(hidden));
+    }
+
+    #[test]
     fn copies_the_fields_of_repeated_pages() {
         let data = form();
         let out = select(&data, &[0, 1, 0]);
