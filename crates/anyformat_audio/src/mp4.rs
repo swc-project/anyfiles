@@ -178,7 +178,8 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
         b"fLaC" => Some(Codec::Flac),
         b"Opus" => Some(Codec::Opus),
         b".mp3" => Some(Codec::Mp3),
-        b"lpcm" | b"sowt" | b"twos" | b"in24" | b"in32" | b"ipcm" => Some(Codec::Pcm),
+        // `raw ` is unsigned 8-bit PCM in QuickTime.
+        b"lpcm" | b"sowt" | b"twos" | b"raw " | b"in24" | b"in32" | b"ipcm" => Some(Codec::Pcm),
         b"fl32" | b"fl64" | b"fpcm" => Some(Codec::PcmFloat),
         b"alaw" => Some(Codec::Alaw),
         b"ulaw" => Some(Codec::Ulaw),
@@ -192,6 +193,7 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
     // The type of these QuickTime formats sets the sample size. The sample
     // size field of their sample entry can have the placeholder value 16.
     match &kind {
+        b"raw " => sample_size = 8,
         b"in24" => sample_size = 24,
         b"in32" | b"fl32" => sample_size = 32,
         b"fl64" => sample_size = 64,
@@ -1249,6 +1251,9 @@ mod tests {
         let twos = entry(b"twos", 16, &[]);
         assert_eq!(twos.codec, Some(Codec::Pcm));
         assert_eq!(twos.bits_per_sample, Some(16));
+        let raw = entry(b"raw ", 8, &[]);
+        assert_eq!(raw.codec, Some(Codec::Pcm));
+        assert_eq!(raw.bits_per_sample, Some(8));
         // The sample size of pcmC replaces the one of the sample entry.
         let ipcm = entry(b"ipcm", 16, &mp4_box(b"pcmC", &[0, 0, 0, 0, 1, 24]));
         assert_eq!(ipcm.codec, Some(Codec::Pcm));
