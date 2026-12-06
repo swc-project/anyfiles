@@ -121,6 +121,9 @@ struct SampleEntry {
     channels: Option<u16>,
     bits_per_sample: Option<u16>,
     bitrate: Option<u32>,
+    /// The object type of the decoder configuration is MPEG-1 or MPEG-2
+    /// audio, which can be any layer.
+    mpeg_audio: bool,
 }
 
 /// Parses the first sample entry of an `stsd` box.
@@ -298,6 +301,7 @@ fn esds(entry: &mut SampleEntry, data: &[u8]) {
         };
         if matches!(object_type, 0x69 | 0x6b) {
             entry.codec = Some(Codec::Mp3);
+            entry.mpeg_audio = true;
         }
         // Stream type, buffer size, maximum bitrate.
         if let Some(avg) = config.skip(8).and_then(|()| config.u32_be()) {
@@ -602,6 +606,21 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     if !has_sound {
         return cx.invalid("the file has no sound track");
     }
+    if entry.mpeg_audio
+        && let Some(offset) = first_chunk(cx, &stbl)?
+    {
+        // The layer bits of the MPEG audio frame header of the first sample.
+        let head = cx.input.peek(offset, 2)?;
+        if let [0xff, b] = *head
+            && b & 0xe0 == 0xe0
+        {
+            entry.codec = match (b >> 1) & 3 {
+                1 => Some(Codec::Mp3),
+                2 => Some(Codec::Mp2),
+                _ => None,
+            };
+        }
+    }
     let movie = match find(&moov, b"mvhd") {
         Some(mvhd) => media_duration(&read_body(cx, &mvhd)?),
         None => None,
@@ -683,6 +702,27 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         }
     }
     Ok(stream)
+}
+
+/// Returns the offset of the first chunk that the `stco` or `co64` box of a
+/// sample table lists.
+fn first_chunk(cx: &mut Context<'_, '_>, stbl: &[BoxHeader]) -> Result<Option<u64>> {
+    let (header, wide) = match (find(stbl, b"stco"), find(stbl, b"co64")) {
+        (Some(b), _) => (b, false),
+        (None, Some(b)) => (b, true),
+        (None, None) => return Ok(None),
+    };
+    // Version and flags, the entry count, then the offsets.
+    let mut reader = Reader::new(cx.input.peek(header.body, 16)?);
+    let count = reader.skip(4).and_then(|()| reader.u32_be());
+    if count.is_none_or(|c| c == 0) {
+        return Ok(None);
+    }
+    Ok(if wide {
+        reader.u64_be()
+    } else {
+        reader.u32_be().map(u64::from)
+    })
 }
 
 /// Returns the size of the samples that the `stsz` box of a sample table
@@ -1116,6 +1156,34 @@ mod tests {
         let data = file_with(alac(), &[], &video, &[], true);
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.bitrate, Some(1_411_200));
+    }
+
+    #[test]
+    fn reads_the_mpeg_audio_layer() {
+        // An mp4a entry with the object type of MPEG-1 audio.
+        let mut entry = mp4a();
+        let at = entry.windows(2).position(|w| w == [0x40, 0x15]).unwrap();
+        entry[at] = 0x6b;
+        let mut stco = vec![0; 4];
+        stco.extend(1u32.to_be_bytes());
+        // The body of the mdat box, after the ftyp box.
+        stco.extend(36u32.to_be_bytes());
+        let stco = mp4_box(b"stco", &stco);
+        for (second, codec) in [
+            (0xfd, Some(Codec::Mp2)),
+            (0xfb, Some(Codec::Mp3)),
+            (0xff, None),
+        ] {
+            let mut data = file_with(entry.clone(), &stco, &[], &[], true);
+            assert_eq!(&data[32..36], b"mdat");
+            data[36..38].copy_from_slice(&[0xff, second]);
+            let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+            assert_eq!(info.codec, codec);
+        }
+        // Without a chunk offset, the reader cannot see the layer.
+        let data = file_with(entry, &[], &[], &[], true);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.codec, Some(Codec::Mp3));
     }
 
     #[test]
