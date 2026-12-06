@@ -584,9 +584,23 @@ interface HashSizeOption {
   hashSize?: number | null | undefined
 }
 
+/**
+ * The options of every algorithm, absent. Each member of `HashSpec` omits
+ * the options of its algorithm from this type, so that an object with the
+ * option of another algorithm does not type-check.
+ */
+interface NoHashOptions {
+  hashSize?: null | undefined
+  highFreqFactor?: null | undefined
+  imageScale?: null | undefined
+  wavelet?: null | undefined
+  removeMaxHaarLL?: null | undefined
+  binBits?: null | undefined
+}
+
 /** The algorithm and the options of one hash. */
 export type HashSpec =
-  | ({ algorithm: 'average_hash' | 'dhash' | 'dhash_vertical' } & HashSizeOption)
+  | ({ algorithm: 'average_hash' | 'dhash' | 'dhash_vertical' } & HashSizeOption & Omit<NoHashOptions, 'hashSize'>)
   | ({
       algorithm: 'phash' | 'phash_simple'
       /**
@@ -594,7 +608,8 @@ export type HashSpec =
        * the DCT. Default: 4. 'phash_simple' needs 2 or more.
        */
       highFreqFactor?: number | null | undefined
-    } & HashSizeOption)
+    } & HashSizeOption &
+      Omit<NoHashOptions, 'hashSize' | 'highFreqFactor'>)
   | ({
       algorithm: 'whash'
       /**
@@ -607,12 +622,13 @@ export type HashSpec =
       wavelet?: HashWavelet | null | undefined
       /** Remove the lowest Haar frequency first. Default: true. */
       removeMaxHaarLL?: boolean | null | undefined
-    } & HashSizeOption)
-  | {
+    } & HashSizeOption &
+      Omit<NoHashOptions, 'hashSize' | 'imageScale' | 'wavelet' | 'removeMaxHaarLL'>)
+  | ({
       algorithm: 'colorhash'
       /** The bits of each of the 14 bins, from 1 to 16. Default: 3. */
       binBits?: number | null | undefined
-    }
+    } & Omit<NoHashOptions, 'binBits'>)
 
 interface HashDecodeOption {
   /** The decode options for an input that is an encoded file. */
@@ -626,16 +642,10 @@ export type HashImageOptions = HashSpec & HashDecodeOption & { hashes?: null | u
  * The options of `hashImage` for several hashes. The options of each hash
  * are in its `HashSpec`, not at the top level.
  */
-export interface HashImageManyOptions extends HashDecodeOption {
+export interface HashImageManyOptions extends HashDecodeOption, NoHashOptions {
   /** The hashes to compute. The result has the hashes in the same order. */
   hashes: readonly HashSpec[]
   algorithm?: null | undefined
-  hashSize?: null | undefined
-  highFreqFactor?: null | undefined
-  imageScale?: null | undefined
-  wavelet?: null | undefined
-  removeMaxHaarLL?: null | undefined
-  binBits?: null | undefined
 }
 
 /** A perceptual hash: a matrix of bits. */
@@ -671,6 +681,7 @@ export declare function hashImage(image: ImageInput, options: HashImageOptions):
 /** The synchronous form of `hashImage`. */
 export declare function hashImageSync(image: ImageInput, options: HashImageManyOptions): ImageHash[]
 export declare function hashImageSync(image: ImageInput, options: HashImageOptions): ImageHash
+
 
 /**
  * Returns the number of bits that differ between two hashes: the Hamming
