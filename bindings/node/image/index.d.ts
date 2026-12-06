@@ -620,12 +620,22 @@ interface HashDecodeOption {
 }
 
 /** The options of `hashImage` for one hash. */
-export type HashImageOptions = HashSpec & HashDecodeOption
+export type HashImageOptions = HashSpec & HashDecodeOption & { hashes?: null | undefined }
 
-/** The options of `hashImage` for several hashes. */
+/**
+ * The options of `hashImage` for several hashes. The options of each hash
+ * are in its `HashSpec`, not at the top level.
+ */
 export interface HashImageManyOptions extends HashDecodeOption {
   /** The hashes to compute. The result has the hashes in the same order. */
   hashes: readonly HashSpec[]
+  algorithm?: null | undefined
+  hashSize?: null | undefined
+  highFreqFactor?: null | undefined
+  imageScale?: null | undefined
+  wavelet?: null | undefined
+  removeMaxHaarLL?: null | undefined
+  binBits?: null | undefined
 }
 
 /** A perceptual hash: a matrix of bits. */
