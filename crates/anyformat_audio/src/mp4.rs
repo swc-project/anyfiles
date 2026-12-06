@@ -172,12 +172,20 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
         b"fLaC" => Some(Codec::Flac),
         b"Opus" => Some(Codec::Opus),
         b".mp3" => Some(Codec::Mp3),
-        b"lpcm" | b"sowt" | b"twos" | b"ipcm" => Some(Codec::Pcm),
+        b"lpcm" | b"sowt" | b"twos" | b"in24" | b"in32" | b"ipcm" => Some(Codec::Pcm),
         b"fl32" | b"fl64" | b"fpcm" => Some(Codec::PcmFloat),
         b"alaw" => Some(Codec::Alaw),
         b"ulaw" => Some(Codec::Ulaw),
         _ => None,
     };
+    // The type of these QuickTime formats sets the sample size. The sample
+    // size field of their sample entry can have the placeholder value 16.
+    match &kind {
+        b"in24" => sample_size = 24,
+        b"in32" | b"fl32" => sample_size = 32,
+        b"fl64" => sample_size = 64,
+        _ => {}
+    }
     if matches!(entry.codec, Some(Codec::Pcm | Codec::PcmFloat)) && sample_size > 0 {
         entry.bits_per_sample = Some(sample_size);
     }
@@ -955,6 +963,14 @@ mod tests {
         assert_eq!(ipcm.codec, Some(Codec::Pcm));
         assert_eq!(ipcm.bits_per_sample, Some(24));
         assert_eq!(ipcm.sample_rate, Some(48_000));
+        // The QuickTime types set the sample size.
+        let in24 = entry(b"in24", 16, &[]);
+        assert_eq!(in24.codec, Some(Codec::Pcm));
+        assert_eq!(in24.bits_per_sample, Some(24));
+        assert_eq!(entry(b"in32", 16, &[]).bits_per_sample, Some(32));
+        let fl64 = entry(b"fl64", 16, &[]);
+        assert_eq!(fl64.codec, Some(Codec::PcmFloat));
+        assert_eq!(fl64.bits_per_sample, Some(64));
         let fpcm = entry(b"fpcm", 32, &[]);
         assert_eq!(fpcm.codec, Some(Codec::PcmFloat));
         assert_eq!(fpcm.bits_per_sample, Some(32));
