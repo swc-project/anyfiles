@@ -72,3 +72,82 @@ export declare function isPdfFileSync(path: string): boolean
 
 /** Returns `true` when `data` starts with a PDF file header. */
 export declare function isPdfSync(data: Uint8Array): boolean
+
+/**
+ * The options of the page functions, after `index.js` checked their types.
+ * Each function reads only its own options.
+ */
+export interface PageOptions {
+  /** The password of the input. */
+  password?: string | Uint8Array
+  /** Write object streams and a cross-reference stream. */
+  objectStreams?: boolean
+  /** The version in the header of the output. */
+  version?: string
+  /** Copy the outline items. */
+  outlines?: boolean
+  /** Copy the page labels. */
+  pageLabels?: boolean
+  /** 'rename' or 'join'. */
+  formFields?: string
+  /** `mergePdfs`: the index of the base document. */
+  base?: number
+  /** `splitPdf`: one encoded selection for each output. */
+  ranges?: Array<Float64Array>
+  /** `splitPdf`: the number of pages of each output. */
+  every?: number
+  /** `splitPdf`: keep the document-level data in each output. */
+  documentData?: boolean
+  /** `rotatePages`: 'add' or 'set'. */
+  mode?: string
+}
+
+/**
+ * Parses a page selection that a person typed. Returns the selection
+ * encoded as `to_selection` reads it. `index.js` makes the JavaScript
+ * values.
+ */
+export declare function parsePageRanges(text: string, pageCount?: number | undefined | null): Float64Array
+
+/** The result of `readPdfInfo`. */
+export interface PdfInfo {
+  version: string
+  pageCount: number
+  encrypted: boolean
+  repaired: boolean
+  pages: Array<PdfPageInfo>
+}
+
+/** The boxes and the rotation of a page. */
+export interface PdfPageInfo {
+  width: number
+  height: number
+  rotation: number
+  mediaBox: PdfRect
+  cropBox: PdfRect
+  bleedBox: PdfRect
+  trimBox: PdfRect
+  artBox: PdfRect
+  userUnit: number
+  definedBoxes: Array<string>
+}
+
+/** A rectangle in PDF user space. */
+export interface PdfRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * Reads the version, the page count, and the boxes and rotations of the
+ * pages, on the thread pool.
+ */
+export declare function readPdfInfo(data: SourceArg, options?: PageOptions | undefined | null): Promise<PdfInfo>
+
+/**
+ * Reads the version, the page count, and the boxes and rotations of the
+ * pages.
+ */
+export declare function readPdfInfoSync(data: SourceArg, options?: PageOptions | undefined | null): PdfInfo

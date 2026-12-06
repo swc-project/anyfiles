@@ -844,3 +844,6 @@ module.exports.isPdf = nativeBinding.isPdf
 module.exports.isPdfFile = nativeBinding.isPdfFile
 module.exports.isPdfFileSync = nativeBinding.isPdfFileSync
 module.exports.isPdfSync = nativeBinding.isPdfSync
+module.exports.parsePageRanges = nativeBinding.parsePageRanges
+module.exports.readPdfInfo = nativeBinding.readPdfInfo
+module.exports.readPdfInfoSync = nativeBinding.readPdfInfoSync

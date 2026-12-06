@@ -207,6 +207,7 @@ version = "0.2.1"
 dependencies = [
  "anyformat",
  "anyformat_napi",
+ "anyformat_pdf",
  "napi",
  "napi-build",
  "napi-derive",

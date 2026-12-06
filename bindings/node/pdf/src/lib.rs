@@ -2,10 +2,12 @@
 
 #![deny(clippy::all)]
 
+use std::borrow::Cow;
 use std::io;
 
 use anyformat::source::errno_name;
 use anyformat_napi::{PanicSafe, async_task};
+use anyformat_pdf as pdf;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -96,6 +98,13 @@ pub fn detect_version(data: &[u8]) -> AsyncTask<PanicSafe<DetectVersionTask>> {
 /// `code` is the Node.js errno name, for example `ENOENT`, or `ERR_IO` when
 /// the error has no such name.
 fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
+    file_error(env, error, path, None)
+}
+
+/// Makes a JavaScript `Error` for an I/O error on the file at `path`, as
+/// `io_error` does. `input` is the index of the input of `mergePdfs` whose
+/// file cannot be read.
+fn file_error(env: &Env, error: io::Error, path: &str, input: Option<usize>) -> Error {
     let build = || -> Result<Error> {
         let code = errno_name(&error);
         let message = match code {
@@ -105,6 +114,9 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
         let mut object = env.create_error(Error::from_reason(message))?;
         object.set_named_property("code", code.unwrap_or("ERR_IO"))?;
         object.set_named_property("path", path)?;
+        if let Some(input) = input {
+            object.set_named_property("input", input as f64)?;
+        }
         Ok(Error::from_unknown_without_coercion(object.to_unknown()))
     };
     build().unwrap_or_else(|error| error)
@@ -182,4 +194,455 @@ impl Task for DetectVersionFileTask {
 #[napi(catch_unwind, ts_return_type = "Promise<string | null>")]
 pub fn detect_version_file(path: String) -> AsyncTask<PanicSafe<DetectVersionFileTask>> {
     async_task(DetectVersionFileTask { path })
+}
+
+// ---------------------------------------------------------------------------
+// Page functions: errors
+// ---------------------------------------------------------------------------
+
+/// An error of a page function: an error of the family crate, a file that
+/// cannot be read, or an argument that has a bad value.
+pub enum BindingError {
+    Pdf(pdf::Error),
+    Io {
+        error: io::Error,
+        path: String,
+        /// The index of the input of `mergePdfs` that gave the path.
+        input: Option<usize>,
+    },
+    Argument {
+        message: String,
+        /// The index of the input of `mergePdfs` that has the bad value.
+        input: Option<usize>,
+    },
+}
+
+impl From<pdf::Error> for BindingError {
+    fn from(error: pdf::Error) -> Self {
+        Self::Pdf(error)
+    }
+}
+
+type BindingResult<T> = std::result::Result<T, BindingError>;
+
+fn argument(message: impl Into<String>) -> BindingError {
+    BindingError::Argument {
+        message: message.into(),
+        input: None,
+    }
+}
+
+/// Makes a JavaScript `Error` with a `code` property. An error of the crate
+/// also has `input` when it belongs to one input of `mergePdfs`, and `page`
+/// and `pageCount` when a page index is not in the document.
+fn to_js_error(env: &Env, error: BindingError) -> Error {
+    let (code, message, input, page) = match error {
+        BindingError::Io { error, path, input } => return file_error(env, error, &path, input),
+        BindingError::Argument { message, input } => {
+            ("ERR_INVALID_ARG_VALUE", message, input, None)
+        }
+        BindingError::Pdf(error) => {
+            let page = match error.kind() {
+                pdf::ErrorKind::PageIndex { page, page_count } => Some((*page, *page_count)),
+                _ => None,
+            };
+            (
+                error.code(),
+                error.message().to_owned(),
+                error.input(),
+                page,
+            )
+        }
+    };
+    let build = || -> Result<Error> {
+        let mut object = env.create_error(Error::from_reason(message))?;
+        object.set_named_property("code", code)?;
+        if let Some(input) = input {
+            object.set_named_property("input", input as f64)?;
+        }
+        if let Some((page, page_count)) = page {
+            object.set_named_property("page", page as f64)?;
+            object.set_named_property("pageCount", page_count as f64)?;
+        }
+        Ok(Error::from_unknown_without_coercion(object.to_unknown()))
+    };
+    build().unwrap_or_else(|error| error)
+}
+
+// ---------------------------------------------------------------------------
+// Page functions: arguments
+// ---------------------------------------------------------------------------
+
+/// A PDF file from `index.js`: its bytes, or the path of the file.
+/// `index.js` checks the strings, makes a `Uint8Array` of an `ArrayBuffer`,
+/// and converts a file URL to a path.
+type SourceArg = Either<Uint8Array, String>;
+
+/// A password: a string, encoded as the security handler requires, or bytes
+/// that are used as is.
+type PasswordArg = Either<String, Uint8Array>;
+
+fn to_password(password: &Option<PasswordArg>) -> Option<pdf::Password> {
+    password.as_ref().map(|password| match password {
+        Either::A(text) => pdf::Password::Text(text.clone()),
+        Either::B(bytes) => pdf::Password::Bytes(bytes.to_vec()),
+    })
+}
+
+/// The options of the page functions, after `index.js` checked their types.
+/// Each function reads only its own options.
+#[napi(object, object_to_js = false)]
+#[derive(Default)]
+pub struct PageOptions {
+    /// The password of the input.
+    #[napi(ts_type = "string | Uint8Array")]
+    pub password: Option<PasswordArg>,
+    /// Write object streams and a cross-reference stream.
+    pub object_streams: Option<bool>,
+    /// The version in the header of the output.
+    pub version: Option<String>,
+    /// Copy the outline items.
+    pub outlines: Option<bool>,
+    /// Copy the page labels.
+    pub page_labels: Option<bool>,
+    /// 'rename' or 'join'.
+    pub form_fields: Option<String>,
+    /// `mergePdfs`: the index of the base document.
+    pub base: Option<f64>,
+    /// `splitPdf`: one encoded selection for each output.
+    pub ranges: Option<Vec<Float64Array>>,
+    /// `splitPdf`: the number of pages of each output.
+    pub every: Option<f64>,
+    /// `splitPdf`: keep the document-level data in each output.
+    pub document_data: Option<bool>,
+    /// `rotatePages`: 'add' or 'set'.
+    pub mode: Option<String>,
+}
+
+impl PageOptions {
+    fn password(&self) -> Option<pdf::Password> {
+        to_password(&self.password)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Page functions: sources and tasks
+// ---------------------------------------------------------------------------
+
+/// A PDF file of a call: bytes, or a path that the call reads.
+enum SourceRef<'a> {
+    Bytes(&'a [u8]),
+    Path(&'a str),
+}
+
+fn source_ref(source: &SourceArg) -> SourceRef<'_> {
+    match source {
+        Either::A(bytes) => SourceRef::Bytes(bytes),
+        Either::B(path) => SourceRef::Path(path),
+    }
+}
+
+/// A PDF file of an asynchronous call. The bytes are a copy, because
+/// JavaScript can change or detach the buffer while the task runs.
+enum OwnedSource {
+    Bytes(Vec<u8>),
+    Path(String),
+}
+
+impl OwnedSource {
+    fn new(source: &SourceArg) -> Self {
+        match source {
+            Either::A(bytes) => Self::Bytes(bytes.to_vec()),
+            Either::B(path) => Self::Path(path.clone()),
+        }
+    }
+
+    fn as_ref(&self) -> SourceRef<'_> {
+        match self {
+            Self::Bytes(bytes) => SourceRef::Bytes(bytes),
+            Self::Path(path) => SourceRef::Path(path),
+        }
+    }
+}
+
+/// Reads the path sources. Each file is read completely and closed before
+/// the next one is opened; no file is mapped, so a file that another process
+/// changes cannot crash the process. `inputs` gives, for each source, the
+/// index of the input of `mergePdfs` for an error.
+fn read_sources<'a>(
+    sources: impl IntoIterator<Item = SourceRef<'a>>,
+    inputs: &[Option<usize>],
+) -> BindingResult<Vec<Cow<'a, [u8]>>> {
+    sources
+        .into_iter()
+        .enumerate()
+        .map(|(index, source)| match source {
+            SourceRef::Bytes(bytes) => Ok(Cow::Borrowed(bytes)),
+            SourceRef::Path(path) => {
+                std::fs::read(path)
+                    .map(Cow::Owned)
+                    .map_err(|error| BindingError::Io {
+                        error,
+                        path: path.to_owned(),
+                        input: inputs.get(index).copied().flatten(),
+                    })
+            }
+        })
+        .collect()
+}
+
+/// The work of a call on its sources.
+type Job<T> = Box<dyn FnOnce(&[&[u8]]) -> pdf::Result<T> + Send>;
+
+fn run<T>(
+    sources: BindingResult<Vec<Cow<'_, [u8]>>>,
+    job: impl FnOnce(&[&[u8]]) -> pdf::Result<T>,
+) -> BindingResult<T> {
+    let sources = sources?;
+    let slices: Vec<&[u8]> = sources.iter().map(|source| source.as_ref()).collect();
+    Ok(job(&slices)?)
+}
+
+/// A result of a page function that becomes a JavaScript value.
+pub trait JsOutput: Send + Sized + 'static {
+    type Js: ToNapiValue + TypeName;
+    fn into_js(self, env: &Env) -> Result<Self::Js>;
+}
+
+/// Copies `data` into a buffer that V8 owns, as the image package does: V8
+/// counts its memory, and a worker can receive it.
+fn js_buffer(env: &Env, data: &[u8]) -> Result<Buffer> {
+    BufferSlice::copy_from(env, data)?.into_buffer(env)
+}
+
+impl JsOutput for Vec<u8> {
+    type Js = Buffer;
+
+    fn into_js(self, env: &Env) -> Result<Buffer> {
+        js_buffer(env, &self)
+    }
+}
+
+impl JsOutput for Vec<Vec<u8>> {
+    type Js = Vec<Buffer>;
+
+    fn into_js(self, env: &Env) -> Result<Vec<Buffer>> {
+        self.iter().map(|data| js_buffer(env, data)).collect()
+    }
+}
+
+impl JsOutput for pdf::PdfInfo {
+    type Js = PdfInfo;
+
+    fn into_js(self, _env: &Env) -> Result<PdfInfo> {
+        Ok(PdfInfo::from(self))
+    }
+}
+
+/// Runs `job` on the sources on the JavaScript thread.
+fn run_sync<T: JsOutput>(
+    env: &Env,
+    sources: &[SourceArg],
+    inputs: &[Option<usize>],
+    job: impl FnOnce(&[&[u8]]) -> pdf::Result<T>,
+) -> Result<T::Js> {
+    run(read_sources(sources.iter().map(source_ref), inputs), job)
+        .map_err(|error| to_js_error(env, error))?
+        .into_js(env)
+}
+
+/// A page function on the thread pool.
+pub struct PdfTask<T> {
+    sources: Vec<OwnedSource>,
+    inputs: Vec<Option<usize>>,
+    job: Option<Job<T>>,
+}
+
+impl<T: JsOutput> Task for PdfTask<T> {
+    type Output = BindingResult<T>;
+    type JsValue = T::Js;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let job = self
+            .job
+            .take()
+            .ok_or_else(|| Error::from_reason("the task ran twice"))?;
+        let sources = read_sources(self.sources.iter().map(OwnedSource::as_ref), &self.inputs);
+        Ok(run(sources, job))
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        output
+            .map_err(|error| to_js_error(&env, error))?
+            .into_js(&env)
+    }
+}
+
+/// Makes a task that runs `job` on the thread pool. Copies the bytes of
+/// each source now, on the JavaScript thread.
+fn pdf_task<T: JsOutput>(
+    sources: &[SourceArg],
+    inputs: Vec<Option<usize>>,
+    job: impl FnOnce(&[&[u8]]) -> pdf::Result<T> + Send + 'static,
+) -> AsyncTask<PanicSafe<PdfTask<T>>> {
+    async_task(PdfTask {
+        sources: sources.iter().map(OwnedSource::new).collect(),
+        inputs,
+        job: Some(Box::new(job)),
+    })
+}
+
+fn sync_result<T>(env: &Env, result: BindingResult<T>) -> Result<T> {
+    result.map_err(|error| to_js_error(env, error))
+}
+
+// ---------------------------------------------------------------------------
+// readPdfInfo
+// ---------------------------------------------------------------------------
+
+/// A rectangle in PDF user space.
+#[napi(object, object_from_js = false)]
+pub struct PdfRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl From<pdf::Rect> for PdfRect {
+    fn from(rect: pdf::Rect) -> Self {
+        Self {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        }
+    }
+}
+
+/// The boxes and the rotation of a page.
+#[napi(object, object_from_js = false)]
+pub struct PdfPageInfo {
+    pub width: f64,
+    pub height: f64,
+    pub rotation: u32,
+    pub media_box: PdfRect,
+    pub crop_box: PdfRect,
+    pub bleed_box: PdfRect,
+    pub trim_box: PdfRect,
+    pub art_box: PdfRect,
+    pub user_unit: f64,
+    pub defined_boxes: Vec<&'static str>,
+}
+
+/// The result of `readPdfInfo`.
+#[napi(object, object_from_js = false)]
+pub struct PdfInfo {
+    pub version: String,
+    pub page_count: u32,
+    pub encrypted: bool,
+    pub repaired: bool,
+    pub pages: Vec<PdfPageInfo>,
+}
+
+impl From<pdf::PdfInfo> for PdfInfo {
+    fn from(info: pdf::PdfInfo) -> Self {
+        let pages: Vec<PdfPageInfo> = info
+            .pages
+            .into_iter()
+            .map(|page| PdfPageInfo {
+                width: page.width,
+                height: page.height,
+                rotation: u32::from(page.rotation),
+                media_box: page.media_box.into(),
+                crop_box: page.crop_box.into(),
+                bleed_box: page.bleed_box.into(),
+                trim_box: page.trim_box.into(),
+                art_box: page.art_box.into(),
+                user_unit: page.user_unit,
+                defined_boxes: page
+                    .defined_boxes
+                    .into_iter()
+                    .map(pdf::PageBox::as_str)
+                    .collect(),
+            })
+            .collect();
+        Self {
+            version: info.version,
+            page_count: u32::try_from(pages.len()).unwrap_or(u32::MAX),
+            encrypted: info.encrypted,
+            repaired: info.repaired,
+            pages,
+        }
+    }
+}
+
+/// Reads the version, the page count, and the boxes and rotations of the
+/// pages.
+#[napi(catch_unwind)]
+pub fn read_pdf_info_sync(
+    env: Env,
+    data: SourceArg,
+    options: Option<PageOptions>,
+) -> Result<PdfInfo> {
+    let password = options.unwrap_or_default().password();
+    run_sync(&env, &[data], &[], move |sources| {
+        pdf::read_pdf_info(sources[0], password.as_ref())
+    })
+}
+
+/// Reads the version, the page count, and the boxes and rotations of the
+/// pages, on the thread pool.
+#[napi(catch_unwind, ts_return_type = "Promise<PdfInfo>")]
+pub fn read_pdf_info(
+    data: SourceArg,
+    options: Option<PageOptions>,
+) -> AsyncTask<PanicSafe<PdfTask<pdf::PdfInfo>>> {
+    let password = options.unwrap_or_default().password();
+    pdf_task(&[data], Vec::new(), move |sources| {
+        pdf::read_pdf_info(sources[0], password.as_ref())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// parsePageRanges
+// ---------------------------------------------------------------------------
+
+/// Parses a page selection that a person typed. Returns the selection
+/// encoded as `to_selection` reads it. `index.js` makes the JavaScript
+/// values.
+#[napi(catch_unwind)]
+pub fn parse_page_ranges(env: Env, text: String, page_count: Option<f64>) -> Result<Float64Array> {
+    let page_count = match page_count {
+        None => None,
+        Some(count)
+            if count.fract() == 0.0 && (0.0..=pdf::MAX_PAGE_COUNT as f64).contains(&count) =>
+        {
+            Some(count as usize)
+        }
+        Some(count) => {
+            return Err(to_js_error(
+                &env,
+                argument(format!(
+                    "options.pageCount must be an integer from 0 to {}, not {count}",
+                    pdf::MAX_PAGE_COUNT
+                )),
+            ));
+        }
+    };
+    let items = sync_result(
+        &env,
+        pdf::parse_page_ranges(&text, page_count).map_err(BindingError::from),
+    )?;
+    let bound = |value: Option<i64>| value.map_or(f64::NAN, |value| value as f64);
+    let mut values = Vec::with_capacity(items.len() * 4);
+    for item in items {
+        match item {
+            pdf::SelectionItem::Index(index) => values.extend([0.0, index as f64, 0.0, 0.0]),
+            pdf::SelectionItem::Range(range) => {
+                values.extend([1.0, bound(range.start), bound(range.end), bound(range.step)])
+            }
+        }
+    }
+    Ok(Float64Array::new(values))
 }
