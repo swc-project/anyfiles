@@ -456,11 +456,13 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             links = chain_links(cx, start)?;
         }
         if tags {
-            // The tags of each later link.
+            // The tag block of each later link. The normalized tags come
+            // only from the first link.
             for link in links.iter().skip(1) {
                 let (packets, _) =
                     read_packets(cx, link.start, link.serial, header_packets(tags, pictures))?;
-                if let Some(block) = tag_block(&packets, pictures) {
+                if let Some(mut block) = tag_block(&packets, pictures) {
+                    block.tags.clear();
                     cx.blocks.push(block);
                 }
             }
@@ -687,7 +689,7 @@ mod tests {
         head.extend([0; 7]);
         data.extend(page(0x02, 0, 9, &[&head]));
         let mut tags = b"OpusTags".to_vec();
-        tags.extend(comment(&["TITLE=Second"]));
+        tags.extend(comment(&["TITLE=Second", "ARTIST=Second artist"]));
         data.extend(page(0, 0, 9, &[&tags]));
         data.extend(page(0x04, 48_000 * 2 + 100, 9, &[&[0; 100]]));
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
@@ -701,6 +703,8 @@ mod tests {
         // The normalized tags come from the first link. Each link has a
         // tag block.
         assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
+        assert!(!info.tags.contains_key(&TagKey::Artist));
+        assert_eq!(info.common().artist, None);
         assert_eq!(info.tag_blocks.len(), 2);
         assert_eq!(info.tag_blocks[1].entries[0].key, "TITLE");
         assert_eq!(info.tag_blocks[1].entries[0].values, ["Second"]);
