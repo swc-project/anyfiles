@@ -1,7 +1,12 @@
 //! High-performance PDF processing.
 //!
-//! This crate will hold the processing code of the PDF family, for
-//! example decoding. The `anyformat` crate detects PDF formats
-//! (`anyformat::pdf`).
+//! This crate holds the page operations of the PDF family: it copies,
+//! merges, splits, selects, removes, reorders, and rotates the pages of PDF
+//! files, and it reads the page count and the page boxes. The `anyformat`
+//! crate detects PDF formats (`anyformat::pdf`).
 
 #![deny(unsafe_code)]
+
+mod error;
+
+pub use error::{Error, ErrorKind, Result};
