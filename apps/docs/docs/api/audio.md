@@ -477,8 +477,9 @@ A FLAC file also has the field `md5` (Python: `FlacInfo.md5`): the MD5 hash
 of the decoded audio in hexadecimal, or `null` when the encoder did not
 compute it.
 
-For an MP3 file with a LAME tag, `sampleFrames` does not include the encoder
-delay and padding, so the duration is the duration of the original audio.
+For an MP3 file with a LAME tag and for an M4A file with an edit list,
+`sampleFrames` does not include the encoder delay and padding, so the
+duration is the duration of the original audio.
 
 In Python, the objects of `common`, `pictures`, and `tag_blocks` are made at
 the first access, and `tags` returns a new `dict` at each access.
@@ -570,8 +571,8 @@ of tinytag 2 to the fields of `AudioInfo`.
 
 Some results differ from tinytag:
 
-- For an MP3 file with a LAME tag, the duration does not include the encoder
-  delay and padding.
+- For an MP3 file with a LAME tag and for an M4A file with an edit list, the
+  duration does not include the encoder delay and padding.
 - For Ogg Vorbis, `bitrate` is the average bitrate of the file, not the
   nominal bitrate of the header.
 - An unknown format raises `UnsupportedFormatError`, and a file that is not

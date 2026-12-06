@@ -342,6 +342,81 @@ fn audio_specific_config(entry: &mut SampleEntry, data: &[u8]) {
     }
 }
 
+/// One entry of an `elst` box.
+#[derive(Debug)]
+struct Edit {
+    /// The duration of the edit in the time scale of the movie.
+    duration: u64,
+    /// The start of the edit in the time scale of the media, or -1 for an
+    /// empty edit.
+    media_time: i64,
+    /// The media rate as a 16.16 fixed-point number.
+    rate: i32,
+}
+
+fn parse_elst(body: &[u8]) -> Vec<Edit> {
+    let mut reader = Reader::new(body);
+    let (Some(version), Some(()), Some(count)) = (reader.u8(), reader.skip(3), reader.u32_be())
+    else {
+        return Vec::new();
+    };
+    let mut edits = Vec::new();
+    for _ in 0..count {
+        let edit = if version == 1 {
+            reader
+                .u64_be()
+                .zip(reader.u64_be())
+                .map(|(d, t)| (d, t as i64))
+        } else {
+            reader
+                .u32_be()
+                .zip(reader.u32_be())
+                .map(|(d, t)| (u64::from(d), i64::from(t as i32)))
+        };
+        let (Some((duration, media_time)), Some(rate)) = (edit, reader.u32_be()) else {
+            break;
+        };
+        edits.push(Edit {
+            duration,
+            media_time,
+            rate: rate as i32,
+        });
+    }
+    edits
+}
+
+/// Returns the number of media time units that the edit list presents. An
+/// AAC encoder adds priming samples at the start and padding at the end,
+/// and the edit list removes them.
+fn edited_units(edits: &[Edit], movie_timescale: u32, media_timescale: u32, units: u64) -> u64 {
+    let mut total = 0u64;
+    let mut has_media = false;
+    for edit in edits {
+        // An empty edit adds a delay, not media.
+        if edit.media_time < 0 {
+            continue;
+        }
+        // Edits that change the speed are not about gapless playback.
+        if edit.rate != 0x1_0000 {
+            return units;
+        }
+        has_media = true;
+        let available = units.saturating_sub(edit.media_time as u64);
+        // A duration of 0 selects the rest of the media.
+        let edit_units = if edit.duration == 0 || movie_timescale == 0 {
+            available
+        } else {
+            let movie_timescale = u128::from(movie_timescale);
+            let scaled = (u128::from(edit.duration) * u128::from(media_timescale)
+                + movie_timescale / 2)
+                / movie_timescale;
+            u64::try_from(scaled).unwrap_or(u64::MAX).min(available)
+        };
+        total = total.saturating_add(edit_units);
+    }
+    if has_media { total } else { units }
+}
+
 pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
     let len = cx.input.len();
     let top = children(cx, 0, len)?;
@@ -357,6 +432,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
 
     let mut entry = SampleEntry::default();
     let mut duration = None;
+    let mut edits = Vec::new();
     for trak in moov.iter().filter(|b| &b.kind == b"trak") {
         let trak = children(cx, trak.body, trak.end)?;
         let Some(mdia) = find(&trak, b"mdia") else {
@@ -368,6 +444,11 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
         };
         if read_body(cx, &hdlr)?.get(8..12) != Some(b"soun") {
             continue;
+        }
+        if let Some(edts) = find(&trak, b"edts")
+            && let Some(elst) = find(&children(cx, edts.body, edts.end)?, b"elst")
+        {
+            edits = parse_elst(&read_body(cx, &elst)?);
         }
         if let Some(mdhd) = find(&mdia, b"mdhd") {
             duration = media_duration(&read_body(cx, &mdhd)?);
@@ -387,12 +468,19 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
         }
         break;
     }
+    let movie = match find(&moov, b"mvhd") {
+        Some(mvhd) => media_duration(&read_body(cx, &mvhd)?),
+        None => None,
+    };
     let has_duration =
         |d: &Option<(u32, u64)>| matches!(d, Some((t, n)) if *t > 0 && *n > 0 && *n != u64::MAX);
-    if !has_duration(&duration)
-        && let Some(mvhd) = find(&moov, b"mvhd")
+    if has_duration(&duration)
+        && let Some((timescale, units)) = &mut duration
     {
-        duration = media_duration(&read_body(cx, &mvhd)?);
+        let movie_timescale = movie.map_or(0, |(t, _)| t);
+        *units = edited_units(&edits, movie_timescale, *timescale, *units);
+    } else {
+        duration = movie;
     }
 
     let mut stream = Stream {
@@ -747,6 +835,58 @@ mod tests {
         };
         audio_specific_config(&mut entry, &[0x13, 0x90]);
         assert_eq!(entry.sample_rate, Some(44_100));
+    }
+
+    fn edit(duration: u64, media_time: i64) -> Edit {
+        Edit {
+            duration,
+            media_time,
+            rate: 0x1_0000,
+        }
+    }
+
+    #[test]
+    fn applies_edit_lists() {
+        // AAC priming of 1024 samples, and the movie time scale of the
+        // media.
+        assert_eq!(
+            edited_units(&[edit(48_000, 1024)], 48_000, 48_000, 49_024),
+            48_000
+        );
+        // A movie time scale of 1000.
+        assert_eq!(
+            edited_units(&[edit(1000, 1024)], 1000, 48_000, 50_000),
+            48_000
+        );
+        // An empty edit, then the rest of the media.
+        assert_eq!(
+            edited_units(&[edit(500, -1), edit(0, 2112)], 1000, 44_100, 46_212),
+            44_100
+        );
+        // The edit cannot present more than the media has.
+        assert_eq!(
+            edited_units(&[edit(2000, 1024)], 1000, 48_000, 49_024),
+            48_000
+        );
+        // No edit list, and an edit at another speed.
+        assert_eq!(edited_units(&[], 1000, 48_000, 49_024), 49_024);
+        let slow = Edit {
+            rate: 0x8000,
+            ..edit(1000, 0)
+        };
+        assert_eq!(edited_units(&[slow], 1000, 48_000, 49_024), 49_024);
+
+        let mut elst = vec![0, 0, 0, 0, 0, 0, 0, 2];
+        for (duration, media_time) in [(500u32, -1i32), (1000, 1024)] {
+            elst.extend(duration.to_be_bytes());
+            elst.extend(media_time.to_be_bytes());
+            elst.extend(0x1_0000u32.to_be_bytes());
+        }
+        let edits = parse_elst(&elst);
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[0].media_time, -1);
+        assert_eq!(edits[1].duration, 1000);
+        assert_eq!(edits[1].media_time, 1024);
     }
 
     #[test]
