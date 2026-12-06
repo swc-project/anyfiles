@@ -143,18 +143,28 @@ export interface Picture {
 /**
  * Reads the properties of the audio stream and the tags of an audio file on
  * the thread pool.
+ * Detects the format with `detect`. Does not decode the audio. When `detect`
+ * finds no format, also reads an MP3 file with other data between the ID3v2
+ * tag and the first frame, and an MPEG-4 file with another brand, for
+ * example `isom`, that has a sound track and no video track.
+ *
+ * A tag that is not valid does not make the function fail: the result keeps
+ * the entries before the problem. A stream header that is not valid fails
+ * with `ERR_AUDIO_DECODE`.
  */
 export declare function readAudioInfo(data: Uint8Array, options?: ReadAudioInfoOptions | undefined | null): Promise<AudioInfo>
 
 /**
  * Reads the properties of the audio stream and the tags of the audio file
- * at `path` on the thread pool. Reads only the byte ranges that it needs.
+ * at `path` on the thread pool. Reads only the byte ranges that it needs:
+ * the headers, the tags, and for Ogg files the last page.
  */
 export declare function readAudioInfoFile(path: string, options?: ReadAudioInfoOptions | undefined | null): Promise<AudioInfo>
 
 /**
  * Reads the properties of the audio stream and the tags of the audio file
- * at `path`. Reads only the byte ranges that it needs.
+ * at `path`. Reads only the byte ranges that it needs: the headers, the
+ * tags, and for Ogg files the last page.
  */
 export declare function readAudioInfoFileSync(path: string, options?: ReadAudioInfoOptions | undefined | null): AudioInfo
 
@@ -175,7 +185,17 @@ export interface ReadAudioInfoOptions {
   maxTagBytes?: number
 }
 
-/** Reads the properties of the audio stream and the tags of an audio file. */
+/**
+ * Reads the properties of the audio stream and the tags of an audio file.
+ * Detects the format with `detect`. Does not decode the audio. When `detect`
+ * finds no format, also reads an MP3 file with other data between the ID3v2
+ * tag and the first frame, and an MPEG-4 file with another brand, for
+ * example `isom`, that has a sound track and no video track.
+ *
+ * A tag that is not valid does not make the function fail: the result keeps
+ * the entries before the problem. A stream header that is not valid fails
+ * with `ERR_AUDIO_DECODE`.
+ */
 export declare function readAudioInfoSync(data: Uint8Array, options?: ReadAudioInfoOptions | undefined | null): AudioInfo
 
 /** Returns the identifiers of every format that `detect` can return. */

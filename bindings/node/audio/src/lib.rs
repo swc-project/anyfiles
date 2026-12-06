@@ -520,6 +520,14 @@ pub const DEFAULT_MAX_TAG_BYTES: u32 = anyformat_audio::DEFAULT_MAX_TAG_BYTES as
 // ---------------------------------------------------------------------------
 
 /// Reads the properties of the audio stream and the tags of an audio file.
+/// Detects the format with `detect`. Does not decode the audio. When `detect`
+/// finds no format, also reads an MP3 file with other data between the ID3v2
+/// tag and the first frame, and an MPEG-4 file with another brand, for
+/// example `isom`, that has a sound track and no video track.
+///
+/// A tag that is not valid does not make the function fail: the result keeps
+/// the entries before the problem. A stream header that is not valid fails
+/// with `ERR_AUDIO_DECODE`.
 #[napi]
 pub fn read_audio_info_sync(
     env: Env,
@@ -555,6 +563,14 @@ impl Task for ReadAudioInfoTask {
 
 /// Reads the properties of the audio stream and the tags of an audio file on
 /// the thread pool.
+/// Detects the format with `detect`. Does not decode the audio. When `detect`
+/// finds no format, also reads an MP3 file with other data between the ID3v2
+/// tag and the first frame, and an MPEG-4 file with another brand, for
+/// example `isom`, that has a sound track and no video track.
+///
+/// A tag that is not valid does not make the function fail: the result keeps
+/// the entries before the problem. A stream header that is not valid fails
+/// with `ERR_AUDIO_DECODE`.
 #[napi(ts_return_type = "Promise<AudioInfo>")]
 pub fn read_audio_info(
     env: Env,
@@ -569,7 +585,8 @@ pub fn read_audio_info(
 }
 
 /// Reads the properties of the audio stream and the tags of the audio file
-/// at `path`. Reads only the byte ranges that it needs.
+/// at `path`. Reads only the byte ranges that it needs: the headers, the
+/// tags, and for Ogg files the last page.
 #[napi]
 pub fn read_audio_info_file_sync(
     env: Env,
@@ -611,7 +628,8 @@ impl Task for ReadAudioInfoFileTask {
 }
 
 /// Reads the properties of the audio stream and the tags of the audio file
-/// at `path` on the thread pool. Reads only the byte ranges that it needs.
+/// at `path` on the thread pool. Reads only the byte ranges that it needs:
+/// the headers, the tags, and for Ogg files the last page.
 #[napi(ts_return_type = "Promise<AudioInfo>")]
 pub fn read_audio_info_file(
     env: Env,
