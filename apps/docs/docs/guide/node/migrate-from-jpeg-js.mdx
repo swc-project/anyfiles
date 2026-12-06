@@ -1,0 +1,287 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
+# Migrate from jpeg-js
+
+[jpeg-js](https://github.com/eugeneware/jpeg-js) decodes and encodes JPEG files
+in JavaScript. [`decode`](../../api/image#decode) and
+[`encode`](../../api/image#encode) of `@swc/anyformat-image` do the same work
+in native code:
+
+- At the same quality, the encoder uses the same quantization tables as
+  jpeg-js 0.4.4. With `chromaSubsampling: '4:4:4'`, the file size and the
+  quality of the image are almost the same as the file of jpeg-js.
+- The decoded pixels are almost the same as the pixels from jpeg-js. A
+  sample can differ by a few values. See [Decoding](#decoding).
+- The asynchronous functions run on the libuv thread pool, so they do not
+  block the event loop. jpeg-js blocks the event loop for each call.
+- In the [measurement below](#performance), a decode took 5 to 14 times less
+  time than with jpeg-js, and an encode took about half of the time.
+
+See the [image API reference](../../api/image) for the full API. jpeg-js is a
+package for Node.js and browsers. In Python, use `decode` and `encode` with
+`JpegEncodeOptions(...)`. The options have the same names in snake case.
+
+## Before you migrate
+
+`@swc/anyformat-image` does not do all of the tasks of jpeg-js. Keep jpeg-js
+for these tasks:
+
+- **Browsers.** jpeg-js runs in browsers. `@swc/anyformat-image` is a package
+  for Node.js.
+- **Metadata.** jpeg-js returns the EXIF data (`exifBuffer`) and the comments
+  (`comments`) of a file, and it writes them when it encodes. `decode` returns
+  only the EXIF orientation, in `info.orientation`. `encode` writes no EXIF
+  data and no comments.
+- **Control of the color transform.** jpeg-js can skip or force the
+  transform from YCbCr to RGB (`colorTransform`). `decode` selects the
+  transform from the file and has no option for it.
+- **Some baseline files.** The decoder of `@swc/anyformat-image` has a known
+  bug: it gives wrong pixels for a baseline file with 4:2:0 subsampling and a
+  separate scan for each component. Most encoders write one scan for all the
+  components of a baseline file. See
+  [JPEG decoding](../../api/image#jpeg-decoding).
+
+Install the package:
+
+```sh
+npm install @swc/anyformat-image
+```
+
+`@swc/anyformat-image` requires Node.js 18 or later.
+
+## Decode a file
+
+With jpeg-js:
+
+```js
+import fs from 'node:fs'
+import jpeg from 'jpeg-js'
+
+const image = jpeg.decode(fs.readFileSync('photo.jpg'))
+console.log(image.width, image.height, image.data.length)
+```
+
+With `@swc/anyformat-image`:
+
+```js
+import { decodeFile } from '@swc/anyformat-image'
+
+const image = await decodeFile('photo.jpg', { formats: ['jpeg'] })
+console.log(image.width, image.height, image.data.length)
+```
+
+`decode` accepts every format that has a decoder, for example PNG.
+`formats: ['jpeg']` makes it reject the other formats, as jpeg-js does. For a
+file that is already in memory, use `decode(buffer)` or `decodeSync(buffer)`.
+
+The result has `width`, `height`, and `data` with 4 bytes for each pixel, as
+the result of jpeg-js has. It also has `info`, with the metadata of the file.
+See [`ImageInfo`](../../api/image#imageinfo).
+
+By default, `decode` applies the EXIF orientation of the file, as browsers
+do. jpeg-js ignores it. To get the pixels of jpeg-js, add
+`orientation: 'ignore'`. See [Decoding](#decoding).
+
+## Encode pixels
+
+With jpeg-js:
+
+```js
+import fs from 'node:fs'
+import jpeg from 'jpeg-js'
+
+const encoded = jpeg.encode({ width, height, data }, 90)
+fs.writeFileSync('output.jpg', encoded.data)
+```
+
+With `@swc/anyformat-image`:
+
+```js
+import fs from 'node:fs/promises'
+import { encode } from '@swc/anyformat-image'
+
+const encoded = await encode(
+  { width, height, data },
+  { format: 'jpeg', quality: 90, chromaSubsampling: '4:4:4' },
+)
+await fs.writeFile('output.jpg', encoded)
+```
+
+`encode` returns the bytes of the file as a `Buffer`, not an object with
+`data`, `width`, and `height`.
+
+The default quality of jpeg-js is 50. The default of `encode` is 80. When you
+call `jpeg.encode` without a quality, set `quality: 50` to keep the same
+quality.
+
+jpeg-js does not subsample the chroma. `encode` uses 4:2:0 by default, so the
+file is smaller and has less color detail. Set
+`chromaSubsampling: '4:4:4'` to get a file of the same size and quality as
+the file of jpeg-js. See [Encoding](#encoding).
+
+The result of `jpeg.decode` is a valid raw image. You can give it to `encode`
+and to the other functions of the package, so you can migrate one step at a
+time:
+
+```js
+import fs from 'node:fs'
+import jpeg from 'jpeg-js'
+import { compareImagesSync, encodeSync } from '@swc/anyformat-image'
+
+const expected = jpeg.decode(fs.readFileSync('expected.jpg'))
+const actual = jpeg.decode(fs.readFileSync('actual.jpg'))
+const png = encodeSync(actual, { format: 'png' })
+const { diffPixels } = compareImagesSync(expected, actual)
+```
+
+## API mapping
+
+| jpeg-js                                          | `@swc/anyformat-image`                                                                      |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `jpeg.decode(buf)`                               | `decodeSync(buf)` or `await decode(buf)`                                                    |
+| `jpeg.decode(fs.readFileSync(path))`             | `decodeFileSync(path)` or `await decodeFile(path)`                                          |
+| Only JPEG input                                  | `formats: ['jpeg']`                                                                         |
+| `useTArray: true`                                | No option. `data` is a `Buffer`, which is a `Uint8Array`                                    |
+| `formatAsRGBA: true` (default)                   | `pixelFormat: 'rgba8'` (default)                                                            |
+| `formatAsRGBA: false`                            | No option. The pixels are always RGBA. Remove every fourth byte to get RGB                  |
+| `colorTransform`                                 | No option. The decoder selects the transform from the file                                  |
+| `tolerantDecoding`                               | No option                                                                                   |
+| `maxResolutionInMP: 100` (default)               | `maxPixels: 100_000_000`. The default of `maxPixels` is 268435456                           |
+| `maxMemoryUsageInMB`                             | `maxPixels`. See [Memory](../../api/image#memory)                                           |
+| `image.exifBuffer`                               | No replacement. The EXIF orientation is in `image.info.orientation`                         |
+| `image.comments`                                 | No replacement                                                                              |
+| `jpeg.encode(image)`                             | `encodeSync(image, { format: 'jpeg', quality: 50, chromaSubsampling: '4:4:4' })`            |
+| `jpeg.encode(image, quality)`                    | `encodeSync(image, { format: 'jpeg', quality, chromaSubsampling: '4:4:4' })`                |
+| `jpeg.encode(...).data`                          | The return value of `encodeSync`, or the resolved value of `encode`                         |
+| `comments` and `exifBuffer` of the encode input  | No replacement. The encoder writes no comments and no EXIF data                             |
+| An error with the message `SOI not found`        | Without `formats`, a PNG file decodes. With `formats: ['jpeg']`, `ERR_UNSUPPORTED_FORMAT`   |
+| An error of a file that is not valid             | An error with `code` `ERR_IMAGE_DECODE`                                                     |
+| `maxResolutionInMP limit exceeded`               | An error with `code` `ERR_IMAGE_LIMIT`                                                      |
+
+jpeg-js throws an `Error` with a message only. The errors of
+`@swc/anyformat-image` have a `code` property. See
+[Errors](../../api/image#errors).
+
+These options of `encode` have no equivalent in jpeg-js:
+
+- `progressive: true` writes a progressive file.
+- `colorType: 'gray'` writes a grayscale file.
+- `background` sets the color that the encoder blends transparent pixels
+  with. See [Encoding](#encoding).
+
+## Decoding
+
+These differences were found with jpeg-js 0.4.4 on 11 files: 3 photos from
+other projects, and 8 files that sharp wrote from one of the photos, for
+example baseline, progressive, grayscale, CMYK, and 4:4:4 and 4:2:0 files.
+For each file that both packages decoded, the stored width and height were
+the same. `decode` used `orientation: 'ignore'` for the pixel comparison.
+
+- **EXIF orientation.** `decode` applies the EXIF orientation by default, so
+  the width and the height can change. For a file with orientation 6, jpeg-js
+  gave 1200 × 800 pixels, and `decode` gave 800 × 1200 pixels. Pass
+  `orientation: 'ignore'` to get the pixels of jpeg-js.
+- **Pixel values.** The two decoders use different IDCT implementations, so
+  a sample can differ by a few values. For the files without chroma
+  subsampling, a sample differed by 4 or less, and by less than 1 on average.
+  For a grayscale file, a sample differed by 1 or less.
+- **Chroma upsampling.** For a file with 4:2:0 subsampling, jpeg-js repeats
+  each chroma sample. The decoder of `@swc/anyformat-image` interpolates
+  between the chroma samples, as libjpeg does. For these files, a sample
+  differed by up to 42, and by less than 1 on average.
+- **CMYK files.** Both packages convert CMYK to RGB. For one CMYK file from
+  sharp, a sample differed by 2 or less.
+- **Other formats.** jpeg-js rejects a file that is not JPEG with
+  `SOI not found`. `decode` decodes every format that has a decoder, for
+  example PNG. Set `formats: ['jpeg']` to reject the other formats.
+- **Incomplete files.** Both packages reject a file that ends before the EOI
+  marker, for example a partly downloaded file. Both packages accept data
+  after the EOI marker.
+
+## Encoding
+
+The encoded bytes are not identical to the bytes of jpeg-js. The table shows
+one 2268 × 1512 photo at quality 80. PSNR compares the decoded file with the
+original pixels. A higher PSNR keeps more detail.
+
+| Encoder                                            | Size    | PSNR     |
+| -------------------------------------------------- | ------- | -------- |
+| jpeg-js, quality 80                                | 279 KiB | 44.78 dB |
+| `encode`, quality 80, `chromaSubsampling: '4:4:4'` | 282 KiB | 44.78 dB |
+| `encode`, quality 80 (4:2:0, the default)          | 200 KiB | 41.74 dB |
+
+At quality 50, 75, 80, and 90, the quantization tables of the two encoders
+were identical. So a quality value of jpeg-js gives the same quality in
+`encode`.
+
+`encode` and jpeg-js also differ in these cases:
+
+- **Quality values.** jpeg-js changes a quality above 100 to 100, and it uses
+  50 for a quality of 0. `encode` accepts only an integer from 1 to 100.
+  Another value fails with `ERR_INVALID_ARG_VALUE`.
+- **Transparent pixels.** jpeg-js ignores the alpha channel. `encode` blends
+  each pixel with the `background` color, white by default. A fully
+  transparent blue pixel is blue in the file of jpeg-js and white in the file
+  of `encode`. To get the colors of jpeg-js, make every pixel opaque before
+  you encode:
+
+  ```js
+  const opaque = Buffer.from(image.data)
+  for (let i = 3; i < opaque.length; i += 4) opaque[i] = 255
+  await encode({ ...image, data: opaque }, { format: 'jpeg', quality: 90 })
+  ```
+
+- **Metadata.** jpeg-js writes the `comments` and the `exifBuffer` of the
+  input. `encode` writes only the `APP0` (JFIF) segment and the image data.
+  When you decode a file and encode it again, the EXIF data and the ICC
+  profile are lost. With `orientation: 'ignore'`, the new file also loses its
+  orientation.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F) with
+Node.js 24.22 and jpeg-js 0.4.4. The calls used the synchronous forms, on one
+thread. Each value is the median of three runs of the median time of the
+operation. The encode input was the decoded 2268 × 1512 photo, at quality 80.
+
+<BenchmarkBars
+  title="Time of each JPEG operation"
+  legend={{ highlight: '@swc/anyformat-image', other: 'jpeg-js 0.4.4' }}
+  groups={[
+    {
+      label: 'Decode 1200 × 800, baseline, 4:2:0',
+      bars: [
+        { label: 'jpeg-js', value: 23.2 },
+        { label: '@swc/anyformat-image', value: 2.4, highlight: true },
+      ],
+    },
+    {
+      label: 'Decode 2268 × 1512, baseline, 4:4:4',
+      bars: [
+        { label: 'jpeg-js', value: 173.1 },
+        { label: '@swc/anyformat-image', value: 12.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Decode 3840 × 2160, progressive, 4:4:4',
+      bars: [
+        { label: 'jpeg-js', value: 689.9 },
+        { label: '@swc/anyformat-image', value: 131.8, highlight: true },
+      ],
+    },
+    {
+      label: 'Encode 2268 × 1512, 4:4:4',
+      bars: [
+        { label: 'jpeg-js', value: 96.0 },
+        { label: "@swc/anyformat-image, '4:4:4'", value: 52.2, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+With the default `chromaSubsampling: '4:2:0'`, the encode took 50.2 ms.
+jpeg-js cannot write a 4:2:0 file.
+
+The asynchronous forms run on the libuv thread pool, so several calls can run
+at the same time. jpeg-js runs on the main thread. Measure with your own
+images if the time matters.

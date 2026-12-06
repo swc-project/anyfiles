@@ -32,6 +32,10 @@ export default defineConfig({
               link: '/guide/node/migrate-from-pngjs-and-pixelmatch',
             },
             {
+              text: 'Migrate from jpeg-js',
+              link: '/guide/node/migrate-from-jpeg-js',
+            },
+            {
               text: 'Migrate from ssim.js',
               link: '/guide/node/migrate-from-ssim-js',
             },

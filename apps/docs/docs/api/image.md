@@ -4,8 +4,9 @@ The image family identifies image formats from the leading bytes of a file.
 For PNG and JPEG, it also reads the metadata, decodes, and encodes. It compares two
 images pixel by pixel with the same results as pixelmatch, calculates the
 structural similarity (SSIM) of two images, and resizes and crops images.
-Together, these functions replace pngjs and pixelmatch. See
-[Migrate from pngjs and pixelmatch](../guide/node/migrate-from-pngjs-and-pixelmatch).
+Together, these functions replace pngjs, jpeg-js, and pixelmatch. See
+[Migrate from pngjs and pixelmatch](../guide/node/migrate-from-pngjs-and-pixelmatch)
+and [Migrate from jpeg-js](../guide/node/migrate-from-jpeg-js).
 
 | Language | Package                | Module                 |
 | -------- | ---------------------- | ---------------------- |
@@ -932,6 +933,10 @@ does not calculate optimized tables, so the file is a few percent larger than
 the file of an encoder that does, for example mozjpeg. It writes the `APP0`
 (JFIF) segment and the image data. It does not write EXIF data or an ICC
 profile.
+
+At the same quality, the encoder uses the same quantization tables as
+jpeg-js. See [Encoding](../guide/node/migrate-from-jpeg-js#encoding) in the
+jpeg-js migration guide.
 
 In Node.js, an option of the other format is an error. For example,
 `{ format: 'png', quality: 80 }` fails with `ERR_INVALID_ARG_VALUE`.
