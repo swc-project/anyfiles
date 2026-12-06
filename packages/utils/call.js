@@ -142,7 +142,8 @@ function wrap(fn, isAsync, prepare, optionsIndex = -1, schema = null, required =
       throw normalizeError(error)
     }
     if (!isAsync) return result
-    return result.catch((error) => {
+    // A function that returns a plain value also gives a promise.
+    return Promise.resolve(result).catch((error) => {
       throw withStack(normalizeError(error), site.stack)
     })
   }
