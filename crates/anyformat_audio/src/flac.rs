@@ -148,6 +148,11 @@ fn read_picture(cx: &mut Context<'_, '_>, offset: u64, len: u64) -> Result<Optio
     // The result keeps the fields, so they count for the limit. The data
     // does not.
     let fields_len = 32 + mime_len + description_len;
+    // A picture whose fields do not fit in the block is invalid, and the
+    // reader skips it.
+    if fields_len > len {
+        return Ok(None);
+    }
     cx.check_limit(fields_len)?;
     let owned;
     let head = if fields_len <= HEAD {
@@ -331,6 +336,18 @@ pub(crate) mod tests {
             let result = read_info(&data, &options);
             assert_eq!(result.is_ok(), ok, "{max_tag_bytes}");
         }
+
+        // A description length larger than the block is not a limit error.
+        let mut bad = 3u32.to_be_bytes().to_vec();
+        bad.extend(0u32.to_be_bytes());
+        bad.extend(u32::MAX.to_be_bytes());
+        let mut data = b"fLaC".to_vec();
+        data.extend(block(0, false, &stream_info(441_000, 0)));
+        data.extend(block(6, false, &bad));
+        data.extend(block(4, true, &comment(&["TITLE=Flac song"])));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.tags[&TagKey::Title], ["Flac song"]);
+        assert!(info.pictures.is_empty());
     }
 
     #[test]
