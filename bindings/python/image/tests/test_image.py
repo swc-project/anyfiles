@@ -25,10 +25,13 @@ from anyformat_image import (
     ssim,
 )
 
-try:
+# The dev group installs scikit-image only on the Python versions that have
+# its wheels (see pyproject.toml). On these versions, a missing reference is
+# an error, not a reason to skip the tests.
+if (3, 11) <= sys.version_info[:2] < (3, 15):
     import numpy as np
     from skimage.metrics import structural_similarity
-except ImportError:  # scikit-image has no wheels for this Python version.
+else:
     np = None  # type: ignore[assignment]
     structural_similarity = None  # type: ignore[assignment]
 
@@ -759,7 +762,7 @@ def test_detect_prefix_len_gives_the_bytes_that_detect_needs() -> None:
 
 
 requires_skimage = pytest.mark.skipif(
-    structural_similarity is None, reason="scikit-image is not installed"
+    structural_similarity is None, reason="scikit-image has no wheels for this Python version"
 )
 
 
