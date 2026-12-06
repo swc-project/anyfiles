@@ -22,7 +22,7 @@ use rayon::prelude::*;
 use crate::codec::DecodeOptions;
 use crate::error::{CompareInput, ImageError};
 use crate::io::ImageInput;
-use crate::raw::{PixelFormat, RawImage, RawImageRef};
+use crate::raw::{PixelFormat, RawImage, RawImageRef, alloc_data};
 
 /// The radius of the Gaussian window: `int(3.5 * 1.5 + 0.5)`, as SciPy
 /// calculates it.
@@ -109,7 +109,14 @@ pub fn ssim(a: RawImageRef<'_>, b: RawImageRef<'_>, map: bool) -> Result<SsimRes
         weights: gaussian_weights(),
     };
     let mut map = if map {
-        Some(RawImage::zeroed(a.width(), a.height(), PixelFormat::Rgba8)?)
+        let mut data = alloc_data(a.width(), a.height(), PixelFormat::Rgba8)?;
+        data.resize(width * height * 4, 0);
+        Some(RawImage::new(
+            a.width(),
+            a.height(),
+            PixelFormat::Rgba8,
+            data,
+        )?)
     } else {
         None
     };
