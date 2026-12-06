@@ -273,8 +273,10 @@ pub fn read_info(
 /// Reads only the ranges that it needs: the headers, the tags, and for Ogg
 /// files the last page. It reads the whole file only for an MP3 file without
 /// a Xing or VBRI header when `options.duration` is
-/// [`DurationMode::Exact`], and for a chained Ogg file. The outer result has the I/O errors, and the
-/// inner result has the errors of [`read_info`].
+/// [`DurationMode::Exact`], for a chained Ogg file, and for an Ogg file with
+/// more than one stream at the start, for example a video stream. A
+/// Skeleton stream does not count. The outer result has the I/O errors, and
+/// the inner result has the errors of [`read_info`].
 pub fn read_info_source<S: ByteSource + ?Sized>(
     source: &mut S,
     options: &ReadInfoOptions,
