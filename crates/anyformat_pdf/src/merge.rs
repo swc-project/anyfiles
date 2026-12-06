@@ -1,5 +1,7 @@
-//! The functions that copy pages to a new page list: [`merge_pdfs`] and
-//! [`select_pages`].
+//! The functions that copy pages to a new page list: [`merge_pdfs`],
+//! [`select_pages`], and [`remove_pages`].
+
+use std::collections::HashSet;
 
 use crate::copy::{PartPlan, Plan, Source, copy_and_write};
 use crate::error::{Error, Result};
@@ -237,6 +239,57 @@ pub fn select_pages(
             return Err(Error::invalid_argument("the selection selects no pages"));
         }
         copy_one(&source, pages, true, options)
+    })
+}
+
+/// Removes the selected pages, and writes the result as a new PDF file.
+///
+/// The other pages keep their order. A page that the selection gives more
+/// than once is removed once. The output keeps all document-level data, as
+/// [`select_pages`] does. A selection that selects no pages changes nothing,
+/// and the copy is written; so does a selection without a page index on a
+/// document with no pages.
+///
+/// # Errors
+///
+/// - [`ErrorKind::InvalidArgument`]: the selection removes every page, a
+///   range has a step of 0, or the write options are not valid.
+/// - [`ErrorKind::PageIndex`]: a page index is not in the document.
+/// - [`ErrorKind::Password`], [`ErrorKind::Unsupported`],
+///   [`ErrorKind::Parse`]: as for [`read_pdf_info`](crate::read_pdf_info).
+///
+/// [`ErrorKind::InvalidArgument`]: crate::ErrorKind::InvalidArgument
+/// [`ErrorKind::PageIndex`]: crate::ErrorKind::PageIndex
+/// [`ErrorKind::Password`]: crate::ErrorKind::Password
+/// [`ErrorKind::Unsupported`]: crate::ErrorKind::Unsupported
+/// [`ErrorKind::Parse`]: crate::ErrorKind::Parse
+pub fn remove_pages(
+    data: &[u8],
+    pages: &[SelectionItem],
+    password: Option<&Password>,
+    options: &WriteOptions,
+) -> Result<Vec<u8>> {
+    resolve_write_params(options, None, &[], None)?;
+    let loaded = load(data, password)?;
+    guard(|| {
+        let source = Source::new(&loaded);
+        let page_count = source.pages.len();
+        let removed: HashSet<usize> = resolve_selection(pages, page_count)?.into_iter().collect();
+        if page_count > 0 && removed.len() == page_count {
+            return Err(Error::invalid_argument(
+                "the selection removes every page of the document",
+            ));
+        }
+        let kept = (0..page_count)
+            .filter(|index| !removed.contains(index))
+            .collect();
+        // `remove_pages` keeps the outline and the page labels of the
+        // remaining pages.
+        let options = CopyOptions {
+            write: options.clone(),
+            ..CopyOptions::default()
+        };
+        copy_one(&source, kept, true, &options)
     })
 }
 
@@ -533,6 +586,71 @@ mod tests {
             None,
         );
         assert_eq!(error.kind(), &ErrorKind::InvalidArgument);
+    }
+
+    #[test]
+    fn removes_pages() {
+        let data = crate::test_pdf::PdfBuilder::new("1.7")
+            .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .object(2, "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>")
+            .object(4, "<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>")
+            .object(5, "<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>")
+            .stream(6, "", b"(page-0) Tj")
+            .stream(7, "", b"(page-1) Tj")
+            .stream(8, "", b"(page-2) Tj")
+            .build("/Root 1 0 R");
+        let remove =
+            |pages: Vec<SelectionItem>| remove_pages(&data, &pages, None, &WriteOptions::default());
+        let contents = |out: &[u8]| -> Vec<Vec<u8>> {
+            let loaded = load(out, None).unwrap();
+            loaded
+                .pages
+                .iter()
+                .map(|page| {
+                    let page = loaded.document.get_dictionary(page.id).unwrap();
+                    let id = page.get(b"Contents").unwrap().as_reference().unwrap();
+                    let stream = loaded.document.get_object(id).unwrap();
+                    stream.as_stream().unwrap().content.clone()
+                })
+                .collect()
+        };
+        let out = remove(vec![SelectionItem::Index(-1)]).unwrap();
+        assert_eq!(contents(&out), [b"(page-0) Tj", b"(page-1) Tj"]);
+        // Duplicates are removed once, and the order stays.
+        let out = remove(vec![SelectionItem::Index(1), SelectionItem::Index(-2)]).unwrap();
+        assert_eq!(contents(&out), [b"(page-0) Tj", b"(page-2) Tj"]);
+        // No pages: the copy is written unchanged.
+        let out = remove(vec![]).unwrap();
+        assert_eq!(contents(&out).len(), 3);
+        let range = SelectionItem::Range(PageRange {
+            start: Some(5),
+            ..PageRange::default()
+        });
+        assert_eq!(contents(&remove(vec![range]).unwrap()).len(), 3);
+        // Every page.
+        let error = remove(all_range()).unwrap_err();
+        assert_eq!(error.kind(), &ErrorKind::InvalidArgument);
+        let error = remove(vec![SelectionItem::Index(3)]).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            &ErrorKind::PageIndex {
+                page: 3,
+                page_count: 3
+            }
+        );
+        // A document without pages.
+        let empty = no_pages();
+        let out = remove_pages(&empty, &all_range(), None, &WriteOptions::default()).unwrap();
+        assert_eq!(page_count(&out), 0);
+        let error = remove_pages(
+            &empty,
+            &[SelectionItem::Index(0)],
+            None,
+            &WriteOptions::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(error.kind(), ErrorKind::PageIndex { .. }));
     }
 
     #[test]
