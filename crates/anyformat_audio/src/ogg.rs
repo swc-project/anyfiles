@@ -1,8 +1,10 @@
 //! Ogg files with Vorbis, Opus, FLAC, or Speex: the header packets of the
 //! first logical stream, and the granule position of its last page.
 
+use crate::PictureMode;
 use crate::info::{Codec, Context, Stream, bitrate};
 use crate::input::{Reader, Result};
+use crate::tags::{ParsedBlock, TagBlockKind};
 use crate::{flac, vorbis};
 
 /// The size of an Ogg page header without its segment table.
@@ -156,17 +158,36 @@ fn last_granule(cx: &mut Context<'_, '_>, serial: u32) -> Result<Option<u64>> {
 
 pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let tags = cx.tags();
-    // The identification header, then the comment header.
-    let (serial, packets) = read_packets(cx, start, |index, _| match index {
-        0 => Some(true),
-        1 if tags => Some(true),
-        _ => None,
+    let pictures = cx.pictures();
+    let mut is_flac = false;
+    let mut last_block = false;
+    let (serial, packets) = read_packets(cx, start, |index, first| {
+        if index == 0 {
+            is_flac = first == 0x7f;
+            return Some(true);
+        }
+        if !tags || last_block {
+            return None;
+        }
+        if !is_flac {
+            // The identification header, then the comment header.
+            return (index == 1).then_some(true);
+        }
+        // Ogg FLAC: one metadata block in each packet, up to the block with
+        // the last-block flag.
+        last_block = first & 0x80 != 0;
+        Some(match first & 0x7f {
+            4 => true,
+            6 => pictures != PictureMode::None,
+            _ => false,
+        })
     })?;
     let Some(first) = packets.first() else {
         return cx.invalid("the first page is not valid");
     };
     let mut stream = Stream::default();
     let mut pre_skip = 0;
+    let mut flac_pictures = Vec::new();
     let second = packets.get(1).map(Vec::as_slice);
     let comment: Option<&[u8]> = if first.starts_with(b"\x01vorbis") {
         let mut reader = Reader::new(first.get(11..).unwrap_or(&[]));
@@ -193,9 +214,19 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         stream.sample_frames = None;
         stream.duration = None;
         stream.duration_exact = false;
-        // The comment packet is a VORBIS_COMMENT metadata block.
-        second
-            .filter(|p| p.first().map(|b| b & 0x7f) == Some(4))
+        for packet in &packets[1..] {
+            if packet.first().map(|b| b & 0x7f) == Some(6)
+                && let Some(picture) = packet
+                    .get(4..)
+                    .and_then(|block| vorbis::picture_block(block, cx.pictures()))
+            {
+                flac_pictures.push(picture);
+            }
+        }
+        // The VORBIS_COMMENT metadata block.
+        packets[1..]
+            .iter()
+            .find(|p| p.first().map(|b| b & 0x7f) == Some(4))
             .and_then(|p| p.get(4..))
     } else if first.starts_with(b"Speex   ") {
         let mut reader = Reader::new(first.get(36..).unwrap_or(&[]));
@@ -213,10 +244,13 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         return cx.invalid("the sample rate is 0");
     }
 
-    if cx.tags()
-        && let Some(comment) = comment
-    {
-        cx.blocks.push(vorbis::parse(comment, cx.pictures()));
+    if cx.tags() && (comment.is_some() || !flac_pictures.is_empty()) {
+        let mut block = match comment {
+            Some(comment) => vorbis::parse(comment, cx.pictures()),
+            None => ParsedBlock::new(TagBlockKind::VorbisComment, None),
+        };
+        block.pictures.extend(flac_pictures);
+        cx.blocks.push(block);
     }
 
     if stream.codec.is_some()
@@ -330,15 +364,30 @@ mod tests {
     fn reads_ogg_flac() {
         let mut head = b"\x7fFLAC\x01\x00\x00\x01fLaC\x00\x00\x00\x22".to_vec();
         head.extend(flac::tests::stream_info(0, 0));
-        let mut tags = vec![0x84, 0, 0, 0];
+        let mut tags = vec![0x04, 0, 0, 0];
         tags.extend(comment(&["ALBUM=Ogg FLAC"]));
+        // A padding block, then a PICTURE block with the last-block flag.
+        let padding = [0x01, 0, 0, 4, 0, 0, 0, 0];
+        let mut picture = vec![0x86, 0, 0, 0];
+        picture.extend(vorbis::tests::picture("image/png", b"PNG data"));
         let mut data = page(0x02, 0, 3, &[&head]);
-        data.extend(page(0, 0, 3, &[&tags]));
+        data.extend(page(0, 0, 3, &[&tags, &padding, &picture]));
         data.extend(page(0x04, 44100, 3, &[&[0; 10]]));
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.codec, Some(Codec::Flac));
         assert_eq!(info.bits_per_sample, Some(16));
         assert_eq!(info.duration, Some(1.0));
+        assert_eq!(info.tags[&TagKey::Album], ["Ogg FLAC"]);
+        assert_eq!(info.pictures.len(), 1);
+        assert_eq!(info.pictures[0].mime_type, "image/png");
+        assert_eq!(info.pictures[0].size, 8);
+
+        let options = ReadInfoOptions {
+            pictures: PictureMode::None,
+            ..ReadInfoOptions::default()
+        };
+        let info = read_info(&data, &options).unwrap();
+        assert!(info.pictures.is_empty());
         assert_eq!(info.tags[&TagKey::Album], ["Ogg FLAC"]);
     }
 
