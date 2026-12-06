@@ -678,10 +678,17 @@ export interface ImageHashInput {
  */
 export declare function hashImage(image: ImageInput, options: HashImageManyOptions): Promise<ImageHash[]>
 export declare function hashImage(image: ImageInput, options: HashImageOptions): Promise<ImageHash>
+export declare function hashImage(
+  image: ImageInput,
+  options: HashImageOptions | HashImageManyOptions,
+): Promise<ImageHash | ImageHash[]>
 /** The synchronous form of `hashImage`. */
 export declare function hashImageSync(image: ImageInput, options: HashImageManyOptions): ImageHash[]
 export declare function hashImageSync(image: ImageInput, options: HashImageOptions): ImageHash
-
+export declare function hashImageSync(
+  image: ImageInput,
+  options: HashImageOptions | HashImageManyOptions,
+): ImageHash | ImageHash[]
 
 /**
  * Returns the number of bits that differ between two hashes: the Hamming
