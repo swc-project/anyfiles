@@ -496,7 +496,7 @@ pub struct FormatSupport {
 
 /// Returns the operations that are available for each format. The public
 /// API exposes the result as the `formatSupport` constant.
-#[napi]
+#[napi(catch_unwind)]
 pub fn list_format_support() -> Vec<FormatSupport> {
     AudioFormat::ALL
         .iter()
@@ -529,7 +529,7 @@ pub const DEFAULT_MAX_TAG_BYTES: u32 = anyformat_audio::DEFAULT_MAX_TAG_BYTES as
 /// A tag that is not valid does not make the function fail: the result keeps
 /// the entries before the problem. A stream header that is not valid fails
 /// with `ERR_AUDIO_DECODE`.
-#[napi]
+#[napi(catch_unwind)]
 pub fn read_audio_info_sync(
     env: Env,
     data: &[u8],
@@ -572,14 +572,14 @@ impl Task for ReadAudioInfoTask {
 /// A tag that is not valid does not make the function fail: the result keeps
 /// the entries before the problem. A stream header that is not valid fails
 /// with `ERR_AUDIO_DECODE`.
-#[napi(ts_return_type = "Promise<AudioInfo>")]
+#[napi(catch_unwind, ts_return_type = "Promise<AudioInfo>")]
 pub fn read_audio_info(
     env: Env,
     data: Uint8Array,
     options: Option<ReadAudioInfoOptions>,
-) -> Result<AsyncTask<ReadAudioInfoTask>> {
+) -> Result<AsyncTask<PanicSafe<ReadAudioInfoTask>>> {
     let options = sync_result(&env, ReadAudioInfoOptions::to_core(options))?;
-    Ok(AsyncTask::new(ReadAudioInfoTask {
+    Ok(async_task(ReadAudioInfoTask {
         data: data.to_vec(),
         options,
     }))
@@ -588,7 +588,7 @@ pub fn read_audio_info(
 /// Reads the properties of the audio stream and the tags of the audio file
 /// at `path`. Reads only the byte ranges that it needs: the headers, the
 /// tags, and for Ogg files the last page.
-#[napi]
+#[napi(catch_unwind)]
 pub fn read_audio_info_file_sync(
     env: Env,
     path: String,
@@ -631,12 +631,12 @@ impl Task for ReadAudioInfoFileTask {
 /// Reads the properties of the audio stream and the tags of the audio file
 /// at `path` on the thread pool. Reads only the byte ranges that it needs:
 /// the headers, the tags, and for Ogg files the last page.
-#[napi(ts_return_type = "Promise<AudioInfo>")]
+#[napi(catch_unwind, ts_return_type = "Promise<AudioInfo>")]
 pub fn read_audio_info_file(
     env: Env,
     path: String,
     options: Option<ReadAudioInfoOptions>,
-) -> Result<AsyncTask<ReadAudioInfoFileTask>> {
+) -> Result<AsyncTask<PanicSafe<ReadAudioInfoFileTask>>> {
     let options = sync_result(&env, ReadAudioInfoOptions::to_core(options))?;
-    Ok(AsyncTask::new(ReadAudioInfoFileTask { path, options }))
+    Ok(async_task(ReadAudioInfoFileTask { path, options }))
 }
