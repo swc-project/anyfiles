@@ -57,9 +57,9 @@ pub(crate) struct ParseOptions {
     pub(crate) max_tag_bytes: u64,
 }
 
-/// The error of [`parse`]: the decompressed data of a frame is larger than
-/// [`ParseOptions::max_tag_bytes`]. Has the size of the data that the
-/// parser decompressed before it stopped.
+/// The error of [`parse`]: the decompressed data of the frames of the tag
+/// is larger than [`ParseOptions::max_tag_bytes`]. Has the size of the
+/// data that the parser decompressed before it stopped.
 #[derive(Debug, PartialEq)]
 pub(crate) struct TooLarge(pub(crate) u64);
 
@@ -70,19 +70,28 @@ pub(crate) fn parse(
     data: &[u8],
     options: ParseOptions,
 ) -> std::result::Result<Option<ParsedBlock>, TooLarge> {
-    let mut too_large = None;
-    let parsed = parse_frames(data, options, &mut too_large);
+    let mut budget = Budget {
+        left: options.max_tag_bytes,
+        too_large: None,
+    };
+    let parsed = parse_frames(data, options, &mut budget);
+    let too_large = budget.too_large;
     match too_large {
         Some(size) => Err(TooLarge(size)),
         None => Ok(parsed),
     }
 }
 
-fn parse_frames(
-    data: &[u8],
-    options: ParseOptions,
-    too_large: &mut Option<u64>,
-) -> Option<ParsedBlock> {
+/// The decompressed bytes that the frames of a tag can still use. All the
+/// frames share one budget, so that a small tag cannot fill the memory
+/// with many compressed frames.
+struct Budget {
+    left: u64,
+    /// The size of the decompressed data when the budget ran out.
+    too_large: Option<u64>,
+}
+
+fn parse_frames(data: &[u8], options: ParseOptions, budget: &mut Budget) -> Option<ParsedBlock> {
     tag_len(data)?;
     let major = data[3];
     let flags = data[5];
@@ -146,8 +155,8 @@ fn parse_frames(
         } else {
             [header[8], header[9]]
         };
-        let Some(frame) = frame_data(major, flags, tag_unsync, frame, options, too_large) else {
-            if too_large.is_some() {
+        let Some(frame) = frame_data(major, flags, tag_unsync, frame, budget) else {
+            if budget.too_large.is_some() {
                 return None;
             }
             continue;
@@ -191,15 +200,14 @@ fn frame_size_v4(body: &[u8], pos: usize) -> Option<usize> {
 
 /// Removes the extra data of the frame flags and reverses the
 /// unsynchronisation and the compression. Returns `None` for an encrypted
-/// frame or data that is not valid, and sets `too_large` when the
-/// decompressed data is larger than the limit.
+/// frame or data that is not valid, and sets `budget.too_large` when the
+/// decompressed data is larger than the budget.
 fn frame_data<'a>(
     major: u8,
     flags: [u8; 2],
     tag_unsync: bool,
     frame: &'a [u8],
-    options: ParseOptions,
-    too_large: &mut Option<u64>,
+    budget: &mut Budget,
 ) -> Option<Cow<'a, [u8]>> {
     let format = flags[1];
     let (compressed, encrypted, mut skip, unsync) = match major {
@@ -235,13 +243,15 @@ fn frame_data<'a>(
     if compressed {
         let mut out = Vec::new();
         flate2::read::ZlibDecoder::new(&data[..])
-            .take(options.max_tag_bytes.saturating_add(1))
+            .take(budget.left.saturating_add(1))
             .read_to_end(&mut out)
             .ok()?;
-        if out.len() as u64 > options.max_tag_bytes {
-            *too_large = Some(out.len() as u64);
+        let len = out.len() as u64;
+        if len > budget.left {
+            budget.too_large = Some(len);
             return None;
         }
+        budget.left -= len;
         data = Cow::Owned(out);
     }
     Some(data)
@@ -678,7 +688,7 @@ pub(crate) mod tests {
         data.extend(&compressed);
         let mut f = frame(4, "TIT2", &data);
         f[9] = 0x08 | 0x01;
-        let data = tag(4, &[f], 0);
+        let data = tag(4, &[f.clone()], 0);
         let parsed = parse(&data, OPTIONS).unwrap().unwrap();
         assert_eq!(parsed.tags[&TagKey::Title], ["Compressed title"]);
 
@@ -693,6 +703,16 @@ pub(crate) mod tests {
             ..OPTIONS
         };
         assert!(parse(&data, exact).is_ok());
+
+        // The frames of a tag share the limit.
+        let data = tag(4, &[f.clone(), f], 0);
+        assert!(parse(&data, exact).is_err());
+        let both = ParseOptions {
+            max_tag_bytes: text.len() as u64 * 2,
+            ..OPTIONS
+        };
+        let parsed = parse(&data, both).unwrap().unwrap();
+        assert_eq!(parsed.tags[&TagKey::Title].len(), 2);
     }
 
     #[test]
