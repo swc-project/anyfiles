@@ -682,12 +682,20 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
 
 fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader) -> Result<ParsedBlock> {
     let mut parsed = ParsedBlock::new(TagBlockKind::Mp4Ilst, None);
+    // The tag limit applies to the whole block: the bytes of the values and
+    // the free-form names that the reader keeps. A picture has its own
+    // limit.
+    let mut used = 0u64;
     for item in children(cx, ilst.body, ilst.end)? {
         let boxes = children(cx, item.body, item.end)?;
         let key = if &item.kind == b"----" {
-            let text = |cx: &mut Context<'_, '_>, kind: &[u8; 4]| -> Result<String> {
+            let mut text = |cx: &mut Context<'_, '_>, kind: &[u8; 4]| -> Result<String> {
                 Ok(match find(&boxes, kind) {
-                    Some(b) => utf8(read_body(cx, &b)?.get(4..).unwrap_or(&[])),
+                    Some(b) => {
+                        used = used.saturating_add(b.end - b.body);
+                        cx.check_limit(used)?;
+                        utf8(read_body(cx, &b)?.get(4..).unwrap_or(&[]))
+                    }
                     None => String::new(),
                 })
             };
@@ -711,6 +719,8 @@ fn read_ilst(cx: &mut Context<'_, '_>, ilst: &BoxHeader) -> Result<ParsedBlock> 
                 }
                 continue;
             }
+            used = used.saturating_add(value_len);
+            cx.check_limit(used)?;
             let value = cx.read_tag(value_start, value_len)?;
             if let Some(text) = decode_value(&item.kind, type_code, &value) {
                 map(&mut parsed, &key, &text);
@@ -966,6 +976,30 @@ mod tests {
             assert_eq!(info.pictures[0].mime_type, "image/jpeg");
             assert_eq!(info.pictures[0].size, 8);
         }
+    }
+
+    #[test]
+    fn limits_the_size_of_the_tag_block() {
+        let items = [
+            mp4_box(b"\xa9nam", &data_box(1, b"0123456789")),
+            mp4_box(b"\xa9ART", &data_box(1, b"0123456789")),
+        ];
+        let data = file(&items, true);
+        let options = |max_tag_bytes| ReadInfoOptions {
+            max_tag_bytes,
+            ..ReadInfoOptions::default()
+        };
+        // Each value fits in the limit, but the two values do not.
+        let err = read_info(&data, &options(15)).unwrap_err();
+        assert_eq!(err.code(), "ERR_AUDIO_LIMIT");
+        assert!(read_info(&data, &options(20)).is_ok());
+        // The free-form names count too.
+        let mut freeform = mp4_box(b"mean", &[b"\0\0\0\0".as_slice(), &[b'x'; 20]].concat());
+        freeform.extend(mp4_box(b"name", b"\0\0\0\0ISRC"));
+        freeform.extend(data_box(1, b"1"));
+        let data = file(&[mp4_box(b"----", &freeform)], true);
+        let err = read_info(&data, &options(20)).unwrap_err();
+        assert_eq!(err.code(), "ERR_AUDIO_LIMIT");
     }
 
     #[test]
