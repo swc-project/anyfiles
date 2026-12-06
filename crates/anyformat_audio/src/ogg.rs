@@ -18,6 +18,7 @@ const TAIL_LENS: [u64; 2] = [64 * 1024, 1024 * 1024];
 #[derive(Debug)]
 struct Page {
     header_type: u8,
+    granule: u64,
     serial: u32,
     /// The lacing values.
     segments: Vec<u8>,
@@ -48,7 +49,7 @@ fn parse_page_header(data: &[u8]) -> Option<(u8, u64, u32, usize)> {
 
 fn read_page(cx: &mut Context<'_, '_>, offset: u64) -> Result<Option<Page>> {
     let data = cx.input.peek(offset, PAGE_HEADER_LEN + 255)?;
-    let Some((header_type, _, serial, count)) = parse_page_header(data) else {
+    let Some((header_type, granule, serial, count)) = parse_page_header(data) else {
         return Ok(None);
     };
     let Some(segments) = data.get(PAGE_HEADER_LEN..PAGE_HEADER_LEN + count) else {
@@ -56,6 +57,7 @@ fn read_page(cx: &mut Context<'_, '_>, offset: u64) -> Result<Option<Page>> {
     };
     Ok(Some(Page {
         header_type,
+        granule,
         serial,
         segments: segments.to_vec(),
         body: offset + (PAGE_HEADER_LEN + count) as u64,
@@ -133,27 +135,107 @@ fn read_packets(
     Ok((serial.unwrap_or(0), packets))
 }
 
-/// Returns the granule position of the last page of the stream `serial`.
-fn last_granule(cx: &mut Context<'_, '_>, serial: u32) -> Result<Option<u64>> {
+/// Returns the granule position of the last page of the stream `serial`,
+/// and the serial number of the last page of the file.
+fn last_granule(cx: &mut Context<'_, '_>, serial: u32) -> Result<(Option<u64>, Option<u32>)> {
     let len = cx.input.len();
+    let mut last_serial = None;
     for tail in TAIL_LENS {
         let start = len.saturating_sub(tail);
         let data = cx.input.read(start, len - start)?;
         let mut end = data.len();
         while let Some(i) = data[..end].windows(4).rposition(|w| w == b"OggS") {
             end = i;
-            if let Some((_, granule, page_serial, _)) = parse_page_header(&data[i..])
-                && page_serial == serial
-                && granule != u64::MAX
-            {
-                return Ok(Some(granule));
+            if let Some((_, granule, page_serial, _)) = parse_page_header(&data[i..]) {
+                last_serial.get_or_insert(page_serial);
+                if page_serial == serial && granule != u64::MAX {
+                    return Ok((Some(granule), last_serial));
+                }
             }
         }
         if start == 0 {
             break;
         }
     }
-    Ok(None)
+    Ok((None, last_serial))
+}
+
+/// The audio stream of one link of a chained file. A link is a group of
+/// streams that begin together; the links follow each other.
+#[derive(Debug)]
+struct Link {
+    serial: u32,
+    sample_rate: u32,
+    pre_skip: u64,
+    /// The granule position of the last page of the stream.
+    granule: u64,
+}
+
+impl Link {
+    fn sample_frames(&self) -> u64 {
+        self.granule.saturating_sub(self.pre_skip)
+    }
+}
+
+/// Returns the sample rate and the pre-skip of an identification header.
+fn link_header(header: &[u8]) -> Option<(u32, u64)> {
+    let le32 = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(header.get(at..at + 4)?.try_into().ok()?))
+    };
+    let (rate, pre_skip) = if header.starts_with(b"\x01vorbis") {
+        (le32(12)?, 0)
+    } else if header.starts_with(b"OpusHead") {
+        let pre_skip = u16::from_le_bytes(header.get(10..12)?.try_into().ok()?);
+        (48_000, u64::from(pre_skip))
+    } else if header.starts_with(b"\x7fFLAC") {
+        (flac::StreamInfo::parse(header.get(17..)?)?.sample_rate, 0)
+    } else if header.starts_with(b"Speex   ") {
+        (le32(36)?, 0)
+    } else {
+        return None;
+    };
+    (rate > 0).then_some((rate, pre_skip))
+}
+
+/// Reads the page headers from `start` to the end, and returns the audio
+/// stream of each link. Reads the whole file, so use it only for a file
+/// that is chained.
+fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
+    let mut links: Vec<Link> = Vec::new();
+    let mut offset = start;
+    let mut in_group = false;
+    let mut group_has_audio = false;
+    while let Some(page) = read_page(cx, offset)? {
+        offset = page.end();
+        if page.header_type & 0x02 != 0 {
+            // A beginning-of-stream page. The first one after other pages
+            // starts a new link.
+            if !in_group {
+                in_group = true;
+                group_has_audio = false;
+            }
+            if !group_has_audio
+                && let Some((sample_rate, pre_skip)) = link_header(cx.input.peek(page.body, 64)?)
+            {
+                links.push(Link {
+                    serial: page.serial,
+                    sample_rate,
+                    pre_skip,
+                    granule: 0,
+                });
+                group_has_audio = true;
+            }
+            continue;
+        }
+        in_group = false;
+        if let Some(link) = links.last_mut()
+            && link.serial == page.serial
+            && page.granule != u64::MAX
+        {
+            link.granule = page.granule;
+        }
+    }
+    Ok(links)
 }
 
 pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
@@ -253,10 +335,33 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         cx.blocks.push(block);
     }
 
-    if stream.codec.is_some()
-        && let Some(granule) = last_granule(cx, serial)?
-    {
-        stream.set_sample_frames(granule.saturating_sub(pre_skip));
+    if stream.codec.is_some() {
+        let (granule, last_serial) = last_granule(cx, serial)?;
+        // The last page of a chained file is in another stream. The last
+        // page of a file with a video stream can also be in another stream.
+        let links = if last_serial.is_some_and(|s| s != serial) {
+            chain_links(cx, start)?
+        } else {
+            Vec::new()
+        };
+        if links.len() > 1 {
+            if links
+                .iter()
+                .all(|l| Some(l.sample_rate) == stream.sample_rate)
+            {
+                stream.set_sample_frames(links.iter().map(Link::sample_frames).sum());
+            } else {
+                let seconds = links
+                    .iter()
+                    .map(|l| l.sample_frames() as f64 / f64::from(l.sample_rate))
+                    .sum();
+                stream.set_estimated_duration(seconds);
+            }
+        } else if let Some(granule) = granule {
+            stream.set_sample_frames(granule.saturating_sub(pre_skip));
+        }
+    }
+    if stream.duration.is_some() {
         // The average bitrate of the whole file.
         let nominal = stream.bitrate.take();
         stream.set_bitrate_from_size(cx.input.len().saturating_sub(start));
@@ -389,6 +494,35 @@ mod tests {
         let info = read_info(&data, &options).unwrap();
         assert!(info.pictures.is_empty());
         assert_eq!(info.tags[&TagKey::Album], ["Ogg FLAC"]);
+    }
+
+    #[test]
+    fn reads_chained_files() {
+        // Two Opus links: 3 seconds, then 2 seconds with a pre-skip of 100.
+        let mut data = opus_file();
+        let mut head = b"OpusHead\x01\x01".to_vec();
+        head.extend(100u16.to_le_bytes());
+        head.extend([0; 7]);
+        data.extend(page(0x02, 0, 9, &[&head]));
+        data.extend(page(0, 0, 9, &[b"OpusTags\0\0\0\0\0\0\0\0"]));
+        data.extend(page(0x04, 48_000 * 2 + 100, 9, &[&[0; 100]]));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.sample_frames, Some(48_000 * 5));
+        assert_eq!(info.duration, Some(5.0));
+        assert_eq!(info.bitrate, bitrate(data.len() as f64 * 8.0 / 5.0));
+        // The tags of the first link.
+        assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
+
+        // A Vorbis link at another sample rate: the duration is not exact.
+        let mut ident = b"\x01vorbis\0\0\0\0\x01".to_vec();
+        ident.extend(24_000u32.to_le_bytes());
+        ident.extend([0; 16]);
+        data.extend(page(0x02, 0, 10, &[&ident]));
+        data.extend(page(0x04, 24_000, 10, &[&[0; 10]]));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.sample_frames, None);
+        assert_eq!(info.duration, Some(6.0));
+        assert!(!info.duration_exact);
     }
 
     #[test]

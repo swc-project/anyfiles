@@ -385,7 +385,9 @@ result of [`readAudioInfo`](#readaudioinfo) on the bytes of the file, but the
 function reads only the byte ranges that it needs: the headers and the tags,
 and for an Ogg file, the last page. The size of the audio data does not change
 the time of the call. The function reads the whole file only for an MP3 file
-without a Xing or VBRI header when `duration` is `'exact'`.
+without a Xing or VBRI header when `duration` is `'exact'`, and for a chained
+Ogg file: a file with streams one after the other. The duration of a chained
+file is the sum of the durations of its streams.
 
 ### Node.js
 
