@@ -142,6 +142,7 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
     let Some((version, channels, mut sample_size, rate)) = fields else {
         return entry;
     };
+    let mut lpcm_flags = None;
     entry.channels = Some(channels);
     entry.sample_rate = Some(rate).filter(|&r| r > 0);
     let mut children_offset = 28;
@@ -158,10 +159,12 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
                 }
                 entry.channels = u16::try_from(channels).ok();
             }
-            // The bits of each channel of uncompressed audio.
+            // The bits of each channel of uncompressed audio, then the
+            // format flags of lpcm.
             if let Some(bits) = reader.skip(4).and_then(|()| reader.u32_be()) {
                 sample_size = u16::try_from(bits).unwrap_or(0);
             }
+            lpcm_flags = reader.u32_be();
             children_offset += 36;
         }
         _ => {}
@@ -178,6 +181,11 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
         b"ulaw" => Some(Codec::Ulaw),
         _ => None,
     };
+    // The flag kLinearPCMFormatFlagIsFloat (bit 0) of the lpcm format
+    // flags marks floating-point samples.
+    if &kind == b"lpcm" && lpcm_flags.is_some_and(|f| f & 1 != 0) {
+        entry.codec = Some(Codec::PcmFloat);
+    }
     // The type of these QuickTime formats sets the sample size. The sample
     // size field of their sample entry can have the placeholder value 16.
     match &kind {
@@ -1014,6 +1022,35 @@ mod tests {
         assert_eq!(fpcm.bits_per_sample, Some(32));
         // AAC has no bit depth.
         assert_eq!(entry(b"mp4a", 16, &[]).bits_per_sample, None);
+        // A version 2 lpcm entry: the bits of each channel and the format
+        // flags come after the sample rate and the channel count.
+        let lpcm = |bits: u32, flags: u32| {
+            let mut body = vec![0; 8];
+            body.extend(2u16.to_be_bytes());
+            body.extend([0; 6]);
+            body.extend(3u16.to_be_bytes());
+            body.extend(16u16.to_be_bytes());
+            body.extend([0xff, 0xfe, 0, 0]);
+            body.extend(0x0001_0000u32.to_be_bytes());
+            body.extend(72u32.to_be_bytes());
+            body.extend(192_000f64.to_bits().to_be_bytes());
+            body.extend(6u32.to_be_bytes());
+            body.extend(0x7f00_0000u32.to_be_bytes());
+            body.extend(bits.to_be_bytes());
+            body.extend(flags.to_be_bytes());
+            body.extend([0; 8]);
+            let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+            stsd.extend(mp4_box(b"lpcm", &body));
+            sample_entry(&stsd)
+        };
+        let float = lpcm(32, 0x09);
+        assert_eq!(float.codec, Some(Codec::PcmFloat));
+        assert_eq!(float.bits_per_sample, Some(32));
+        assert_eq!(float.sample_rate, Some(192_000));
+        assert_eq!(float.channels, Some(6));
+        let int = lpcm(24, 0x0c);
+        assert_eq!(int.codec, Some(Codec::Pcm));
+        assert_eq!(int.bits_per_sample, Some(24));
     }
 
     #[test]
