@@ -57,6 +57,21 @@ AUDIO_SAMPLES = {
 }
 
 
+# The PDF files. "Pro Git" (2nd edition) by Scott Chacon and Ben Straub
+# (CC BY-NC-SA 3.0), 501 pages, from the release 2.1.450 of progit2. The
+# TraceMonkey paper, 14 pages, from the test files of pdf.js (Apache-2.0).
+PDF_FILES = {
+    "progit.pdf": (
+        "https://github.com/progit/progit2/releases/download/2.1.450/progit.pdf",
+        "403f4051cdca2c585361d85f6e87d5dd87d8c544fc91dced007711babe81e8ef",
+    ),
+    "tracemonkey.pdf": (
+        "https://raw.githubusercontent.com/mozilla/pdf.js/b2e1cb14d05866fd5a59d0b06bac549b76d82e50/test/pdfs/tracemonkey.pdf",
+        "3662ff519e485810520552bf301d8c3b2b917fd2f83303f4965d7abed367e113",
+    ),
+}
+
+
 def download(url: str, path: Path, sha256: str) -> None:
     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
         return
@@ -163,11 +178,17 @@ def audio() -> None:
         download(base + urllib.parse.quote(path), INPUTS / "audio" / name, sha256)
 
 
+def pdfs() -> None:
+    for name, (url, sha256) in PDF_FILES.items():
+        download(url, INPUTS / "pdf" / name, sha256)
+
+
 def main() -> None:
     photos()
     ssim_pair()
     screenshots()
     audio()
+    pdfs()
 
 
 if __name__ == "__main__":

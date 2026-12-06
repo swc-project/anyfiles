@@ -6,17 +6,20 @@
 [project]
 name = "anyformat-benchmarks"
 version = "0"
-description = "Comparison benchmarks of anyformat-image and anyformat-audio against other Python packages"
+description = "Comparison benchmarks of the anyformat bindings against other Python packages"
 requires-python = ">=3.12"
 dependencies = [
     "anyformat-audio",
     "anyformat-image",
+    "anyformat-pdf",
     # The packages that the migration guides compare. Pin the versions that
     # the guides name.
     "imagehash==4.3.2",
     "mutagen==1.48.1",
     "pillow==13.0.0",
     "pixelmatch==0.4.0",
+    "pymupdf==2.2",
+    "pypdf==7.2.0",
     "pypng==0.20220715.0",
     "scikit-image==0.26.0",
     "tinytag==2.3.2",
@@ -31,3 +34,4 @@ package = false
 # sure that the measured module is a release build.
 anyformat-audio = { path = "../../bindings/python/audio", editable = false }
 anyformat-image = { path = "../../bindings/python/image", editable = false }
+anyformat-pdf = { path = "../../bindings/python/pdf", editable = false }

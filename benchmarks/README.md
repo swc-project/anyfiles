@@ -9,9 +9,11 @@ measure the crates only, and CodSpeed runs them in CI.
 | --------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `node/jpeg-js.mjs`                | jpeg-js                                  | [Migrate from jpeg-js](../apps/docs/docs/guide/node/migrate-from-jpeg-js.mdx)                                     |
 | `node/music-metadata.mjs`         | music-metadata                           | [Migrate from music-metadata](../apps/docs/docs/guide/node/migrate-from-music-metadata.mdx)                       |
+| `node/pdf-lib.mjs`                | pdf-lib and pdf-merger-js                | [Migrate from pdf-lib](../apps/docs/docs/guide/node/migrate-from-pdf-lib.mdx), [Migrate from pdf-merger-js](../apps/docs/docs/guide/node/migrate-from-pdf-merger-js.mdx) |
 | `node/pngjs-pixelmatch.mjs`       | pngjs and pixelmatch                     | [Migrate from pngjs and pixelmatch](../apps/docs/docs/guide/node/migrate-from-pngjs-and-pixelmatch.mdx)           |
 | `node/ssim-js.mjs`                | ssim.js 5 and 3                          | [Migrate from ssim.js](../apps/docs/docs/guide/node/migrate-from-ssim-js.mdx)                                     |
 | `python/bench_imagehash.py`       | imagehash and Pillow                     | [Migrate from imagehash](../apps/docs/docs/guide/python/migrate-from-imagehash.mdx), the image README             |
+| `python/bench_pdf.py`             | pypdf and PyMuPDF                        | [Migrate from pypdf](../apps/docs/docs/guide/python/migrate-from-pypdf.mdx), [Migrate from PyMuPDF](../apps/docs/docs/guide/python/migrate-from-pymupdf.mdx) |
 | `python/bench_pixelmatch.py`      | pixelmatch-py, Pillow, and pypng         | [Migrate from pixelmatch-py](../apps/docs/docs/guide/python/migrate-from-pixelmatch-py.mdx), the image README     |
 | `python/bench_scikit_image.py`    | the SSIM of scikit-image                 | [Migrate SSIM from scikit-image](../apps/docs/docs/guide/python/migrate-from-scikit-image.mdx), the image README  |
 | `python/bench_tinytag.py`         | tinytag and mutagen                      | [Migrate from tinytag](../apps/docs/docs/guide/python/migrate-from-tinytag.mdx), the mutagen guide, the audio README |
@@ -24,9 +26,10 @@ README" is `bindings/python/audio/README.md`.
 You need Node.js 22 or later, pnpm, uv, and a Rust toolchain. Run the
 commands from the repository root.
 
-1. Make the input files. The script downloads a photo and audio samples, and
-   makes the other images with Pillow. It checks the SHA-256 of each
-   download. The files go to `benchmarks/inputs`, which Git ignores.
+1. Make the input files. The script downloads a photo, audio samples, and
+   PDF files, and makes the other images with Pillow. It checks the SHA-256
+   of each download. The files go to `benchmarks/inputs`, which Git
+   ignores.
 
    ```sh
    uv run --project benchmarks/python python benchmarks/python/prepare_inputs.py
@@ -37,19 +40,22 @@ commands from the repository root.
 
    ```sh
    pnpm install
-   pnpm turbo run build --filter=@swc/anyformat-image --filter=@swc/anyformat-audio
+   pnpm turbo run build --filter=@swc/anyformat-image --filter=@swc/anyformat-audio --filter=@swc/anyformat-pdf
    pnpm --filter @swc/anyformat-benchmarks run jpeg-js
    pnpm --filter @swc/anyformat-benchmarks run music-metadata
+   pnpm --filter @swc/anyformat-benchmarks run pdf-lib
    pnpm --filter @swc/anyformat-benchmarks run pngjs-pixelmatch
    pnpm --filter @swc/anyformat-benchmarks run ssim-js
    ```
 
-3. Run the Python benchmarks. uv builds `anyformat-image` and
-   `anyformat-audio` from the local source as release wheels.
+3. Run the Python benchmarks. uv builds `anyformat-image`,
+   `anyformat-audio`, and `anyformat-pdf` from the local source as release
+   wheels.
 
    ```sh
    cd benchmarks/python
    uv run python bench_imagehash.py
+   uv run python bench_pdf.py
    uv run python bench_pixelmatch.py
    uv run python bench_scikit_image.py
    uv run python bench_tinytag.py
@@ -65,7 +71,10 @@ run one script at a time.
   least 5 times, after 2 calls that are not measured, and takes the median
   time of one call. The cases of a group run in turns, 5 times. The result is
   the median of the 5 runs. pixelmatch-py takes more than a second for each
-  call, so it has 3 runs of at least 3 calls.
+  call, so it has 3 runs of at least 3 calls. The thread pool group of
+  `bench_pdf.py` has 3 runs of at least 3 calls for the same reason.
+- `measureAsync` in `node/measure.mjs` uses the same method for functions
+  that return a promise. It waits for each call before the next call.
 - The audio scripts read each of the 22 files 50 times in each run and give
   the mean time for each file. The result is the median of 5 runs.
 - "One thread" is the time with `RAYON_NUM_THREADS=1`. The thread pool reads
@@ -82,11 +91,14 @@ run one script at a time.
 | `astronaut-1920x1080*.png`                   | The astronaut photo of `skimage.data` (public domain), enlarged, and a copy at JPEG quality 30 | ssim.js, scikit-image           |
 | `screenshot-a.png`, `screenshot-b.png`       | A synthetic screenshot with text and boxes, and a changed copy      | pngjs and pixelmatch, pixelmatch-py |
 | `audio/*`                                    | 22 test samples of [music-metadata](https://github.com/Borewit/music-metadata) 13.0.5 (MIT) | music-metadata, tinytag         |
+| `pdf/progit.pdf`                             | [Pro Git](https://github.com/progit/progit2/releases/tag/2.1.450) by Scott Chacon and Ben Straub (CC BY-NC-SA 3.0), 501 pages, release 2.1.450 | pdf-lib, pdf-merger-js, pypdf, PyMuPDF |
+| `pdf/tracemonkey.pdf`                        | The TraceMonkey paper, 14 pages, a test file of [pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0) | pdf-lib, pdf-merger-js, pypdf, PyMuPDF |
 
 ## Dependencies
 
 - `node` is a private package of the pnpm workspace. It uses the local
-  `@swc/anyformat-image` and `@swc/anyformat-audio` through `workspace:*`.
+  `@swc/anyformat-image`, `@swc/anyformat-audio`, and `@swc/anyformat-pdf`
+  through `workspace:*`.
 - `python` is a uv project with its own `uv.lock`. It is not a member of the
   uv workspace in the repository root, so its dependencies do not change
   the lock file of the bindings. It needs Python 3.12 or later, because the

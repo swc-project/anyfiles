@@ -68,6 +68,33 @@ export function measure(cases, { runs = 5, minCalls = 5, minMs = 500, warmup = 2
   return Object.fromEntries(Object.entries(results).map(([name, values]) => [name, median(values)]))
 }
 
+async function runOnceAsync(fn, { minCalls, minMs, warmup }) {
+  for (let i = 0; i < warmup; i++) await fn()
+  const times = []
+  const start = performance.now()
+  while (times.length < minCalls || performance.now() - start < minMs) {
+    const t = performance.now()
+    await fn()
+    times.push(performance.now() - t)
+  }
+  return median(times)
+}
+
+/**
+ * Return the median time of one call of each case in milliseconds, as
+ * `measure` does. Each case can return a promise. The next call starts after
+ * the promise is fulfilled.
+ */
+export async function measureAsync(cases, { runs = 5, minCalls = 5, minMs = 500, warmup = 2 } = {}) {
+  const results = Object.fromEntries(Object.keys(cases).map((name) => [name, []]))
+  for (let run = 0; run < runs; run++) {
+    for (const [name, fn] of Object.entries(cases)) {
+      results[name].push(await runOnceAsync(fn, { minCalls, minMs, warmup }))
+    }
+  }
+  return Object.fromEntries(Object.entries(results).map(([name, values]) => [name, median(values)]))
+}
+
 /**
  * Run `script` again with `RAYON_NUM_THREADS=1` and return its results.
  *

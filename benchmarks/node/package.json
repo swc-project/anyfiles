@@ -6,14 +6,18 @@
   "scripts": {
     "jpeg-js": "node jpeg-js.mjs",
     "music-metadata": "node music-metadata.mjs",
+    "pdf-lib": "node pdf-lib.mjs",
     "pngjs-pixelmatch": "node pngjs-pixelmatch.mjs",
     "ssim-js": "node ssim-js.mjs"
   },
   "devDependencies": {
     "@swc/anyformat-audio": "workspace:*",
     "@swc/anyformat-image": "workspace:*",
+    "@swc/anyformat-pdf": "workspace:*",
     "jpeg-js": "0.4.4",
     "music-metadata": "13.0.5",
+    "pdf-lib": "1.17.1",
+    "pdf-merger-js": "5.1.2",
     "pixelmatch": "8.0.0",
     "pngjs": "7.0.0",
     "ssim.js": "5.0.1",
