@@ -199,10 +199,15 @@ fn encode_error(message: String) -> ImageError {
 fn jpeg_decoder(data: &[u8]) -> JpegDecoder<ZCursor<&[u8]>> {
     // The callers check the pixel limit, so allow every size that the
     // format can store.
+    //
+    // The output is RGB, and `decode` adds the alpha. `zune-jpeg` 0.5.15
+    // converts only YCbCr and grayscale to RGBA correctly: it cannot convert
+    // RGB to RGBA, and it writes CMYK and YCCK with 3 bytes for each RGBA
+    // pixel.
     let options = ZuneOptions::default()
         .set_max_width(usize::from(u16::MAX))
         .set_max_height(usize::from(u16::MAX))
-        .jpeg_set_out_colorspace(ColorSpace::RGBA);
+        .jpeg_set_out_colorspace(ColorSpace::RGB);
     JpegDecoder::new_with_options(ZCursor::new(data), options)
 }
 
@@ -353,13 +358,13 @@ fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage
         });
     }
     let mut rgba = crate::raw::alloc_data(info.width, info.height, PixelFormat::Rgba8)?;
-    rgba.resize(
-        decoder
-            .output_buffer_size()
-            .ok_or_else(|| decode_error("the image is too large"))?,
-        0,
-    );
+    let rgb_len = decoder
+        .output_buffer_size()
+        .ok_or_else(|| decode_error("the image is too large"))?;
+    rgba.resize(rgb_len, 0);
     decoder.decode_into(&mut rgba).map_err(zune_error)?;
+    rgba.resize(rgb_len / 3 * 4, 0);
+    add_alpha(&mut rgba);
 
     let (width, height, rgba) = match options.orientation {
         Orientation::Apply => apply_orientation(info.orientation, info.width, info.height, rgba),
@@ -367,6 +372,17 @@ fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage
     };
     let image = RawImage::new(width, height, PixelFormat::Rgba8, rgba)?;
     Ok(DecodedImage { image, info })
+}
+
+/// Converts the RGB samples at the start of `data` to RGBA in place, with an
+/// alpha of 255. `data` has the length of the RGBA samples.
+fn add_alpha(data: &mut [u8]) {
+    // Go from the end, so that each pixel moves to a position that no RGB
+    // pixel needs any more.
+    for pixel in (0..data.len() / 4).rev() {
+        data.copy_within(pixel * 3..pixel * 3 + 3, pixel * 4);
+        data[pixel * 4 + 3] = 255;
+    }
 }
 
 /// Encodes a raw image as a JPEG file.
@@ -592,23 +608,49 @@ mod tests {
         assert_eq!(error.code(), "ERR_IMAGE_ENCODE", "{error}");
     }
 
-    #[test]
-    fn decodes_cmyk() {
-        // CMYK samples of a red pixel: no cyan, full magenta and yellow.
-        let cmyk = [0u8, 255, 255, 0].repeat(64);
+    /// Encodes 8x8 samples of `color_type` with `jpeg-encoder`, which can
+    /// write the color spaces that [`encode`] does not.
+    fn encode_samples(samples: &[u8], color_type: ColorType) -> Vec<u8> {
         let mut data = Vec::new();
-        let encoder = Encoder::new(&mut data, 100);
-        encoder.encode(&cmyk, 8, 8, ColorType::Cmyk).unwrap();
-        let decoded = decode_jpeg(&data);
-        assert_eq!(
-            decoded.info.jpeg().unwrap().color_space,
-            JpegColorSpace::Cmyk
+        let mut encoder = Encoder::new(&mut data, 100);
+        encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
+        encoder.encode(samples, 8, 8, color_type).unwrap();
+        data
+    }
+
+    #[test]
+    fn decodes_every_color_space() {
+        // Red and white pixels in turn, so that a wrong pixel size or row
+        // length moves the colors.
+        let red = [255, 0, 0];
+        let white = [255, 255, 255];
+        let expected = |index: usize| if index.is_multiple_of(2) { red } else { white };
+        let cmyk = [[0u8, 255, 255, 0], [0, 0, 0, 0]].repeat(32).concat();
+        let rgb = [red, white].repeat(32).concat();
+        // An Adobe segment with transform 0 makes the decoder use the three
+        // samples as RGB.
+        let adobe_rgb = with_segment(
+            &encode_samples(&rgb, ColorType::Ycbcr),
+            0xee,
+            b"Adobe\0\x64\0\0\0\0\0",
         );
-        let pixel = &decoded.image.data()[..4];
-        assert!(
-            pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60,
-            "{pixel:?}"
-        );
+        let files = [
+            ("cmyk", encode_samples(&cmyk, ColorType::Cmyk)),
+            ("ycck", encode_samples(&cmyk, ColorType::CmykAsYcck)),
+            ("rgb", adobe_rgb),
+        ];
+        for (name, data) in files {
+            let decoded = decode_jpeg(&data);
+            let pixels = decoded.image.data().as_chunks::<4>().0;
+            assert_eq!(pixels.len(), 64, "{name}");
+            for (index, pixel) in pixels.iter().enumerate() {
+                let close = pixel[..3]
+                    .iter()
+                    .zip(expected(index))
+                    .all(|(actual, expected)| actual.abs_diff(expected) <= 8);
+                assert!(close && pixel[3] == 255, "{name} {index}: {pixel:?}");
+            }
+        }
     }
 
     #[test]
