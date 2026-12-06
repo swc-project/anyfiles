@@ -605,7 +605,12 @@ def hash_image(
     remove_max_haar_ll: bool | None = None,
     bin_bits: int | None = None,
     decode: DecodeOptions | None = None,
-) -> ImageHash: ...
+) -> ImageHash:
+    """Computes the perceptual hash of an image with the algorithm of
+    imagehash, or several hashes with `hashes`.
+
+    The input is a `RawImage` or an encoded file.
+    """
 @overload
 def hash_image(
     image: RawImage | Buffer,
@@ -613,24 +618,6 @@ def hash_image(
     hashes: Sequence[HashSpec],
     decode: DecodeOptions | None = None,
 ) -> list[ImageHash]: ...
-def hash_image(
-    image: RawImage | Buffer,
-    *,
-    algorithm: HashAlgorithm | None = None,
-    hash_size: int | None = None,
-    high_freq_factor: int | None = None,
-    image_scale: int | None = None,
-    wavelet: Wavelet | None = None,
-    remove_max_haar_ll: bool | None = None,
-    bin_bits: int | None = None,
-    hashes: Sequence[HashSpec] | None = None,
-    decode: DecodeOptions | None = None,
-) -> ImageHash | list[ImageHash]:
-    """Computes the perceptual hash of an image with the algorithm of
-    imagehash, or several hashes with `hashes`.
-
-    The input is a `RawImage` or an encoded file.
-    """
 
 def hash_distance(a: ImageHash | str, b: ImageHash | str) -> int:
     """Returns the number of bits that differ between two hashes. Each hash is
