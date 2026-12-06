@@ -225,6 +225,11 @@ cargo bench -p anyformat_image -- --test              # run each benchmark once
 cargo bench -p anyformat_image --bench image -- hash  # only the hash benchmarks
 ```
 
+The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the
+benchmarks on [CodSpeed](https://codspeed.io) for each push to `main` and for
+each pull request that changes Rust code. CodSpeed reports the performance
+change on the pull request.
+
 ## Release
 
 The [Publish workflow](.github/workflows/publish.yml) builds and publishes the

@@ -1,0 +1,60 @@
+name: Benchmark
+
+# Runs the Rust benchmarks on CodSpeed. The benchmarks are in the `benches`
+# directory of each crate. CodSpeed measures them with CPU simulation, so the
+# results do not depend on the load of the runner. CodSpeed compares a pull
+# request with its base branch and reports the change on the pull request.
+#
+# The action authenticates with the OpenID Connect token of the job, so the
+# repository needs no CodSpeed token secret.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .cargo/**
+      - .github/workflows/benchmark.yml
+      - Cargo.lock
+      - Cargo.toml
+      - crates/**
+      - rust-toolchain.toml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  codspeed:
+    name: CodSpeed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: codspeed
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-codspeed
+      - name: Build the benchmarks
+        run: cargo codspeed build --workspace --locked
+      - uses: CodSpeedHQ/action@v5
+        with:
+          mode: simulation
+          run: cargo codspeed run

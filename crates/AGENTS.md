@@ -68,7 +68,7 @@ Instructions for the crates in `crates/`. Also read the
 ## Benchmarks
 
 `anyformat`, `anyformat_image`, and `anyformat_audio` have benchmarks in
-`benches/`.
+`benches/`. CodSpeed runs them in CI (`.github/workflows/benchmark.yml`).
 
 - Use the `divan` workspace dependency. It is the CodSpeed compatibility
   layer `codspeed-divan-compat`, so `#[divan::bench]` works on CodSpeed and
@@ -76,8 +76,8 @@ Instructions for the crates in `crates/`. Also read the
 - Declare each benchmark file in `[[bench]]` of the crate with
   `harness = false`.
 - Make the inputs in the benchmark, for example synthetic images or audio
-  files. Do not read the Git LFS fixtures, so that the benchmarks also run
-  in a checkout without them.
+  files. Do not read the Git LFS fixtures: the benchmark job does not fetch
+  them.
 - Make the inputs outside the measured closure, for example in a
   `LazyLock`. Check once that each input gives the expected result, so that
   a benchmark does not measure an error path.
