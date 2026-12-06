@@ -28,6 +28,10 @@ export default defineConfig({
               text: 'Migrate from pngjs and pixelmatch',
               link: '/guide/migrate-from-pngjs-and-pixelmatch',
             },
+            {
+              text: 'Migrate from pixelmatch-py',
+              link: '/guide/migrate-from-pixelmatch-py',
+            },
             { text: 'Development', link: '/guide/development' },
           ],
         },
