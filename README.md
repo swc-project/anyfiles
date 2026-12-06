@@ -220,6 +220,13 @@ the repository stores no registry token.
   example `@swc/anyformat-utils`, are published before the bindings.
 - PyPI: each family has abi3 wheels for each platform and an sdist.
 
+The release builds compile the standard library from source without its
+`backtrace` feature, which makes each native module about 200 KiB smaller.
+[`.github/release-build.env`](.github/release-build.env) holds the settings.
+The Publish and Binary size workflows read this file. Panics still unwind,
+so a panic in a binding is still a JavaScript error or a Python
+`PanicException`.
+
 To release:
 
 1. Set the new version in `[workspace.package]` of the root `Cargo.toml`

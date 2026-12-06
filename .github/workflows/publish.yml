@@ -17,6 +17,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - .github/release-build.env
       - .github/workflows/publish.yml
       - bindings/node/*/package.json
       - bindings/python/*/pyproject.toml
@@ -89,6 +90,10 @@ jobs:
     runs-on: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v7
+      # The release builds compile the standard library with the settings in
+      # release-build.env. See the comments in that file.
+      - name: Use the release build environment
+        run: grep -v '^#' .github/release-build.env | grep . >> "$GITHUB_ENV"
       - name: Install the Rust toolchain
         run: |
           rustup toolchain install
@@ -246,6 +251,10 @@ jobs:
     runs-on: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v7
+      # The release builds compile the standard library with the settings in
+      # release-build.env. See the comments in that file.
+      - name: Use the release build environment
+        run: grep -v '^#' .github/release-build.env | grep . >> "$GITHUB_ENV"
       - name: Install the Rust toolchain
         run: |
           rustup toolchain install

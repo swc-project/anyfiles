@@ -39,6 +39,9 @@ Instructions for the crates in `crates/`. Also read the
   `nightly-2026-10-08` (Rust 1.101.0-nightly). When you change the toolchain,
   use a dated nightly, and also change `rust-version` to the minor release of
   that nightly.
+- The release builds of the bindings compile the standard library from
+  source with the settings in `.github/release-build.env`. When you change
+  the toolchain, check the report of the `Binary size` workflow.
 - Parsing code must not panic on any input. Use the checked readers of
   `anyformat` (`read_u32_be`, `read_u32_le`, `read_u16_le`, `read_fourcc`) or
   `slice::get`. Do not index a slice with an offset that
