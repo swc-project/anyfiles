@@ -7,6 +7,9 @@ use anyformat::image::ImageFormat;
 use anyformat_image::compare::{
     Algorithm, CompareImagesOptions, CompareImagesResult, DiffOutput, ImageInput,
 };
+use anyformat_image::jpeg::{
+    JpegChromaSubsampling, JpegEncodeColorType, JpegEncodeOptions as CoreJpegEncodeOptions,
+};
 use anyformat_image::png::{
     PngCompression, PngDecodeOptions as CorePngDecodeOptions, PngEncodeColorType,
     PngEncodeOptions as CorePngEncodeOptions, PngFilter,
@@ -554,6 +557,28 @@ impl PngInfo {
     }
 }
 
+/// The info of a JPEG file.
+#[pyclass(frozen, extends = ImageInfo, get_all, module = "anyformat_image")]
+struct JpegInfo {
+    /// The file uses progressive coding.
+    progressive: bool,
+    /// The color space of the samples: "gray", "ycbcr", "rgb", "cmyk", or "ycck".
+    color_space: &'static str,
+}
+
+#[pymethods]
+impl JpegInfo {
+    fn __repr__(slf: &Bound<'_, Self>) -> String {
+        let base = slf.as_super().get();
+        let jpeg = slf.get();
+        let progressive = if jpeg.progressive { "True" } else { "False" };
+        format!(
+            "JpegInfo(width={}, height={}, progressive={progressive}, color_space='{}')",
+            base.width, base.height, jpeg.color_space
+        )
+    }
+}
+
 fn info_to_py(py: Python<'_>, info: anyformat_image::ImageInfo) -> PyResult<Py<PyAny>> {
     let base = ImageInfo {
         format: info.format.as_str(),
@@ -565,16 +590,25 @@ fn info_to_py(py: Python<'_>, info: anyformat_image::ImageInfo) -> PyResult<Py<P
         orientation: info.orientation,
         has_icc_profile: info.has_icc_profile,
     };
-    if let FormatDetails::Png(png) = info.details {
-        let initializer = PyClassInitializer::from(base).add_subclass(PngInfo {
-            bit_depth: png.bit_depth,
-            color_type: png.color_type.as_str(),
-            interlaced: png.interlaced,
-            gamma: png.gamma,
-        });
-        return Ok(Py::new(py, initializer)?.into_any());
+    match info.details {
+        FormatDetails::Png(png) => {
+            let initializer = PyClassInitializer::from(base).add_subclass(PngInfo {
+                bit_depth: png.bit_depth,
+                color_type: png.color_type.as_str(),
+                interlaced: png.interlaced,
+                gamma: png.gamma,
+            });
+            Ok(Py::new(py, initializer)?.into_any())
+        }
+        FormatDetails::Jpeg(jpeg) => {
+            let initializer = PyClassInitializer::from(base).add_subclass(JpegInfo {
+                progressive: jpeg.progressive,
+                color_space: jpeg.color_space.as_str(),
+            });
+            Ok(Py::new(py, initializer)?.into_any())
+        }
+        _ => Ok(Py::new(py, base)?.into_any()),
     }
-    Ok(Py::new(py, base)?.into_any())
 }
 
 /// A decoded image and the metadata of its file.
@@ -839,14 +873,128 @@ impl PngEncodeOptions {
     }
 }
 
+/// Encode options for JPEG files.
+#[pyclass(frozen, module = "anyformat_image")]
+struct JpegEncodeOptions {
+    options: CoreJpegEncodeOptions,
+}
+
+#[pymethods]
+impl JpegEncodeOptions {
+    #[new]
+    #[pyo3(
+        text_signature = "(*, quality=80, progressive=False, chroma_subsampling='4:2:0', color_type='rgb', background=None)"
+    )]
+    #[pyo3(signature = (
+        *,
+        quality = None,
+        progressive = None,
+        chroma_subsampling = None,
+        color_type = None,
+        background = None,
+    ))]
+    fn new(
+        quality: Option<&Bound<'_, PyAny>>,
+        progressive: Option<bool>,
+        chroma_subsampling: Option<&str>,
+        color_type: Option<&str>,
+        background: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mut options = CoreJpegEncodeOptions::default();
+        if let Some(quality) = quality {
+            // The value is from 1 to 100, so it fits in u8.
+            options.quality = positive_int("quality", quality, 100)? as u8;
+        }
+        if let Some(progressive) = progressive {
+            options.progressive = progressive;
+        }
+        if let Some(chroma_subsampling) = chroma_subsampling {
+            options.chroma_subsampling = parse_name(
+                "chroma_subsampling",
+                chroma_subsampling,
+                JpegChromaSubsampling::ALL,
+                JpegChromaSubsampling::as_str,
+            )?;
+        }
+        if let Some(color_type) = color_type {
+            options.color_type = parse_name(
+                "color_type",
+                color_type,
+                JpegEncodeColorType::ALL,
+                JpegEncodeColorType::as_str,
+            )?;
+        }
+        options.background = parse_color("background", background)?;
+        Ok(Self { options })
+    }
+
+    /// The output format, "jpeg".
+    #[getter]
+    fn format(&self) -> &'static str {
+        "jpeg"
+    }
+
+    /// The quality from 1 to 100.
+    #[getter]
+    fn quality(&self) -> u8 {
+        self.options.quality
+    }
+
+    /// The file uses progressive coding.
+    #[getter]
+    fn progressive(&self) -> bool {
+        self.options.progressive
+    }
+
+    /// The chroma subsampling.
+    #[getter]
+    fn chroma_subsampling(&self) -> &'static str {
+        self.options.chroma_subsampling.as_str()
+    }
+
+    /// The color type of the file.
+    #[getter]
+    fn color_type(&self) -> &'static str {
+        self.options.color_type.as_str()
+    }
+
+    /// The background color that replaces the alpha channel, or None for white.
+    #[getter]
+    fn background(&self) -> Option<(u8, u8, u8)> {
+        self.options.background.map(|[r, g, b]| (r, g, b))
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "JpegEncodeOptions(quality={}, progressive={}, chroma_subsampling='{}', color_type='{}', background={})",
+            self.options.quality,
+            if self.options.progressive {
+                "True"
+            } else {
+                "False"
+            },
+            self.options.chroma_subsampling.as_str(),
+            self.options.color_type.as_str(),
+            self.options
+                .background
+                .map_or_else(|| "None".to_owned(), |[r, g, b]| format!("({r}, {g}, {b})"))
+        )
+    }
+}
+
 fn encode_options(options: &Bound<'_, PyAny>) -> PyResult<anyformat_image::EncodeOptions> {
     if let Ok(png) = options.cast::<PngEncodeOptions>() {
         return Ok(anyformat_image::EncodeOptions::Png(
             png.get().options.clone(),
         ));
     }
+    if let Ok(jpeg) = options.cast::<JpegEncodeOptions>() {
+        return Ok(anyformat_image::EncodeOptions::Jpeg(
+            jpeg.get().options.clone(),
+        ));
+    }
     Err(PyTypeError::new_err(
-        "options must be encode options, for example PngEncodeOptions()",
+        "options must be encode options, for example PngEncodeOptions() or JpegEncodeOptions()",
     ))
 }
 
@@ -1020,7 +1168,7 @@ fn read_image_info(
 
 /// Parses the header and the metadata of the image in the file at `path`.
 /// Reads only the byte ranges that it needs. For PNG, it stops at the first
-/// `IDAT` chunk.
+/// `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
 #[pyfunction]
 #[pyo3(signature = (path, *, formats = None))]
 fn read_image_info_file(
@@ -1544,10 +1692,12 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RawImage>()?;
     m.add_class::<ImageInfo>()?;
     m.add_class::<PngInfo>()?;
+    m.add_class::<JpegInfo>()?;
     m.add_class::<DecodedImage>()?;
     m.add_class::<PngDecodeOptions>()?;
     m.add_class::<DecodeOptions>()?;
     m.add_class::<PngEncodeOptions>()?;
+    m.add_class::<JpegEncodeOptions>()?;
     m.add_class::<Rect>()?;
     m.add_class::<CompareResult>()?;
     m.add_class::<SsimResult>()?;

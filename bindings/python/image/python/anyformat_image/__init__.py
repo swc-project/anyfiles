@@ -1,5 +1,5 @@
-"""Detect image formats, decode and encode PNG, compare images, calculate their
-SSIM, and resize and crop images.
+"""Detect image formats, decode and encode PNG and JPEG, compare images,
+calculate their SSIM, and resize and crop images.
 
 The comparison gives the same results as pixelmatch. See
 https://anyformat.swc.rs/api/image for the API reference.
@@ -24,6 +24,8 @@ from ._native import (
     ImageLimitError,
     ImageSizeMismatchError,
     InvalidImageError,
+    JpegEncodeOptions,
+    JpegInfo,
     PngDecodeOptions,
     PngEncodeOptions,
     PngInfo,
@@ -51,9 +53,8 @@ from ._native import (
 # The identifier of an image format, as `detect` returns it.
 ImageFormat = Literal["png", "jpeg", "gif", "webp", "avif", "heic", "jxl", "tiff", "bmp", "ico", "qoi"]
 
-# The encode options. A union of the option classes when there is more than
-# one output format.
-EncodeOptions = PngEncodeOptions
+# The encode options. The class selects the output format.
+EncodeOptions = PngEncodeOptions | JpegEncodeOptions
 
 # The `fit` of `resize`.
 ResizeFit = Literal["fill", "inside", "outside"]
@@ -77,6 +78,8 @@ __all__ = [
     "ImageLimitError",
     "ImageSizeMismatchError",
     "InvalidImageError",
+    "JpegEncodeOptions",
+    "JpegInfo",
     "PngDecodeOptions",
     "PngEncodeOptions",
     "PngInfo",
