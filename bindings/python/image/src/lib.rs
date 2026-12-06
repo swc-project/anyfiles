@@ -19,8 +19,8 @@ use anyformat_image::png::{
     PngEncodeOptions as CorePngEncodeOptions, PngFilter,
 };
 use anyformat_image::{
-    CompareInput, FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat,
-    ResizeFilter, ResizeFit,
+    CompareInput, FormatDetails, ImageError, ImageOutput, LoadedImage, Orientation, OutputImage,
+    PixelFormat, ResizeFilter, ResizeFit,
 };
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
@@ -1099,7 +1099,31 @@ impl CompareResult {
 
 impl CompareResult {
     fn from_core(py: Python<'_>, output: CompareImagesResult) -> PyResult<Self> {
-        let result = output.result;
+        let diff_image = output
+            .diff_image
+            .map(|image| Py::new(py, RawImage::from_core(py, image)))
+            .transpose()?;
+        let diff_encoded = output
+            .diff_encoded
+            .map(|data| PyBytes::new(py, &data).unbind());
+        Self::new(
+            py,
+            output.result,
+            diff_image,
+            diff_encoded,
+            output.decoded_a,
+            output.decoded_b,
+        )
+    }
+
+    fn new(
+        py: Python<'_>,
+        result: anyformat_image::compare::CompareResult,
+        diff_image: Option<Py<RawImage>>,
+        diff_encoded: Option<Py<PyBytes>>,
+        decoded_a: Option<anyformat_image::RawImage>,
+        decoded_b: Option<anyformat_image::RawImage>,
+    ) -> PyResult<Self> {
         Ok(Self {
             width: result.width,
             height: result.height,
@@ -1110,21 +1134,14 @@ impl CompareResult {
                 .diff_bounds
                 .map(|rect| Py::new(py, Rect::from(rect)))
                 .transpose()?,
-            diff_image: output
-                .diff_image
-                .map(|image| Py::new(py, RawImage::from_core(py, image)))
-                .transpose()?,
-            diff_encoded: output
-                .diff_encoded
-                .map(|data| PyBytes::new(py, &data).unbind()),
+            diff_image,
+            diff_encoded,
             // Each image is dropped after its copy, so that the peak memory
             // has only one more image.
-            decoded_a: output
-                .decoded_a
+            decoded_a: decoded_a
                 .map(|image| Py::new(py, RawImage::from_core(py, image)))
                 .transpose()?,
-            decoded_b: output
-                .decoded_b
+            decoded_b: decoded_b
                 .map(|image| Py::new(py, RawImage::from_core(py, image)))
                 .transpose()?,
         })
@@ -1420,10 +1437,54 @@ fn compare_images(
     options.decoded = decoded.unwrap_or(false);
 
     let (a, b) = (a.core(), b.core());
+    if let DiffOutput::Raw = options.diff {
+        return compare_with_raw_diff(py, a, b, &options);
+    }
     let output = py
         .detach(|| anyformat_image::compare::compare_images(a, b, &options))
         .map_err(|error| to_py_err(py, error))?;
     CompareResult::from_core(py, output)
+}
+
+/// `compare_images` with `diff="raw"`.
+///
+/// `compare_images` of the crate returns the diff image in a `Vec`, and a
+/// copy to `bytes` would allocate and write a second buffer of the same
+/// size. This function draws the diff image directly into the `bytes`
+/// object of the result.
+fn compare_with_raw_diff(
+    py: Python<'_>,
+    a: ImageInput<'_>,
+    b: ImageInput<'_>,
+    options: &CompareImagesOptions<'_>,
+) -> PyResult<CompareResult> {
+    let (a, b) = py
+        .detach(|| ImageInput::load_pair(a, b, &options.decode))
+        .map_err(|error| to_py_err(py, error))?;
+    let (image_a, image_b) = (a.image(), b.image());
+    let mut result = None;
+    let data = PyBytes::new_with(py, image_a.data().len(), |output| {
+        let compared = py.detach(|| {
+            anyformat_image::compare::compare(image_a, image_b, Some(output), &options.compare)
+        });
+        result = Some(compared.map_err(|error| to_py_err(py, error))?);
+        Ok(())
+    })?;
+    let result = result.expect("set when new_with succeeds");
+    let diff_image = Py::new(
+        py,
+        RawImage {
+            width: image_a.width(),
+            height: image_a.height(),
+            pixel_format: PixelFormat::Rgba8,
+            data: data.unbind(),
+        },
+    )?;
+    let decoded = |image: LoadedImage<'_>| match image {
+        LoadedImage::Owned(image) if options.decoded => Some(image),
+        _ => None,
+    };
+    CompareResult::new(py, result, Some(diff_image), None, decoded(a), decoded(b))
 }
 
 /// Calculates the structural similarity (SSIM) of two images.

@@ -302,6 +302,31 @@ def test_returns_the_decoded_inputs() -> None:
     assert (without.decoded_a, without.decoded_b) == (None, None)
 
 
+def test_returns_a_raw_diff_image() -> None:
+    a = solid(4, 3, (255, 255, 255, 255))
+    data = bytearray(a.data)
+    data[20:24] = bytes((0, 0, 0, 255))
+    b = RawImage(4, 3, data)
+
+    result = compare_images(a, encode(b, PngEncodeOptions()), diff="raw", diff_mask=True)
+    diff = result.diff_image
+    assert diff is not None
+    assert (diff.width, diff.height, diff.pixel_format) == (4, 3, "rgba8")
+    assert isinstance(diff.data, bytes)
+    # With `diff_mask`, the pixels that are the same stay transparent black.
+    expected = bytearray(4 * 3 * 4)
+    expected[20:24] = bytes((255, 0, 0, 255))
+    assert diff.data == expected
+
+    with pytest.raises(anyformat_image.ImageSizeMismatchError) as mismatch:
+        compare_images(solid(2, 3, (0, 0, 0, 255)), solid(3, 2, (0, 0, 0, 255)), diff="raw")
+    assert (mismatch.value.expected, mismatch.value.actual) == ((2, 3), (3, 2))
+    png = encode(a, PngEncodeOptions())
+    with pytest.raises(anyformat_image.ImageDecodeError) as error:
+        compare_images(png, png[:-20], diff="raw")
+    assert error.value.input == "b"
+
+
 def test_reports_a_size_mismatch() -> None:
     with pytest.raises(anyformat_image.ImageSizeMismatchError) as error:
         compare_images(solid(2, 3, (0, 0, 0, 255)), solid(3, 2, (0, 0, 0, 255)))
