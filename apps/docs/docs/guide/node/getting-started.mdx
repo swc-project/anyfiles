@@ -1,0 +1,70 @@
+import { PackageManagerTabs } from '@rspress/core/theme'
+
+# Getting started with Node.js
+
+## Requirements
+
+Node.js 18 or later. The [WebAssembly build](./webassembly) needs Node.js
+20.19, 22.13, 23.5, or later.
+
+## Install a package
+
+Install the package of each format family that you use. The examples on this
+page use the image family.
+
+<PackageManagerTabs command="add @swc/anyformat-image" />
+
+## Detect the format of a file
+
+Give the bytes of a file to `detect`. The function needs only the first bytes of
+the file. 64 bytes are enough for most image files.
+
+```js
+import { readFile } from 'node:fs/promises'
+import { detect } from '@swc/anyformat-image'
+
+await detect(await readFile('photo.avif'))
+// => { format: 'avif', mimeType: 'image/avif' }
+```
+
+When the format is not recognized, `detect` returns `null`. `detect` returns a
+promise and does the work on the libuv thread pool. `detectSync` is the
+synchronous form.
+
+## List the supported formats
+
+`supportedFormats` returns the identifier of each format that `detect` can
+return.
+
+```js
+import { supportedFormats } from '@swc/anyformat-image'
+
+supportedFormats()
+// => ['png', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'jxl', 'tiff', 'bmp', 'ico', 'qoi']
+```
+
+## Compare two images
+
+`compareImages` decodes two PNG files, compares them with the algorithm of
+pixelmatch, and encodes the diff image.
+
+```js
+import { readFile, writeFile } from 'node:fs/promises'
+import { compareImages } from '@swc/anyformat-image'
+
+const result = await compareImages(
+  await readFile('expected.png'),
+  await readFile('actual.png'),
+  { threshold: 0.1, diff: { format: 'png' } },
+)
+if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
+```
+
+## Next steps
+
+- Read the [API reference](../../api/) of each format family.
+- If no native addon can load in your environment, read
+  [WebAssembly build](./webassembly).
+- If you use pngjs and pixelmatch, read
+  [Migrate from pngjs and pixelmatch](./migrate-from-pngjs-and-pixelmatch).
+- Read [Development](../development) to build anyformat from source.

@@ -20,20 +20,32 @@ export default defineConfig({
       '/guide/': [
         {
           text: 'Guide',
+          items: [{ text: 'Introduction', link: '/guide/introduction' }],
+        },
+        {
+          text: 'Node.js',
           items: [
-            { text: 'Introduction', link: '/guide/introduction' },
-            { text: 'Getting started', link: '/guide/getting-started' },
-            { text: 'WebAssembly build', link: '/guide/webassembly' },
+            { text: 'Getting started', link: '/guide/node/getting-started' },
+            { text: 'WebAssembly build', link: '/guide/node/webassembly' },
             {
               text: 'Migrate from pngjs and pixelmatch',
-              link: '/guide/migrate-from-pngjs-and-pixelmatch',
+              link: '/guide/node/migrate-from-pngjs-and-pixelmatch',
             },
+          ],
+        },
+        {
+          text: 'Python',
+          items: [
+            { text: 'Getting started', link: '/guide/python/getting-started' },
             {
               text: 'Migrate from pixelmatch-py',
-              link: '/guide/migrate-from-pixelmatch-py',
+              link: '/guide/python/migrate-from-pixelmatch-py',
             },
-            { text: 'Development', link: '/guide/development' },
           ],
+        },
+        {
+          text: 'Contributing',
+          items: [{ text: 'Development', link: '/guide/development' }],
         },
       ],
       '/api/': [

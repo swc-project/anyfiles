@@ -8,18 +8,18 @@ to compare the pixels. `@swc/anyformat-image` replaces both packages:
   the differences in [Decoding](#decoding).
 - The diff count and the diff image are the same as the results of
   pixelmatch 8.0.0, 7.2.0, 6.0.0, or 5.3.0 with a `Uint8Array` output (see
-  [Differences from pixelmatch](../api/image#differences-from-pixelmatch)).
+  [Differences from pixelmatch](../../api/image#differences-from-pixelmatch)).
 - One call can decode two files, compare them, and encode the diff image.
 - Every function that decodes, encodes, or compares has an asynchronous form
   that does not block the event loop.
 
-See the [image API reference](../api/image) for the full API. The examples
+See the [image API reference](../../api/image) for the full API. The examples
 on this page use Node.js. In Python, use `decode`, `encode`, and
 `compare_images`. The options have the same names in snake case. Give encode
 options as `PngEncodeOptions(...)`, PNG decode options as
 `PngDecodeOptions(...)`, and the `decode` option of `compare_images` as
 `DecodeOptions(...)`, not as dictionaries. To migrate from pixelmatch-py,
-read [Migrate from pixelmatch-py](./migrate-from-pixelmatch-py).
+read [Migrate from pixelmatch-py](../python/migrate-from-pixelmatch-py).
 
 ## Compare two PNG files
 
@@ -61,7 +61,7 @@ When the program also needs the pixels of the two files, for example to
 draw a composite of the two images and the diff, add `decoded: true`. The
 result then has the decoded pixels in `decodedA` and `decodedB`, so the
 program does not decode the files again. See
-[Decoded inputs](../api/image#decoded-inputs).
+[Decoded inputs](../../api/image#decoded-inputs).
 
 The pixels of the two files stay in native memory. To compare images that
 are already in memory, pass raw images. A pngjs `PNG` object is a valid raw
@@ -105,7 +105,7 @@ result.diffImage.data // the pixels that pixelmatch writes into the output
 
 The comparison options have the same names and defaults as pixelmatch 8.
 The values are checked more strictly than in pixelmatch. See
-[Compare options](../api/image#compare-options). An option that is `null`
+[Compare options](../../api/image#compare-options). An option that is `null`
 has its default value here, but pixelmatch uses `null` as the value: for
 example, `threshold: null` means 0 in pixelmatch.
 
@@ -150,7 +150,7 @@ These features of pngjs have no replacement:
   reads, for example `gAMA`, `tRNS`, and `IEND`. `decode` checks the CRC of
   `IHDR`, `PLTE`, and `IDAT` only, and ignores an ancillary chunk with a bad
   CRC. See
-  [Conversion to `rgba8`](../api/image#conversion-to-rgba8) for the other
+  [Conversion to `rgba8`](../../api/image#conversion-to-rgba8) for the other
   cases.
 
 ## PNG compression
@@ -186,7 +186,7 @@ A measurement on one Apple Silicon Mac with Node.js 24, with one synthetic
 1920 × 1080 screenshot and a changed copy. pngjs wrote the PNG input files.
 Both packages used one thread. Since this measurement, `compareImages` uses
 all CPU cores (see
-[Asynchronous calls and threads](../api/image#asynchronous-calls-and-threads)),
+[Asynchronous calls and threads](../../api/image#asynchronous-calls-and-threads)),
 so the two comparison rows can be faster on a computer with more than one core.
 
 | Operation                                  | pngjs and pixelmatch 8 | `@swc/anyformat-image` |

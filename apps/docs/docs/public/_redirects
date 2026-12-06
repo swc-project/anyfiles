@@ -1,0 +1,10 @@
+# Cloudflare Pages redirects for the guide pages that moved to /guide/node/
+# and /guide/python/.
+/guide/getting-started /guide/node/getting-started 301
+/guide/webassembly /guide/node/webassembly 301
+/guide/migrate-from-pngjs-and-pixelmatch /guide/node/migrate-from-pngjs-and-pixelmatch 301
+/guide/migrate-from-pixelmatch-py /guide/python/migrate-from-pixelmatch-py 301
+/guide/getting-started.html /guide/node/getting-started 301
+/guide/webassembly.html /guide/node/webassembly 301
+/guide/migrate-from-pngjs-and-pixelmatch.html /guide/node/migrate-from-pngjs-and-pixelmatch 301
+/guide/migrate-from-pixelmatch-py.html /guide/python/migrate-from-pixelmatch-py 301

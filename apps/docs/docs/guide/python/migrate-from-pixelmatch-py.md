@@ -19,9 +19,9 @@ replaces it:
 - The package has no runtime dependencies. You do not need Pillow or NumPy to
   read and write PNG files.
 
-See the [image API reference](../api/image) for the full API. To migrate
+See the [image API reference](../../api/image) for the full API. To migrate
 from pngjs and pixelmatch in Node.js, read
-[Migrate from pngjs and pixelmatch](./migrate-from-pngjs-and-pixelmatch).
+[Migrate from pngjs and pixelmatch](../node/migrate-from-pngjs-and-pixelmatch).
 
 Install the package:
 
@@ -70,7 +70,7 @@ if result.diff_encoded is not None:
 pixels of the two files, for example to draw a composite of the two images
 and the diff, add `decoded=True`. The result then has the decoded pixels in
 `decoded_a` and `decoded_b`, so the program does not decode the files again.
-See [Decoded inputs](../api/image#decoded-inputs).
+See [Decoded inputs](../../api/image#decoded-inputs).
 
 ## Compare images in memory
 
@@ -135,7 +135,7 @@ valid.
 The default algorithm, `"pixelmatch8"`, uses the OKLab HyAB metric of
 pixelmatch 8. Its counts are different for the same `threshold`. Use it only
 when you can tune the thresholds again and make new baselines. See
-[Algorithms](../api/image#algorithms).
+[Algorithms](../../api/image#algorithms).
 
 ## API mapping
 
@@ -160,7 +160,7 @@ when you can tune the thresholds again and make new baselines. See
 The options have the same defaults as in pixelmatch-py. `compare_images`
 checks them more strictly: `threshold` and `alpha` must be numbers from 0 to
 1, and a color must be a sequence of three integers from 0 to 255. See
-[Compare options](../api/image#compare-options).
+[Compare options](../../api/image#compare-options).
 
 `compare_images` also has features that pixelmatch-py does not have:
 
@@ -170,7 +170,7 @@ checks them more strictly: `threshold` and `alpha` must be numbers from 0 to
 - `window_size`: the largest number of different pixels in any N × N
   window, in `window_diff_pixels`.
 - `ignore_mask`: pixels that the comparison skips, for example a clock or an
-  ad in a screenshot. See [Ignore mask](../api/image#ignore-mask).
+  ad in a screenshot. See [Ignore mask](../../api/image#ignore-mask).
 - `diff_color_alt`: a second color for pixels that are darker in the second
   image.
 
@@ -202,7 +202,7 @@ ways than Pillow in these cases:
   `orientation="ignore"` to `decode`, or
   `decode=DecodeOptions(orientation="ignore")` to `compare_images`.
 - **16-bit samples and gray files with a `tRNS` chunk.** Pillow converts
-  them in other ways. See [Raw images](../api/image#raw-images).
+  them in other ways. See [Raw images](../../api/image#raw-images).
 
 When you compare two PNG files that were made by the same program, these
 cases usually do not apply. Only PNG files can be decoded today. To compare
@@ -229,4 +229,4 @@ The diff counts and the diff images were identical. "One thread" is the
 time with `RAYON_NUM_THREADS=1`. The encoded files had different sizes:
 320 KiB with pypng, 408 KiB with Pillow, and 387 KiB with `anyformat-image`
 (`compression="balanced"`). Measure with your own images if the file size
-matters. See [PNG options](../api/image#png-options).
+matters. See [PNG options](../../api/image#png-options).
