@@ -6,7 +6,8 @@ name: Binary size
 #
 # The job builds the release cdylib of each binding crate for
 # x86_64-unknown-linux-gnu, and the WebAssembly module of each Node.js package
-# for wasm32-wasip1-threads. It builds them two times in the same directory:
+# for wasm32-wasip1-threads, with the environment of the release builds in
+# .github/release-build.env. It builds them two times in the same directory:
 # first for the base branch (the first parent of the merge commit), then for
 # the merge commit of the pull request. The report lists only the packages
 # whose size changed. It goes to the job summary and to a comment on the pull
@@ -19,6 +20,7 @@ on:
   pull_request:
     paths:
       - .cargo/**
+      - .github/release-build.env
       - .github/scripts/binary-size.mjs
       - .github/workflows/binary-size.yml
       - Cargo.lock
