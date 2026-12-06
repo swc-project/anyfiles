@@ -14,8 +14,8 @@ replaces it:
   pixelmatch-py 0.4.0 when you set `algorithm="pixelmatch6"`. See
   [Select the algorithm](#select-the-algorithm).
 - One call can decode two files, compare them, and encode the diff image.
-  In the [measurement below](#performance), this took about 30 ms. Pillow and
-  pixelmatch-py took about 1.7 s.
+  In the [measurement below](#performance), this took about 17 ms. Pillow and
+  pixelmatch-py took about 1.6 s.
 - `compare_images` releases the GIL and uses all CPU cores. Thread pools and
   `asyncio.to_thread` can run several comparisons in parallel.
 - The package has no runtime dependencies. You do not need Pillow or NumPy to
@@ -214,47 +214,50 @@ as a `RawImage`.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, pixelmatch-py 0.4.0, Pillow 13.0.0, and pypng
-0.20220715.0. The inputs were one synthetic 1920 × 1080 screenshot with text
-and rectangles, and a changed copy with 1933 different pixels. Each value is
-the median of several calls. A range shows the medians of three runs
-when they were not close.
+threads) with Python 3.12, `anyformat-image` 0.2.1, pixelmatch-py 0.4.0,
+Pillow 13.0.0, and pypng 0.20220715.0. The inputs were one synthetic
+1920 × 1080 screenshot with text and rectangles, and a changed copy with
+4900 different pixels. Pillow wrote the PNG files. Each value is the median
+of five runs of the median time of one call, and of three runs for
+pixelmatch-py. The script is
+[`benchmarks/python/bench_pixelmatch.py`](https://github.com/swc-project/anyformat/blob/main/benchmarks/python/bench_pixelmatch.py)
+in the repository.
 
 <BenchmarkBars
   title="Time of each operation with one 1920 × 1080 screenshot"
   legend={{ highlight: 'anyformat-image', other: 'pixelmatch-py, Pillow, or pypng' }}
-  digits={0}
+  digits={1}
   groups={[
     {
       label: 'Decode PNG to RGBA',
       bars: [
-        { label: 'pypng', value: 750 },
-        { label: 'Pillow', value: 18 },
-        { label: 'anyformat-image', value: 6, highlight: true },
+        { label: 'pypng', value: 421, digits: 0 },
+        { label: 'Pillow', value: 15.8 },
+        { label: 'anyformat-image', value: 5.5, highlight: true },
       ],
     },
     {
       label: 'Encode PNG',
       bars: [
-        { label: 'pypng', value: 31 },
-        { label: 'Pillow', value: 56 },
-        { label: 'anyformat-image', value: 17, highlight: true },
+        { label: 'pypng', value: 21.0 },
+        { label: 'Pillow', value: 38.4 },
+        { label: 'anyformat-image', value: 10.0, highlight: true },
       ],
     },
     {
       label: 'Compare raw images with a diff image',
       bars: [
-        { label: 'pixelmatch-py', value: 1610 },
-        { label: 'anyformat-image', value: 1.0, max: 2.3, digits: 1, highlight: true },
-        { label: 'anyformat-image, one thread', value: 3.2, digits: 1, highlight: true },
+        { label: 'pixelmatch-py', value: 1633, digits: 0 },
+        { label: 'anyformat-image', value: 3.1, highlight: true },
+        { label: 'anyformat-image, one thread', value: 4.3, highlight: true },
       ],
     },
     {
       label: 'Decode two files, compare, encode the diff',
       bars: [
-        { label: 'pixelmatch-py (Pillow, contrib.PIL)', value: 1690 },
-        { label: 'anyformat-image', value: 25, max: 35, highlight: true },
-        { label: 'anyformat-image, one thread', value: 37, highlight: true },
+        { label: 'pixelmatch-py (Pillow, contrib.PIL)', value: 1631, digits: 0 },
+        { label: 'anyformat-image', value: 16.9, highlight: true },
+        { label: 'anyformat-image, one thread', value: 27.7, highlight: true },
       ],
     },
   ]}
@@ -262,6 +265,6 @@ when they were not close.
 
 The diff counts and the diff images were identical. "One thread" is the
 time with `RAYON_NUM_THREADS=1`. The encoded files had different sizes:
-320 KiB with pypng, 408 KiB with Pillow, and 387 KiB with `anyformat-image`
+129 KiB with pypng, 146 KiB with Pillow, and 136 KiB with `anyformat-image`
 (`compression="balanced"`). Measure with your own images if the file size
 matters. See [PNG options](../../api/image#png-options).

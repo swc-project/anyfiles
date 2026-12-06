@@ -10,7 +10,7 @@ duration of audio files in pure Python. `read_audio_info_file` of
   depth, the bitrate, the tags, and the pictures. It does not decode the
   audio.
 - It releases the GIL while it reads, so threads read files in parallel. In
-  the [measurement below](#performance), 4 threads read 6 to 8 times more
+  the [measurement below](#performance), 4 threads read 8 to 10 times more
   files per second than 4 threads of tinytag.
 - It reads only the byte ranges that it needs, for example the headers and
   the tags.
@@ -166,12 +166,15 @@ every file, except the file with keyed MP4 metadata.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, tinytag 2.3.2, and mutagen 1.48.1. The inputs were
-the 22 sample files of [Differences in the results](#differences-in-the-results),
-from 1 KB to 600 KB, in the page cache. Each value is the median of three
-runs of the mean time for each file. With 4 threads, a `ThreadPoolExecutor`
-read the files, and the value is the total time divided by the number of
-files.
+threads) with Python 3.12, `anyformat-audio` 0.2.1, tinytag 2.3.2, and
+mutagen 1.48.1. The inputs were the 22 sample files of
+[Differences in the results](#differences-in-the-results), from 1 KB to
+600 KB, in the page cache. Each value is the median of five runs of the mean
+time for each file. With 4 threads, a `ThreadPoolExecutor` read the files,
+and the value is the total time divided by the number of files. The script
+is
+[`benchmarks/python/bench_tinytag.py`](https://github.com/swc-project/anyformat/blob/main/benchmarks/python/bench_tinytag.py)
+in the repository.
 
 <BenchmarkBars
   title="Mean time to read the info of one audio file"
@@ -182,31 +185,31 @@ files.
     {
       label: 'One thread, without pictures',
       bars: [
-        { label: 'TinyTag.get', value: 79.5, digits: 1 },
-        { label: 'read_audio_info_file, pictures="none"', value: 18.3, digits: 1, highlight: true },
+        { label: 'TinyTag.get', value: 69.5, digits: 1 },
+        { label: 'read_audio_info_file, pictures="none"', value: 17.1, digits: 1, highlight: true },
       ],
     },
     {
       label: 'One thread, with picture data',
       bars: [
-        { label: 'TinyTag.get, image=True', value: 101.6, digits: 1 },
-        { label: 'mutagen.File', value: 307.6, digits: 1 },
-        { label: 'read_audio_info_file, pictures="data"', value: 39.0, digits: 1, highlight: true },
+        { label: 'TinyTag.get, image=True', value: 95.1, digits: 1 },
+        { label: 'mutagen.File', value: 283.5, digits: 1 },
+        { label: 'read_audio_info_file, pictures="data"', value: 37.0, digits: 1, highlight: true },
       ],
     },
     {
       label: '4 threads, without pictures',
       bars: [
-        { label: 'TinyTag.get', value: 125.8, digits: 1 },
-        { label: 'read_audio_info_file, pictures="none"', value: 16.0, digits: 1, highlight: true },
+        { label: 'TinyTag.get', value: 109.3, digits: 1 },
+        { label: 'read_audio_info_file, pictures="none"', value: 10.9, digits: 1, highlight: true },
       ],
     },
     {
       label: '4 threads, with picture data',
       bars: [
-        { label: 'TinyTag.get, image=True', value: 150.7, digits: 1 },
-        { label: 'mutagen.File', value: 418.6, digits: 1 },
-        { label: 'read_audio_info_file, pictures="data"', value: 24.1, digits: 1, highlight: true },
+        { label: 'TinyTag.get, image=True', value: 133.3, digits: 1 },
+        { label: 'mutagen.File', value: 398.9, digits: 1 },
+        { label: 'read_audio_info_file, pictures="data"', value: 17.1, digits: 1, highlight: true },
       ],
     },
   ]}
@@ -215,8 +218,8 @@ files.
 tinytag holds the GIL. With 4 threads, it took more time for each file than
 with one thread.
 
-With the default `pictures="info"`, the mean time was 22.0 µs with one
-thread and 13.7 µs with 4 threads. With `"info"`, the function does not read
+With the default `pictures="info"`, the mean time was 20.7 µs with one
+thread and 10.2 µs with 4 threads. With `"info"`, the function does not read
 the picture data.
 
 These numbers are from small sample files. Measure with your own files.

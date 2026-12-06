@@ -13,7 +13,7 @@ similarity (SSIM) of two images in JavaScript. `ssim` of
   ssim.js give different scores. See [Scores](#scores).
 - It decodes PNG files itself, so you do not need pngjs.
 - It has an asynchronous form that does not block the event loop, and it
-  uses all CPU cores. On a 1920 × 1080 image, it was about 13 times faster
+  uses all CPU cores. On a 1920 × 1080 image, it was about 21 times faster
   than ssim.js 5 with `downsample: false` (see [Performance](#performance)).
 
 See [`ssim`](../../api/image#ssim) in the image API reference for the full
@@ -203,10 +203,13 @@ await writeFile('ssim-map.png', await encode(map, { format: 'png' }))
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Node.js 24.22, ssim.js 5.0.1 and 3.5.0, and pngjs 7.0.0. The
-inputs were the 1920 × 1080 photograph of [Scores](#scores) and its copy at
-JPEG quality 30. Each value is the median of several calls. "One thread" is
-the time with `RAYON_NUM_THREADS=1`.
+threads) with Node.js 24.22, `@swc/anyformat-image` 0.2.1, ssim.js 5.0.1 and
+3.5.0, and pngjs 7.0.0. The inputs were the 1920 × 1080 photograph of
+[Scores](#scores) and its copy at JPEG quality 30. Each value is the median
+of five runs of the median time of one call. "One thread" is the time with
+`RAYON_NUM_THREADS=1`. The script is
+[`benchmarks/node/ssim-js.mjs`](https://github.com/swc-project/anyformat/blob/main/benchmarks/node/ssim-js.mjs)
+in the repository.
 
 <BenchmarkBars
   title="Time to calculate the SSIM of two 1920 × 1080 images"
@@ -215,26 +218,26 @@ the time with `RAYON_NUM_THREADS=1`.
     {
       label: 'Raw images, full resolution',
       bars: [
-        { label: "ssim.js 3, ssim: 'fast', downsample: false", value: 463 },
-        { label: 'ssim.js 5, downsample: false', value: 101 },
-        { label: '@swc/anyformat-image', value: 7.8, highlight: true },
-        { label: '@swc/anyformat-image, one thread', value: 65, highlight: true },
+        { label: "ssim.js 3, ssim: 'fast', downsample: false", value: 436 },
+        { label: 'ssim.js 5, downsample: false', value: 95.5 },
+        { label: '@swc/anyformat-image', value: 4.6, highlight: true },
+        { label: '@swc/anyformat-image, one thread', value: 30.7, highlight: true },
       ],
     },
     {
       label: 'Decode two PNG files, full resolution',
       bars: [
-        { label: 'pngjs and ssim.js 5, downsample: false', value: 236 },
-        { label: '@swc/anyformat-image', value: 23.8, highlight: true },
-        { label: '@swc/anyformat-image, one thread', value: 95, highlight: true },
+        { label: 'pngjs and ssim.js 5, downsample: false', value: 209 },
+        { label: '@swc/anyformat-image', value: 19.8, highlight: true },
+        { label: '@swc/anyformat-image, one thread', value: 57.2, highlight: true },
       ],
     },
     {
       label: 'Decode two PNG files, downsampled to 480 × 270',
       bars: [
-        { label: 'pngjs and ssim.js 3, defaults', value: 362 },
-        { label: 'pngjs and ssim.js 5, defaults', value: 146 },
-        { label: '@swc/anyformat-image, decode, resize, ssim', value: 34.3, highlight: true },
+        { label: 'pngjs and ssim.js 3, defaults', value: 343 },
+        { label: 'pngjs and ssim.js 5, defaults', value: 145.5 },
+        { label: '@swc/anyformat-image, decode, resize, ssim', value: 31.0, highlight: true },
       ],
     },
   ]}

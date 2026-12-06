@@ -323,12 +323,15 @@ for every file.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Node.js 24.22 and music-metadata 13.0.5. The inputs were 22 of
-the sample files of [Differences in the results](#differences-in-the-results),
-from 1 KB to 600 KB, in the page cache. Each value is the median of three
-runs of the mean time for each file. "Sequential" waits for each call before
-the next call. "Concurrent" starts the calls for all 22 files at the same
-time.
+threads) with Node.js 24.22, `@swc/anyformat-audio` 0.2.1, and
+music-metadata 13.0.5. The inputs were 22 of the sample files of
+[Differences in the results](#differences-in-the-results), from 1 KB to
+600 KB, in the page cache. Each value is the median of five runs of the mean
+time for each file. "Sequential" waits for each call before the next call.
+"Concurrent" starts the calls for all 22 files at the same time. The script
+is
+[`benchmarks/node/music-metadata.mjs`](https://github.com/swc-project/anyformat/blob/main/benchmarks/node/music-metadata.mjs)
+in the repository.
 
 <BenchmarkBars
   title="Mean time to read the info of one audio file"
@@ -339,36 +342,36 @@ time.
     {
       label: 'Sequential, with picture data',
       bars: [
-        { label: 'parseFile', value: 540 },
-        { label: "readAudioInfoFile, pictures: 'data'", value: 106, highlight: true },
+        { label: 'parseFile', value: 483 },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 98, highlight: true },
       ],
     },
     {
       label: 'Sequential, without pictures',
       bars: [
-        { label: 'parseFile, skipCovers: true', value: 436 },
-        { label: "readAudioInfoFile, pictures: 'none'", value: 44, highlight: true },
+        { label: 'parseFile, skipCovers: true', value: 405 },
+        { label: "readAudioInfoFile, pictures: 'none'", value: 43, highlight: true },
       ],
     },
     {
       label: 'Concurrent, with picture data',
       bars: [
-        { label: 'parseFile', value: 358 },
-        { label: "readAudioInfoFile, pictures: 'data'", value: 35, highlight: true },
+        { label: 'parseFile', value: 311 },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 40, highlight: true },
       ],
     },
     {
       label: 'Concurrent, without pictures',
       bars: [
-        { label: 'parseFile, skipCovers: true', value: 288 },
-        { label: "readAudioInfoFile, pictures: 'none'", value: 20, highlight: true },
+        { label: 'parseFile, skipCovers: true', value: 275 },
+        { label: "readAudioInfoFile, pictures: 'none'", value: 19, highlight: true },
       ],
     },
   ]}
 />
 
-With the default `pictures: 'info'`, the sequential time was 52 µs and the
-concurrent time was 20 µs. With `'info'`, the function does not read the
+With the default `pictures: 'info'`, the sequential time was 47 µs and the
+concurrent time was 19 µs. With `'info'`, the function does not read the
 picture data.
 
 These numbers are from small sample files. Measure with your own files.

@@ -25,8 +25,8 @@ of scikit-image. `ssim` of `anyformat-image` calculates the same metric:
   [Settings](#settings).
 - It decodes PNG files itself. You do not need Pillow, NumPy, or SciPy.
 - It releases the GIL and uses all CPU cores. On two decoded 1920 × 1080
-  images, it was about 17 times faster than scikit-image with the same
-  settings. With two PNG files, it was about 8 times faster than Pillow and
+  images, it was about 36 times faster than scikit-image with the same
+  settings. With two PNG files, it was about 9 times faster than Pillow and
   scikit-image. See [Performance](#performance).
 
 See [`ssim`](../../api/image#ssim) in the image API reference for the full
@@ -219,11 +219,13 @@ Path("ssim-map.png").write_bytes(anyformat_image.encode(m, anyformat_image.PngEn
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, scikit-image 0.26.0, NumPy 2.5.5, SciPy 1.18.1,
-and Pillow 13.0.0. The inputs were the 1920 × 1080 photograph of
-[Settings](#settings) and its copy at JPEG quality 30. Each value is the
-median of several calls. "One thread" is the time with
-`RAYON_NUM_THREADS=1`.
+threads) with Python 3.12, `anyformat-image` 0.2.1, scikit-image 0.26.0,
+NumPy 2.5.5, SciPy 1.18.1, and Pillow 13.0.0. The inputs were the
+1920 × 1080 photograph of [Settings](#settings) and its copy at JPEG quality
+30. Each value is the median of five runs of the median time of one call.
+"One thread" is the time with `RAYON_NUM_THREADS=1`. The script is
+[`benchmarks/python/bench_scikit_image.py`](https://github.com/swc-project/anyformat/blob/main/benchmarks/python/bench_scikit_image.py)
+in the repository.
 
 <BenchmarkBars
   title="Time to calculate the SSIM of two 1920 × 1080 images"
@@ -232,27 +234,27 @@ median of several calls. "One thread" is the time with
     {
       label: 'Gray uint8 arrays',
       bars: [
-        { label: 'scikit-image, defaults', value: 88.5 },
-        { label: 'scikit-image, ssim settings', value: 117 },
-        { label: 'anyformat-image, with to_raw', value: 22.1, highlight: true },
-        { label: 'anyformat-image, with to_raw, one thread', value: 80.5, highlight: true },
+        { label: 'scikit-image, defaults', value: 102 },
+        { label: 'scikit-image, ssim settings', value: 130 },
+        { label: 'anyformat-image, with to_raw', value: 19.0, highlight: true },
+        { label: 'anyformat-image, with to_raw, one thread', value: 44.0, highlight: true },
       ],
     },
     {
       label: 'Decoded RGBA images',
       bars: [
-        { label: 'scikit-image, ssim settings, on the luma', value: 132 },
-        { label: 'anyformat-image', value: 7.7, highlight: true },
-        { label: 'anyformat-image, one thread', value: 67, highlight: true },
+        { label: 'scikit-image, ssim settings, on the luma', value: 165 },
+        { label: 'anyformat-image', value: 4.6, highlight: true },
+        { label: 'anyformat-image, one thread', value: 30.5, highlight: true },
       ],
     },
     {
       label: 'Decode two PNG files',
       bars: [
-        { label: 'Pillow convert("L"), scikit-image, defaults', value: 166 },
-        { label: 'Pillow convert("L"), scikit-image, ssim settings', value: 190 },
-        { label: 'anyformat-image', value: 23.7, highlight: true },
-        { label: 'anyformat-image, one thread', value: 93, highlight: true },
+        { label: 'Pillow convert("L"), scikit-image, defaults', value: 176 },
+        { label: 'Pillow convert("L"), scikit-image, ssim settings', value: 204 },
+        { label: 'anyformat-image', value: 20.4, highlight: true },
+        { label: 'anyformat-image, one thread', value: 57.2, highlight: true },
       ],
     },
   ]}
