@@ -275,7 +275,8 @@ class AudioInfo:
 
     @property
     def sample_frames(self) -> int | None:
-        """The number of samples in each channel. None when `duration_exact` is False."""
+        """The number of samples in each channel. None when `duration_exact` is False,
+        and for a chained Ogg file whose streams have different sample rates."""
 
     @property
     def sample_rate(self) -> int | None:

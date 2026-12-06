@@ -177,7 +177,11 @@ interface AudioInfoBase {
   duration: number | null
   /** True when the file stores the duration. False when it is an estimate from the bitrate. */
   durationExact: boolean
-  /** The number of samples in each channel. Null when `durationExact` is false. */
+  /**
+   * The number of samples in each channel. Null when `durationExact` is
+   * false, and for a chained Ogg file whose streams have different sample
+   * rates.
+   */
   sampleFrames: number | null
   /** The sample rate in Hz. */
   sampleRate: number | null

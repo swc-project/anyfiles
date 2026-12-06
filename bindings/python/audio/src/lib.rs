@@ -398,7 +398,8 @@ struct AudioInfo {
     #[pyo3(get)]
     duration_exact: bool,
     /// The number of samples in each channel. None when `duration_exact` is
-    /// False.
+    /// False, and for a chained Ogg file whose streams have different sample
+    /// rates.
     #[pyo3(get)]
     sample_frames: Option<u64>,
     /// The sample rate in Hz.

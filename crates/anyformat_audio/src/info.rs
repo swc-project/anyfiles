@@ -155,7 +155,8 @@ pub struct AudioInfo {
     /// False when the duration is an estimate from the bitrate.
     pub duration_exact: bool,
     /// The number of samples in each channel. `Some` only when
-    /// `duration_exact` is true.
+    /// `duration_exact` is true. `None` for a chained Ogg file whose
+    /// streams have different sample rates.
     pub sample_frames: Option<u64>,
     /// The sample rate in Hz.
     pub sample_rate: Option<u32>,
@@ -456,6 +457,17 @@ impl Stream {
         if let Some(rate) = self.sample_rate.filter(|&rate| rate > 0) {
             self.sample_frames = Some(frames);
             self.duration = Some(frames as f64 / f64::from(rate));
+            self.duration_exact = true;
+        }
+    }
+
+    /// Sets a duration that comes from stored sample counts, without one
+    /// number of samples: the streams of a chained Ogg file with different
+    /// sample rates.
+    pub(crate) fn set_exact_duration(&mut self, seconds: f64) {
+        if seconds.is_finite() && seconds >= 0.0 {
+            self.sample_frames = None;
+            self.duration = Some(seconds);
             self.duration_exact = true;
         }
     }

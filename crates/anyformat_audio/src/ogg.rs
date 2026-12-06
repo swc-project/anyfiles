@@ -428,7 +428,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
                     .iter()
                     .map(|l| l.sample_frames() as f64 / f64::from(l.sample_rate))
                     .sum();
-                stream.set_estimated_duration(seconds);
+                stream.set_exact_duration(seconds);
             }
         } else if let Some(granule) = granule {
             stream.set_sample_frames(granule.saturating_sub(pre_skip));
@@ -650,7 +650,8 @@ mod tests {
         // The tags of the first link.
         assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
 
-        // A Vorbis link at another sample rate: the duration is not exact.
+        // A Vorbis link at another sample rate: the duration is exact, but
+        // there is no one number of samples.
         let mut ident = b"\x01vorbis\0\0\0\0\x01".to_vec();
         ident.extend(24_000u32.to_le_bytes());
         ident.extend([0; 16]);
@@ -659,7 +660,7 @@ mod tests {
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.sample_frames, None);
         assert_eq!(info.duration, Some(6.0));
-        assert!(!info.duration_exact);
+        assert!(info.duration_exact);
     }
 
     #[test]
