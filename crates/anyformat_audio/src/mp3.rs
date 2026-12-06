@@ -390,32 +390,81 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     Ok(stream)
 }
 
-/// Counts the frames from `start` until a header that is not valid or
-/// `end`.
+/// Counts the frames from `start` to `end`. Skips the data that is not a
+/// frame, for example a tag in a file that was joined from two files.
 fn count_frames(
     cx: &mut Context<'_, '_>,
     first: &FrameHeader,
     start: u64,
     end: u64,
 ) -> Result<u64> {
-    let mut pos = start;
-    let mut frames = 0;
     // The frame size without padding of a stream with the free bitrate.
     let free_base = first.frame_len - first.padding;
+    let mut pos = start;
+    let mut frames = 0;
     while pos + 4 <= end {
-        let Some(mut header) = FrameHeader::parse_any(cx.input.peek(pos, 4)?) else {
-            break;
-        };
-        if !first.matches(&header) {
-            break;
+        if let Some(len) = frame_len_at(cx, first, free_base, pos)? {
+            frames += 1;
+            pos += len;
+            continue;
         }
-        if header.bitrate == 0 {
-            header = header.with_free_len(free_base);
+        match next_frame(cx, first, free_base, pos + 1, end)? {
+            Some(next) => pos = next,
+            None => break,
         }
-        frames += 1;
-        pos += u64::from(header.frame_len);
     }
     Ok(frames)
+}
+
+/// Returns the size of the frame at `pos` when it is a frame of the stream
+/// of `first`.
+fn frame_len_at(
+    cx: &mut Context<'_, '_>,
+    first: &FrameHeader,
+    free_base: u32,
+    pos: u64,
+) -> Result<Option<u64>> {
+    let Some(mut header) = FrameHeader::parse_any(cx.input.peek(pos, 4)?) else {
+        return Ok(None);
+    };
+    if !first.matches(&header) {
+        return Ok(None);
+    }
+    if header.bitrate == 0 {
+        header = header.with_free_len(free_base);
+    }
+    Ok(Some(u64::from(header.frame_len)))
+}
+
+/// Finds the first frame from `from`: a header of the stream of `first`
+/// followed by another header of the stream, or by `end`.
+fn next_frame(
+    cx: &mut Context<'_, '_>,
+    first: &FrameHeader,
+    free_base: u32,
+    from: u64,
+    end: u64,
+) -> Result<Option<u64>> {
+    let mut at = from;
+    while at + 4 <= end {
+        let chunk = cx.input.peek(at, 4096)?;
+        let Some(i) = chunk.iter().position(|&b| b == 0xff) else {
+            if chunk.is_empty() {
+                break;
+            }
+            at += chunk.len() as u64;
+            continue;
+        };
+        at += i as u64;
+        if let Some(len) = frame_len_at(cx, first, free_base, at)? {
+            let next = at + len;
+            if next + 4 > end || frame_len_at(cx, first, free_base, next)?.is_some() {
+                return Ok(Some(at));
+            }
+        }
+        at += 1;
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -476,6 +525,22 @@ pub(crate) mod tests {
         ] {
             assert_eq!(FrameHeader::parse(&bytes), None);
         }
+    }
+
+    #[test]
+    fn counts_frames_after_data_that_is_not_a_frame() {
+        // Two files joined together: the ID3v2 tag of the second file is in
+        // the middle of the audio.
+        let mut data = frames(100);
+        data.extend(id3::tag(3, &[id3::text_frame(3, "TIT2", "Two")], 0));
+        data.extend(frames(100));
+        let exact = ReadInfoOptions {
+            duration: DurationMode::Exact,
+            ..ReadInfoOptions::default()
+        };
+        let info = read_info(&data, &exact).unwrap();
+        assert_eq!(info.sample_frames, Some(200 * 1152));
+        assert_eq!(info.duration, Some(200.0 * 1152.0 / 44100.0));
     }
 
     #[test]
