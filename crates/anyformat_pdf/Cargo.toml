@@ -9,7 +9,9 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+flate2 = { workspace = true }
 lopdf = { workspace = true }
+md-5 = { workspace = true }
 stringprep = { workspace = true }
 
 [dev-dependencies]

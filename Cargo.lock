@@ -194,7 +194,9 @@ name = "anyformat_pdf"
 version = "0.2.1"
 dependencies = [
  "aes",
+ "flate2",
  "lopdf",
+ "md-5",
  "sha2",
  "stringprep",
 ]
