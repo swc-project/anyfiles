@@ -8,6 +8,7 @@ import re
 import struct
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
@@ -1022,6 +1023,39 @@ def test_functions_run_in_threads() -> None:
         thread.join()
     assert len(results) == 4
     assert len(set(results)) == 1
+
+
+def test_page_functions_work_from_many_threads(tmp_path: Path) -> None:
+    # On a free-threaded Python, the calls run in parallel. On another
+    # Python, the functions release the GIL while they work.
+    path = tmp_path / "doc.pdf"
+    path.write_bytes(LANDSCAPE)
+    encrypted = encrypted_pdf()
+
+    def call() -> Tuple[object, ...]:
+        return (
+            anyformat_pdf.merge_pdfs([DOC, PdfPart(path, pages=slice(None, None, -1)), bytearray(DOC)]),
+            anyformat_pdf.select_pages(DOC, [2, 0, 2]),
+            anyformat_pdf.select_pages(encrypted, slice(None), password="user"),
+            anyformat_pdf.remove_pages(path, 1),
+            anyformat_pdf.split_pdf(LANDSCAPE, every=2),
+            anyformat_pdf.rotate_pages(DOC, {0: 90, -1: 180}),
+            anyformat_pdf.read_pdf_info(path),
+            anyformat_pdf.read_pdf_info(encrypted, password="user"),
+            anyformat_pdf.parse_page_ranges("1-z,x2", page_count=3),
+        )
+
+    expected = call()
+    threads = 8
+    barrier = threading.Barrier(threads)
+
+    def call_together(_: int) -> Tuple[object, ...]:
+        barrier.wait()
+        return call()
+
+    with ThreadPoolExecutor(max_workers=threads) as executor:
+        results = list(executor.map(call_together, range(threads)))
+    assert results == [expected] * threads
 
 
 # ---------------------------------------------------------------------------
