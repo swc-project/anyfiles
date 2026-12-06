@@ -6,11 +6,23 @@ Python package ImageHash. The paths are in `crates/anyformat_image`.
 
 ## ducc0
 
-The DCT-II of `scipy.fftpack.dct` (`src/hash/dct.rs`): the real FFT passes, the roots of unity, and `T_dcst23`, from the copy of ducc0 in SciPy 1.18.1. License: BSD-3-Clause.
+The DCT-II of `scipy.fftpack.dct` (`src/hash/dct.rs`), from the copy of ducc0
+in SciPy 1.18.1: `T_dcst23` of `ducc0/fft/fft.h`, the real FFT passes of
+`ducc0/fft/fft1d_impl.h`, and `UnityRoots` of `ducc0/math/unity_roots.h`.
+License: BSD-3-Clause.
 
 ```text
+ducc0/fft/fft.h:
+Copyright (C) 2010-2026 Max-Planck-Society
+Copyright (C) 2019 Peter Bell
+
+ducc0/fft/fft1d_impl.h:
 Copyright (C) 2010-2023 Max-Planck-Society
 Copyright (C) 2019 Peter Bell
+
+ducc0/math/unity_roots.h:
+Copyright (C) 2019-2021 Max-Planck-Society
+
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without modification,
