@@ -54,6 +54,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     // The index of the text block in the blocks of the file: the place of
     // the first text chunk.
     let mut text_index = None;
+    // The size of the text chunks. They make one tag block, so the limit
+    // applies to their sum.
+    let mut text_len = 0u64;
     while let Some(&[a, b, c, d, s0, s1, s2, s3]) = cx.input.peek(pos, 8)?.get(..8) {
         let id = [a, b, c, d];
         let size = u64::from(u32::from_be_bytes([s0, s1, s2, s3]));
@@ -64,7 +67,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             b"SSND" => sound_len = Some(size.min(len - body.min(len)).saturating_sub(8)),
             b"NAME" | b"AUTH" | b"(c) " | b"ANNO" if cx.tags() => {
                 let key = String::from_utf8_lossy(&id).into_owned();
-                let value = utf8_or_latin1(&cx.read_tag(body, size)?);
+                text_len = text_len.saturating_add(size);
+                cx.check_limit(text_len)?;
+                let value = utf8_or_latin1(&cx.input.read(body, size)?);
                 let tag_key = match &id {
                     b"NAME" => TagKey::Title,
                     b"AUTH" => TagKey::Artist,
@@ -212,6 +217,31 @@ mod tests {
         let kinds: Vec<_> = info.tag_blocks.iter().map(|b| b.kind).collect();
         assert_eq!(kinds, [TagBlockKind::AiffText, TagBlockKind::Id3v2]);
         assert_eq!(info.tag_blocks[0].entries.len(), 2);
+    }
+
+    #[test]
+    fn limits_the_size_of_the_text_block() {
+        let mut comm = 2u16.to_be_bytes().to_vec();
+        comm.extend(88_200u32.to_be_bytes());
+        comm.extend(16u16.to_be_bytes());
+        comm.extend(RATE_44100);
+        // Two text chunks of 12 bytes.
+        let data = file(
+            b"AIFF",
+            &comm,
+            &[
+                chunk(b"NAME", b"Twelve bytes"),
+                chunk(b"AUTH", b"Twelve bytes"),
+            ],
+        );
+        for (max_tag_bytes, ok) in [(16, false), (24, true)] {
+            let options = ReadInfoOptions {
+                max_tag_bytes,
+                ..ReadInfoOptions::default()
+            };
+            let result = read_info(&data, &options);
+            assert_eq!(result.is_ok(), ok, "{max_tag_bytes}");
+        }
     }
 
     #[test]
