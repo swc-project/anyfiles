@@ -376,9 +376,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         });
         stream.set_bitrate_from_size(bytes);
     } else if cx.options.duration == DurationMode::Exact {
-        let frames = count_frames(cx, &header, audio_start, audio_end)?;
+        let (frames, frame_bytes) = count_frames(cx, &header, audio_start, audio_end)?;
         stream.set_sample_frames(frames * samples);
-        stream.set_bitrate_from_size(audio_bytes);
+        stream.set_bitrate_from_size(frame_bytes);
     } else {
         stream.bitrate = Some(header.bitrate);
         stream.set_estimated_duration(audio_bytes as f64 * 8.0 / f64::from(header.bitrate));
@@ -390,18 +390,20 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     Ok(stream)
 }
 
-/// Counts the complete frames from `start` to `end`. Skips the data that is
-/// not a frame, for example a tag in a file that was joined from two files.
+/// Counts the complete frames from `start` to `end`, and returns their
+/// number and their size. Skips the data that is not a frame, for example a
+/// tag in a file that was joined from two files.
 fn count_frames(
     cx: &mut Context<'_, '_>,
     first: &FrameHeader,
     start: u64,
     end: u64,
-) -> Result<u64> {
+) -> Result<(u64, u64)> {
     // The frame size without padding of a stream with the free bitrate.
     let free_base = first.frame_len - first.padding;
     let mut pos = start;
     let mut frames = 0;
+    let mut bytes = 0;
     while pos + 4 <= end {
         if let Some(len) = frame_len_at(cx, first, free_base, pos)? {
             // A frame that the end of the audio cuts is not counted.
@@ -409,6 +411,7 @@ fn count_frames(
                 break;
             }
             frames += 1;
+            bytes += len;
             pos += len;
             continue;
         }
@@ -417,7 +420,7 @@ fn count_frames(
             None => break,
         }
     }
-    Ok(frames)
+    Ok((frames, bytes))
 }
 
 /// Returns the size of the frame at `pos` when it is a frame of the stream
@@ -666,6 +669,12 @@ pub(crate) mod tests {
         let info = read_info(&data, &exact).unwrap();
         assert_eq!(info.sample_frames, Some(200 * 1152));
         assert_eq!(info.duration, Some(200.0 * 1152.0 / 44100.0));
+        // The bitrate counts only the frames, not the tag.
+        let audio = 2 * frames(100).len();
+        assert_eq!(
+            info.bitrate,
+            bitrate(audio as f64 * 8.0 / info.duration.unwrap())
+        );
 
         // The header of a frame that the end of the file cuts.
         data.extend(HEADER);
