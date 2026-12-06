@@ -202,8 +202,16 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
     if matches!(entry.codec, Some(Codec::Pcm | Codec::PcmFloat)) && sample_size > 0 {
         entry.bits_per_sample = Some(sample_size);
     }
-    for (child, data) in inner_boxes(body.get(children_offset..).unwrap_or(&[])) {
+    config_boxes(&mut entry, body.get(children_offset..).unwrap_or(&[]), true);
+    entry
+}
+
+/// Reads the codec configuration boxes of a sample entry. QuickTime puts
+/// them in a `wave` box, so look in one `wave` box when `wave` is true.
+fn config_boxes(entry: &mut SampleEntry, boxes: &[u8], wave: bool) {
+    for (child, data) in inner_boxes(boxes) {
         match &child {
+            b"wave" if wave => config_boxes(entry, data, false),
             // The PCM configuration of ipcm and fpcm (ISO/IEC 23003-5):
             // version and flags, format flags, and the sample size.
             b"pcmC" => {
@@ -211,7 +219,7 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
                     entry.bits_per_sample = Some(u16::from(bits));
                 }
             }
-            b"esds" => esds(&mut entry, data.get(4..).unwrap_or(&[])),
+            b"esds" => esds(entry, data.get(4..).unwrap_or(&[])),
             b"alac" => {
                 // Version and flags, frame length, compatible version, bit
                 // depth, three tuning values, channels, maximum run, maximum
@@ -249,7 +257,6 @@ fn sample_entry(stsd: &[u8]) -> SampleEntry {
             _ => {}
         }
     }
-    entry
 }
 
 /// Reads an MPEG-4 descriptor: a tag, a length of up to 4 bytes of 7 bits,
@@ -1175,6 +1182,38 @@ mod tests {
         assert_eq!(info.bits_per_sample, Some(16));
         // 1000 bytes of audio data in 10 seconds.
         assert_eq!(info.bitrate, Some(800));
+    }
+
+    #[test]
+    fn reads_the_configuration_in_a_quicktime_wave_box() {
+        // A QuickTime sound description version 1 with the ALAC
+        // configuration in a wave box: 24 bits, 2 channels.
+        let config = &alac()[36..];
+        assert_eq!(&config[4..8], b"alac");
+        let mut config = config.to_vec();
+        config[8 + 9] = 24;
+        let mut body = vec![0; 8];
+        body.extend(1u16.to_be_bytes());
+        body.extend([0; 6]);
+        body.extend(2u16.to_be_bytes());
+        body.extend(16u16.to_be_bytes());
+        body.extend([0; 4]);
+        body.extend((44100u32 << 16).to_be_bytes());
+        body.extend([0; 16]);
+        let wave = [
+            mp4_box(b"frma", b"alac"),
+            config,
+            vec![0, 0, 0, 8, 0, 0, 0, 0],
+        ]
+        .concat();
+        body.extend(mp4_box(b"wave", &wave));
+        let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        stsd.extend(mp4_box(b"alac", &body));
+        let entry = sample_entry(&stsd);
+        assert_eq!(entry.codec, Some(Codec::Alac));
+        assert_eq!(entry.bits_per_sample, Some(24));
+        assert_eq!(entry.channels, Some(2));
+        assert_eq!(entry.sample_rate, Some(44_100));
     }
 
     #[test]
