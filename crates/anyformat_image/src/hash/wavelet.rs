@@ -5,6 +5,8 @@
 //! `dwtn` and `idwtn` in PyWavelets 1.10, so that the results are the same,
 //! bit for bit.
 
+use fearless_simd::{Level, Simd, dispatch};
+
 use crate::error::ImageError;
 
 /// A wavelet of `whash`.
@@ -69,115 +71,145 @@ pub(crate) struct Array2 {
     pub(crate) data: Vec<f64>,
 }
 
-/// The `symmetric` mode of `downsampling_convolution` with step 2.
-fn downsample(input: &[f64], filter: &[f64], output: &mut [f64]) {
-    let n = input.len();
-    let f = filter.len();
-    let mut i = 1;
-    let mut o = 0;
-
-    // Adds the symmetric extension after the input data, for the filter
-    // taps from `j` to `f`.
-    let right_tail = |sum: &mut f64, mut j: usize| {
-        while j < f {
-            let mut k = 0;
-            while k < n && j < f {
-                *sum += filter[j] * input[k];
-                j += 1;
-                k += 1;
-            }
-            let mut k = 0;
-            while k < n && j < f {
-                *sum += filter[j] * input[n - 1 - k];
-                k += 1;
-                j += 1;
-            }
-        }
-    };
-    // Adds the symmetric extension before the input data, from the last
-    // filter tap down. Returns the next tap.
-    let left_head = |sum: &mut f64, i: usize| {
-        let mut j = 0;
-        while i - j >= n {
-            let mut k = 0;
-            while k < n && i - j >= n {
-                *sum += filter[i - n - j] * input[n - 1 - k];
-                j += 1;
-                k += 1;
-            }
-            let mut k = 0;
-            while k < n && i - j >= n {
-                *sum += filter[i - n - j] * input[k];
-                j += 1;
-                k += 1;
-            }
-        }
-        j
-    };
-
-    // The left boundary.
-    while i < f && i < n {
-        let mut sum = 0.0;
-        for j in 0..=i {
-            sum += filter[j] * input[i - j];
-        }
-        right_tail(&mut sum, i + 1);
-        output[o] = sum;
-        i += 2;
-        o += 1;
-    }
-    // The center, when the input is at least as long as the filter.
-    while i < n {
-        let mut sum = 0.0;
-        for j in 0..f {
-            sum += filter[j] * input[i - j];
-        }
-        output[o] = sum;
-        i += 2;
-        o += 1;
-    }
-    // The center, when the filter is longer than the input.
-    while i < f {
-        let mut sum = 0.0;
-        let mut j = left_head(&mut sum, i);
-        while j <= i {
-            sum += filter[j] * input[i - j];
-            j += 1;
-        }
-        right_tail(&mut sum, j);
-        output[o] = sum;
-        i += 2;
-        o += 1;
-    }
-    // The right boundary.
-    while i < n + f - 1 {
-        let mut sum = 0.0;
-        let mut j = left_head(&mut sum, i);
-        while j < f {
-            sum += filter[j] * input[i - j];
-            j += 1;
-        }
-        output[o] = sum;
-        i += 2;
-        o += 1;
-    }
+/// The products that make each output value of a convolution. Output value
+/// `o` is `0.0 + w0 * x[k0] + w1 * x[k1] + ...`, added in order, for the
+/// pairs `(w, k)` of `taps[starts[o]..starts[o + 1]]`.
+///
+/// The same plan applies to each line of an array. Along the columns, it
+/// processes a whole row of the array with each product, so the compiler
+/// vectorizes the loop across the columns. The values are calculated with
+/// the same operations in the same order as along a line, so the results
+/// are the same, bit for bit.
+struct Plan {
+    starts: Vec<usize>,
+    taps: Vec<(f64, usize)>,
 }
 
-/// `upsampling_convolution_valid_sf`: adds the reconstruction of `input`
-/// with `filter` to `output`.
-fn upsample_add(input: &[f64], filter: &[f64], output: &mut [f64]) {
-    let half = filter.len() / 2;
-    let mut o = 0;
-    for i in half - 1..input.len() {
-        let mut even = 0.0;
-        let mut odd = 0.0;
-        for j in 0..half {
-            even += filter[j * 2] * input[i - j];
-            odd += filter[j * 2 + 1] * input[i - j];
+impl Plan {
+    /// The `symmetric` mode of `downsampling_convolution` with step 2, for
+    /// an input of `n` values.
+    fn downsample(n: usize, filter: &[f64]) -> Self {
+        let f = filter.len();
+        let mut plan = Self {
+            starts: vec![0],
+            taps: Vec::new(),
+        };
+        let mut i = 1;
+
+        // Adds the symmetric extension after the input data, for the filter
+        // taps from `j` to `f`.
+        let right_tail = |plan: &mut Self, mut j: usize| {
+            while j < f {
+                let mut k = 0;
+                while k < n && j < f {
+                    plan.taps.push((filter[j], k));
+                    j += 1;
+                    k += 1;
+                }
+                let mut k = 0;
+                while k < n && j < f {
+                    plan.taps.push((filter[j], n - 1 - k));
+                    k += 1;
+                    j += 1;
+                }
+            }
+        };
+        // Adds the symmetric extension before the input data, from the last
+        // filter tap down. Returns the next tap.
+        let left_head = |plan: &mut Self, i: usize| {
+            let mut j = 0;
+            while i - j >= n {
+                let mut k = 0;
+                while k < n && i - j >= n {
+                    plan.taps.push((filter[i - n - j], n - 1 - k));
+                    j += 1;
+                    k += 1;
+                }
+                let mut k = 0;
+                while k < n && i - j >= n {
+                    plan.taps.push((filter[i - n - j], k));
+                    j += 1;
+                    k += 1;
+                }
+            }
+            j
+        };
+        let end = |plan: &mut Self| plan.starts.push(plan.taps.len());
+
+        // The left boundary.
+        while i < f && i < n {
+            for (j, &weight) in filter.iter().enumerate().take(i + 1) {
+                plan.taps.push((weight, i - j));
+            }
+            right_tail(&mut plan, i + 1);
+            end(&mut plan);
+            i += 2;
         }
-        output[o] += even;
-        output[o + 1] += odd;
-        o += 2;
+        // The center, when the input is at least as long as the filter.
+        while i < n {
+            for (j, &weight) in filter.iter().enumerate() {
+                plan.taps.push((weight, i - j));
+            }
+            end(&mut plan);
+            i += 2;
+        }
+        // The center, when the filter is longer than the input.
+        while i < f {
+            let mut j = left_head(&mut plan, i);
+            while j <= i {
+                plan.taps.push((filter[j], i - j));
+                j += 1;
+            }
+            right_tail(&mut plan, j);
+            end(&mut plan);
+            i += 2;
+        }
+        // The right boundary.
+        while i < n + f - 1 {
+            let mut j = left_head(&mut plan, i);
+            while j < f {
+                plan.taps.push((filter[j], i - j));
+                j += 1;
+            }
+            end(&mut plan);
+            i += 2;
+        }
+        plan
+    }
+
+    /// The number of output values.
+    fn len(&self) -> usize {
+        self.starts.len() - 1
+    }
+
+    /// The taps of output value `o`.
+    fn taps(&self, o: usize) -> &[(f64, usize)] {
+        &self.taps[self.starts[o]..self.starts[o + 1]]
+    }
+
+    /// Applies the plan to the line `input`.
+    fn apply_line(&self, input: &[f64], output: &mut [f64]) {
+        for (o, output) in output.iter_mut().enumerate() {
+            let mut sum = 0.0;
+            for &(weight, k) in self.taps(o) {
+                sum += weight * input[k];
+            }
+            *output = sum;
+        }
+    }
+
+    /// Applies the plan to each column of `input`, an array of `columns`
+    /// columns. `output` holds zeros.
+    #[inline(always)]
+    fn apply_columns<S: Simd>(&self, _simd: S, input: &[f64], columns: usize, output: &mut [f64]) {
+        for (o, output) in output.chunks_exact_mut(columns).enumerate() {
+            for &(weight, k) in self.taps(o) {
+                let input = &input[k * columns..(k + 1) * columns];
+                for (sum, &value) in output.iter_mut().zip(input) {
+                    *sum += weight * value;
+                }
+            }
+        }
     }
 }
 
@@ -196,85 +228,95 @@ pub(crate) fn zeros(len: usize) -> Result<Vec<f64>, ImageError> {
     Ok(data)
 }
 
-/// Applies `line` to each line of `array` along `axis` (0: the columns, 1:
-/// the rows), and makes an array with `out_len` values along the axis.
-fn along_axis(
-    array: &Array2,
-    axis: usize,
-    out_len: usize,
-    mut line: impl FnMut(&[f64], &mut [f64]),
-) -> Result<Array2, ImageError> {
-    let (rows, columns) = if axis == 0 {
-        (out_len, array.columns)
-    } else {
-        (array.rows, out_len)
-    };
-    let mut out = Array2 {
-        rows,
-        columns,
-        data: zeros(rows * columns)?,
-    };
+/// `dwt_axis`: one filter of the decomposition along an axis (0: the
+/// columns, 1: the rows).
+fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Result<Array2, ImageError> {
     if axis == 1 {
+        let plan = Plan::downsample(array.columns, filter);
+        let columns = plan.len();
+        let mut data = zeros(array.rows * columns)?;
         for (input, output) in array
             .data
             .chunks_exact(array.columns)
-            .zip(out.data.chunks_exact_mut(columns))
+            .zip(data.chunks_exact_mut(columns))
         {
-            line(input, output);
+            plan.apply_line(input, output);
         }
+        Ok(Array2 {
+            rows: array.rows,
+            columns,
+            data,
+        })
     } else {
-        let mut input = vec![0.0; array.rows];
-        let mut output = vec![0.0; out_len];
-        for column in 0..array.columns {
-            for (row, value) in input.iter_mut().enumerate() {
-                *value = array.data[row * array.columns + column];
-            }
-            output.fill(0.0);
-            line(&input, &mut output);
-            for (row, value) in output.iter().enumerate() {
-                out.data[row * columns + column] = *value;
-            }
-        }
+        let plan = Plan::downsample(array.rows, filter);
+        let mut data = zeros(plan.len() * array.columns)?;
+        dispatch!(Level::new(), simd => plan.apply_columns(
+            simd,
+            &array.data,
+            array.columns,
+            &mut data,
+        ));
+        Ok(Array2 {
+            rows: plan.len(),
+            columns: array.columns,
+            data,
+        })
     }
-    Ok(out)
-}
-
-fn axis_len(array: &Array2, axis: usize) -> usize {
-    if axis == 0 { array.rows } else { array.columns }
-}
-
-/// `dwt_axis`: one filter of the decomposition along an axis.
-fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Result<Array2, ImageError> {
-    let out_len = (axis_len(array, axis) + filter.len() - 1) / 2;
-    along_axis(array, axis, out_len, |input, output| {
-        downsample(input, filter, output);
-    })
 }
 
 /// `idwt_axis` of the Haar wavelet: the sum of the reconstructions of `lo`
-/// and `hi` along an axis.
+/// and `hi` along an axis (0: the columns, 1: the rows).
+///
+/// `upsampling_convolution_valid_sf` with a filter of 2 taps sets output
+/// values `2 * i` and `2 * i + 1` to `0.0 + filter[0] * input[i]` and
+/// `0.0 + filter[1] * input[i]`. `idwt_axis` adds the reconstruction of
+/// `hi` to the reconstruction of `lo`, value by value.
 fn idwt_axis_haar(lo: &Array2, hi: &Array2, axis: usize) -> Result<Array2, ImageError> {
-    let out_len = 2 * axis_len(lo, axis);
-    let a = along_axis(lo, axis, out_len, |input, output| {
-        upsample_add(input, &HAAR_LO, output);
-    })?;
-    // `idwt_axis` adds the detail to the output of the approximation, value
-    // by value.
-    let mut index = 0;
-    along_axis(hi, axis, out_len, |input, output| {
-        let base = &a;
-        let len = output.len();
-        // Start from the approximation of the same line.
-        for (k, value) in output.iter_mut().enumerate() {
-            *value = if axis == 1 {
-                base.data[index * len + k]
-            } else {
-                base.data[k * base.columns + index]
-            };
-        }
-        upsample_add(input, &HAAR_REC_HI, output);
-        index += 1;
+    let (rows, columns) = if axis == 0 {
+        (2 * lo.rows, lo.columns)
+    } else {
+        (lo.rows, 2 * lo.columns)
+    };
+    let mut data = zeros(rows * columns)?;
+    dispatch!(Level::new(), simd => idwt_haar_into(simd, lo, hi, axis, &mut data));
+    Ok(Array2 {
+        rows,
+        columns,
+        data,
     })
+}
+
+/// The code of [`idwt_axis_haar`].
+#[inline(always)]
+fn idwt_haar_into<S: Simd>(_simd: S, lo: &Array2, hi: &Array2, axis: usize, out: &mut [f64]) {
+    let reconstruct =
+        |lo: f64, hi: f64, tap: usize| (0.0 + HAAR_LO[tap] * lo) + (0.0 + HAAR_REC_HI[tap] * hi);
+    if axis == 1 {
+        for ((lo, hi), out) in lo
+            .data
+            .chunks_exact(lo.columns)
+            .zip(hi.data.chunks_exact(hi.columns))
+            .zip(out.chunks_exact_mut(2 * lo.columns))
+        {
+            for ((&lo, &hi), out) in lo.iter().zip(hi).zip(out.as_chunks_mut::<2>().0) {
+                *out = [reconstruct(lo, hi, 0), reconstruct(lo, hi, 1)];
+            }
+        }
+    } else {
+        let columns = lo.columns;
+        for ((lo, hi), out) in lo
+            .data
+            .chunks_exact(columns)
+            .zip(hi.data.chunks_exact(columns))
+            .zip(out.chunks_exact_mut(2 * columns))
+        {
+            let (even, odd) = out.split_at_mut(columns);
+            for (((&lo, &hi), even), odd) in lo.iter().zip(hi).zip(even).zip(odd) {
+                *even = reconstruct(lo, hi, 0);
+                *odd = reconstruct(lo, hi, 1);
+            }
+        }
+    }
 }
 
 /// The approximation of `wavedec2(data, wavelet, level=level)`: `coeffs[0]`.
@@ -344,6 +386,135 @@ mod tests {
             rows,
             columns,
             data,
+        }
+    }
+
+    /// `downsampling_convolution` of PyWavelets in the `symmetric` mode with
+    /// step 2, as a direct port of the C code.
+    fn downsample(input: &[f64], filter: &[f64], output: &mut [f64]) {
+        let n = input.len();
+        let f = filter.len();
+        let mut i = 1;
+        let mut o = 0;
+
+        // Adds the symmetric extension after the input data, for the filter
+        // taps from `j` to `f`.
+        let right_tail = |sum: &mut f64, mut j: usize| {
+            while j < f {
+                let mut k = 0;
+                while k < n && j < f {
+                    *sum += filter[j] * input[k];
+                    j += 1;
+                    k += 1;
+                }
+                let mut k = 0;
+                while k < n && j < f {
+                    *sum += filter[j] * input[n - 1 - k];
+                    k += 1;
+                    j += 1;
+                }
+            }
+        };
+        // Adds the symmetric extension before the input data, from the last
+        // filter tap down. Returns the next tap.
+        let left_head = |sum: &mut f64, i: usize| {
+            let mut j = 0;
+            while i - j >= n {
+                let mut k = 0;
+                while k < n && i - j >= n {
+                    *sum += filter[i - n - j] * input[n - 1 - k];
+                    j += 1;
+                    k += 1;
+                }
+                let mut k = 0;
+                while k < n && i - j >= n {
+                    *sum += filter[i - n - j] * input[k];
+                    j += 1;
+                    k += 1;
+                }
+            }
+            j
+        };
+
+        // The left boundary.
+        while i < f && i < n {
+            let mut sum = 0.0;
+            for j in 0..=i {
+                sum += filter[j] * input[i - j];
+            }
+            right_tail(&mut sum, i + 1);
+            output[o] = sum;
+            i += 2;
+            o += 1;
+        }
+        // The center, when the input is at least as long as the filter.
+        while i < n {
+            let mut sum = 0.0;
+            for j in 0..f {
+                sum += filter[j] * input[i - j];
+            }
+            output[o] = sum;
+            i += 2;
+            o += 1;
+        }
+        // The center, when the filter is longer than the input.
+        while i < f {
+            let mut sum = 0.0;
+            let mut j = left_head(&mut sum, i);
+            while j <= i {
+                sum += filter[j] * input[i - j];
+                j += 1;
+            }
+            right_tail(&mut sum, j);
+            output[o] = sum;
+            i += 2;
+            o += 1;
+        }
+        // The right boundary.
+        while i < n + f - 1 {
+            let mut sum = 0.0;
+            let mut j = left_head(&mut sum, i);
+            while j < f {
+                sum += filter[j] * input[i - j];
+                j += 1;
+            }
+            output[o] = sum;
+            i += 2;
+            o += 1;
+        }
+    }
+
+    #[test]
+    fn plans_match_the_convolution() {
+        let mut state = 1u64;
+        for filter in [&HAAR_LO[..], &HAAR_DEC_HI, &DB4_DEC_LO] {
+            for n in 1..40 {
+                let input: Vec<f64> = (0..n)
+                    .map(|_| {
+                        state = state
+                            .wrapping_mul(6364136223846793005)
+                            .wrapping_add(1442695040888963407);
+                        (state >> 11) as f64 / (1u64 << 53) as f64 - 0.25
+                    })
+                    .collect();
+                let plan = Plan::downsample(n, filter);
+                let out_len = (n + filter.len() - 1) / 2;
+                assert_eq!(plan.len(), out_len);
+                let mut expected = vec![0.0; out_len];
+                downsample(&input, filter, &mut expected);
+                let mut line = vec![0.0; out_len];
+                plan.apply_line(&input, &mut line);
+                // A column of an array with one column.
+                let mut column = vec![0.0; out_len];
+                dispatch!(Level::new(), simd => plan.apply_columns(simd, &input, 1, &mut column));
+                for (a, b) in expected
+                    .iter()
+                    .zip(&line)
+                    .chain(expected.iter().zip(&column))
+                {
+                    assert_eq!(a.to_bits(), b.to_bits(), "{n} {filter:?}");
+                }
+            }
         }
     }
 
