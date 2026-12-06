@@ -16,6 +16,7 @@ pub mod hash;
 mod io;
 pub mod jpeg;
 mod orientation;
+pub mod palette;
 mod par;
 pub mod png;
 mod raw;
