@@ -29,8 +29,8 @@ Instructions for the crates in `crates/`. Also read the
   sets `publish = false`. Add new dependencies to `[workspace.dependencies]` in
   the root `Cargo.toml`, and refer to them with `{ workspace = true }`.
 - Keep the code compatible with the `rust-version` in the root `Cargo.toml`
-  (1.102). `rust-toolchain.toml` selects the nightly toolchain
-  `nightly-2026-12-06` (Rust 1.102.0-nightly). When you change the toolchain,
+  (1.101). `rust-toolchain.toml` selects the nightly toolchain
+  `nightly-2026-10-08` (Rust 1.101.0-nightly). When you change the toolchain,
   use a dated nightly, and also change `rust-version` to the minor release of
   that nightly.
 - Parsing code must not panic on any input. Use the checked readers of
