@@ -17,6 +17,7 @@
 //!   are population variances.
 //! - The mean is over the pixels that are 5 or more pixels from each edge.
 
+use fearless_simd::{Level, Simd, dispatch};
 use rayon::prelude::*;
 
 use crate::codec::DecodeOptions;
@@ -219,16 +220,7 @@ fn luma(image: RawImageRef<'_>, rows_per_job: usize) -> Result<Vec<f64>, ImageEr
     let width = image.width() as usize;
     let mut luma = zeros(width * image.height() as usize)?;
     let convert = |(out, row): (&mut [f64], &[u8])| {
-        for (out, &[r, g, b, a]) in out.iter_mut().zip(row.as_chunks::<4>().0) {
-            // `255 * c'` for each channel `c'` over white, and the luma
-            // times 255000, in integers. Pixels that look the same over
-            // white get exactly the same luma, and an opaque gray pixel gets
-            // its exact value.
-            let a = u32::from(a);
-            let over_white = |c: u8| u32::from(c) * a + 255 * (255 - a);
-            let sum = 299 * over_white(r) + 587 * over_white(g) + 114 * over_white(b);
-            *out = f64::from(sum) / 255_000.0;
-        }
+        dispatch!(Level::new(), simd => luma_row(simd, row, out));
     };
     if image.height() as usize > rows_per_job {
         luma.par_chunks_mut(width)
@@ -241,6 +233,22 @@ fn luma(image: RawImageRef<'_>, rows_per_job: usize) -> Result<Vec<f64>, ImageEr
             .for_each(convert);
     }
     Ok(luma)
+}
+
+/// The luma of each RGBA pixel of `row` in `out`. `dispatch!` compiles it
+/// for each SIMD level of the CPU.
+#[inline(always)]
+fn luma_row<S: Simd>(_simd: S, row: &[u8], out: &mut [f64]) {
+    for (out, &[r, g, b, a]) in out.iter_mut().zip(row.as_chunks::<4>().0) {
+        // `255 * c'` for each channel `c'` over white, and the luma times
+        // 255000, in integers. Pixels that look the same over white get
+        // exactly the same luma, and an opaque gray pixel gets its exact
+        // value.
+        let a = u32::from(a);
+        let over_white = |c: u8| u32::from(c) * a + 255 * (255 - a);
+        let sum = 299 * over_white(r) + 587 * over_white(g) + 114 * over_white(b);
+        *out = f64::from(sum) / 255_000.0;
+    }
 }
 
 /// Returns the row or column of `index` in the reflect mode of SciPy:
@@ -256,24 +264,23 @@ fn reflect(index: isize, len: usize) -> usize {
     }
 }
 
-/// The vertically filtered values of one row: the means of `a`, `b`, `a²`,
-/// `b²`, and `a * b`.
+/// The scratch buffers of one row.
 struct Scratch {
-    a: Vec<f64>,
-    b: Vec<f64>,
-    aa: Vec<f64>,
-    bb: Vec<f64>,
-    ab: Vec<f64>,
+    /// The vertically filtered values: the means of `a`, `b`, `a²`, `b²`,
+    /// and `a * b` along the columns.
+    columns: [Vec<f64>; 5],
+    /// The filtered values of `columns` along the row.
+    filtered: [Vec<f64>; 5],
+    /// The SSIM of each pixel of the row.
+    ssim: Vec<f64>,
 }
 
 impl Scratch {
     fn new(width: usize) -> Self {
         Self {
-            a: vec![0.0; width],
-            b: vec![0.0; width],
-            aa: vec![0.0; width],
-            bb: vec![0.0; width],
-            ab: vec![0.0; width],
+            columns: std::array::from_fn(|_| vec![0.0; width]),
+            filtered: std::array::from_fn(|_| vec![0.0; width]),
+            ssim: vec![0.0; width],
         }
     }
 }
@@ -291,11 +298,26 @@ impl Filter<'_> {
     /// Calculates the SSIM of each pixel of row `y`, and writes the map row
     /// into `out` when it is `Some`. Returns the sum of the SSIM values of
     /// the pixels in the mean.
+    fn row(&self, y: usize, scratch: &mut Scratch, out: Option<&mut [u8]>) -> f64 {
+        dispatch!(Level::new(), simd => self.row_with(simd, y, scratch, out))
+    }
+
+    /// The code of [`Filter::row`]. `dispatch!` compiles it for each SIMD
+    /// level of the CPU. The loops are plain scalar code that the compiler
+    /// vectorizes. Each value is calculated with the same operations in the
+    /// same order on each level, so the results are the same.
     ///
     /// The filter is separable. As SciPy does, it filters the columns first
     /// and the rows second, and it adds the two values at the same distance
     /// from the center before it multiplies them by their weight.
-    fn row(&self, y: usize, scratch: &mut Scratch, out: Option<&mut [u8]>) -> f64 {
+    #[inline(always)]
+    fn row_with<S: Simd>(
+        &self,
+        _simd: S,
+        y: usize,
+        scratch: &mut Scratch,
+        out: Option<&mut [u8]>,
+    ) -> f64 {
         let Self {
             a,
             b,
@@ -309,61 +331,106 @@ impl Filter<'_> {
         };
 
         // Filter the columns.
+        let [ca, cb, caa, cbb, cab] = &mut scratch.columns;
+        let (ca, cb, caa, cbb, cab) = (
+            &mut ca[..width],
+            &mut cb[..width],
+            &mut caa[..width],
+            &mut cbb[..width],
+            &mut cab[..width],
+        );
         let (a0, b0) = row(0);
         for x in 0..width {
             let (pa, pb) = (a0[x], b0[x]);
-            scratch.a[x] = pa * w[0];
-            scratch.b[x] = pb * w[0];
-            scratch.aa[x] = pa * pa * w[0];
-            scratch.bb[x] = pb * pb * w[0];
-            scratch.ab[x] = pa * pb * w[0];
+            ca[x] = pa * w[0];
+            cb[x] = pb * w[0];
+            caa[x] = pa * pa * w[0];
+            cbb[x] = pb * pb * w[0];
+            cab[x] = pa * pb * w[0];
         }
         for j in (1..=RADIUS).rev() {
             let (a1, b1) = row(-(j as isize));
             let (a2, b2) = row(j as isize);
             for x in 0..width {
                 let (pa1, pb1, pa2, pb2) = (a1[x], b1[x], a2[x], b2[x]);
-                scratch.a[x] += (pa1 + pa2) * w[j];
-                scratch.b[x] += (pb1 + pb2) * w[j];
-                scratch.aa[x] += (pa1 * pa1 + pa2 * pa2) * w[j];
-                scratch.bb[x] += (pb1 * pb1 + pb2 * pb2) * w[j];
-                scratch.ab[x] += (pa1 * pb1 + pa2 * pb2) * w[j];
+                ca[x] += (pa1 + pa2) * w[j];
+                cb[x] += (pb1 + pb2) * w[j];
+                caa[x] += (pa1 * pa1 + pa2 * pa2) * w[j];
+                cbb[x] += (pb1 * pb1 + pb2 * pb2) * w[j];
+                cab[x] += (pa1 * pb1 + pa2 * pb2) * w[j];
             }
         }
 
-        // Filter the rows, and calculate the SSIM of each pixel.
-        let filter = |values: &[f64], x: usize| {
-            let mut sum = values[x] * w[0];
-            for j in (1..=RADIUS).rev() {
-                let left = values[reflect(x as isize - j as isize, width)];
-                let right = values[reflect((x + j) as isize, width)];
-                sum += (left + right) * w[j];
+        // Filter the rows. The pixels that are more than `RADIUS` pixels
+        // from each edge do not reflect, so their loop has no branches.
+        for (values, filtered) in scratch.columns.iter().zip(&mut scratch.filtered) {
+            let (values, filtered) = (&values[..width], &mut filtered[..width]);
+            let inner = RADIUS..width - RADIUS;
+            for (out, &value) in filtered[inner.clone()]
+                .iter_mut()
+                .zip(&values[inner.clone()])
+            {
+                *out = value * w[0];
             }
-            sum
-        };
-        let in_mean = (RADIUS..height - RADIUS).contains(&y);
-        let mut sum = 0.0;
-        let mut out = out.map(|out| out.as_chunks_mut::<4>().0);
+            for j in (1..=RADIUS).rev() {
+                let left = &values[RADIUS - j..width - RADIUS - j];
+                let right = &values[RADIUS + j..width - RADIUS + j];
+                for ((out, &left), &right) in
+                    filtered[inner.clone()].iter_mut().zip(left).zip(right)
+                {
+                    *out += (left + right) * w[j];
+                }
+            }
+            for x in (0..RADIUS).chain(width - RADIUS..width) {
+                let mut sum = values[x] * w[0];
+                for j in (1..=RADIUS).rev() {
+                    let left = values[reflect(x as isize - j as isize, width)];
+                    let right = values[reflect((x + j) as isize, width)];
+                    sum += (left + right) * w[j];
+                }
+                filtered[x] = sum;
+            }
+        }
+
+        // Calculate the SSIM of each pixel.
+        let [ux, uy, xx, yy, xy] = &scratch.filtered;
+        let (ux, uy, xx, yy, xy) = (
+            &ux[..width],
+            &uy[..width],
+            &xx[..width],
+            &yy[..width],
+            &xy[..width],
+        );
+        let ssim = &mut scratch.ssim[..width];
         for x in 0..width {
-            let ux = filter(&scratch.a, x);
-            let uy = filter(&scratch.b, x);
-            let vx = filter(&scratch.aa, x) - ux * ux;
-            let vy = filter(&scratch.bb, x) - uy * uy;
-            let vxy = filter(&scratch.ab, x) - ux * uy;
+            let (ux, uy) = (ux[x], uy[x]);
+            let vx = xx[x] - ux * ux;
+            let vy = yy[x] - uy * uy;
+            let vxy = xy[x] - ux * uy;
             let a1 = 2.0 * ux * uy + C1;
             let a2 = 2.0 * vxy + C2;
             let b1 = ux * ux + uy * uy + C1;
             let b2 = vx + vy + C2;
-            let s = (a1 * a2) / (b1 * b2);
-            if in_mean && (RADIUS..width - RADIUS).contains(&x) {
-                sum += s;
-            }
-            if let Some(out) = out.as_deref_mut() {
+            ssim[x] = (a1 * a2) / (b1 * b2);
+        }
+        if let Some(out) = out {
+            for (out, &s) in out.as_chunks_mut::<4>().0.iter_mut().zip(&*ssim) {
                 let value = (s.clamp(0.0, 1.0) * 255.0).round() as u8;
-                out[x] = [value, value, value, 255];
+                *out = [value, value, value, 255];
             }
         }
-        sum
+
+        // Add the values in order, so that the sum is the same on each
+        // level.
+        if (RADIUS..height - RADIUS).contains(&y) {
+            let mut sum = 0.0;
+            for &s in &ssim[RADIUS..width - RADIUS] {
+                sum += s;
+            }
+            sum
+        } else {
+            0.0
+        }
     }
 }
 
