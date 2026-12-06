@@ -114,8 +114,9 @@ these functions replace pngjs and pixelmatch. See
 - In TypeScript, `ImageError` describes the errors and `ImageErrorCode` lists
   their codes. See [Errors](#errors).
 - The type `HashAlgorithm` is the union of the names of the hash
-  algorithms. In Python, `anyformat_image.HashAlgorithm` is the same
-  `Literal` type.
+  algorithms, and `HashWavelet` is the union of the wavelets of `whash`. In
+  Python, `anyformat_image.HashAlgorithm` and `anyformat_image.HashWavelet`
+  are the same `Literal` types.
 
 ## `detect`
 

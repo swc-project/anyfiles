@@ -511,7 +511,7 @@ def alpha_bounds(
 HashAlgorithm = Literal[
     "average_hash", "phash", "phash_simple", "dhash", "dhash_vertical", "whash", "colorhash"
 ]
-Wavelet = Literal["haar", "db4"]
+HashWavelet = Literal["haar", "db4"]
 
 @final
 class HashSpec:
@@ -524,7 +524,7 @@ class HashSpec:
         hash_size: int | None = None,
         high_freq_factor: int | None = None,
         image_scale: int | None = None,
-        wavelet: Wavelet | None = None,
+        wavelet: HashWavelet | None = None,
         remove_max_haar_ll: bool | None = None,
         bin_bits: int | None = None,
     ) -> None: ...
@@ -545,7 +545,7 @@ class HashSpec:
         """The image scale, or `None` for the default."""
 
     @property
-    def wavelet(self) -> Wavelet | None:
+    def wavelet(self) -> HashWavelet | None:
         """The wavelet, or `None` for the default."""
 
     @property
@@ -601,7 +601,7 @@ def hash_image(
     hash_size: int | None = None,
     high_freq_factor: int | None = None,
     image_scale: int | None = None,
-    wavelet: Wavelet | None = None,
+    wavelet: HashWavelet | None = None,
     remove_max_haar_ll: bool | None = None,
     bin_bits: int | None = None,
     hashes: None = None,

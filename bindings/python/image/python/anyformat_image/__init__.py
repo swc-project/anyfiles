@@ -72,7 +72,7 @@ HashAlgorithm = Literal[
 ]
 
 # The `wavelet` of `whash`.
-Wavelet = Literal["haar", "db4"]
+HashWavelet = Literal["haar", "db4"]
 
 __all__ = [
     "DEFAULT_MAX_PIXELS",
@@ -85,6 +85,7 @@ __all__ = [
     "FormatSupport",
     "HashAlgorithm",
     "HashSpec",
+    "HashWavelet",
     "ImageFormat",
     "ImageDecodeError",
     "ImageEncodeError",
@@ -102,7 +103,6 @@ __all__ = [
     "ResizeFit",
     "SsimResult",
     "UnsupportedFormatError",
-    "Wavelet",
     "alpha_bounds",
     "compare_images",
     "crop",
