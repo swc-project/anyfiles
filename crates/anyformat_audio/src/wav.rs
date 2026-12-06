@@ -120,7 +120,10 @@ pub(crate) fn read(cx: &mut Context<'_, '_>) -> Result<Stream> {
         codec,
         sample_rate: Some(format.sample_rate),
         channels: Some(format.channels),
-        bits_per_sample: (is_pcm && format.bits_per_sample > 0).then_some(format.bits_per_sample),
+        // A-law and μ-law are lossy, so they have no bit depth.
+        bits_per_sample: (matches!(codec, Some(Codec::Pcm | Codec::PcmFloat))
+            && format.bits_per_sample > 0)
+            .then_some(format.bits_per_sample),
         bitrate: bitrate(f64::from(format.byte_rate) * 8.0),
         ..Stream::default()
     };
@@ -288,6 +291,15 @@ mod tests {
             .unwrap();
         assert_eq!(info.sample_frames, Some(500_008));
         assert!(source.bytes_read() < 10_000);
+    }
+
+    #[test]
+    fn reads_g711() {
+        let data = file(&[fmt(6, 1, 8000, 8), chunk(b"data", &[0; 8000])]);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.codec, Some(Codec::Alaw));
+        assert_eq!(info.bits_per_sample, None);
+        assert_eq!(info.duration, Some(1.0));
     }
 
     #[test]
