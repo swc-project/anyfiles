@@ -1,0 +1,353 @@
+# Migrate from pdf-merger-js
+
+[pdf-merger-js](https://github.com/nbesli/pdf-merger-js) merges PDF files,
+or some pages of them, with pdf-lib. [`mergePdfs`](../../api/pdf) of
+`@swc/anyformat-pdf` does the same work in native code:
+
+- One call takes all of the inputs and returns the merged file. There is no
+  merger object to fill and save.
+- The output keeps the outline (bookmarks), the named destinations, the page
+  labels, and the form fields of the copied pages. pdf-merger-js copies none
+  of these, so, for example, the links of a file from an HTML-to-PDF tool
+  stop working.
+- It decrypts encrypted files. pdf-merger-js copies the pages of an
+  encrypted file without decryption.
+- It reads a path in native code and parses each file once, also when you
+  copy pages from the same file several times.
+- The asynchronous function runs on the libuv thread pool, so it does not
+  block the event loop.
+
+See the [PDF API reference](../../api/pdf) for the full API. To migrate the
+other page operations of pdf-lib, for example rotation, read
+[Migrate from pdf-lib](./migrate-from-pdf-lib).
+
+## Before you migrate
+
+`@swc/anyformat-pdf` does not do all of the tasks of pdf-merger-js. Keep
+pdf-merger-js for these tasks:
+
+- **Browsers.** pdf-merger-js has a browser build (`pdf-merger-js/browser`)
+  with `saveAsBlob` and a download with `save`. `@swc/anyformat-pdf` is a
+  package for Node.js. Its [WebAssembly build](./webassembly) also needs
+  Node.js. In a web application, you can merge the files on the server.
+- **Metadata.** `setMetadata` sets the producer, the author, the title, and
+  the creator. `mergePdfs` has no option for metadata. See
+  [Metadata](#metadata) for a replacement with pdf-lib.
+- **Downloads.** pdf-merger-js downloads a URL input with `fetch`.
+  `mergePdfs` reads only files and bytes. Download the file first. See
+  [Inputs](#inputs).
+- **The command line.** pdf-merger-js has the `pdf-merge` command.
+  `@swc/anyformat-pdf` has no command. See
+  [Replace the command](#replace-the-command) for a short script.
+
+Install the package:
+
+```sh
+npm install @swc/anyformat-pdf
+```
+
+`@swc/anyformat-pdf` requires Node.js 18 or later.
+
+## Merge files
+
+With pdf-merger-js:
+
+```js
+import PDFMerger from 'pdf-merger-js'
+
+const merger = new PDFMerger()
+await merger.add('a.pdf')
+await merger.add('b.pdf')
+await merger.save('merged.pdf')
+```
+
+With `@swc/anyformat-pdf`:
+
+```js
+import fs from 'node:fs/promises'
+import { mergePdfs } from '@swc/anyformat-pdf'
+
+await fs.writeFile('merged.pdf', await mergePdfs(['a.pdf', 'b.pdf']))
+```
+
+`mergePdfs` returns the merged file as a `Buffer`, as `saveAsBuffer` does.
+There is no state, so `reset` has no equivalent. To collect the inputs
+step by step, push them to an array and call `mergePdfs` once.
+
+## Select pages
+
+pdf-merger-js uses 1-based page numbers. `mergePdfs` uses 0-based page
+indices. To select pages, give an object with `data` and `pages` in place of
+the path. `parsePageRanges` reads the page text of pdf-merger-js and returns
+a selection with 0-based indices.
+
+With pdf-merger-js:
+
+```js
+const merger = new PDFMerger()
+await merger.add('pdf1.pdf') // all pages
+await merger.add('pdf2.pdf', 2) // page 2
+await merger.add('pdf2.pdf', [1, 3]) // pages 1 and 3
+await merger.add('pdf2.pdf', '4, 7, 8') // pages 4, 7, and 8
+await merger.add('pdf3.pdf', '3 to 5') // pages 3 to 5
+await merger.add('pdf3.pdf', '3-5') // pages 3 to 5
+await merger.save('merged.pdf')
+```
+
+With `@swc/anyformat-pdf`:
+
+```js
+import fs from 'node:fs/promises'
+import { mergePdfs, parsePageRanges } from '@swc/anyformat-pdf'
+
+const merged = await mergePdfs([
+  'pdf1.pdf',
+  { data: 'pdf2.pdf', pages: 1 },
+  { data: 'pdf2.pdf', pages: [0, 2] },
+  { data: 'pdf2.pdf', pages: parsePageRanges('4, 7, 8') },
+  { data: 'pdf3.pdf', pages: parsePageRanges('3 to 5') },
+  { data: 'pdf3.pdf', pages: { start: 2, end: 5 } },
+])
+await fs.writeFile('merged.pdf', merged)
+```
+
+A range `{ start, end }` has the rules of a Python slice: `start` is
+included and `end` is not. `{ start: 2, end: 5 }` selects the pages 3, 4,
+and 5. A negative index counts from the end: -1 is the last page.
+
+| pdf-merger-js                 | `pages` of `mergePdfs`                             |
+| ----------------------------- | -------------------------------------------------- |
+| No pages, `null`, `'all'`     | No `pages`, or `{}`                                |
+| `2`                           | `1`, or `parsePageRanges('2')`                     |
+| `[1, 3]`                      | `[0, 2]`, or `parsePageRanges([1, 3].join(','))`   |
+| `['2', '3', '6']`             | `parsePageRanges(['2', '3', '6'].join(','))`       |
+| `'4, 7, 8'`                   | `parsePageRanges('4, 7, 8')` or `[3, 6, 7]`        |
+| `'3-5'`, `'3 to 5'`, `'3to5'` | `parsePageRanges('3-5')` or `{ start: 2, end: 5 }` |
+
+Do not convert page numbers with `p - 1` when they come from a user. The
+page number 0 becomes -1, which is the last page, with no error.
+`parsePageRanges` fails with `ERR_INVALID_ARG_VALUE` for the page number 0.
+
+`parsePageRanges` also reads more forms, for example `'3-'` (page 3 to the
+last page), `'-5'` (pages 1 to 5), `'z'` (the last page), and `'1-z:odd'`
+(the odd pages). See the [PDF API reference](../../api/pdf) for the
+grammar.
+
+### Page numbers past the end
+
+pdf-merger-js fails with
+`TypeError: Cannot read properties of undefined (reading 'node')` for a page
+number past the end, also when it is only the end of a range.
+
+`mergePdfs` fails with `ERR_PDF_PAGE_INDEX` for a page past the end. The
+error has the index in `page`, the page count in `pageCount`, and the index
+of the input in `input`. A range is clamped to the pages of the file, so
+`parsePageRanges('2-9')` on a 3-page file selects the pages 2 and 3. To
+check the page numbers of a range too, give the page count to
+`parsePageRanges`:
+
+```js
+import { mergePdfs, parsePageRanges, readPdfInfo } from '@swc/anyformat-pdf'
+
+const { pageCount } = await readPdfInfo('input.pdf')
+const pages = parsePageRanges(text, { pageCount }) // throws for "2-9" on 3 pages
+const merged = await mergePdfs([{ data: 'input.pdf', pages }])
+```
+
+## Save the output
+
+| pdf-merger-js                         | `@swc/anyformat-pdf`                                                            |
+| ------------------------------------- | ------------------------------------------------------------------------------- |
+| `await merger.save('merged.pdf')`     | `await fs.writeFile('merged.pdf', await mergePdfs(inputs))`                     |
+| `await merger.saveAsBuffer()`         | `await mergePdfs(inputs)`                                                       |
+| `await merger.saveAsBlob()` (browser) | `new Blob([await mergePdfs(inputs)], { type: 'application/pdf' })`              |
+| A data URI                            | `'data:application/pdf;base64,' + (await mergePdfs(inputs)).toString('base64')` |
+
+`mergePdfsSync` is the synchronous form, for example for a build script.
+
+## Metadata
+
+`mergePdfs` does not write metadata. The output has no document information
+dictionary, so it has no title, author, or producer. pdf-merger-js writes
+`pdf-merger-js` as the producer and the time of the merge as the creation
+date.
+
+To set the metadata, load the output with pdf-lib, which pdf-merger-js
+uses:
+
+```js
+import fs from 'node:fs/promises'
+import { PDFDocument } from 'pdf-lib'
+import { mergePdfs } from '@swc/anyformat-pdf'
+
+const doc = await PDFDocument.load(await mergePdfs(['a.pdf', 'b.pdf']), { updateMetadata: false })
+doc.setTitle('My life as John Doe')
+doc.setAuthor('John Doe')
+doc.setCreator('John Doe')
+doc.setProducer('pdf merge script')
+await fs.writeFile('merged.pdf', await doc.save())
+```
+
+To keep the metadata of one input, make it the base document. The output
+then keeps all of the document-level data of that input, for example its
+title, its XMP metadata, and its attachments:
+
+```js
+const merged = await mergePdfs(['cover.pdf', 'report.pdf'], { base: 1 })
+```
+
+## Inputs
+
+| Input of `add`                                   | Input of `mergePdfs`                                     |
+| ------------------------------------------------ | -------------------------------------------------------- |
+| A path string                                    | The same string                                          |
+| A `Buffer`, a `Uint8Array`, or an `ArrayBuffer`  | The same value                                           |
+| A `Blob` or a `File`                             | `await blob.arrayBuffer()`                               |
+| A `URL` with the `file:` scheme                  | The same `URL`                                           |
+| A `URL` or a URL string with `http:` or `https:` | `await (await fetch(url)).arrayBuffer()`                 |
+| A data URI string                                | `Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64')` |
+| A stream (read it first)                         | `await arrayBuffer(stream)` of `node:stream/consumers`   |
+
+A string is always a path. pdf-merger-js downloads a string that is not the
+path of an existing file. `mergePdfs` fails with `ERR_INVALID_ARG_VALUE` and
+a hint for a string that starts with `http://`, `https://`, `data:`, or
+`%PDF`. A `URL` with another scheme than `file:` fails with
+`ERR_INVALID_URL_SCHEME`.
+
+The same file can occur in many parts. `mergePdfs` reads and parses it once,
+and the copied pages share its content and resources, so the output is
+smaller than the output of pdf-merger-js. Paths are the same file when they
+are the same after `path.resolve`, for example `in.pdf` and `./in.pdf`. A
+`Buffer` is the same file only when it is the same object.
+
+## Encrypted files
+
+pdf-merger-js loads each file with `ignoreEncryption: true`. It copies the
+pages of an encrypted file without decryption, so their text and images can
+be unreadable in the output.
+
+`mergePdfs` decrypts the file. Without a password, it tries the empty
+password, so a file that only restricts permissions opens without a
+password. Give the password of a file in its part:
+
+```js
+const merged = await mergePdfs([
+  'plain.pdf',
+  { data: 'locked.pdf', password: 'secret' },
+])
+```
+
+A wrong or missing password fails with `ERR_PDF_PASSWORD`. The output is not
+encrypted.
+
+## Errors
+
+The errors of pdf-merger-js have a message only. The errors of `mergePdfs`
+have a `code` property, and `input` is the index of the input that caused
+the error:
+
+| Problem                        | `code`                            |
+| ------------------------------ | --------------------------------- |
+| A file that does not exist     | `ENOENT`, with the path in `path` |
+| A file that is not a valid PDF | `ERR_PDF_PARSE`                   |
+| A wrong or missing password    | `ERR_PDF_PASSWORD`                |
+| A page past the end            | `ERR_PDF_PAGE_INDEX`              |
+| No inputs, or no pages         | `ERR_INVALID_ARG_VALUE`           |
+
+One bad input fails the merge. To skip the inputs that cannot be read, check
+each input with `readPdfInfo` first:
+
+```js
+import { mergePdfs, readPdfInfo } from '@swc/anyformat-pdf'
+
+const readable = []
+for (const path of paths) {
+  try {
+    await readPdfInfo(path)
+    readable.push(path)
+  } catch (e) {
+    console.log(`Skipping ${path}: ${e.code}`)
+  }
+}
+const merged = await mergePdfs(readable)
+```
+
+## Replace the command
+
+The `pdf-merge` command of pdf-merger-js takes inputs as `file.pdf#1,2,5-7`.
+This script reads the same arguments:
+
+```js
+import fs from 'node:fs/promises'
+import { mergePdfs, parsePageRanges } from '@swc/anyformat-pdf'
+
+// node merge.mjs merged.pdf input1.pdf#1-2 input2.pdf#1,2,5-7
+const [output, ...args] = process.argv.slice(2)
+const inputs = args.map((arg) => {
+  const i = arg.lastIndexOf('#')
+  return i < 0 ? arg : { data: arg.slice(0, i), pages: parsePageRanges(arg.slice(i + 1)) }
+})
+await fs.writeFile(output, await mergePdfs(inputs))
+```
+
+## Add a bookmark for each file
+
+`mergePdfs` can add one outline item for each input. The item points at the
+first copied page of the input, and the outline items of the input become
+its children:
+
+```js
+import { basename } from 'node:path'
+import { mergePdfs } from '@swc/anyformat-pdf'
+
+const merged = await mergePdfs(paths.map((path) => ({ data: path, outline: basename(path, '.pdf') })))
+```
+
+## API mapping
+
+| pdf-merger-js                        | `@swc/anyformat-pdf`                                               |
+| ------------------------------------ | ------------------------------------------------------------------ |
+| `new PDFMerger()`                    | No object. Collect the inputs in an array                          |
+| `await merger.add(input)`            | An item `input` of the `inputs` array                              |
+| `await merger.add(input, pages)`     | An item `{ data: input, pages }`, with 0-based indices             |
+| `merger.add(input, '1,3-5')`         | `{ data: input, pages: parsePageRanges('1,3-5') }`                 |
+| `await merger.save(path)`            | `await fs.writeFile(path, await mergePdfs(inputs))`                |
+| `await merger.saveAsBuffer()`        | `await mergePdfs(inputs)`                                          |
+| `await merger.saveAsBlob()`          | `new Blob([await mergePdfs(inputs)], { type: 'application/pdf' })` |
+| `await merger.setMetadata(metadata)` | No option. See [Metadata](#metadata)                               |
+| `merger.reset()`                     | No equivalent. Each call is independent                            |
+| `pdf-merger-js/browser`              | No replacement. Browsers are not supported                         |
+| `pdf-merge` command                  | A script. See [Replace the command](#replace-the-command)          |
+
+## Differences
+
+- **Document data.** The output keeps the outline items, the named
+  destinations, the page labels, and the form fields of the copied pages.
+  pdf-merger-js copies only the pages and their annotations. Set
+  `outlines: false` for an output without the outline items of the inputs,
+  and `pageLabels: false` for an output without page labels.
+- **Page labels.** The output has page labels only when a copied page comes
+  from a file with page labels. Then the pages of the other files get their
+  page number in the output as their label. A merge of files without page
+  labels shows the page numbers 1 to N, as the output of pdf-merger-js does.
+- **Form fields.** When two inputs have form fields with the same name, the
+  later field gets a new name, for example `Name_2`, so that the fields keep
+  separate values. Set `formFields: 'join'` to make them one field.
+- **The same file more than once.** The parts of one file share one copy of
+  its outline items, and the links point at the first copy of a page. To
+  make each part an independent copy, as two calls of `add` do, set
+  `separate: true` on the later parts.
+- **Reverse ranges.** pdf-merger-js 5.1.2 selects no pages for `'5-3'`.
+  `parsePageRanges('5-3')` selects the pages 5, 4, and 3.
+- **No pages.** pdf-merger-js saves a file with one blank page when no
+  input gives pages, for example after a call of `add` with `'5-3'`.
+  `mergePdfs` fails with `ERR_INVALID_ARG_VALUE` for an empty `inputs` array
+  and for inputs that give no pages.
+- **Header version.** pdf-merger-js writes `%PDF-1.7`. The output of
+  `mergePdfs` has the highest version of the inputs, and at least 1.5,
+  because it uses object streams by default. Set `version` to write another
+  version, or `objectStreams: false` to write a classic cross-reference
+  table.
+- **Same output for the same input.** pdf-merger-js writes the current date
+  into each file. `mergePdfs` writes the same bytes for the same inputs and
+  options.
