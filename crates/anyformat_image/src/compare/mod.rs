@@ -32,6 +32,7 @@ mod pixelmatch8;
 pub use crate::io::ImageInput;
 pub use crate::raw::Rect;
 
+use fearless_simd::{Level, Simd, dispatch};
 use rayon::prelude::*;
 
 use crate::codec::{DecodeOptions, EncodeOptions, encode, read_decode_header};
@@ -297,26 +298,26 @@ fn draw(output: &mut [u8], pos: usize, [r, g, b]: [u8; 3]) {
     output[pos..pos + 4].copy_from_slice(&[r, g, b, 255]);
 }
 
-/// Draws the gray background of one row. Screenshots have long runs of one
-/// color, so the function reuses the value of the previous pixel when the
-/// pixel is the same.
+/// Draws the gray background of one row.
 fn draw_gray_row<M: Metric>(output: &mut [u8], row: &[u8], alpha: f64) {
-    let mut previous: Option<([u8; 4], [u8; 4])> = None;
+    dispatch!(Level::new(), simd => draw_gray_row_with::<_, M>(simd, output, row, alpha));
+}
+
+/// The code of [`draw_gray_row`]. `dispatch!` compiles it for each SIMD
+/// level of the CPU, and the compiler vectorizes the loop.
+#[inline(always)]
+fn draw_gray_row_with<S: Simd, M: Metric>(_simd: S, output: &mut [u8], row: &[u8], alpha: f64) {
     for (out, pixel) in output
         .as_chunks_mut::<4>()
         .0
         .iter_mut()
         .zip(row.as_chunks::<4>().0)
     {
-        *out = match previous {
-            Some((last, value)) if last == *pixel => value,
-            _ => {
-                let gray = js::to_uint8(M::gray(pixel, 0, alpha));
-                let value = [gray, gray, gray, 255];
-                previous = Some((*pixel, value));
-                value
-            }
-        };
+        // `alpha` is from 0 to 1, so the gray value is from 0 to a little
+        // more than 255, and the cast gives the same value as
+        // `js::to_uint8`.
+        let gray = M::gray(pixel, 0, alpha) as u8;
+        *out = [gray, gray, gray, 255];
     }
 }
 
@@ -801,6 +802,36 @@ pub fn compare_images(
 mod tests {
     use super::*;
     use crate::codec::decode;
+
+    /// The gray background in the range of `alpha` converts to a byte with
+    /// a cast, as `js::to_uint8` converts it.
+    fn check_gray_cast<M: Metric>() {
+        let mut state = 7u32;
+        let mut alphas = vec![0.0, 0.1, 0.5, 0.999_999, 1.0];
+        alphas.extend((0..20).map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            f64::from(state >> 8) / f64::from(1u32 << 24)
+        }));
+        for alpha in alphas {
+            for r in (0..=255).step_by(5) {
+                for g in (0..=255).step_by(3) {
+                    for b in [0, 1, 128, 254, 255] {
+                        for a in [0, 1, 77, 254, 255] {
+                            let gray = M::gray(&[r, g, b, a], 0, alpha);
+                            assert_eq!(gray as u8, js::to_uint8(gray), "{gray}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gray_background_casts_like_javascript() {
+        check_gray_cast::<pixelmatch6::Pixelmatch6>();
+        check_gray_cast::<pixelmatch7::Pixelmatch7>();
+        check_gray_cast::<pixelmatch8::Pixelmatch8>();
+    }
 
     fn image(width: u32, height: u32, pixels: &[[u8; 4]]) -> RawImage {
         RawImage::new(

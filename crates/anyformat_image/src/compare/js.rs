@@ -14,6 +14,7 @@ pub(super) fn to_int32(x: f64) -> i32 {
 
 /// The conversion of a JavaScript number to a `Uint8Array` element:
 /// truncation toward zero, then modulo 256.
+#[cfg(test)]
 pub(super) fn to_uint8(x: f64) -> u8 {
     if !x.is_finite() {
         return 0;

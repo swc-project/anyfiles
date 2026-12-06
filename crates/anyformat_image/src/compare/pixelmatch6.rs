@@ -96,6 +96,7 @@ impl Metric for Pixelmatch6 {
         color_delta(img, img, center, neighbor, true)
     }
 
+    #[inline(always)]
     fn gray(img: &[u8], pos: usize, alpha: f64) -> f64 {
         let [r, g, b, a] = read(img, pos);
         blend(rgb2y(r, g, b), alpha * a / 255.0)

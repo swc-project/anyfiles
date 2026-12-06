@@ -592,6 +592,7 @@ impl Metric for Pixelmatch8 {
         dr * 0.29889531 + dg * 0.58662247 + db * 0.11448223
     }
 
+    #[inline(always)]
     fn gray(img: &[u8], pos: usize, alpha: f64) -> f64 {
         let [r, g, b, a] = read(img, pos).map(f64::from);
         255.0 + (r * 0.29889531 + g * 0.58662247 + b * 0.11448223 - 255.0) * alpha * a / 255.0
