@@ -1060,3 +1060,23 @@ def test_the_package_publishes_the_third_party_notices_of_the_hash_code() -> Non
     package = Path(__file__).resolve().parents[1]
     source = package.parents[2] / "crates/anyformat_image/THIRD_PARTY_NOTICES.md"
     assert (package / "THIRD_PARTY_NOTICES.md").read_text() == source.read_text()
+
+
+def test_hashes_and_specs_can_be_pickled() -> None:
+    import copy
+    import pickle
+
+    image = solid(16, 16, (200, 30, 30, 255))
+    for value in (
+        hash_image(image, algorithm="phash"),
+        hash_image(image, algorithm="colorhash"),
+        ImageHash("000", rows=3, columns=3),
+    ):
+        restored = pickle.loads(pickle.dumps(value))
+        assert restored == value
+        assert (restored.rows, restored.columns, restored.algorithm) == (value.rows, value.columns, value.algorithm)
+        assert copy.copy(value) == value
+    spec = HashSpec("whash", hash_size=16, wavelet="db4", remove_max_haar_ll=False)
+    restored_spec = pickle.loads(pickle.dumps(spec))
+    assert repr(restored_spec) == repr(spec)
+    assert repr(pickle.loads(pickle.dumps(HashSpec("dhash")))) == "HashSpec('dhash')"

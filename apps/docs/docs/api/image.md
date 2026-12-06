@@ -1601,7 +1601,8 @@ and `columns`, the shape is square, as `hex_to_hash` of imagehash gives. With
 `algorithm="colorhash"`, the shape has 14 rows, the shape of a colorhash.
 `hash(h)` uses all the bits. In imagehash, `hash(h)` adds a weight for each
 set bit, and the weights repeat every 8 bits, so many different hashes have
-the same `hash(h)`.
+the same `hash(h)`. `ImageHash` and `HashSpec` can be pickled, for example to return
+hashes from a process pool.
 
 ### Compatibility with imagehash
 

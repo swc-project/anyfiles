@@ -23,7 +23,7 @@ use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::{PyBlockingIOError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyList, PyString, PyTuple};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple};
 
 create_exception!(
     anyformat_image,
@@ -1595,6 +1595,22 @@ impl HashSpec {
         self.options.bin_bits
     }
 
+    /// The arguments of the constructor, for `pickle` and `copy`.
+    fn __getnewargs_ex__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<((&'static str,), Bound<'py, PyDict>)> {
+        let options = &self.options;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("hash_size", options.hash_size)?;
+        kwargs.set_item("high_freq_factor", options.high_freq_factor)?;
+        kwargs.set_item("image_scale", options.image_scale)?;
+        kwargs.set_item("wavelet", options.wavelet.map(Wavelet::as_str))?;
+        kwargs.set_item("remove_max_haar_ll", options.remove_max_haar_ll)?;
+        kwargs.set_item("bin_bits", options.bin_bits)?;
+        Ok(((options.algorithm.as_str(),), kwargs))
+    }
+
     fn __repr__(&self) -> String {
         let options = &self.options;
         let mut text = format!("HashSpec('{}'", options.algorithm.as_str());
@@ -1760,6 +1776,18 @@ impl ImageHash {
 
     fn __str__(&self) -> &str {
         self.hash.hex()
+    }
+
+    /// The arguments of the constructor, for `pickle` and `copy`.
+    fn __getnewargs_ex__<'py>(&self, py: Python<'py>) -> PyResult<((String,), Bound<'py, PyDict>)> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("rows", self.hash.rows())?;
+        kwargs.set_item("columns", self.hash.columns())?;
+        kwargs.set_item(
+            "algorithm",
+            self.hash.algorithm().map(HashAlgorithm::as_str),
+        )?;
+        Ok(((self.hash.hex().to_owned(),), kwargs))
     }
 
     fn __repr__(&self) -> String {
