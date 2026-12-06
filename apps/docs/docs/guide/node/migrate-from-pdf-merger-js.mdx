@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from pdf-merger-js
 
 [pdf-merger-js](https://github.com/nbesli/pdf-merger-js) merges PDF files,
@@ -16,6 +18,9 @@ or some pages of them, with pdf-lib. [`mergePdfs`](../../api/pdf) of
   copy pages from the same file several times.
 - The asynchronous function runs on the libuv thread pool, so it does not
   block the event loop.
+- In the [measurement below](#performance), a merge took less than one
+  third of the time of pdf-merger-js, and a copy of 10 pages took less than
+  one fifth.
 
 See the [PDF API reference](../../api/pdf) for the full API. To migrate the
 other page operations of pdf-lib, for example rotation, read
@@ -351,3 +356,44 @@ const merged = await mergePdfs(paths.map((path) => ({ data: path, outline: basen
 - **Same output for the same input.** pdf-merger-js writes the current date
   into each file. `mergePdfs` writes the same bytes for the same inputs and
   options.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F) with
+Node.js 24.22, `@swc/anyformat-pdf` 0.2.2, and pdf-merger-js 5.1.2. The
+inputs were the book *Pro Git* (501 pages, 18 MB, with 123 outline items)
+and a paper with 14 pages (1 MB), as buffers in memory. pdf-merger-js
+returned the output with `saveAsBuffer`. `mergePdfs` used the synchronous
+form. Each value is the median of five runs of the median time of the
+operation. The script is
+[`benchmarks/node/pdf-lib.mjs`](https://github.com/swc-project/anyformat/blob/main/benchmarks/node/pdf-lib.mjs)
+in the repository.
+
+<BenchmarkBars
+  title="Time of each merge"
+  legend={{ highlight: '@swc/anyformat-pdf', other: 'pdf-merger-js 5.1.2' }}
+  groups={[
+    {
+      label: 'Merge the book and the paper',
+      bars: [
+        { label: 'pdf-merger-js', value: 192.9 },
+        { label: 'mergePdfs', value: 59.5, highlight: true },
+      ],
+    },
+    {
+      label: "The first 10 pages of the book, add(book, '1-10')",
+      bars: [
+        { label: 'pdf-merger-js', value: 64.6 },
+        { label: 'mergePdfs, pages: { end: 10 }', value: 11.5, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+The output of `mergePdfs` had the 123 outline items of the book. The output
+of pdf-merger-js had no outline.
+
+`mergePdfs` uses one thread for each call. The asynchronous form runs on the
+libuv thread pool, so several merges can run at the same time.
+pdf-merger-js runs on the main thread. Measure with your own files if the
+time matters.

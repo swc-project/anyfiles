@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from pypdf
 
 [pypdf](https://github.com/py-pdf/pypdf) reads, changes, and writes PDF
@@ -17,6 +19,8 @@ boxes, the page functions of `anyformat-pdf` can replace pypdf:
 - AES decryption is built in. pypdf needs an extra package, for example
   `cryptography`, for AES.
 - The functions release the GIL, so threads process files in parallel.
+- In the [measurement below](#performance), each operation took 6 to 10
+  times less time than with pypdf.
 
 See the [PDF API reference](../../api/pdf) for the full API. To migrate from
 PyMuPDF, read [Migrate from PyMuPDF](./migrate-from-pymupdf).
@@ -543,3 +547,73 @@ These differences were found with pypdf 7.2.0 and PyPDF2 3.0.1.
   page tree. The functions skip the repeated node and set `repaired`.
 - **Digital signatures.** The output is a new file, not an incremental
   update, so the signatures of the input are no longer valid.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Python 3.12, `anyformat-pdf` 0.2.2, and pypdf 7.2.0. The
+inputs were the book *Pro Git* (501 pages, 18 MB, with 123 outline items)
+and a paper with 14 pages (1 MB). The operations on one file read the files
+from `bytes`. The pypdf code follows the examples of this guide. Each
+value is the median of five runs of the median time of one call, and of
+three runs for the group with 96 files. The script is
+[`benchmarks/python/bench_pdf.py`](https://github.com/swc-project/anyformat/blob/main/benchmarks/python/bench_pdf.py)
+in the repository.
+
+<BenchmarkBars
+  title="Time of each page operation"
+  legend={{ highlight: 'anyformat-pdf', other: 'pypdf 7.2.0' }}
+  groups={[
+    {
+      label: 'Read the page count and the page sizes of the book',
+      bars: [
+        { label: 'pypdf', value: 50.3 },
+        { label: 'read_pdf_info', value: 7.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Merge the book and the paper',
+      bars: [
+        { label: 'pypdf', value: 343.3 },
+        { label: 'merge_pdfs', value: 54.7, highlight: true },
+      ],
+    },
+    {
+      label: 'Copy the first 10 pages of the book to a new file',
+      bars: [
+        { label: 'pypdf', value: 99.1 },
+        { label: 'select_pages', value: 10.7, highlight: true },
+      ],
+    },
+    {
+      label: 'Split the paper into 14 files',
+      bars: [
+        { label: 'pypdf', value: 70.2 },
+        { label: 'split_pdf', value: 7.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Rotate all pages of the book by 90 degrees',
+      bars: [
+        { label: 'pypdf', value: 271.3 },
+        { label: 'rotate_pages', value: 39.3, highlight: true },
+      ],
+    },
+    {
+      label: 'Remove the first page of 96 copies of the paper, 24 threads',
+      bars: [
+        { label: 'pypdf', value: 6456, digits: 0 },
+        { label: 'remove_pages', value: 57.1, highlight: true },
+        { label: 'remove_pages, one thread', value: 403.6, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+The outputs of `merge_pdfs` and of pypdf both had the 123 outline items of
+the book.
+
+The group with 96 files used a `ThreadPoolExecutor` with 24 threads and
+gave paths to the functions. pypdf holds the GIL, so its threads do not run
+in parallel. "One thread" is a loop over the files without a pool. Measure
+with your own files if the time matters.

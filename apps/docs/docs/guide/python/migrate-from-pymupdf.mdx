@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from PyMuPDF
 
 [PyMuPDF](https://github.com/pymupdf/PyMuPDF) (`import pymupdf`, or
@@ -20,6 +22,8 @@ PyMuPDF:
   processes.
 - `anyformat-pdf` is under the Apache License 2.0. PyMuPDF is under the
   AGPL or a commercial license.
+- In the [measurement below](#performance), each operation took 1.9 to 5
+  times less time than with PyMuPDF.
 
 See the [PDF API reference](../../api/pdf) for the full API. To migrate from
 pypdf, read [Migrate from pypdf](./migrate-from-pypdf).
@@ -503,3 +507,76 @@ These differences were found with PyMuPDF 2.2.
   values of the file.
 - **Digital signatures.** The output is a new file, not an incremental
   update, so the signatures of the input are no longer valid.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Python 3.12, `anyformat-pdf` 0.2.2, and PyMuPDF 2.2. The
+inputs were the book *Pro Git* (501 pages, 18 MB, with 123 outline items)
+and a paper with 14 pages (1 MB). The operations on one file read the files
+from `bytes`. The PyMuPDF code follows the examples of this guide. Each
+value is the median of five runs of the median time of one call, and of
+three runs for the group with 96 files. The script is
+[`benchmarks/python/bench_pdf.py`](https://github.com/swc-project/anyformat/blob/main/benchmarks/python/bench_pdf.py)
+in the repository.
+
+<BenchmarkBars
+  title="Time of each page operation"
+  legend={{ highlight: 'anyformat-pdf', other: 'PyMuPDF 2.2' }}
+  groups={[
+    {
+      label: 'Read the page count and the page sizes of the book',
+      bars: [
+        { label: 'PyMuPDF', value: 21.9 },
+        { label: 'read_pdf_info', value: 7.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Merge the book and the paper',
+      bars: [
+        { label: 'PyMuPDF', value: 128.3 },
+        { label: 'merge_pdfs', value: 54.7, highlight: true },
+      ],
+    },
+    {
+      label: 'Copy the first 10 pages of the book to a new file',
+      bars: [
+        { label: 'PyMuPDF', value: 53.5 },
+        { label: 'select_pages', value: 10.7, highlight: true },
+      ],
+    },
+    {
+      label: 'Split the paper into 14 files',
+      bars: [
+        { label: 'PyMuPDF', value: 23.2 },
+        { label: 'split_pdf', value: 7.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Rotate all pages of the book by 90 degrees',
+      bars: [
+        { label: 'PyMuPDF', value: 73.4 },
+        { label: 'rotate_pages', value: 39.3, highlight: true },
+      ],
+    },
+    {
+      label: 'Remove the first page of 96 copies of the paper',
+      bars: [
+        { label: 'PyMuPDF, 24 processes', value: 157.2 },
+        { label: 'remove_pages, 24 threads', value: 57.1, highlight: true },
+        { label: 'remove_pages, one thread', value: 403.6, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+PyMuPDF saved the outputs with `tobytes()` and the default options. The
+output of `merge_pdfs` had the 123 outline items of the book. The output of
+`insert_pdf` had no outline.
+
+The group with 96 files gave paths to the functions, as in
+[Process files in threads](#process-files-in-threads). PyMuPDF does not
+support threads, so it used a `ProcessPoolExecutor` with 24 processes, which
+started before the measurement. `anyformat-pdf` used a `ThreadPoolExecutor`
+with 24 threads. "One thread" is a loop over the files without a pool.
+Measure with your own files if the time matters.
