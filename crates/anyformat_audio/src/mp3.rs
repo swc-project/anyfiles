@@ -476,7 +476,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::id3v2::tests as id3;
     use crate::tags::TagKey;
-    use crate::{AudioFormat, ReadInfoOptions, read_info};
+    use crate::{AudioFormat, PictureMode, ReadInfoOptions, read_info};
 
     /// MPEG-1 Layer III, 128 kbit/s, 44.1 kHz, joint stereo: 417 bytes per
     /// frame without padding.
@@ -528,6 +528,75 @@ pub(crate) mod tests {
             [0xff, 0xeb, 0x90, 0],
         ] {
             assert_eq!(FrameHeader::parse(&bytes), None);
+        }
+    }
+
+    #[test]
+    fn skips_picture_data() {
+        // A cover of 200,000 bytes between two text frames.
+        let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+        image.resize(200_000, 7);
+        for major in [3, 4] {
+            let mut apic = vec![3];
+            apic.extend(b"image/png\0\x03cover\0");
+            apic.extend(&image);
+            let mut data = id3::tag(
+                major,
+                &[
+                    id3::text_frame(major, "TIT2", "Song"),
+                    id3::frame(major, "APIC", &apic),
+                    id3::text_frame(major, "TPE1", "Artist"),
+                ],
+                100,
+            );
+            data.extend(frames(100));
+            let read = |pictures: PictureMode, max_tag_bytes: u64| {
+                let options = ReadInfoOptions {
+                    pictures,
+                    max_tag_bytes,
+                    ..ReadInfoOptions::default()
+                };
+                let mut source = anyformat::source::CountingSource::new(data.as_slice());
+                let info = crate::read_info_source(&mut source, &options).unwrap();
+                (info, source.bytes_read())
+            };
+            let (full, _) = read(PictureMode::Data, 1 << 20);
+            let full = full.unwrap();
+            assert_eq!(full.pictures[0].data.as_deref(), Some(&image[..]));
+            for mode in [PictureMode::None, PictureMode::Info] {
+                let (info, bytes_read) = read(mode, 1 << 20);
+                let info = info.unwrap();
+                assert!(bytes_read < 100_000, "{bytes_read}");
+                assert_eq!(info.tags, full.tags);
+                let block = &info.tag_blocks[0];
+                assert_eq!(block.entries, full.tag_blocks[0].entries);
+                if mode == PictureMode::None {
+                    assert!(info.pictures.is_empty());
+                } else {
+                    let picture = &info.pictures[0];
+                    let expected = &full.pictures[0];
+                    assert_eq!(picture.picture_type, expected.picture_type);
+                    assert_eq!(picture.mime_type, "image/png");
+                    assert_eq!(picture.description, "cover");
+                    assert_eq!(picture.size, 200_000);
+                    assert_eq!(picture.data, None);
+                }
+            }
+            // The limit applies to the frames that are read.
+            let (info, _) = read(PictureMode::Info, 1000);
+            assert_eq!(info.unwrap().tags[&TagKey::Artist], ["Artist"]);
+            let (info, _) = read(PictureMode::Info, 10);
+            assert_eq!(info.unwrap_err().code(), "ERR_AUDIO_LIMIT");
+            let (info, _) = read(PictureMode::Data, 1000);
+            assert_eq!(info.unwrap_err().code(), "ERR_AUDIO_LIMIT");
+
+            let info_mode = ReadInfoOptions {
+                pictures: PictureMode::Info,
+                ..ReadInfoOptions::default()
+            };
+            for len in (0..data.len()).step_by(97) {
+                let _ = read_info(&data[..len], &info_mode);
+            }
         }
     }
 

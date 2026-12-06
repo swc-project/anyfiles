@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::io::Read;
 
 use crate::PictureMode;
-use crate::input::Reader;
+use crate::input::{Input, Reader};
 use crate::tags::{ParsedBlock, Picture, PictureType, TagBlockKind, TagKey, push, push_pair};
 use crate::text::{latin1, resolve_id3_genre, utf8, utf16};
 
@@ -137,10 +137,7 @@ fn parse_frames(data: &[u8], options: ParseOptions, budget: &mut Budget) -> Opti
     {
         let id_len = if major == 2 { 3 } else { 4 };
         let id = &header[..id_len];
-        if !id
-            .iter()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-        {
+        if !is_frame_id(id) {
             break;
         }
         let size = match major {
@@ -171,34 +168,185 @@ fn parse_frames(data: &[u8], options: ParseOptions, budget: &mut Budget) -> Opti
     Some(parsed)
 }
 
+/// The size of a tag above which [`read_without_picture_data`] is used.
+/// A smaller tag is read in one read.
+pub(crate) const SKIP_PICTURES_MIN: u64 = 64 * 1024;
+
+/// The result of [`read_without_picture_data`].
+pub(crate) enum Skipped {
+    /// A copy of the tag without its `APIC` frames, and the pictures of
+    /// these frames without their data.
+    Tag(Vec<u8>, Vec<Picture>),
+    /// The frames to copy are larger than the limit. Has their size.
+    TooLarge(u64),
+}
+
+/// Reads the ID3v2 tag of `len` bytes at `offset` without the data of its
+/// pictures. Copies each frame other than `APIC` to a new tag. For each
+/// `APIC` frame, reads only the start of the frame when `mode` is
+/// [`PictureMode::Info`], and nothing when it is [`PictureMode::None`].
+///
+/// Returns `None` when the tag is not an ID3v2.3 or ID3v2.4 tag without
+/// unsynchronisation, or when an `APIC` frame is compressed or has other
+/// format flags. The caller then reads the whole tag.
+pub(crate) fn read_without_picture_data(
+    input: &mut Input<'_>,
+    offset: u64,
+    len: u64,
+    mode: PictureMode,
+    max_tag_bytes: u64,
+) -> std::io::Result<Option<Skipped>> {
+    let Ok(header) = <[u8; 10]>::try_from(input.peek(offset, 10)?) else {
+        return Ok(None);
+    };
+    let major = header[3];
+    let flags = header[5];
+    let Some(size) = synchsafe(&header[6..10]) else {
+        return Ok(None);
+    };
+    if !(3..=4).contains(&major) || flags & 0x80 != 0 {
+        return Ok(None);
+    }
+    let body_end = (offset + HEADER_LEN + u64::from(size))
+        .min(offset + len)
+        .min(input.len());
+    let mut out = header.to_vec();
+    // The copy has no footer.
+    out[5] &= !0x10;
+    let mut pos = offset + HEADER_LEN;
+    if flags & 0x40 != 0 {
+        let Ok(raw) = <[u8; 4]>::try_from(input.peek(pos, 4)?) else {
+            return Ok(None);
+        };
+        let ext_len = if major == 3 {
+            u64::from(u32::from_be_bytes(raw)) + 4
+        } else {
+            match synchsafe(&raw) {
+                Some(n) => u64::from(n),
+                None => return Ok(None),
+            }
+        };
+        if ext_len > body_end.saturating_sub(pos) {
+            return Ok(None);
+        }
+        if ext_len > max_tag_bytes {
+            return Ok(Some(Skipped::TooLarge(ext_len)));
+        }
+        out.extend(input.read(pos, ext_len)?);
+        pos += ext_len;
+    }
+
+    let mut pictures = Vec::new();
+    while pos + 10 <= body_end {
+        let Ok(frame_header) = <[u8; 10]>::try_from(input.peek(pos, 10)?) else {
+            break;
+        };
+        if !is_frame_id(&frame_header[..4]) {
+            break;
+        }
+        let raw: [u8; 4] = frame_header[4..8].try_into().unwrap_or_default();
+        let start = pos + 10;
+        let size = if major == 3 {
+            u64::from(u32::from_be_bytes(raw))
+        } else {
+            let mut boundary = |size: usize| -> bool {
+                let next = start + size as u64;
+                if next > body_end {
+                    return false;
+                }
+                let n = (body_end - next).min(4) as usize;
+                input
+                    .peek(next, n)
+                    .is_ok_and(|rest| is_boundary(Some(rest)))
+            };
+            choose_size_v4(raw, &mut boundary) as u64
+        };
+        let end = start + size;
+        if end > body_end {
+            break;
+        }
+        if &frame_header[..4] == b"APIC" {
+            if frame_header[9] != 0 {
+                return Ok(None);
+            }
+            if mode == PictureMode::Info {
+                let head = input.peek(start, size.min(SKIP_PICTURES_MIN) as usize)?;
+                let picture = head
+                    .split_first()
+                    .and_then(|(&encoding, rest)| picture(encoding, rest, true, PictureMode::Info));
+                match picture {
+                    // The fields before the data are in `head`.
+                    Some(mut picture) if picture.size > 0 || head.len() as u64 == size => {
+                        picture.size += size - head.len() as u64;
+                        pictures.push(picture);
+                    }
+                    Some(_) => return Ok(None),
+                    None => {}
+                }
+            }
+        } else {
+            let copy_len = out.len() as u64 + 10 + size;
+            if copy_len > max_tag_bytes {
+                return Ok(Some(Skipped::TooLarge(copy_len)));
+            }
+            out.extend(input.read(pos, 10 + size)?);
+        }
+        pos = end;
+    }
+    let Ok(body_len) = u32::try_from(out.len() - 10) else {
+        return Ok(None);
+    };
+    if body_len >= 1 << 28 {
+        return Ok(None);
+    }
+    for (i, byte) in out[6..10].iter_mut().enumerate() {
+        *byte = ((body_len >> (7 * (3 - i))) & 0x7f) as u8;
+    }
+    Ok(Some(Skipped::Tag(out, pictures)))
+}
+
 /// Returns the size of the ID3v2.4 frame at `pos`. The size is a synchsafe
 /// integer, but some writers use a plain 32-bit integer. Use the plain value
 /// when the synchsafe value does not lead to a frame boundary and the plain
 /// value does.
 fn frame_size_v4(body: &[u8], pos: usize) -> Option<usize> {
-    let raw = body.get(pos + 4..pos + 8)?;
-    let plain = Reader::new(raw).u32_be()? as usize;
-    let Some(synch) = synchsafe(raw) else {
-        return Some(plain);
+    let raw = body.get(pos + 4..pos + 8)?.try_into().ok()?;
+    Some(choose_size_v4(raw, |size| {
+        (pos + 10)
+            .checked_add(size)
+            .is_some_and(|next| is_boundary(body.get(next..)))
+    }))
+}
+
+/// Chooses between the synchsafe and the plain value of the size `raw` of
+/// an ID3v2.4 frame. `is_boundary` tells whether a frame of a size ends at
+/// a frame boundary.
+fn choose_size_v4(raw: [u8; 4], mut is_boundary: impl FnMut(usize) -> bool) -> usize {
+    let plain = u32::from_be_bytes(raw) as usize;
+    let Some(synch) = synchsafe(&raw) else {
+        return plain;
     };
     let synch = synch as usize;
-    let is_boundary = |size: usize| {
-        let Some(next) = (pos + 10).checked_add(size) else {
-            return false;
-        };
-        match body.get(next..) {
-            None => false,
-            Some([]) | Some([0, ..]) => true,
-            Some(rest) => rest.get(..4).is_some_and(|id| {
-                id.iter()
-                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-            }),
-        }
-    };
     if synch != plain && !is_boundary(synch) && is_boundary(plain) {
-        return Some(plain);
+        return plain;
     }
-    Some(synch)
+    synch
+}
+
+/// Tells whether `rest`, the bytes of the tag body after a frame, start at
+/// a frame boundary: the end of the body, the padding, or a frame ID.
+/// `None` is a frame that ends after the body.
+fn is_boundary(rest: Option<&[u8]>) -> bool {
+    match rest {
+        None => false,
+        Some([]) | Some([0, ..]) => true,
+        Some(rest) => rest.get(..4).is_some_and(is_frame_id),
+    }
+}
+
+fn is_frame_id(id: &[u8]) -> bool {
+    id.iter()
+        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
 /// Removes the extra data of the frame flags and reverses the

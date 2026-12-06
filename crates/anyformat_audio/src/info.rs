@@ -426,9 +426,33 @@ impl Context<'_, '_> {
         if !self.tags() {
             return Ok(());
         }
-        let data = self.read_tag(offset, len)?;
+        // A large tag usually has a picture. Skip its data when the options
+        // do not ask for it.
+        let mut pictures = Vec::new();
+        let skipped = if self.pictures() != PictureMode::Data && len > id3v2::SKIP_PICTURES_MIN {
+            id3v2::read_without_picture_data(
+                self.input,
+                offset,
+                len,
+                self.pictures(),
+                self.options.max_tag_bytes,
+            )?
+        } else {
+            None
+        };
+        let data = match skipped {
+            Some(id3v2::Skipped::Tag(data, skipped_pictures)) => {
+                pictures = skipped_pictures;
+                data
+            }
+            Some(id3v2::Skipped::TooLarge(size)) => return self.check_limit(size),
+            None => self.read_tag(offset, len)?,
+        };
         match id3v2::parse(&data, self.id3v2_options()) {
-            Ok(Some(parsed)) => self.blocks.push(parsed),
+            Ok(Some(mut parsed)) => {
+                parsed.pictures.extend(pictures);
+                self.blocks.push(parsed);
+            }
             Ok(None) => {}
             Err(id3v2::TooLarge(size)) => self.check_limit(size)?,
         }
