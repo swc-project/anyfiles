@@ -21,7 +21,7 @@ hero:
 
 features:
   - title: Image
-    details: Decodes, encodes, and compares PNG. Calculates SSIM. Resizes and crops images.
+    details: Decodes, encodes, and compares PNG. Calculates SSIM. Resizes and crops images, and computes perceptual hashes.
     link: /api/image
   - title: Audio
     details: Coming soon.

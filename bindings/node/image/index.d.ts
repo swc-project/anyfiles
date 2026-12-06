@@ -559,3 +559,112 @@ export interface AlphaBoundsOptions {
 export declare function alphaBounds(image: ImageInput, options?: AlphaBoundsOptions | null): Promise<Rect | null>
 /** The synchronous form of `alphaBounds`. */
 export declare function alphaBoundsSync(image: ImageInput, options?: AlphaBoundsOptions | null): Rect | null
+
+/**
+ * The algorithm of `hashImage`: the name of the function of the Python
+ * package imagehash.
+ */
+export type HashAlgorithm =
+  | 'average_hash'
+  | 'phash'
+  | 'phash_simple'
+  | 'dhash'
+  | 'dhash_vertical'
+  | 'whash'
+  | 'colorhash'
+
+/** The wavelet of 'whash'. */
+export type HashWavelet = 'haar' | 'db4'
+
+interface HashSizeOption {
+  /**
+   * The number of rows and columns of the hash, an integer from 2 to 256.
+   * Default: 8.
+   */
+  hashSize?: number | null | undefined
+}
+
+/** The algorithm and the options of one hash. */
+export type HashSpec =
+  | ({ algorithm: 'average_hash' | 'dhash' | 'dhash_vertical' } & HashSizeOption)
+  | ({
+      algorithm: 'phash' | 'phash_simple'
+      /**
+       * The image has `hashSize * highFreqFactor` pixels on each side before
+       * the DCT. Default: 4. 'phash_simple' needs 2 or more.
+       */
+      highFreqFactor?: number | null | undefined
+    } & HashSizeOption)
+  | ({
+      algorithm: 'whash'
+      /**
+       * The image size before the wavelet transform, a power of 2 from
+       * `hashSize` to 8192. Default: the largest power of 2 that is not more
+       * than the shorter side, and not less than `hashSize`.
+       */
+      imageScale?: number | null | undefined
+      /** Default: 'haar'. */
+      wavelet?: HashWavelet | null | undefined
+      /** Remove the lowest Haar frequency first. Default: true. */
+      removeMaxHaarLL?: boolean | null | undefined
+    } & HashSizeOption)
+  | {
+      algorithm: 'colorhash'
+      /** The bits of each of the 14 bins, from 1 to 16. Default: 3. */
+      binBits?: number | null | undefined
+    }
+
+interface HashDecodeOption {
+  /** The decode options for an input that is an encoded file. */
+  decode?: DecodeOptions | null | undefined
+}
+
+/** The options of `hashImage` for one hash. */
+export type HashImageOptions = HashSpec & HashDecodeOption
+
+/** The options of `hashImage` for several hashes. */
+export interface HashImageManyOptions extends HashDecodeOption {
+  /** The hashes to compute. The result has the hashes in the same order. */
+  hashes: readonly HashSpec[]
+}
+
+/** A perceptual hash: a matrix of bits. */
+export interface ImageHash {
+  /** The algorithm that made the hash. */
+  algorithm: HashAlgorithm
+  /** The number of rows of the bit matrix. */
+  rows: number
+  /** The number of columns of the bit matrix. */
+  columns: number
+  /**
+   * The hexadecimal form: the same string as `str()` of an imagehash
+   * `ImageHash`.
+   */
+  hex: string
+}
+
+/** A hash for `hashDistanceSync`. An `ImageHash` matches it. */
+export interface ImageHashInput {
+  hex: string
+  rows: number
+  columns: number
+  algorithm?: HashAlgorithm | null | undefined
+}
+
+/**
+ * Computes the perceptual hash of an image with the same result as the
+ * Python package imagehash, or several hashes with `hashes`. The input is a
+ * raw image or an encoded file.
+ */
+export declare function hashImage(image: ImageInput, options: HashImageManyOptions): Promise<ImageHash[]>
+export declare function hashImage(image: ImageInput, options: HashImageOptions): Promise<ImageHash>
+/** The synchronous form of `hashImage`. */
+export declare function hashImageSync(image: ImageInput, options: HashImageManyOptions): ImageHash[]
+export declare function hashImageSync(image: ImageInput, options: HashImageOptions): ImageHash
+
+/**
+ * Returns the number of bits that differ between two hashes: the Hamming
+ * distance, as `a - b` in imagehash. Each hash is an `ImageHash` or its
+ * hexadecimal form.
+ */
+export declare function hashDistanceSync(a: ImageHashInput | string, b: ImageHashInput | string): number

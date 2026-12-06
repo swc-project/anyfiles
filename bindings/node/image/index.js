@@ -14,6 +14,7 @@ const {
   STRINGS,
   invalidType,
   isUint8Array,
+  normalizeOptions,
   streamFunction,
   toPath,
   wrap,
@@ -135,6 +136,18 @@ const RESIZE_OPTIONS = {
 }
 const CROP_OPTIONS = { decode: DECODE_OPTIONS, output: OUTPUT }
 const ALPHA_BOUNDS_OPTIONS = { minAlpha: NUMBER, decode: DECODE_OPTIONS }
+const HASH_SPEC = {
+  algorithm: STRING,
+  hashSize: NUMBER,
+  highFreqFactor: NUMBER,
+  imageScale: NUMBER,
+  wavelet: STRING,
+  removeMaxHaarLL: BOOLEAN,
+  binBits: NUMBER,
+}
+// `hashImage` reads `hashes`, an array of `HASH_SPEC` objects, in
+// `checkHashImage`. The schemas of `wrap` have no type for arrays.
+const HASH_IMAGE_OPTIONS = { ...HASH_SPEC, decode: DECODE_OPTIONS }
 
 const checkData = (args) => checkFile('data', args[0])
 const checkPath = (args) => {
@@ -149,6 +162,47 @@ const checkInputs = (args) => {
 }
 const checkInput = (args) => {
   args[0] = normalizeImageInput('image', args[0])
+}
+// Returns plain copies of the items of `options.hashes`.
+function normalizeHashSpecs(name, value) {
+  if (!Array.isArray(value)) throw invalidType(`"${name}" property`, 'an array of objects', value)
+  return value.map((item, index) => {
+    const itemName = `${name}[${index}]`
+    if (item === undefined || item === null) throw invalidType(`"${itemName}" property`, 'an object', item)
+    return normalizeOptions(item, HASH_SPEC, itemName)
+  })
+}
+
+// Checks the arguments of `hashImage`. The options argument is required.
+const checkHashImage = (args) => {
+  args[0] = normalizeImageInput('image', args[0])
+  const options = args[1]
+  if (options === undefined || options === null) throw invalidType('"options" argument', 'an object', options)
+  const copy = normalizeOptions(options, HASH_IMAGE_OPTIONS, 'options')
+  const hashes = options.hashes
+  if (hashes !== undefined && hashes !== null) copy.hashes = normalizeHashSpecs('options.hashes', hashes)
+  args[1] = copy
+}
+
+// Returns a plain copy of a hash for `hashDistanceSync`: a string, or an
+// object with `hex`, `rows`, `columns`, and an optional `algorithm`.
+function normalizeHash(name, value) {
+  if (typeof value === 'string') return value
+  if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) {
+    throw invalidType(`"${name}" argument`, 'a string or an object with hex, rows, and columns', value)
+  }
+  const { hex, rows, columns, algorithm } = value
+  if (typeof hex !== 'string') throw invalidType(`"${name}.hex" property`, 'a string', hex)
+  if (typeof rows !== 'number') throw invalidType(`"${name}.rows" property`, 'a number', rows)
+  if (typeof columns !== 'number') throw invalidType(`"${name}.columns" property`, 'a number', columns)
+  if (algorithm === undefined || algorithm === null) return { hex, rows, columns }
+  if (typeof algorithm !== 'string') throw invalidType(`"${name}.algorithm" property`, 'a string', algorithm)
+  return { hex, rows, columns, algorithm }
+}
+
+const checkHashes = (args) => {
+  args[0] = normalizeHash('a', args[0])
+  args[1] = normalizeHash('b', args[1])
 }
 const checkInputAndRect = (args) => {
   args[0] = normalizeImageInput('image', args[0])
@@ -186,3 +240,6 @@ module.exports.crop = wrap(binding.crop, true, checkInputAndRect, 2, CROP_OPTION
 module.exports.cropSync = wrap(binding.cropSync, false, checkInputAndRect, 2, CROP_OPTIONS)
 module.exports.alphaBounds = wrap(binding.alphaBounds, true, checkInput, 1, ALPHA_BOUNDS_OPTIONS)
 module.exports.alphaBoundsSync = wrap(binding.alphaBoundsSync, false, checkInput, 1, ALPHA_BOUNDS_OPTIONS)
+module.exports.hashImage = wrap(binding.hashImage, true, checkHashImage)
+module.exports.hashImageSync = wrap(binding.hashImageSync, false, checkHashImage)
+module.exports.hashDistanceSync = wrap(binding.hashDistanceSync, false, checkHashes)

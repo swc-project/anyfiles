@@ -11,6 +11,8 @@ import pytest
 import anyformat_image
 from anyformat_image import (
     DecodeOptions,
+    HashSpec,
+    ImageHash,
     PngDecodeOptions,
     PngEncodeOptions,
     RawImage,
@@ -20,6 +22,8 @@ from anyformat_image import (
     crop,
     decode,
     encode,
+    hash_distance,
+    hash_image,
     read_image_info,
     resize,
     ssim,
@@ -37,6 +41,7 @@ else:
 
 SAMPLE = b"\x89PNG\r\n\x1a\n"
 PNGSUITE = Path(__file__).resolve().parents[4] / "crates/anyformat_image/tests/fixtures/pngsuite"
+IMAGEHASH = Path(__file__).resolve().parents[4] / "crates/anyformat_image/tests/fixtures/imagehash"
 
 
 def solid(width: int, height: int, color: tuple[int, int, int, int]) -> RawImage:
@@ -934,3 +939,108 @@ def test_ssim_names_the_input_that_failed() -> None:
             image,
             decode=DecodeOptions(max_pixels=100),
         )
+
+
+def imagehash_cases() -> dict[str, list[tuple[HashSpec, int, int, str]]]:
+    """The expected hashes of imagehash, by file."""
+    keys = {"highfreq_factor": "high_freq_factor", "mode": "wavelet", "binbits": "bin_bits"}
+    cases: dict[str, list[tuple[HashSpec, int, int, str]]] = {}
+    for line in (IMAGEHASH / "cases.tsv").read_text().splitlines():
+        if line.startswith("#"):
+            continue
+        file, algorithm, text, rows, columns, hex = line.split("\t")
+        options: dict[str, object] = {}
+        if text != "-":
+            for pair in text.split(";"):
+                key, value = pair.split("=")
+                options[keys.get(key, key)] = (
+                    value if key == "mode" else value == "True" if key == "remove_max_haar_ll" else int(value)
+                )
+        cases.setdefault(file, []).append((HashSpec(algorithm, **options), int(rows), int(columns), hex))  # type: ignore[arg-type]
+    return cases
+
+
+def test_hash_image_matches_imagehash() -> None:
+    for file, cases in imagehash_cases().items():
+        data = (IMAGEHASH / file).read_bytes()
+        hashes = hash_image(data, hashes=[spec for spec, _, _, _ in cases])
+        for (spec, rows, columns, hex), result in zip(cases, hashes):
+            assert (result.rows, result.columns, result.hex) == (rows, columns, hex), (file, spec)
+            assert result.algorithm == spec.algorithm
+
+
+def test_hash_image_takes_one_algorithm() -> None:
+    data = (IMAGEHASH / "smooth.png").read_bytes()
+    expected = {
+        (spec.algorithm, spec.hash_size, spec.high_freq_factor): hex
+        for spec, _, _, hex in imagehash_cases()["smooth.png"]
+        if spec.image_scale is None and spec.wavelet is None and spec.bin_bits is None
+    }
+    result = hash_image(data, algorithm="phash", hash_size=16)
+    assert isinstance(result, ImageHash)
+    assert result.hex == expected[("phash", 16, None)]
+    assert str(result) == result.hex
+    assert result.algorithm == "phash"
+    assert repr(result) == f"ImageHash('{result.hex}', rows=16, columns=16, algorithm='phash')"
+    raw = decode(data)
+    assert hash_image(raw, algorithm="phash", hash_size=16) == result
+
+
+def test_hash_image_checks_the_options() -> None:
+    image = solid(4, 4, (1, 2, 3, 255))
+    with pytest.raises(ValueError, match="give algorithm or hashes"):
+        hash_image(image)
+    with pytest.raises(ValueError, match="not both"):
+        hash_image(image, algorithm="phash", hashes=[HashSpec("dhash")])
+    with pytest.raises(ValueError, match="HashSpec"):
+        hash_image(image, hashes=[HashSpec("dhash")], hash_size=8)
+    with pytest.raises(ValueError, match="algorithm must be"):
+        hash_image(image, algorithm="md5")  # type: ignore[call-overload]
+    with pytest.raises(ValueError, match="hash_size must be an integer from 2 to 256"):
+        hash_image(image, algorithm="phash", hash_size=1)
+    with pytest.raises(TypeError):
+        hash_image(image, algorithm="phash", hash_size=8.0)  # type: ignore[call-overload]
+    with pytest.raises(ValueError, match="not an option of dhash"):
+        hash_image(image, algorithm="dhash", high_freq_factor=4)  # type: ignore[call-overload]
+    with pytest.raises(ValueError, match="power of 2"):
+        hash_image(image, algorithm="whash", hash_size=12)
+    with pytest.raises(ValueError, match="prime factor"):
+        hash_image(image, algorithm="phash", hash_size=137)
+    with pytest.raises(TypeError, match="HashSpec"):
+        hash_image(image, hashes=["phash"])  # type: ignore[list-item]
+    assert hash_image(image, hashes=[]) == []
+
+
+def test_hash_spec_keeps_the_options() -> None:
+    spec = HashSpec("whash", hash_size=16, wavelet="db4", remove_max_haar_ll=False)
+    assert spec.algorithm == "whash"
+    assert spec.hash_size == 16
+    assert spec.wavelet == "db4"
+    assert spec.remove_max_haar_ll is False
+    assert spec.image_scale is None
+    assert repr(spec) == "HashSpec('whash', hash_size=16, wavelet='db4', remove_max_haar_ll=False)"
+
+
+def test_image_hash_measures_the_distance() -> None:
+    a = ImageHash("ff00", algorithm="phash")
+    b = ImageHash("FF01")
+    assert (a.rows, a.columns, b.hex) == (4, 4, "ff01")
+    assert a - b == 1
+    assert a.distance("0000") == 8
+    assert hash_distance("ff00", b) == 1
+    assert hash_distance("ff", "0f") == 4
+    assert a == ImageHash("ff00")
+    assert a != b
+    assert len({a, ImageHash("ff00")}) == 1
+    with pytest.raises(ValueError, match="different lengths"):
+        hash_distance("ff", "fff")
+    with pytest.raises(ValueError, match="different algorithms"):
+        ImageHash("ff00", algorithm="phash") - ImageHash("ff00", algorithm="dhash")
+    with pytest.raises(TypeError):
+        hash_distance(a, 1)  # type: ignore[arg-type]
+    color = ImageHash("07000000000", algorithm="colorhash")
+    assert (color.rows, color.columns) == (14, 3)
+    with pytest.raises(ValueError, match="square"):
+        ImageHash("07000000000")
+    with pytest.raises(ValueError, match="hexadecimal"):
+        ImageHash("xyz")
