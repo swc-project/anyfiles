@@ -68,11 +68,11 @@ fn read_page(cx: &mut Context<'_, '_>, offset: u64) -> Result<Option<Page>> {
 /// short in each codec: at most 276 bytes for Opus.
 const FIRST_PACKET_MAX: usize = 64 * 1024;
 
-/// Reads the header packets of the logical stream of the first page. For
-/// each packet, `want` gets the index and the first byte of the packet, and
+/// Reads the header packets of the logical stream `serial`. For each
+/// packet, `want` gets the index and the first byte of the packet, and
 /// returns `Some(true)` to keep the packet, `Some(false)` to skip it, or
-/// `None` to stop. Returns the serial number, the kept packets, and the
-/// offset after the page where the last packet ends. Stops early at the end
+/// `None` to stop. Returns the kept packets and the offset after the page
+/// where the last packet ends. Stops early at the end
 /// of the file or at a page that is not valid.
 ///
 /// The tag limit applies to each kept packet after the first: they are
@@ -81,8 +81,9 @@ const FIRST_PACKET_MAX: usize = 64 * 1024;
 fn read_packets(
     cx: &mut Context<'_, '_>,
     start: u64,
+    serial: u32,
     mut want: impl FnMut(usize, u8) -> Option<bool>,
-) -> Result<(u32, Vec<Vec<u8>>, u64)> {
+) -> Result<(Vec<Vec<u8>>, u64)> {
     let mut packets = Vec::new();
     let mut packets_end = start;
     // The current packet, when it is kept.
@@ -90,10 +91,9 @@ fn read_packets(
     let mut index = 0;
     let mut in_packet = false;
     let mut offset = start;
-    let mut serial = None;
     'pages: while let Some(page) = read_page(cx, offset)? {
         offset = page.end();
-        if *serial.get_or_insert(page.serial) != page.serial {
+        if page.serial != serial {
             continue;
         }
         let mut pos = page.body;
@@ -138,7 +138,28 @@ fn read_packets(
             break;
         }
     }
-    Ok((serial.unwrap_or(0), packets, packets_end))
+    Ok((packets, packets_end))
+}
+
+/// The start of the identification header of each audio codec.
+const AUDIO_HEADERS: [&[u8]; 4] = [b"\x01vorbis", b"OpusHead", b"\x7fFLAC", b"Speex   "];
+
+/// Returns the serial number of the first audio stream in the
+/// beginning-of-stream pages at `start`. A file can have other streams
+/// before it, for example Skeleton or Theora.
+fn audio_serial(cx: &mut Context<'_, '_>, start: u64) -> Result<Option<u32>> {
+    let mut offset = start;
+    while let Some(page) = read_page(cx, offset)? {
+        if page.header_type & 0x02 == 0 {
+            break;
+        }
+        let head = cx.input.peek(page.body, 8)?;
+        if AUDIO_HEADERS.iter().any(|h| head.starts_with(h)) {
+            return Ok(Some(page.serial));
+        }
+        offset = page.end();
+    }
+    Ok(None)
 }
 
 /// Returns the granule position of the last page of the stream `serial`,
@@ -267,7 +288,10 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let mut header_count = 1;
     // Go through all the header packets, so that the bitrate does not
     // count them. Skip the packets that the options do not need.
-    let (serial, packets, headers_end) = read_packets(cx, start, |index, first| {
+    let Some(serial) = audio_serial(cx, start)? else {
+        return cx.invalid("the file has no Vorbis, Opus, FLAC, or Speex stream");
+    };
+    let (packets, headers_end) = read_packets(cx, start, serial, |index, first| {
         if index == 0 {
             is_flac = first == 0x7f;
             header_count = match first {
@@ -298,7 +322,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         (index < header_count).then_some(tags && index == 1)
     })?;
     let Some(first) = packets.first() else {
-        return cx.invalid("the first page is not valid");
+        return cx.invalid("the identification header is not complete");
     };
     let mut stream = Stream::default();
     let mut pre_skip = 0;
@@ -492,6 +516,23 @@ mod tests {
         assert_eq!(read_info(&data, &no_tags).unwrap().bitrate, info.bitrate);
         assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
         assert_eq!(info.tags[&TagKey::Comment][0].len(), 300);
+    }
+
+    #[test]
+    fn reads_the_first_audio_stream() {
+        // A video stream before the audio stream.
+        let mut data = page(0x02, 0, 5, &[b"\x80theora"]);
+        data.extend(opus_file());
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.codec, Some(Codec::Opus));
+        assert_eq!(info.duration, Some(3.0));
+        assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
+
+        // A file with no audio stream.
+        let mut data = page(0x02, 0, 5, &[b"\x80theora"]);
+        data.extend(page(0x04, 100, 5, &[&[0; 100]]));
+        let error = read_info(&data, &ReadInfoOptions::default()).unwrap_err();
+        assert_eq!(error.code(), "ERR_AUDIO_DECODE");
     }
 
     #[test]
