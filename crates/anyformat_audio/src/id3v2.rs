@@ -118,7 +118,11 @@ fn parse_frames(
         ..State::default()
     };
     let header_len = if major == 2 { 6 } else { 10 };
-    while let Some(header) = body.get(pos..pos + header_len) {
+    // The extended header size can put `pos` near the maximum value.
+    while let Some(header) = pos
+        .checked_add(header_len)
+        .and_then(|end| body.get(pos..end))
+    {
         let id_len = if major == 2 { 3 } else { 4 };
         let id = &header[..id_len];
         if !id
@@ -167,7 +171,9 @@ fn frame_size_v4(body: &[u8], pos: usize) -> Option<usize> {
     };
     let synch = synch as usize;
     let is_boundary = |size: usize| {
-        let next = pos + 10 + size;
+        let Some(next) = (pos + 10).checked_add(size) else {
+            return false;
+        };
         match body.get(next..) {
             None => false,
             Some([]) | Some([0, ..]) => true,
@@ -704,6 +710,14 @@ pub(crate) mod tests {
             ..OPTIONS
         };
         assert!(parse(&data, none).unwrap().unwrap().pictures.is_empty());
+    }
+
+    #[test]
+    fn survives_large_extended_header_sizes() {
+        let mut data = b"ID3\x03\x00\x40\0\0\0\x0a".to_vec();
+        data.extend([0xff, 0xff, 0xff, 0xf0, 0, 0, 0, 0, 0, 0]);
+        let parsed = parse(&data, OPTIONS).unwrap().unwrap();
+        assert!(parsed.block.entries.is_empty());
     }
 
     #[test]
