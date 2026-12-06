@@ -563,6 +563,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let mut duration = None;
     let mut edits = Vec::new();
     let mut id = None;
+    let mut has_sound = false;
     for trak in moov.iter().filter(|b| &b.kind == b"trak") {
         let trak = children(cx, trak.body, trak.end)?;
         let Some(mdia) = find(&trak, b"mdia") else {
@@ -575,6 +576,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         if read_body(cx, &hdlr)?.get(8..12) != Some(b"soun") {
             continue;
         }
+        has_sound = true;
         if let Some(tkhd) = find(&trak, b"tkhd") {
             id = track_id(&read_body(cx, &tkhd)?);
         }
@@ -600,6 +602,9 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             entry = sample_entry(&read_body(cx, &stsd)?);
         }
         break;
+    }
+    if !has_sound {
+        return cx.invalid("the file has no sound track");
     }
     let movie = match find(&moov, b"mvhd") {
         Some(mvhd) => media_duration(&read_body(cx, &mvhd)?),
@@ -1271,8 +1276,24 @@ mod tests {
         let mut data = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
         data.extend(moov);
         data.extend([0; 100]);
-        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
-        assert_eq!(info.duration, None);
+        // The reader finds no sound track in the moov box.
+        let err = read_info(&data, &ReadInfoOptions::default()).unwrap_err();
+        assert_eq!(err.code(), "ERR_AUDIO_DECODE");
+    }
+
+    #[test]
+    fn rejects_files_without_a_sound_track() {
+        // A complete movie header, and no track.
+        let mut mvhd = vec![0; 12];
+        mvhd.extend(1000u32.to_be_bytes());
+        mvhd.extend(1000u32.to_be_bytes());
+        mvhd.extend([0; 80]);
+        let mut data = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
+        data.extend(mp4_box(b"moov", &mp4_box(b"mvhd", &mvhd)));
+        data.extend(mp4_box(b"mdat", &[0; 100]));
+        let err = read_info(&data, &ReadInfoOptions::default()).unwrap_err();
+        assert_eq!(err.code(), "ERR_AUDIO_DECODE");
+        assert!(err.to_string().contains("no sound track"), "{err}");
     }
 
     #[test]
