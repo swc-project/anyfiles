@@ -51,14 +51,14 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
 name = "anyformat"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "codspeed-divan-compat",
 ]
 
 [[package]]
 name = "anyformat_audio"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "codspeed-divan-compat",
@@ -67,7 +67,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_audio_node"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_audio",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_audio_python"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_audio",
@@ -89,11 +89,11 @@ dependencies = [
 
 [[package]]
 name = "anyformat_font"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "anyformat_font_node"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_napi",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_font_python"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "pyo3",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_image"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "codspeed-divan-compat",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_image_node"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_image",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_image_python"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_image",
@@ -150,14 +150,14 @@ dependencies = [
 
 [[package]]
 name = "anyformat_napi"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "napi",
 ]
 
 [[package]]
 name = "anyformat_node"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_napi",
@@ -168,11 +168,11 @@ dependencies = [
 
 [[package]]
 name = "anyformat_office"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "anyformat_office_node"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_napi",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_office_python"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "pyo3",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_pdf"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aes",
  "flate2",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_pdf_node"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_napi",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_pdf_python"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_pdf",
@@ -226,7 +226,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_python"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "pyo3",
@@ -235,11 +235,11 @@ dependencies = [
 
 [[package]]
 name = "anyformat_video"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "anyformat_video_node"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "anyformat_napi",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "anyformat_video_python"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyformat",
  "pyo3",
