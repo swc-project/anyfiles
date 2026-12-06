@@ -34,6 +34,7 @@ cache-keys = [
     { file = "pyproject.toml" },
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
+    { file = "THIRD_PARTY_NOTICES.md" },
     { file = "../../../Cargo.toml" },
     { file = "../../../crates/**/*.rs" },
 ]
