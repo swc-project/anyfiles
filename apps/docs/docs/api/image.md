@@ -43,6 +43,7 @@ crops images. Together, these functions replace pngjs and pixelmatch. See
 | Read the header and metadata           | `readImageInfo` / `readImageInfoSync`         | `read_image_info`      |
 | Read the header and metadata of a file | `readImageInfoFile` / `readImageInfoFileSync` | `read_image_info_file` |
 | Decode a file to pixels                | `decode` / `decodeSync`                       | `decode`               |
+| Decode the file at a path to pixels    | `decodeFile` / `decodeFileSync`               | `decode_file`          |
 | Encode pixels to a file                | `encode` / `encodeSync`                       | `encode`               |
 | Compare two images or files            | `compareImages` / `compareImagesSync`         | `compare_images`       |
 | Resize an image                        | `resize` / `resizeSync`                       | `resize`               |
@@ -52,7 +53,8 @@ crops images. Together, these functions replace pngjs and pixelmatch. See
 ### Asynchronous calls and threads
 
 - In Node.js, `detectFile`, `readImageInfo`, `readImageInfoFile`, `decode`,
-  `encode`, `compareImages`, `resize`, `crop`, and `alphaBounds` return a
+  `decodeFile`, `encode`, `compareImages`, `resize`, `crop`, and
+  `alphaBounds` return a
   `Promise` and run on the libuv thread pool, so they do not block the
   event loop. Their `Sync` forms return the value directly. `detect`,
   `detectPrefixLenSync`, and `supportedFormats` are fast and synchronous.
@@ -699,6 +701,69 @@ them:
 
 Neither the decoder nor pngjs verifies the zlib checksum (Adler-32) at the
 end of the image data.
+
+## `decodeFile`
+
+Decodes the image in the file at `path`. The result is the same as the
+result of [`decode`](#decode) on the bytes of the file, and the function
+takes the same [decode options](#decode-options).
+
+The function reads the leading bytes of the file first. When the format is
+not recognized, has no decoder, or is not in `formats`, the function fails
+with `ERR_UNSUPPORTED_FORMAT` and does not read the rest of the file.
+Otherwise, it reads the whole file into native memory and decodes it. In
+Node.js, the file does not go through a `Buffer`, and the asynchronous form
+reads and decodes the file on the libuv thread pool.
+
+### Node.js
+
+```ts
+function decodeFile(
+  path: string | URL,
+  options?: DecodeOptions | null,
+): Promise<DecodedImage>
+function decodeFileSync(
+  path: string | URL,
+  options?: DecodeOptions | null,
+): DecodedImage
+```
+
+```js
+import { decodeFile } from '@swc/anyformat-image'
+
+const image = await decodeFile('screenshot.png')
+image.data.length === image.width * image.height * 4
+// => true
+```
+
+A format error is the same error as the error of `decode`. An I/O error is
+an `Error` whose `code` is the Node.js errno name, as for
+[`detectFile`](#detectfile).
+
+### Python
+
+```python
+def decode_file(
+    path: str | os.PathLike[str],
+    *,
+    formats: Sequence[ImageFormat] | None = None,
+    max_pixels: int | None = 268435456,
+    orientation: Literal["apply", "ignore"] | None = "apply",
+    pixel_format: Literal["rgba8"] | None = "rgba8",
+    png: PngDecodeOptions | None = None,
+) -> DecodedImage
+```
+
+```python
+import anyformat_image
+
+image = anyformat_image.decode_file("screenshot.png")
+len(image.data) == image.width * image.height * 4
+# => True
+```
+
+A format error raises the same exception as `decode`. An I/O error raises
+the `OSError` subclass of the error, as for [`detect_file`](#detectfile).
 
 ## `encode`
 

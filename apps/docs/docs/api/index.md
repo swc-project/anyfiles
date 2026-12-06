@@ -7,7 +7,7 @@ family also has the constant `formatSupport` (`FORMAT_SUPPORT` in Python).
 
 | Family             | Node.js functions                                                                                                                                                                         | Python functions                                                                                                                                                                                      |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Image](./image)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readImageInfo`, `readImageInfoFile`, `decode`, `encode`, `compareImages`, `resize`, `crop`, `alphaBounds` | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_image_info`, `read_image_info_file`, `decode`, `encode`, `compare_images`, `resize`, `crop`, `alpha_bounds` |
+| [Image](./image)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readImageInfo`, `readImageInfoFile`, `decode`, `decodeFile`, `encode`, `compareImages`, `resize`, `crop`, `alphaBounds` | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_image_info`, `read_image_info_file`, `decode`, `decode_file`, `encode`, `compare_images`, `resize`, `crop`, `alpha_bounds` |
 | [Audio](./audio)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
 | [Video](./video)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
 | [Font](./font)     | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
@@ -38,7 +38,9 @@ of the image family, need the whole file.
 The functions whose names end with `File` (Python: `_file`), for example
 `detectFile` and `readImageInfoFile`, take the path of a file and read only
 the byte ranges that they need. To get the format of a 2 GB video, they read
-less than 1 KB and not the whole file. The path is a `string` or a `file:`
+less than 1 KB and not the whole file. A function that decodes a file, for
+example `decodeFile` of the image family, reads the whole file, but it
+checks the format in the leading bytes first. The path is a `string` or a `file:`
 `URL` in Node.js, and a `str` or an `os.PathLike` object in Python.
 
 - In Node.js, each file function has an asynchronous form, which reads the
