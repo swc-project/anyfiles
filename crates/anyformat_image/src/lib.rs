@@ -9,6 +9,7 @@
 #![deny(unsafe_code)]
 
 mod codec;
+mod color;
 pub mod compare;
 mod error;
 mod io;
