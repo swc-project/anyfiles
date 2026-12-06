@@ -255,7 +255,8 @@ export interface ReadAudioInfoOptions {
 /**
  * Reads the properties of the audio stream and the tags of an audio file on
  * the thread pool. Detects the format with `detect`. Does not decode the
- * audio.
+ * audio. When `detect` finds no format, also reads an MP3 file with other
+ * data between the ID3v2 tag and the first frame.
  *
  * A tag that is not valid does not make the function fail: the result keeps
  * the entries before the problem. A stream header that is not valid fails

@@ -545,6 +545,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reads_data_between_the_tag_and_the_first_frame() {
+        let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Song")], 0);
+        let tag_len = data.len();
+        data.resize(tag_len + 512, 0);
+        data.extend(frames(100));
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.format, AudioFormat::Mp3);
+        assert_eq!(info.duration, Some(2.60625));
+        assert_eq!(info.tags[&TagKey::Title], ["Song"]);
+        // Without a frame, the format is unknown, even when the tag is
+        // larger than the limit.
+        data.truncate(tag_len + 512);
+        let options = ReadInfoOptions {
+            max_tag_bytes: 1,
+            ..ReadInfoOptions::default()
+        };
+        for options in [ReadInfoOptions::default(), options] {
+            let err = read_info(&data, &options).unwrap_err();
+            assert_eq!(err.code(), "ERR_UNSUPPORTED_FORMAT");
+        }
+        // The format is a guess, so the formats option without mp3 makes
+        // the format unknown.
+        let options = ReadInfoOptions {
+            formats: Some(vec![AudioFormat::Flac]),
+            ..ReadInfoOptions::default()
+        };
+        let err = read_info(&data, &options).unwrap_err();
+        assert_eq!(err, crate::AudioError::UnsupportedFormat { format: None });
+    }
+
+    #[test]
     fn skips_picture_data() {
         // A cover of 200,000 bytes between two text frames.
         let mut image = b"\x89PNG\r\n\x1a\n".to_vec();

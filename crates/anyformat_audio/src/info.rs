@@ -249,7 +249,8 @@ pub const fn format_support(format: AudioFormat) -> FormatSupport {
 
 /// Reads the properties of the audio stream and the tags of an audio file.
 /// Detects the format with `anyformat::audio::detect`. Does not decode the
-/// audio.
+/// audio. When `detect` finds no format, also reads an MP3 file with other
+/// data between the ID3v2 tag and the first frame.
 ///
 /// A tag that is not valid does not make the function fail: the function
 /// keeps the entries before the problem. A stream header that is not valid
@@ -317,13 +318,23 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         id3_len += len;
     }
     let probe = input.peek(id3_len, 4096)?;
-    let Some(format) = anyformat::audio::detect(probe) else {
-        return Err(AudioError::UnsupportedFormat { format: None }.into());
+    let unknown = || Err(AudioError::UnsupportedFormat { format: None }.into());
+    // When detection fails, try the formats that detection can miss. The
+    // format is a guess, so a decode error means an unknown format.
+    let (format, guess) = match anyformat::audio::detect(probe) {
+        Some(format) => (format, false),
+        // An MP3 file with other data between the ID3v2 tag and the first
+        // frame. The MP3 reader searches for the frame.
+        None if id3_len > 0 => (AudioFormat::Mp3, true),
+        None => return unknown(),
     };
     let allowed = options
         .formats
         .as_ref()
         .is_none_or(|formats| formats.contains(&format));
+    if guess && !allowed {
+        return unknown();
+    }
     if !allowed || !format_support(format).read_info {
         return Err(AudioError::UnsupportedFormat {
             format: Some(format),
@@ -337,23 +348,26 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         format,
         blocks: Vec::new(),
     };
-    for (offset, len) in id3_tags {
-        cx.read_id3v2(offset, len)?;
-    }
-    let stream = match format {
-        AudioFormat::Mp3 => crate::mp3::read(&mut cx, id3_len)?,
-        AudioFormat::Flac => crate::flac::read(&mut cx, id3_len)?,
-        AudioFormat::Ogg | AudioFormat::Opus => crate::ogg::read(&mut cx, id3_len)?,
-        AudioFormat::M4a => crate::mp4::read(&mut cx, id3_len)?,
-        AudioFormat::Wav => crate::wav::read(&mut cx, id3_len)?,
-        AudioFormat::Aiff => crate::aiff::read(&mut cx, id3_len)?,
-        _ => {
-            return Err(AudioError::UnsupportedFormat {
-                format: Some(format),
-            }
-            .into());
+    // Read the tags of a guessed format after its stream, so that the
+    // stream decides the format first.
+    if !guess {
+        for &(offset, len) in &id3_tags {
+            cx.read_id3v2(offset, len)?;
         }
+    }
+    let stream = match read_stream(&mut cx, id3_len) {
+        Err(Failure::Audio(AudioError::Decode { .. })) if guess => return unknown(),
+        result => result?,
     };
+    if guess {
+        let trailing = cx.blocks.len();
+        for &(offset, len) in &id3_tags {
+            cx.read_id3v2(offset, len)?;
+        }
+        // The ID3v2 tags come first in the file.
+        let added = cx.blocks.len() - trailing;
+        cx.blocks.rotate_right(added);
+    }
     let tags = merge(cx.blocks);
     Ok(AudioInfo {
         format,
@@ -370,6 +384,22 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         tag_blocks: tags.blocks,
         details: stream.details,
     })
+}
+
+/// Reads the stream of the file in the format of `cx`, from `start`.
+fn read_stream(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
+    match cx.format {
+        AudioFormat::Mp3 => crate::mp3::read(cx, start),
+        AudioFormat::Flac => crate::flac::read(cx, start),
+        AudioFormat::Ogg | AudioFormat::Opus => crate::ogg::read(cx, start),
+        AudioFormat::M4a => crate::mp4::read(cx, start),
+        AudioFormat::Wav => crate::wav::read(cx, start),
+        AudioFormat::Aiff => crate::aiff::read(cx, start),
+        format => Err(AudioError::UnsupportedFormat {
+            format: Some(format),
+        }
+        .into()),
+    }
 }
 
 /// The state of `read_info` that the format parsers share.
