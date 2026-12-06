@@ -6,8 +6,12 @@ use anyformat::source::ByteSource;
 
 use crate::{AudioError, AudioFormat};
 
-/// The size of the read buffer of [`Input`].
+/// The largest size of the read buffer of [`Input`].
 const WINDOW: usize = 64 * 1024;
+
+/// The size of the first read of [`Input`]. Most headers and tags of a small
+/// file fit in it, so a small read is enough.
+const FIRST_WINDOW: usize = 4 * 1024;
 
 /// The error of a parser: an I/O error of the source, or an error of the
 /// audio API.
@@ -37,12 +41,16 @@ pub(crate) fn invalid<T>(format: AudioFormat, message: &str) -> Result<T> {
 }
 
 /// A [`ByteSource`] with a read buffer. Small reads near each other use the
-/// buffer, so a parser can read headers one by one.
+/// buffer, so a parser can read headers one by one. The buffer starts at
+/// 4 KiB and doubles at each refill up to 64 KiB, so a parser that reads
+/// only a few headers reads little, and a parser that reads on reads in
+/// large blocks.
 pub(crate) struct Input<'a> {
     source: &'a mut dyn ByteSource,
     len: u64,
     window: Vec<u8>,
     window_start: u64,
+    next_window: usize,
 }
 
 impl<'a> Input<'a> {
@@ -53,6 +61,7 @@ impl<'a> Input<'a> {
             len,
             window: Vec::new(),
             window_start: 0,
+            next_window: FIRST_WINDOW,
         }
     }
 
@@ -68,7 +77,8 @@ impl<'a> Input<'a> {
         let window_end = self.window_start + self.window.len() as u64;
         let end = offset.saturating_add(len as u64).min(self.len);
         if offset < self.window_start || end > window_end {
-            self.window.resize(WINDOW, 0);
+            self.window.resize(len.max(self.next_window), 0);
+            self.next_window = (self.next_window * 2).min(WINDOW);
             let n = fill(self.source, offset, &mut self.window)?;
             self.window.truncate(n);
             self.window_start = offset;
@@ -195,6 +205,23 @@ mod tests {
         assert_eq!(input.read(5, 100_000).unwrap(), data[5..100_005]);
         assert_eq!(input.read(199_000, 100_000).unwrap(), data[199_000..]);
         assert!(input.read(u64::MAX, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn grows_the_buffer() {
+        let data = vec![7u8; 1_000_000];
+        let mut source = anyformat::source::CountingSource::new(data.as_slice());
+        let mut input = Input::new(&mut source);
+        input.peek(0, 4).unwrap();
+        input.peek(100, 4).unwrap();
+        // A small first read.
+        assert_eq!(input.window.len(), FIRST_WINDOW);
+        let mut offset = 0;
+        for _ in 0..5 {
+            offset += input.window.len() as u64;
+            input.peek(offset, 4).unwrap();
+        }
+        assert_eq!(input.window.len(), WINDOW);
     }
 
     #[test]

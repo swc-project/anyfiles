@@ -8,9 +8,10 @@ use crate::info::{
 use crate::input::{Reader, Result};
 use crate::{ape, id3v1};
 
-/// The number of bytes after the ID3v2 tag in which the first frame must
-/// start.
-const SYNC_SEARCH_LEN: u64 = 256 * 1024;
+/// The number of bytes after the ID3v2 tag in which the parser looks for the
+/// first frame, in three steps. Most files have the first frame at the
+/// start, so the first step is small.
+const SYNC_SEARCH_LENS: [u64; 3] = [4 * 1024, 64 * 1024, 256 * 1024];
 
 /// The fields of an MPEG audio frame header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,9 +262,16 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         }
     }
 
-    let search_len = SYNC_SEARCH_LEN.min(audio_end.saturating_sub(start));
-    let data = cx.input.read(start, search_len)?;
-    let Some((offset, header)) = find_first_frame(&data, start, audio_end) else {
+    let mut found = None;
+    for search_len in SYNC_SEARCH_LENS {
+        let search_len = search_len.min(audio_end.saturating_sub(start));
+        let data = cx.input.read(start, search_len)?;
+        found = find_first_frame(&data, start, audio_end);
+        if found.is_some() || start + search_len >= audio_end {
+            break;
+        }
+    }
+    let Some((offset, header)) = found else {
         return cx.invalid("no MPEG audio frame was found");
     };
     let first = start + offset as u64;
