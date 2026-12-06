@@ -22,7 +22,8 @@ fn parse_common(data: &[u8], aifc: bool) -> Option<Common> {
     let sample_frames = reader.u32_be()?;
     let bits_per_sample = reader.u16_be()?;
     let rate = reader.array::<10>()?;
-    let compression = if aifc { reader.array() } else { None };
+    // The compression type is required in AIFF-C.
+    let compression = if aifc { Some(reader.array()?) } else { None };
     Some(Common {
         channels,
         sample_frames,
@@ -217,6 +218,16 @@ mod tests {
         let kinds: Vec<_> = info.tag_blocks.iter().map(|b| b.kind).collect();
         assert_eq!(kinds, [TagBlockKind::AiffText, TagBlockKind::Id3v2]);
         assert_eq!(info.tag_blocks[0].entries.len(), 2);
+    }
+
+    #[test]
+    fn rejects_aifc_without_a_compression_type() {
+        let mut comm = 1u16.to_be_bytes().to_vec();
+        comm.extend(700u32.to_be_bytes());
+        comm.extend(16u16.to_be_bytes());
+        comm.extend(RATE_44100);
+        let error = read_info(&file(b"AIFC", &comm, &[]), &ReadInfoOptions::default()).unwrap_err();
+        assert_eq!(error.code(), "ERR_AUDIO_DECODE");
     }
 
     #[test]
