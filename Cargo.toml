@@ -30,6 +30,7 @@ anyformat = { path = "crates/anyformat" }
 anyformat_audio = { path = "crates/anyformat_audio" }
 anyformat_image = { path = "crates/anyformat_image" }
 anyformat_napi = { path = "crates/anyformat_napi" }
+anyformat_pdf = { path = "crates/anyformat_pdf" }
 
 aes = "0.9"
 crc32fast = "1.4"
