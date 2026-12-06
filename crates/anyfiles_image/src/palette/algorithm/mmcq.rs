@@ -11,8 +11,8 @@
 //!   'colorthief-legacy' variant.
 //! - colorthief 0.2.1 on PyPI, colorthief.py (BSD, Copyright (c) 2015 by
 //!   Shipeng Feng): the 'colorthief-py' variant.
-//! - `@vibrant/quantizer-mmcq` 4.0.4 and 3.2 (MIT, Copyright (c) 2017 Jari
-//!   Zwarts): the 'node-vibrant' variant.
+//! - `@vibrant/quantizer-mmcq` 4.0.4 and 3.2 (MIT, Copyright (c) 2015 Jari
+//!   Zwarts, Copyright (c) 2015 AKFish): the 'node-vibrant' variant.
 //!
 //! The variants share the histogram of 5 bits per channel, the boxes, and
 //! the cut. They differ in these rules:
