@@ -842,6 +842,32 @@ def test_ssim_of_an_image_with_gaussian_noise_matches_scikit_image() -> None:
     assert 0 < result.ssim < 1
 
 
+@requires_skimage
+def test_ssim_map_matches_scikit_image() -> None:
+    rng = np.random.default_rng(71)
+    y, x = np.mgrid[0:24, 0:32]
+    a = ((x * 7 + y * 3) % 256).astype(np.uint8)
+    b = np.clip(np.round(a + rng.normal(0, 40, size=a.shape)), 0, 255).astype(np.uint8)
+    result = ssim(gray_image(a), gray_image(b), map=True)
+    assert result.map is not None
+    _, full = structural_similarity(
+        a,
+        b,
+        gaussian_weights=True,
+        sigma=1.5,
+        use_sample_covariance=False,
+        data_range=255,
+        full=True,
+    )
+    expected = np.round(np.clip(full, 0, 1) * 255).astype(np.uint8)
+    pixels = np.frombuffer(result.map.data, dtype=np.uint8).reshape(24, 32, 4)
+    # Every pixel, including the border that the mean does not include.
+    assert np.array_equal(pixels[..., 0], expected)
+    assert np.array_equal(pixels[..., 1], expected)
+    assert np.array_equal(pixels[..., 2], expected)
+    assert (pixels[..., 3] == 255).all()
+
+
 def test_ssim_of_identical_images_is_1() -> None:
     data = (PNGSUITE / "basn6a08.png").read_bytes()
     result = ssim(data, data, map=True)
