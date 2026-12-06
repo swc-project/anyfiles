@@ -478,46 +478,44 @@ fn trex_default_duration(cx: &mut Context<'_, '_>, mvex: &BoxHeader, id: u32) ->
     Ok(0)
 }
 
-/// Sums the sample durations of the track `id` in the `moof` boxes of a
+/// Sums the sample durations of the track `id` in a `moof` box of a
 /// fragmented file, in the time scale of the media.
 fn fragment_units(
     cx: &mut Context<'_, '_>,
-    top: &[BoxHeader],
+    moof: &BoxHeader,
     id: u32,
     trex_duration: u32,
 ) -> Result<u64> {
     let mut total = 0u64;
-    for moof in top.iter().filter(|b| &b.kind == b"moof") {
-        for traf in children(cx, moof.body, moof.end)? {
-            if &traf.kind != b"traf" {
-                continue;
+    for traf in children(cx, moof.body, moof.end)? {
+        if &traf.kind != b"traf" {
+            continue;
+        }
+        let boxes = children(cx, traf.body, traf.end)?;
+        let Some(tfhd) = find(&boxes, b"tfhd") else {
+            continue;
+        };
+        let tfhd = read_body(cx, &tfhd)?;
+        let mut reader = Reader::new(&tfhd);
+        let (Some(flags), Some(track)) = (reader.u32_be(), reader.u32_be()) else {
+            continue;
+        };
+        if track != id {
+            continue;
+        }
+        // The base data offset and the sample description index come
+        // before the default sample duration.
+        let mut default_duration = trex_duration;
+        if flags & 0x08 != 0 {
+            let skip =
+                if flags & 0x01 != 0 { 8 } else { 0 } + if flags & 0x02 != 0 { 4 } else { 0 };
+            if let Some(duration) = reader.skip(skip).and_then(|()| reader.u32_be()) {
+                default_duration = duration;
             }
-            let boxes = children(cx, traf.body, traf.end)?;
-            let Some(tfhd) = find(&boxes, b"tfhd") else {
-                continue;
-            };
-            let tfhd = read_body(cx, &tfhd)?;
-            let mut reader = Reader::new(&tfhd);
-            let (Some(flags), Some(track)) = (reader.u32_be(), reader.u32_be()) else {
-                continue;
-            };
-            if track != id {
-                continue;
-            }
-            // The base data offset and the sample description index come
-            // before the default sample duration.
-            let mut default_duration = trex_duration;
-            if flags & 0x08 != 0 {
-                let skip =
-                    if flags & 0x01 != 0 { 8 } else { 0 } + if flags & 0x02 != 0 { 4 } else { 0 };
-                if let Some(duration) = reader.skip(skip).and_then(|()| reader.u32_be()) {
-                    default_duration = duration;
-                }
-            }
-            for trun in boxes.iter().filter(|b| &b.kind == b"trun") {
-                let trun = read_body(cx, trun)?;
-                total = total.saturating_add(trun_units(&trun, default_duration));
-            }
+        }
+        for trun in boxes.iter().filter(|b| &b.kind == b"trun") {
+            let trun = read_body(cx, trun)?;
+            total = total.saturating_add(trun_units(&trun, default_duration));
         }
     }
     Ok(total)
@@ -583,11 +581,6 @@ pub(crate) fn has_only_audio(cx: &mut Context<'_, '_>, start: u64) -> Result<boo
 pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     let len = cx.input.len();
     let top = children(cx, start, len)?;
-    let mdat_len: u64 = top
-        .iter()
-        .filter(|b| &b.kind == b"mdat")
-        .map(|b| b.end - b.body)
-        .sum();
     let Some(moov) = find(&top, b"moov") else {
         return cx.invalid("the file has no moov box");
     };
@@ -657,15 +650,39 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     };
     // In a fragmented file, the media header has only the duration of the
     // samples in the movie box. The fragments have the other samples.
+    let mut fragments = None;
     if let Some(mvex) = find(&moov, b"mvex")
         && let Some(id) = id
+        && duration.is_some()
+    {
+        fragments = Some((id, trex_default_duration(cx, &mvex, id)?));
+    }
+    // Go through the top-level boxes to the end of the file for the size of
+    // the mdat boxes and the fragments. A fragmented file can have more
+    // boxes than `children` lists, so do not keep them.
+    let mut mdat_len = 0u64;
+    let mut fragment_total = 0u64;
+    let mut offset = start;
+    while let Some(header) = box_header(cx, offset, len)? {
+        match &header.kind {
+            b"mdat" => mdat_len = mdat_len.saturating_add(header.end - header.body),
+            b"moof" => {
+                if let Some((id, trex_duration)) = fragments {
+                    let units = fragment_units(cx, &header, id, trex_duration)?;
+                    fragment_total = fragment_total.saturating_add(units);
+                }
+            }
+            _ => {}
+        }
+        offset = header.end;
+    }
+    if fragments.is_some()
         && let Some((_, units)) = &mut duration
     {
-        let trex_duration = trex_default_duration(cx, &mvex, id)?;
         if *units == u64::MAX {
             *units = 0;
         }
-        *units = units.saturating_add(fragment_units(cx, &top, id, trex_duration)?);
+        *units = units.saturating_add(fragment_total);
     }
     let has_duration =
         |d: &Option<(u32, u64)>| matches!(d, Some((t, n)) if *t > 0 && *n > 0 && *n != u64::MAX);
@@ -1473,6 +1490,15 @@ mod tests {
             source.bytes_read() < data.len() as u64 / 4,
             "{}",
             source.bytes_read()
+        );
+
+        // More top-level boxes than `children` lists: 60,000 fragments,
+        // each a moof box and an mdat box.
+        let data = fragmented_file_with(60_000, 1);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(
+            info.sample_frames,
+            Some(2560 + 40 * 1024 + 2 * 2048 + 60_000 * 40 * 1024)
         );
     }
 
