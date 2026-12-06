@@ -145,12 +145,15 @@ fn read_picture(cx: &mut Context<'_, '_>, offset: u64, len: u64) -> Result<Optio
     let Some(description_len) = be32(cx.input.peek(offset + 8 + mime_len, 4)?) else {
         return Ok(None);
     };
+    // The result keeps the fields, so they count for the limit. The data
+    // does not.
     let fields_len = 32 + mime_len + description_len;
+    cx.check_limit(fields_len)?;
     let owned;
     let head = if fields_len <= HEAD {
         cx.input.peek(offset, len.min(HEAD) as usize)?
     } else {
-        owned = cx.read_tag(offset, len.min(fields_len + HEAD))?;
+        owned = cx.input.read(offset, len.min(fields_len + HEAD))?;
         &owned[..]
     };
     let Some(header) = vorbis::picture_header(head) else {
@@ -306,6 +309,28 @@ pub(crate) mod tests {
         };
         let error = read_info(&file(false), &options).unwrap_err();
         assert_eq!(error.code(), "ERR_AUDIO_LIMIT");
+
+        // A picture whose description is larger than the limit, without the
+        // picture data.
+        let mut body = 3u32.to_be_bytes().to_vec();
+        body.extend(9u32.to_be_bytes());
+        body.extend(b"image/png");
+        body.extend(1024u32.to_be_bytes());
+        body.resize(body.len() + 1024, b'd');
+        body.extend([0; 16]);
+        body.extend(8u32.to_be_bytes());
+        body.extend(b"\x89PNG\r\n\x1a\n");
+        let mut data = b"fLaC".to_vec();
+        data.extend(block(0, false, &stream_info(441_000, 0)));
+        data.extend(block(6, true, &body));
+        for (max_tag_bytes, ok) in [(128, false), (2048, true)] {
+            let options = ReadInfoOptions {
+                max_tag_bytes,
+                ..ReadInfoOptions::default()
+            };
+            let result = read_info(&data, &options);
+            assert_eq!(result.is_ok(), ok, "{max_tag_bytes}");
+        }
     }
 
     #[test]
