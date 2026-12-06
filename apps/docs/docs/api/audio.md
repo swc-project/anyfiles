@@ -463,6 +463,13 @@ The properties of the audio stream and the tags of an audio file.
 | `pictures`      | `pictures`        | `Picture[]`           | The pictures of every tag block, in the order of the file.                                          |
 | `tagBlocks`     | `tag_blocks`      | `TagBlock[]`          | The tag blocks, with their native keys, in the order of the file.                                   |
 
+The duration of an Ogg stream comes from the granule position of its last
+page, minus the pre-skip of Opus. The reader does not decode the audio
+packets, so it does not find the start position of a stream. When the
+granule positions of a stream do not start at 0, for example in a stream that
+an encoder wrote with a timestamp offset, the duration includes the time
+before the first sample.
+
 An MP3 file also has these fields. In Node.js, the object has
 `format: 'mp3'`. In Python, the object is an `Mp3Info`, a subclass of
 `AudioInfo`.
