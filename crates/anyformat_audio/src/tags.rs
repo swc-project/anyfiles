@@ -518,7 +518,10 @@ impl CommonTags {
                     _ => None,
                 }
             }),
-            bpm: text(TagKey::Bpm).and_then(|v| v.trim().parse().ok()),
+            // `f64::from_str` also accepts words such as "nan" and "inf".
+            bpm: text(TagKey::Bpm)
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite()),
             isrc: text(TagKey::Isrc),
             copyright: text(TagKey::Copyright),
             publisher: text(TagKey::Publisher),
@@ -588,6 +591,11 @@ mod tests {
         assert_eq!(common.year, Some(2024));
         assert_eq!(common.compilation, Some(true));
         assert_eq!(common.bpm, Some(120.5));
+        for word in ["nan", "inf", "-Infinity"] {
+            let mut tags = TagMap::new();
+            push(&mut tags, TagKey::Bpm, word);
+            assert_eq!(CommonTags::from_tags(&tags).bpm, None, "{word}");
+        }
         assert_eq!(common.title, None);
     }
 
