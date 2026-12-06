@@ -51,9 +51,9 @@
 //!   references to it map to the new object; an object that a rule removes
 //!   is in [`Scope::removed`], and references to it become null. So the
 //!   structures are built before the pages are copied: the form first, then
-//!   the structure tree (the outline needs its removed elements). Only the optional
-//!   content is built after the copy, because it needs to know which
-//!   objects the copied pages use.
+//!   the structure tree (the outline needs its removed elements). Only the
+//!   optional content is built after the copy, because it needs to know
+//!   which objects the copied pages use.
 //! - **Outlines.** The outline items of each scope are copied once, at
 //!   their part, without the items of pages that are not in the output, and
 //!   each part with `outline` gets an item (see `outlines`).
@@ -70,11 +70,27 @@
 //!   `structure`). The other pages, and the later occurrences of a page,
 //!   are not tagged.
 //! - **Form fields.** The form is built first, before the other
-//!   structures: the fields whose widgets are on pages in the output are
-//!   copied, the widgets of each later occurrence of a page get their own
-//!   fields, and fields whose names conflict are renamed or joined, as the
-//!   `formFields` option says (see `forms`). `copy_page` applies the edits
-//!   of the form step to each widget copy.
+//!   structures, because it writes the field objects itself (see `forms`).
+//!   The engine reads the field tree of each source once, and repairs it on
+//!   the way (widgets missing from `/Kids`, cycles, widgets outside
+//!   `/Fields`). The fields whose widgets are on pages in the output are
+//!   copied, with only those widgets; the main *instance* of each scope has
+//!   the widgets of the first occurrences of its pages, and each later
+//!   occurrence of a page is an instance with its own copies of the fields
+//!   of its widgets. The sources that are not the base document join their
+//!   flat radio-button groups into one field. The base fields come first,
+//!   then the fields of the other instances in output page order, and a
+//!   top-level field whose name another instance already has is renamed or
+//!   joined, as the `formFields` option ([`Plan::form_fields`]) says. The
+//!   form step registers the fields that it writes in [`Scope::objects`]
+//!   and the fields that leave in [`Scope::removed`], and leaves a
+//!   [`WidgetEdit`] for each widget copy, which `copy_page` applies: the new
+//!   `/Parent`, a new `/T`, or the removal of the field entries of a widget
+//!   that joins another field. The output `/AcroForm` keeps the settings of
+//!   the base form, and gets new `/Fields`, `/CO`, `/DA`, `/Q`, `/DR`, and
+//!   `/NeedAppearances`; the `/DA` strings of a source whose fonts are
+//!   renamed in `/DR` change with them. `/XFA` stays only when the fields of
+//!   its source do not change.
 
 mod actions;
 mod analysis;
