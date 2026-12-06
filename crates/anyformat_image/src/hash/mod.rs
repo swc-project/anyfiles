@@ -122,8 +122,8 @@ pub struct HashOptions {
     pub high_freq_factor: Option<u32>,
     /// `image_scale` of `whash`: a power of 2 from `hash_size` to
     /// [`MAX_HASH_IMAGE_SIZE`]. Default: the largest power of 2 that is not
-    /// more than the shorter side of the image, and not less than
-    /// `hash_size`.
+    /// more than the shorter side of the image, or `hash_size` when that
+    /// power of 2 is smaller.
     pub image_scale: Option<u32>,
     /// `mode` of `whash`. Default: [`Wavelet::Haar`].
     pub wavelet: Option<Wavelet>,

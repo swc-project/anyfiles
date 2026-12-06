@@ -615,7 +615,7 @@ type HashAlgorithmOptions =
       /**
        * The image size before the wavelet transform, a power of 2 from
        * `hashSize` to 4096. Default: the largest power of 2 that is not more
-       * than the shorter side, and not less than `hashSize`.
+       * than the shorter side, or `hashSize` when that power of 2 is smaller.
        */
       imageScale?: number | null | undefined
       /** Default: 'haar'. */
