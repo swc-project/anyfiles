@@ -655,9 +655,10 @@ const checkHashes = (args) => {
 // Result builders (from flat native arrays)
 // ---------------------------------------------------------------------------
 
-function makeDetected(raw) {
-  if (raw === null) return null
-  return { format: raw[0], mimeType: raw[1] }
+function makeDetected(index) {
+  if (index === null) return null
+  const entry = formatSupport[index]
+  return { format: entry.format, mimeType: entry.mimeType }
 }
 
 function makeRawImage(raw) {

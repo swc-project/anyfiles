@@ -68,9 +68,9 @@ fn js_bool<'env>(env: &'env Env, value: bool) -> Result<Unknown<'env>> {
 }
 
 #[inline(never)]
-fn js_array<'env>(env: &'env Env, items: Vec<Unknown<'env>>) -> Result<Unknown<'env>> {
+fn js_array<'env>(env: &'env Env, items: &[Unknown<'env>]) -> Result<Unknown<'env>> {
     let mut array = env.create_array(items.len() as u32)?;
-    for (index, item) in items.into_iter().enumerate() {
+    for (index, &item) in items.iter().enumerate() {
         array.set(index as u32, item)?;
     }
     Ok(array.coerce_to_object()?.to_unknown())
@@ -243,7 +243,7 @@ pub fn invoke<'env>(
         }
         OP_COMPARE_IMAGES => {
             let job = CompareJob::new(&args)?;
-            dispatch_job(env, is_async, Ok(Job::Compare(job)))
+            dispatch_job(env, is_async, Ok(Job::Compare(Box::new(job))))
         }
         OP_SSIM => {
             let job = SsimJob::new(&args)?;
@@ -465,10 +465,9 @@ impl Bytes {
         }
     }
 
-    fn into_owned(self) -> Self {
-        match self {
-            Self::Js(data) => Self::Owned(data.to_vec()),
-            Self::Owned(_) => self,
+    fn make_owned(&mut self) {
+        if let Self::Js(data) = self {
+            *self = Self::Owned(data.to_vec());
         }
     }
 }
@@ -489,11 +488,8 @@ impl RawImageHandle {
         })
     }
 
-    fn into_owned(self) -> Self {
-        Self {
-            data: self.data.into_owned(),
-            ..self
-        }
+    fn make_owned(&mut self) {
+        self.data.make_owned();
     }
 
     fn image(&self) -> anyfiles_image::RawImageRef<'_> {
@@ -524,10 +520,10 @@ impl InputHandle {
         }
     }
 
-    fn into_owned(self) -> Self {
+    fn make_owned(&mut self) {
         match self {
-            Self::Encoded(data) => Self::Encoded(data.into_owned()),
-            Self::Raw(image) => Self::Raw(image.into_owned()),
+            Self::Encoded(data) => data.make_owned(),
+            Self::Raw(image) => image.make_owned(),
         }
     }
 
@@ -536,6 +532,14 @@ impl InputHandle {
             Self::Encoded(data) => CoreImageInput::Encoded(data.as_slice()),
             Self::Raw(image) => CoreImageInput::Raw(image.image()),
         }
+    }
+
+    #[inline(never)]
+    fn load(
+        &self,
+        decode: &anyfiles_image::DecodeOptions,
+    ) -> BindingResult<anyfiles_image::LoadedImage<'_>> {
+        Ok(self.core().load(decode)?)
     }
 }
 
@@ -553,7 +557,7 @@ fn raw_image_to_js<'env>(
 ) -> Result<Unknown<'env>> {
     js_array(
         env,
-        vec![
+        &[
             js_u32(env, image.width())?,
             js_u32(env, image.height())?,
             js_buffer(env, image.data())?,
@@ -565,7 +569,7 @@ fn raw_image_to_js<'env>(
 fn rect_to_js<'env>(env: &'env Env, rect: anyfiles_image::Rect) -> Result<Unknown<'env>> {
     js_array(
         env,
-        vec![
+        &[
             js_u32(env, rect.x)?,
             js_u32(env, rect.y)?,
             js_u32(env, rect.width)?,
@@ -574,15 +578,11 @@ fn rect_to_js<'env>(env: &'env Env, rect: anyfiles_image::Rect) -> Result<Unknow
     )
 }
 
-#[inline(never)]
-fn detected_format_to_js<'env>(env: &'env Env, format: ImageFormat) -> Result<Unknown<'env>> {
-    js_array(
-        env,
-        vec![
-            js_str(env, format.as_str())?,
-            js_str(env, format.mime_type())?,
-        ],
-    )
+fn format_index(format: ImageFormat) -> u32 {
+    ImageFormat::ALL
+        .iter()
+        .position(|&candidate| candidate == format)
+        .unwrap_or(0) as u32
 }
 
 #[inline(never)]
@@ -598,7 +598,7 @@ fn image_info_to_js<'env>(
             };
             js_array(
                 env,
-                vec![
+                &[
                     js_u32(env, 0)?,
                     js_u32(env, u32::from(png.bit_depth))?,
                     js_str(env, png.color_type.as_str())?,
@@ -609,7 +609,7 @@ fn image_info_to_js<'env>(
         }
         FormatDetails::Jpeg(jpeg) => js_array(
             env,
-            vec![
+            &[
                 js_u32(env, 1)?,
                 js_bool(env, jpeg.progressive)?,
                 js_str(env, jpeg.color_space.as_str())?,
@@ -619,7 +619,7 @@ fn image_info_to_js<'env>(
     };
     js_array(
         env,
-        vec![
+        &[
             js_str(env, info.format.as_str())?,
             js_str(env, info.format.mime_type())?,
             js_u32(env, info.width)?,
@@ -642,12 +642,11 @@ fn decoded_image_to_js<'env>(
     let height = js_u32(env, decoded.image.height())?;
     let data = js_buffer(env, decoded.image.data())?;
     let info = image_info_to_js(env, decoded.info)?;
-    js_array(env, vec![width, height, data, info])
+    js_array(env, &[width, height, data, info])
 }
 
 #[inline(never)]
 fn list_format_support() -> String {
-    use std::fmt::Write;
     let mut out = String::new();
     for (index, &format) in ImageFormat::ALL.iter().enumerate() {
         if index > 0 {
@@ -657,7 +656,11 @@ fn list_format_support() -> String {
         let flags = u8::from(support.read_info)
             | (u8::from(support.decode) << 1)
             | (u8::from(support.encode) << 2);
-        let _ = write!(out, "{}\t{}\t{flags}", format.as_str(), format.mime_type());
+        out.push_str(format.as_str());
+        out.push('\t');
+        out.push_str(format.mime_type());
+        out.push('\t');
+        out.push(char::from(b'0' + flags));
     }
     out
 }
@@ -698,7 +701,7 @@ enum Job {
         options: anyfiles_image::DecodeOptions,
     },
     Encode(EncodeJob),
-    Compare(CompareJob),
+    Compare(Box<CompareJob>),
     Ssim(SsimJob),
     Transform(TransformJob),
     AlphaBounds(AlphaBoundsJob),
@@ -719,31 +722,18 @@ enum JobOutput {
 
 impl Job {
     #[inline(never)]
-    fn into_owned(self) -> Self {
+    fn make_owned(&mut self) {
         match self {
-            Self::Encode(job) => Self::Encode(EncodeJob {
-                image: job.image.into_owned(),
-                ..job
-            }),
-            Self::Compare(job) => Self::Compare(job.into_owned()),
-            Self::Ssim(job) => Self::Ssim(SsimJob {
-                a: job.a.into_owned(),
-                b: job.b.into_owned(),
-                ..job
-            }),
-            Self::Transform(job) => Self::Transform(TransformJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::AlphaBounds(job) => Self::AlphaBounds(AlphaBoundsJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::Hash(job) => Self::Hash(HashJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            job => job,
+            Self::Encode(job) => job.image.make_owned(),
+            Self::Compare(job) => job.make_owned(),
+            Self::Ssim(job) => {
+                job.a.make_owned();
+                job.b.make_owned();
+            }
+            Self::Transform(job) => job.input.make_owned(),
+            Self::AlphaBounds(job) => job.input.make_owned(),
+            Self::Hash(job) => job.input.make_owned(),
+            _ => {}
         }
     }
 
@@ -794,7 +784,7 @@ fn resolve_job_output<'env>(
         Err(error) => return Err(io_error(env, error, path)),
     };
     match output {
-        JobOutput::Detect(Some(format)) => detected_format_to_js(env, format),
+        JobOutput::Detect(Some(format)) => js_u32(env, format_index(format)),
         JobOutput::Detect(None) => null_value(env),
         JobOutput::ReadInfo(info) => image_info_to_js(env, info),
         JobOutput::Decode(decoded) => decoded_image_to_js(env, decoded),
@@ -837,9 +827,10 @@ fn dispatch_job<'env>(
     is_async: bool,
     job: BindingResult<Job>,
 ) -> Result<Unknown<'env>> {
-    let job = sync_result(env, job)?;
+    let mut job = sync_result(env, job)?;
     if is_async {
-        spawn_unknown(env, job.into_owned())
+        job.make_owned();
+        spawn_unknown(env, job)
     } else {
         let output = job.run();
         resolve_job_output(env, output, job.path())
@@ -936,7 +927,7 @@ fn compare_result_to_js<'env>(
     };
     js_array(
         env,
-        vec![
+        &[
             js_u32(env, result.width)?,
             js_u32(env, result.height)?,
             js_f64(env, result.diff_pixels as f64)?,
@@ -967,14 +958,11 @@ impl CompareJob {
         })
     }
 
-    fn into_owned(self) -> Self {
-        Self {
-            a: self.a.into_owned(),
-            b: self.b.into_owned(),
-            options: ParsedCompareOptions {
-                ignore_mask: self.options.ignore_mask.map(Bytes::into_owned),
-                ..self.options
-            },
+    fn make_owned(&mut self) {
+        self.a.make_owned();
+        self.b.make_owned();
+        if let Some(mask) = &mut self.options.ignore_mask {
+            mask.make_owned();
         }
     }
 
@@ -1001,7 +989,7 @@ fn ssim_result_to_js<'env>(
         Some(image) => raw_image_to_js(env, &image)?,
         None => null_value(env)?,
     };
-    js_array(env, vec![js_f64(env, result.ssim)?, map])
+    js_array(env, &[js_f64(env, result.ssim)?, map])
 }
 
 struct SsimJob {
@@ -1082,7 +1070,7 @@ impl TransformJob {
 
     #[inline(never)]
     fn run(&self) -> BindingResult<OutputImage> {
-        let loaded = self.input.core().load(&self.decode)?;
+        let loaded = self.input.load(&self.decode)?;
         let image = match &self.transform {
             Transform::Resize(options) => anyfiles_image::resize(loaded.image(), options)?,
             Transform::Crop(rect) => anyfiles_image::crop(loaded.image(), *rect)?,
@@ -1109,7 +1097,7 @@ impl AlphaBoundsJob {
 
     #[inline(never)]
     fn run(&self) -> BindingResult<Option<anyfiles_image::Rect>> {
-        let loaded = self.input.core().load(&self.decode)?;
+        let loaded = self.input.load(&self.decode)?;
         Ok(anyfiles_image::alpha_bounds(loaded.image(), self.min_alpha))
     }
 }
@@ -1154,7 +1142,7 @@ impl HashJob {
 
     #[inline(never)]
     fn run(&self) -> BindingResult<Vec<CoreImageHash>> {
-        let loaded = self.input.core().load(&self.decode)?;
+        let loaded = self.input.load(&self.decode)?;
         Ok(anyfiles_image::hash::hash_image_many(
             loaded.image(),
             &self.options,
@@ -1168,7 +1156,7 @@ fn hash_result_to_js<'env>(env: &'env Env, hashes: Vec<CoreImageHash>) -> Result
     for hash in hashes {
         items.push(js_array(
             env,
-            vec![
+            &[
                 js_str(
                     env,
                     hash.algorithm()
@@ -1181,7 +1169,7 @@ fn hash_result_to_js<'env>(env: &'env Env, hashes: Vec<CoreImageHash>) -> Result
             ],
         )?);
     }
-    js_array(env, items)
+    js_array(env, &items)
 }
 
 enum ParsedHashInput {
