@@ -478,6 +478,23 @@ def test_reports_huge_numbers_without_overflow_error() -> None:
         compare_images(image, image, threshold=2**1100)
 
 
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"threshold": 2}, "threshold must be from 0 to 1, not 2"),
+        ({"threshold": 1.5}, "threshold must be from 0 to 1, not 1.5"),
+        ({"alpha": -1.0}, "alpha must be from 0 to 1, not -1"),
+        ({"alpha": float("inf")}, "alpha must be from 0 to 1, not inf"),
+    ],
+)
+def test_shows_the_number_of_a_bad_option(options: dict[str, float], message: str) -> None:
+    image = solid(1, 1, (0, 0, 0, 255))
+    with pytest.raises(ValueError) as error:
+        compare_images(image, image, **options)
+    assert type(error.value) is ValueError
+    assert str(error.value) == message
+
+
 def test_rects_are_hashable() -> None:
     a = solid(2, 2, (0, 0, 0, 255))
     b = solid(2, 2, (255, 255, 255, 255))

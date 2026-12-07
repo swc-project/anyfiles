@@ -93,6 +93,18 @@ fn error_types(py: Python<'_>) -> PyResult<&[Py<PyType>]> {
     Ok(types)
 }
 
+/// Formats a number for an error message as Python `repr(value)` does, but
+/// without the `.0` of an integer, for example `2` and `1.5`. Python formats
+/// the float, so that the module does not need the float formatting code of
+/// Rust.
+fn number_text(py: Python<'_>, value: f64) -> PyResult<String> {
+    let text = PyFloat::new(py, value).repr()?.to_string();
+    Ok(match text.strip_suffix(".0") {
+        Some(integer) => integer.to_owned(),
+        None => text,
+    })
+}
+
 /// Makes an exception of a class of `ERROR_CLASSES`, or of `ValueError` for
 /// `None`.
 #[cold]
@@ -112,7 +124,19 @@ fn new_error(py: Python<'_>, class: Option<ErrorClass>, message: String) -> PyEr
 #[cold]
 #[inline(never)]
 fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
-    let message = error.to_string();
+    let mut message = error.to_string();
+    if let ImageError::InvalidArgument {
+        value: Some(value), ..
+    } = error.without_input()
+    {
+        match number_text(py, *value) {
+            Ok(text) => {
+                message.push_str(", not ");
+                message.push_str(&text);
+            }
+            Err(error) => return error,
+        }
+    }
     let class = match error.without_input() {
         ImageError::UnsupportedFormat { .. } => Some(ErrorClass::UnsupportedFormat),
         ImageError::Decode { .. } => Some(ErrorClass::Decode),

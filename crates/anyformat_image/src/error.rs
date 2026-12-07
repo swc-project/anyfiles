@@ -62,7 +62,7 @@ impl CompareInput {
 }
 
 /// An error of the image API.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ImageError {
     /// The format is unknown, has no implementation of the operation, or is
@@ -113,6 +113,11 @@ pub enum ImageError {
     InvalidArgument {
         /// A description of the problem.
         message: String,
+        /// The number that is not valid, when the option is a number. The
+        /// message does not show it. The bindings add `, not <value>` to the
+        /// message, with the number in the format of their language. Thus
+        /// they do not need the float formatting code of Rust.
+        value: Option<f64>,
     },
     /// An error that one input of a comparison caused, for example a file
     /// that is not valid. [`code`](Self::code) and [`format`](Self::format)
@@ -182,6 +187,15 @@ impl ImageError {
     pub(crate) fn invalid_argument(message: impl Into<String>) -> Self {
         Self::InvalidArgument {
             message: message.into(),
+            value: None,
+        }
+    }
+
+    /// An error for a number option. The message does not show `value`.
+    pub(crate) fn invalid_number(message: &str, value: f64) -> Self {
+        Self::InvalidArgument {
+            message: message.to_owned(),
+            value: Some(value),
         }
     }
 
@@ -222,7 +236,7 @@ impl fmt::Display for ImageError {
                 f,
                 "the images have different dimensions: a is {expected}, b is {actual}"
             ),
-            Self::InvalidArgument { message } => f.write_str(message),
+            Self::InvalidArgument { message, .. } => f.write_str(message),
             Self::Input { input, error } => write!(f, "input {}: {error}", input.as_str()),
         }
     }

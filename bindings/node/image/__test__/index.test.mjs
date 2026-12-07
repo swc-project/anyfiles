@@ -366,6 +366,15 @@ test('validates compare options', () => {
   }
 })
 
+test('shows the number of a bad option as JavaScript formats it', async () => {
+  const image = solid(2, 2, [0, 0, 0, 255])
+  const invalid = (message) => ({ code: 'ERR_INVALID_ARG_VALUE', message })
+  assert.throws(() => compareImagesSync(image, image, { threshold: 1.5 }), invalid('threshold must be from 0 to 1, not 1.5'))
+  assert.throws(() => compareImagesSync(image, image, { alpha: -1 }), invalid('alpha must be from 0 to 1, not -1'))
+  assert.throws(() => compareImagesSync(image, image, { threshold: Infinity }), invalid('threshold must be from 0 to 1, not Infinity'))
+  await assert.rejects(compareImages(image, image, { alpha: 2 }), invalid('alpha must be from 0 to 1, not 2'))
+})
+
 test('treats null options as the defaults', async () => {
   const a = solid(4, 4, [10, 20, 30, 255])
   const nulls = {

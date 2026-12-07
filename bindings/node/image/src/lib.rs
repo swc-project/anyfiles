@@ -111,6 +111,23 @@ pub enum BindingError {
     Argument(String),
 }
 
+impl BindingError {
+    /// Returns the code, the message, and the number that `to_js_error` adds
+    /// at the end of the message.
+    fn parts(&self) -> (&'static str, String, Option<f64>) {
+        match self {
+            Self::Image(error) => {
+                let value = match error.without_input() {
+                    ImageError::InvalidArgument { value, .. } => *value,
+                    _ => None,
+                };
+                (error.code(), error.to_string(), value)
+            }
+            Self::Argument(message) => ("ERR_INVALID_ARG_VALUE", message.clone(), None),
+        }
+    }
+}
+
 impl From<ImageError> for BindingError {
     fn from(error: ImageError) -> Self {
         Self::Image(error)
@@ -132,12 +149,22 @@ fn dimensions_object(env: &Env, dimensions: anyformat_image::Dimensions) -> Resu
 
 /// Makes a JavaScript `Error` with a `code` property, and the `format`,
 /// `input`, `expected`, and `actual` properties when they apply.
+///
+/// JavaScript formats a number at the end of the message as `String(value)`
+/// does, so that the module does not need the float formatting code of
+/// Rust.
 fn to_js_error(env: &Env, error: BindingError) -> Error {
     let build = || -> Result<Error> {
-        let (code, message) = match &error {
-            BindingError::Image(error) => (error.code(), error.to_string()),
-            BindingError::Argument(message) => ("ERR_INVALID_ARG_VALUE", message.clone()),
-        };
+        let (code, mut message, value) = error.parts();
+        if let Some(value) = value {
+            message.push_str(", not ");
+            message.push_str(
+                env.create_double(value)?
+                    .coerce_to_string()?
+                    .into_utf8()?
+                    .as_str()?,
+            );
+        }
         let mut object = env.create_error(Error::from_reason(message))?;
         object.set_named_property("code", code)?;
         if let BindingError::Image(error) = &error {

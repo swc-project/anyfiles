@@ -239,16 +239,16 @@ fn check_ignore_mask(options: &CompareOptions<'_>, pixels: u64) -> Result<(), Im
 
 fn validate_options(options: &CompareOptions<'_>) -> Result<(), ImageError> {
     if !(0.0..=1.0).contains(&options.threshold) {
-        return Err(ImageError::invalid_argument(format!(
-            "threshold must be from 0 to 1, not {}",
-            options.threshold
-        )));
+        return Err(ImageError::invalid_number(
+            "threshold must be from 0 to 1",
+            options.threshold,
+        ));
     }
     if !(0.0..=1.0).contains(&options.alpha) {
-        return Err(ImageError::invalid_argument(format!(
-            "alpha must be from 0 to 1, not {}",
-            options.alpha
-        )));
+        return Err(ImageError::invalid_number(
+            "alpha must be from 0 to 1",
+            options.alpha,
+        ));
     }
     if options.window_size == Some(0) {
         return Err(ImageError::invalid_argument(
@@ -924,9 +924,14 @@ mod tests {
             threshold: 2.0,
             ..CompareOptions::default()
         };
+        let error = compare(a.as_ref(), a.as_ref(), None, &options).unwrap_err();
+        assert_eq!(error.to_string(), "threshold must be from 0 to 1");
         assert!(matches!(
-            compare(a.as_ref(), a.as_ref(), None, &options),
-            Err(ImageError::InvalidArgument { .. })
+            error,
+            ImageError::InvalidArgument {
+                value: Some(2.0),
+                ..
+            }
         ));
         let mask = [0; 3];
         let options = CompareOptions {
