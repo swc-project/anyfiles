@@ -29,7 +29,7 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyBlockingIOError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple, PyType};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyType};
 
 /// The exception classes of the module, in the order of `ErrorClass`: the
 /// name, the qualified name, and the docstring. Each class is a subclass of
@@ -200,26 +200,41 @@ impl DetectedFormat {
 ///
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
-fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
+fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<Py<DetectedFormat>>> {
     let data = bytes_of(data)?;
-    Ok(anyformat::image::detect(data.as_bytes()).map(detected_format))
+    detected_format(data.py(), anyformat::image::detect(data.as_bytes()))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
 #[pyfunction]
-fn supported_formats() -> Vec<&'static str> {
-    ImageFormat::ALL
-        .iter()
-        .copied()
-        .map(ImageFormat::as_str)
-        .collect()
+fn supported_formats(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
+    format_names(py, ImageFormat::ALL)
 }
 
-fn detected_format(format: ImageFormat) -> DetectedFormat {
-    DetectedFormat {
+/// Makes a list of the identifiers of `formats`.
+#[inline(never)]
+fn format_names<'py>(py: Python<'py>, formats: &[ImageFormat]) -> PyResult<Bound<'py, PyList>> {
+    let list = PyList::empty(py);
+    for format in formats {
+        list.append(format.as_str())?;
+    }
+    Ok(list)
+}
+
+/// Makes the result of `detect`, `detect_file`, and `detect_stream`.
+#[inline(never)]
+fn detected_format(
+    py: Python<'_>,
+    format: Option<ImageFormat>,
+) -> PyResult<Option<Py<DetectedFormat>>> {
+    let Some(format) = format else {
+        return Ok(None);
+    };
+    let detected = DetectedFormat {
         format: format.as_str(),
         mime_type: format.mime_type(),
-    }
+    };
+    Py::new(py, detected).map(Some)
 }
 
 /// The number of leading bytes that `detect` needs to give its final result
@@ -236,13 +251,13 @@ fn detect_prefix_len(data: &Bound<'_, PyAny>) -> PyResult<usize> {
 ///
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
-fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
+fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<Py<DetectedFormat>>> {
     let file: PathBuf = path.extract()?;
     let format = path
         .py()
         .detach(|| anyformat::image::detect_file(&file))
         .map_err(|error| io_error(error, path))?;
-    Ok(format.map(detected_format))
+    detected_format(path.py(), format)
 }
 
 /// Identifies the image format of the seekable binary file object `f`. Reads
@@ -251,13 +266,13 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 ///
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
-fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
+fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<Py<DetectedFormat>>> {
     let data = read_stream_prefix(
         f,
         anyformat::image::detect_prefix_len,
         "read a prefix of detect_prefix_len(data) bytes and call detect",
     )?;
-    Ok(anyformat::image::detect(&data).map(detected_format))
+    detected_format(f.py(), anyformat::image::detect(&data))
 }
 
 // ---------------------------------------------------------------------------
@@ -870,11 +885,12 @@ impl DecodeOptions {
 
     /// The formats to accept, or None for every format that has a decoder.
     #[getter]
-    fn formats(&self) -> Option<Vec<&'static str>> {
+    fn formats<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyList>>> {
         self.options
             .formats
-            .as_ref()
-            .map(|formats| formats.iter().map(|format| format.as_str()).collect())
+            .as_deref()
+            .map(|formats| format_names(py, formats))
+            .transpose()
     }
 
     /// The maximum value of `width * height`.
@@ -1287,23 +1303,32 @@ impl CompareResult {
         decoded_a: Option<anyformat_image::RawImage>,
         decoded_b: Option<anyformat_image::RawImage>,
     ) -> PyResult<Self> {
-        Ok(Self {
+        let mut output = Self {
             width: result.width,
             height: result.height,
             diff_pixels: result.diff_pixels,
             antialiased_pixels: result.antialiased_pixels,
             window_diff_pixels: result.window_diff_pixels,
-            diff_bounds: result
-                .diff_bounds
-                .map(|rect| Py::new(py, Rect::from(rect)))
-                .transpose()?,
+            diff_bounds: None,
             diff_image,
             diff_encoded,
-            // Each image is dropped after its copy, so that the peak memory
-            // has only one more image.
-            decoded_a: decoded_a.map(|image| raw_image_py(py, image)).transpose()?,
-            decoded_b: decoded_b.map(|image| raw_image_py(py, image)).transpose()?,
-        })
+            decoded_a: None,
+            decoded_b: None,
+        };
+        // An error drops `output` with the objects that it has. One drop of
+        // the struct makes the module smaller than a drop of each object.
+        if let Some(rect) = result.diff_bounds {
+            output.diff_bounds = Some(Py::new(py, Rect::from(rect))?);
+        }
+        // Each image is dropped after its copy, so that the peak memory has
+        // only one more image.
+        if let Some(image) = decoded_a {
+            output.decoded_a = Some(raw_image_py(py, image)?);
+        }
+        if let Some(image) = decoded_b {
+            output.decoded_b = Some(raw_image_py(py, image)?);
+        }
+        Ok(output)
     }
 }
 
@@ -2264,11 +2289,11 @@ fn hash_image(
         let hash = results.into_iter().next().expect("one hash");
         return Ok(Py::new(py, ImageHash { hash })?.into_any());
     }
-    let items = results
-        .into_iter()
-        .map(|hash| Py::new(py, ImageHash { hash }))
-        .collect::<PyResult<Vec<_>>>()?;
-    Ok(PyList::new(py, items)?.into_any().unbind())
+    let list = PyList::empty(py);
+    for hash in results {
+        list.append(Py::new(py, ImageHash { hash })?)?;
+    }
+    Ok(list.into_any().unbind())
 }
 
 /// Returns the number of bits that differ between two hashes. Each hash is
@@ -2405,23 +2430,19 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
         error_type.setattr("input", py.None())?;
     }
 
-    let support = ImageFormat::ALL
-        .iter()
-        .map(|&format| {
-            let support = anyformat_image::format_support(format);
-            Py::new(
-                py,
-                FormatSupport {
-                    format: format.as_str(),
-                    mime_type: format.mime_type(),
-                    read_info: support.read_info,
-                    decode: support.decode,
-                    encode: support.encode,
-                },
-            )
-        })
-        .collect::<PyResult<Vec<_>>>()?;
-    m.add("FORMAT_SUPPORT", PyTuple::new(py, support)?)?;
+    let support = PyList::empty(py);
+    for &format in ImageFormat::ALL {
+        let operations = anyformat_image::format_support(format);
+        let item = FormatSupport {
+            format: format.as_str(),
+            mime_type: format.mime_type(),
+            read_info: operations.read_info,
+            decode: operations.decode,
+            encode: operations.encode,
+        };
+        support.append(Py::new(py, item)?)?;
+    }
+    m.add("FORMAT_SUPPORT", support.to_tuple())?;
     m.add("DEFAULT_MAX_PIXELS", anyformat_image::DEFAULT_MAX_PIXELS)?;
 
     m.add_function(wrap_pyfunction!(detect, m)?)?;
