@@ -51,7 +51,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Pillow
 
-`convert("L")`, `convert("HSV")`, and the Lanczos resampling of Pillow 13.0.0 (`src/hash/pillow.rs`), and `Image.remap_palette` and the WEB palette (`src/palette/indexed.rs`, `src/palette/color.rs`). License: MIT-CMU.
+`convert("L")`, `convert("HSV")`, and the Lanczos resampling of Pillow 13.0.0 (`src/hash/pillow.rs`), and `Image.remap_palette` and the WEB palette (`src/palette/indexed.rs`, `src/palette/color.rs`). `Image.getcolors` (`src/palette/algorithm/exact.rs`), and the median cut, maximum coverage, fast octree, and k-means of `Image.quantize` from `src/libImaging/Quant.c`, `QuantHash.c`, `QuantHeap.c`, and `QuantOctree.c` (`src/palette/algorithm/pillow/`). License: MIT-CMU, and MIT for `src/libImaging/QuantOctree.c`.
 
 ```text
 The Python Imaging Library (PIL) is
@@ -84,6 +84,27 @@ INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
 LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
 OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
+
+src/libImaging/QuantOctree.c:
+Copyright (c) 2010 Oliver Tonnhofer <olt@bogosoft.com>, Omniscale
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ## PyWavelets
@@ -201,7 +222,7 @@ Released to public domain 29 July 2013: https://github.com/grantgalitz/JS-Image-
 
 ## image-q
 
-The color distances of image-q 4.0.0 `src/distance` and `src/conversion/rgb2lab.ts` (`src/palette/distance.rs`). The nearest color mapping, the error diffusion, and the Riemersma dithering of `src/image/nearestColor.ts`, `src/image/array.ts`, `src/image/riemersma.ts`, and `src/image/spaceFillingCurves/hilbertCurve.ts`, with `Palette.getNearestColor` of `src/utils/palette.ts` (`src/palette/remap.rs`). License: MIT. The text is the first part of the LICENSE file of image-q.
+The color distances of image-q 4.0.0 `src/distance` and `src/conversion/rgb2lab.ts` (`src/palette/distance.rs`). The nearest color mapping, the error diffusion, and the Riemersma dithering of `src/image/nearestColor.ts`, `src/image/array.ts`, `src/image/riemersma.ts`, and `src/image/spaceFillingCurves/hilbertCurve.ts`, with `Palette.getNearestColor` of `src/utils/palette.ts` (`src/palette/remap.rs`). The Wu quantizer of `src/palette/wu/wuQuant.ts` (`src/palette/algorithm/wu.rs`). The RGBQuant quantizer of `src/palette/rgbquant/` and `src/utils/hueStatistics.ts` (`src/palette/algorithm/rgbquant.rs`). The NeuQuant quantizers of `src/palette/neuquant/` (`src/palette/algorithm/neuquant.rs`). `Palette.sort()` of `src/utils/palette.ts` and `src/conversion/rgb2hsl.ts` (`src/palette/algorithm/imageq_sort/mod.rs`). License: MIT. The text is the first part of the LICENSE file of image-q. The RgbQuant.js and NeuQuant entries have the other parts.
 
 ```text
 # image-quantization (https://github.com/igor-bezkrovny/image-quantization)
@@ -229,9 +250,43 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+## RgbQuant.js
+
+RgbQuant.js, as image-q 4.0.0 ports it to TypeScript in `src/palette/rgbquant/` (`src/palette/algorithm/rgbquant.rs`). License: MIT. The text is the notice of RgbQuant.js in the LICENSE file of image-q.
+
+```text
+Copyright (c) 2015, Leon Sorokin
+All rights reserved. (MIT Licensed)
+```
+
+## NeuQuant
+
+The NeuQuant algorithm of Anthony Dekker, as image-q 4.0.0 ports it in `src/palette/neuquant/` (`src/palette/algorithm/neuquant.rs`). License: the NeuQuant license below. The text is the notice of NeuQuant in the LICENSE file of image-q.
+
+```text
+NeuQuant Neural-Net Quantization Algorithm
+------------------------------------------
+
+Copyright (c) 1994 Anthony Dekker
+
+NEUQUANT Neural-Net quantization algorithm by Anthony Dekker, 1994. See
+"Kohonen neural networks for optimal colour quantization" in "Network:
+Computation in Neural Systems" Vol. 5 (1994) pp 351-367. for a discussion of
+the algorithm.
+
+Any party obtaining a copy of these files from the author, directly or
+indirectly, is granted, free of charge, a full and unrestricted irrevocable,
+world-wide, paid up, royalty-free, nonexclusive right and license to deal in
+this software and documentation files (the "Software"), including without
+limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons who
+receive copies from any such party to do so, with the only requirement being
+that this copyright notice remain intact.
+```
+
 ## gifenc
 
-`prequantize` of gifenc 1.0.3 `src/palettize.js` (`src/palette/sample.rs`). License: MIT.
+`prequantize` of gifenc 1.0.3 `src/palettize.js` (`src/palette/sample.rs`). The pairwise nearest neighbor quantizer of `src/pnnquant2.js` and `src/rgb-packing.js` (`src/palette/algorithm/pnn.rs`). License: MIT.
 
 ```text
 The MIT License (MIT)
@@ -256,9 +311,23 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
 OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## PnnQuant.js
+
+The pairwise nearest neighbor algorithm that gifenc 1.0.3 `src/pnnquant2.js` modifies from PnnQuant.js (`src/palette/algorithm/pnn.rs`). gifenc keeps only the notice below, which states no license.
+
+```text
+// Modified from:
+// https://github.com/mcychan/PnnQuant.js/blob/master/src/pnnquant.js
+
+/* Fast pairwise nearest neighbor based algorithm for multilevel thresholding
+Copyright (C) 2004-2019 Mark Tyler and Dmitry Groshev
+Copyright (c) 2018-2021 Miller Cy Chan
+* error measure; time used is proportional to number of bins squared - WJ */
+```
+
 ## colorthief
 
-`validateRegion` and `regionToPixelRect` of colorthief 3.5.0 `src/region.ts`, and `createPixelArray` of `src/pipeline.ts` (`src/palette/sample.rs`). License: MIT.
+`validateRegion` and `regionToPixelRect` of colorthief 3.5.0 `src/region.ts`, and `createPixelArray` of `src/pipeline.ts` (`src/palette/sample.rs`). The modified median cut of `src/pipeline.ts` and `src/quantizers/mmcq.ts` (`src/palette/algorithm/mmcq.rs`). The sRGB and OKLCH conversions of `src/color-space.ts` (`src/palette/algorithm/oklch.rs`). License: MIT.
 
 ```text
 The MIT License (MIT)
@@ -284,9 +353,80 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## quantize
+
+The modified median cut of quantize.js, as quantize 1.2.0 (git `f572abd`), 1.3.0, and 1.4.0 (`@lokesh.dhakar/quantize`) `src/quantize.js` (`src/palette/algorithm/mmcq.rs`). License: MIT.
+
+```text
+src/quantize.js:
+quantize.js Copyright 2008 Nick Rabinowitz
+Ported to node.js by Olivier Lesnicki
+Licensed under the MIT license: http://www.opensource.org/licenses/mit-license.php
+
+LICENSE:
+The MIT License (MIT)
+
+Copyright (c) 2014 Olivier Lesnicki
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## color-thief-py
+
+The modified median cut of colorthief 0.2.1 on PyPI, `colorthief.py` (`src/palette/algorithm/mmcq.rs`). License: BSD-3-Clause.
+
+```text
+Copyright (c) 2015 by Shipeng Feng.
+
+Some rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+
+    * The names of the contributors may not be used to endorse or
+      promote products derived from this software without specific
+      prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## node-vibrant
 
-`scaleDown` of node-vibrant `@vibrant/image` 4.0.4 (`src/palette/sample.rs`), and the HSL formulas of `rgbToHsl` of `@vibrant/color` 4.0.4 (`src/palette/color.rs`). License: MIT. The `@vibrant/*` packages have no LICENSE file, so the text is the LICENSE.md file of node-vibrant 4.0.4.
+`scaleDown` of node-vibrant `@vibrant/image` 4.0.4 (`src/palette/sample.rs`), and the HSL formulas of `rgbToHsl` of `@vibrant/color` 4.0.4 (`src/palette/color.rs`). The modified median cut of `@vibrant/quantizer-mmcq` 4.0.4 and 3.2.1-alpha.1 (`src/palette/algorithm/mmcq.rs`). License: MIT. The `@vibrant/*` packages have no LICENSE file, so the text is the LICENSE.md file of node-vibrant 4.0.4.
 
 ```text
 Copyright (c) 2015 Jari Zwarts
@@ -309,6 +449,104 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+## colorgram.py
+
+The color buckets of colorgram.py 1.2.0 `colorgram/colorgram.py` (`src/palette/algorithm/colorgram.rs`). License: MIT.
+
+```text
+Copyright (c) 2016 Samuel Messner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## colorgram.js
+
+colorgram.py 1.2.0 ports colorgram.js 0.2.0, so `src/palette/algorithm/colorgram.rs` also follows colorgram.js. License: MIT.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) Jan Forst <ensonador@gmail.com> (github.com/darosh)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## extcolors
+
+The tolerance grouping of extcolors 1.0.0 `extcolors/__init__.py` and `extcolors/difference.py` (`src/palette/algorithm/extcolors.rs`). License: MIT.
+
+```text
+MIT License
+
+Copyright (c) 2017 Thomas Cairns
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## convcolors
+
+The color conversions of convcolors 2.2.0 `convcolors/__init__.py`, which extcolors uses (`src/palette/algorithm/extcolors.rs`). License: MIT.
+
+```text
+MIT License
+
+Copyright (c) 2022 Thomas Cairns
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## fdlibm
