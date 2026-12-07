@@ -13,7 +13,7 @@ use super::sample::{
 };
 use super::swatch::{SwatchGenerator, SwatchSource, Swatches, select_swatches};
 use crate::codec::{DecodeOptions, EncodeOptions, FormatDetails, Orientation, decode};
-use crate::error::ImageError;
+use crate::error::{Float, ImageError};
 use crate::png::{PngColorType, PngEncodeColorType};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 
@@ -693,7 +693,8 @@ fn validate(options: &Resolved) -> Result<(), ImageError> {
         }
         PaletteAlgorithm::Extcolors { tolerance } if !(0.0..=100.0).contains(tolerance) => {
             return Err(ImageError::invalid_argument(format!(
-                "tolerance must be from 0 to 100, not {tolerance}"
+                "tolerance must be from 0 to 100, not {}",
+                Float(*tolerance)
             )));
         }
         _ => {}
@@ -1194,14 +1195,16 @@ fn check_quality(quality: &QualityOptions) -> Result<(), ImageError> {
     for (name, value) in [("min", quality.min), ("target", quality.target)] {
         if !(0.0..=100.0).contains(&value) {
             return Err(ImageError::invalid_argument(format!(
-                "quality.{name} must be from 0 to 100, not {value}"
+                "quality.{name} must be from 0 to 100, not {}",
+                Float(value)
             )));
         }
     }
     if quality.min > quality.target {
         return Err(ImageError::invalid_argument(format!(
             "quality.min ({}) must not be greater than quality.target ({})",
-            quality.min, quality.target
+            Float(quality.min),
+            Float(quality.target)
         )));
     }
     Ok(())

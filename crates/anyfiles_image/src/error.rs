@@ -271,10 +271,197 @@ impl fmt::Display for ImageError {
             Self::MemoryLimit { message } => f.write_str(message),
             Self::Quality { quality, min } => write!(
                 f,
-                "the quality {quality:.2} of the result is less than the minimum {min}"
+                "the quality {} of the result is less than the minimum {}",
+                Fixed2(*quality),
+                Float(*min)
             ),
         }
     }
 }
 
 impl std::error::Error for ImageError {}
+
+/// Formats an `f64` for an error message without `core::fmt::float`.
+///
+/// The `Display` implementation of `f64` links about 20 KiB of code and
+/// tables. This type writes the same text as `{}` for the values that error
+/// messages show, with up to 9 decimal digits. A value of `1e9` or more that
+/// is not an integer, or a value less than `1e-4`, uses an exponent, for
+/// example `1e20` or `2.5e-8`.
+#[derive(Clone, Copy)]
+pub(crate) struct Float(pub(crate) f64);
+
+impl fmt::Display for Float {
+    #[cold]
+    #[inline(never)]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = self.0;
+        if value.is_nan() {
+            return f.write_str("NaN");
+        }
+        if value.is_sign_negative() {
+            f.write_str("-")?;
+        }
+        let abs = value.abs();
+        if abs.is_infinite() {
+            return f.write_str("inf");
+        }
+        if abs.fract() == 0.0 && abs < ((1u64 << 53) as f64) {
+            return write!(f, "{}", abs as u64);
+        }
+        let (mantissa, exp) = if (1e-4..1e9).contains(&abs) {
+            (abs, None)
+        } else {
+            let mut m = abs;
+            let mut e = 0i32;
+            while m >= 10.0 {
+                m /= 10.0;
+                e += 1;
+            }
+            while m < 1.0 {
+                m *= 10.0;
+                e -= 1;
+            }
+            (m, Some(e))
+        };
+        const SCALE: u64 = 1_000_000_000;
+        let scaled = (mantissa * SCALE as f64).round() as u64;
+        write!(f, "{}", scaled / SCALE)?;
+        let mut frac = scaled % SCALE;
+        if frac != 0 {
+            let mut digits = 9usize;
+            while frac.is_multiple_of(10) {
+                frac /= 10;
+                digits -= 1;
+            }
+            write!(f, ".{frac:0digits$}")?;
+        }
+        if let Some(e) = exp {
+            write!(f, "e{e}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Formats an `f64` with two decimal digits, as `{:.2}`, without
+/// `core::fmt::float`.
+///
+/// The result rounds the exact binary value, and a tie rounds to an even
+/// last digit, as `{:.2}` does. A value of `2^64` or more, which an error
+/// message does not show, uses [`Float`].
+#[derive(Clone, Copy)]
+pub(crate) struct Fixed2(pub(crate) f64);
+
+impl fmt::Display for Fixed2 {
+    #[cold]
+    #[inline(never)]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = self.0;
+        let abs = value.abs();
+        if !abs.is_finite() || abs >= 18_446_744_073_709_551_616.0 {
+            return Float(value).fmt(f);
+        }
+        if value.is_sign_negative() {
+            f.write_str("-")?;
+        }
+        // `abs` is `mantissa * 2^exp`, and `mantissa` has at most 53 bits.
+        let bits = abs.to_bits();
+        let biased = (bits >> 52) as i32;
+        let fraction = bits & ((1 << 52) - 1);
+        let (mantissa, exp) = if biased == 0 {
+            (fraction, -1074)
+        } else {
+            (fraction | (1 << 52), biased - 1075)
+        };
+        // The value in hundredths, rounded half to even.
+        let hundredths = if exp >= 0 {
+            (u128::from(mantissa) * 100) << exp
+        } else {
+            let shift = exp.unsigned_abs();
+            let scaled = u128::from(mantissa) * 100;
+            if shift >= 128 {
+                0
+            } else {
+                let quotient = scaled >> shift;
+                let remainder = scaled & ((1 << shift) - 1);
+                let half = 1 << (shift - 1);
+                if remainder > half || (remainder == half && quotient % 2 == 1) {
+                    quotient + 1
+                } else {
+                    quotient
+                }
+            }
+        };
+        write!(f, "{}.{:02}", hundredths / 100, hundredths % 100)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fixed2, Float};
+
+    #[test]
+    fn float_matches_display() {
+        for value in [
+            0.0,
+            -0.0,
+            -1.0,
+            257.0,
+            -0.1,
+            0.1,
+            1.5,
+            1.0001,
+            0.3,
+            99.5,
+            1e8 + 0.5,
+        ] {
+            assert_eq!(Float(value).to_string(), value.to_string(), "{value:?}");
+        }
+        assert_eq!(Float(f64::NAN).to_string(), "NaN");
+        assert_eq!(Float(f64::INFINITY).to_string(), "inf");
+        assert_eq!(Float(f64::NEG_INFINITY).to_string(), "-inf");
+        assert_eq!(Float(1e20).to_string(), "1e20");
+        assert_eq!(Float(-2.5e-8).to_string(), "-2.5e-8");
+        // Up to 9 decimal digits.
+        assert_eq!(Float(2.0 / 3.0).to_string(), "0.666666667");
+    }
+
+    #[test]
+    fn fixed2_matches_display() {
+        let mut values = vec![
+            0.0,
+            -0.0,
+            0.004,
+            0.005,
+            0.015,
+            0.125,
+            0.375,
+            0.625,
+            1.005,
+            2.5,
+            99.995,
+            99.999,
+            100.0,
+            -1.235,
+            1e-300,
+            5e-324,
+            123_456_789.125,
+            1e15,
+        ];
+        let mut seed = 1u64;
+        for _ in 0..100_000 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            values.push((seed >> 11) as f64 / (1u64 << 53) as f64 * 100.0);
+            values.push(f64::from((seed >> 40) as u32 % 100_000) / 1000.0);
+        }
+        for value in values {
+            assert_eq!(
+                Fixed2(value).to_string(),
+                format!("{value:.2}"),
+                "{value:?}"
+            );
+        }
+        assert_eq!(Fixed2(f64::NAN).to_string(), "NaN");
+        assert_eq!(Fixed2(f64::INFINITY).to_string(), "inf");
+    }
+}

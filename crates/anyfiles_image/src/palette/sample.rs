@@ -8,7 +8,7 @@
 //! The pixels that the palette functions sample.
 
 use super::color::Color;
-use crate::error::ImageError;
+use crate::error::{Float, ImageError};
 use crate::raw::{RawImageRef, Rect};
 use crate::transform::jimp::{self, js_round};
 
@@ -164,7 +164,7 @@ impl SampleOptions {
         if !self.downscale.is_finite() {
             return Err(ImageError::invalid_argument(format!(
                 "downscale must be a finite number, not {}",
-                self.downscale
+                Float(self.downscale)
             )));
         }
         validate_posterize(&self.posterize)?;
@@ -182,7 +182,7 @@ impl SampleOptions {
         if !(0.0..=1.0).contains(&self.min_saturation) {
             return Err(ImageError::invalid_argument(format!(
                 "minSaturation must be from 0 to 1, not {}",
-                self.min_saturation
+                Float(self.min_saturation)
             )));
         }
         if let Some(Region::Fraction(rect)) = self.region {
@@ -208,13 +208,15 @@ pub(crate) fn validate_posterize(posterize: &Posterize) -> Result<(), ImageError
 fn check_fraction(value: f64, name: &str) -> Result<f64, ImageError> {
     if !value.is_finite() {
         return Err(ImageError::invalid_argument(format!(
-            "regionFraction.{name} must be a finite number between 0 and 1, not {value}"
+            "regionFraction.{name} must be a finite number between 0 and 1, not {}",
+            Float(value)
         )));
     }
     if !(0.0..=1.0).contains(&value) {
         return Err(ImageError::invalid_argument(format!(
-            "regionFraction.{name} must be between 0 and 1, not {value}; the values are \
-             fractions of the image size, not pixels"
+            "regionFraction.{name} must be between 0 and 1, not {}; the values are \
+             fractions of the image size, not pixels",
+            Float(value)
         )));
     }
     Ok(value)
@@ -230,14 +232,18 @@ fn validate_fraction(rect: FractionRect) -> Result<FractionRect, ImageError> {
     if width <= 0.0 || height <= 0.0 {
         return Err(ImageError::invalid_argument(format!(
             "regionFraction.width and regionFraction.height must be greater than 0, not \
-             {width} and {height}"
+             {} and {}",
+            Float(width),
+            Float(height)
         )));
     }
     let clamped_width = width.min(1.0 - x);
     let clamped_height = height.min(1.0 - y);
     if clamped_width <= 0.0 || clamped_height <= 0.0 {
         return Err(ImageError::invalid_argument(format!(
-            "regionFraction is outside the image: x={x}, y={y} leaves no area to sample"
+            "regionFraction is outside the image: x={}, y={} leaves no area to sample",
+            Float(x),
+            Float(y)
         )));
     }
     Ok(FractionRect {
