@@ -126,8 +126,8 @@ fn argument(message: impl Into<String>) -> BindingError {
 
 fn dimensions_object(env: &Env, dimensions: anyformat_image::Dimensions) -> Result<Object<'_>> {
     let mut object = Object::new(env)?;
-    object.set_named_property("width", dimensions.width)?;
-    object.set_named_property("height", dimensions.height)?;
+    object.set_c_named_property(c"width", dimensions.width)?;
+    object.set_c_named_property(c"height", dimensions.height)?;
     Ok(object)
 }
 
@@ -140,17 +140,17 @@ fn to_js_error(env: &Env, error: BindingError) -> Error {
             BindingError::Argument(message) => ("ERR_INVALID_ARG_VALUE", message.clone()),
         };
         let mut object = env.create_error(Error::from_reason(message))?;
-        object.set_named_property("code", code)?;
+        object.set_c_named_property(c"code", code)?;
         if let BindingError::Image(error) = &error {
             if let Some(format) = error.format() {
-                object.set_named_property("format", format.as_str())?;
+                object.set_c_named_property(c"format", format.as_str())?;
             }
             if let Some(input) = error.input() {
-                object.set_named_property("input", input.as_str())?;
+                object.set_c_named_property(c"input", input.as_str())?;
             }
             if let ImageError::SizeMismatch { expected, actual } = error.without_input() {
-                object.set_named_property("expected", dimensions_object(env, *expected)?)?;
-                object.set_named_property("actual", dimensions_object(env, *actual)?)?;
+                object.set_c_named_property(c"expected", dimensions_object(env, *expected)?)?;
+                object.set_c_named_property(c"actual", dimensions_object(env, *actual)?)?;
             }
         }
         Ok(Error::from_unknown_without_coercion(object.to_unknown()))
@@ -173,8 +173,8 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
             None => format!("{error}, '{path}'"),
         };
         let mut object = env.create_error(Error::from_reason(message))?;
-        object.set_named_property("code", code.unwrap_or("ERR_IO"))?;
-        object.set_named_property("path", path)?;
+        object.set_c_named_property(c"code", code.unwrap_or("ERR_IO"))?;
+        object.set_c_named_property(c"path", path)?;
         Ok(Error::from_unknown_without_coercion(object.to_unknown()))
     };
     build().unwrap_or_else(|error| error)
