@@ -459,6 +459,10 @@ mod tests {
             assert_eq!(value.to_bits(), lanczos(arg).to_bits());
         }
         assert!(cache.entries.len() > 65_536);
-        assert!(cache.entries[65_536..].iter().any(|&(k, _)| k != LanczosCache::EMPTY));
+        assert!(
+            cache.entries[65_536..]
+                .iter()
+                .any(|&(k, _)| k != LanczosCache::EMPTY)
+        );
     }
 }

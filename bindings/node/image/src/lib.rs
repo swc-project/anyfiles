@@ -686,7 +686,9 @@ pub fn list_format_support() -> String {
 // ---------------------------------------------------------------------------
 
 #[inline(never)]
-fn read_info_options(formats: Option<Vec<String>>) -> BindingResult<anyfiles_image::ReadInfoOptions> {
+fn read_info_options(
+    formats: Option<Vec<String>>,
+) -> BindingResult<anyfiles_image::ReadInfoOptions> {
     let mut core = anyfiles_image::ReadInfoOptions::default();
     core.formats = parse_formats(formats)?;
     Ok(core)
@@ -1959,10 +1961,7 @@ pub fn hash_image_sync(
 }
 
 /// Computes perceptual hashes on the thread pool.
-#[napi(
-    catch_unwind,
-    ts_return_type = "Promise<ImageHash | Array<ImageHash>>"
-)]
+#[napi(catch_unwind, ts_return_type = "Promise<ImageHash | Array<ImageHash>>")]
 pub fn hash_image(
     env: Env,
     image: ImageInput,

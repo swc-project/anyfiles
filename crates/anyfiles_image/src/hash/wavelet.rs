@@ -251,13 +251,7 @@ fn dwt_rows_2_even<S: Simd>(_simd: S, input: &[f64], w: [f64; 2], output: &mut [
 /// Scalar fallback for odd row widths.
 #[cold]
 #[inline(never)]
-fn dwt_rows_2_odd(
-    input: &[f64],
-    in_cols: usize,
-    out_cols: usize,
-    w: [f64; 2],
-    output: &mut [f64],
-) {
+fn dwt_rows_2_odd(input: &[f64], in_cols: usize, out_cols: usize, w: [f64; 2], output: &mut [f64]) {
     let pairs = in_cols / 2;
     let [w0, w1] = w;
     for (in_row, out_row) in input
@@ -393,7 +387,8 @@ fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Result<Array2, Image
                 pair_out,
             ));
             if !tail_out.is_empty() {
-                let last = &array.data[(array.rows - 1) * array.columns..array.rows * array.columns];
+                let last =
+                    &array.data[(array.rows - 1) * array.columns..array.rows * array.columns];
                 for (out, &a) in tail_out.iter_mut().zip(last) {
                     *out = (0.0 + w[0] * a) + w[1] * a;
                 }

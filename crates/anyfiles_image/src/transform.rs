@@ -259,8 +259,16 @@ fn finish_row_u32(
 fn resize_box(image: RawImageRef<'_>, target: Dimensions, out: &mut Vec<u8>) {
     let x_spans = box_spans(image.width(), target.width);
     let y_spans = box_spans(image.height(), target.height);
-    let max_rows = y_spans.iter().map(|(start, end)| end - start).max().unwrap_or(1) as u64;
-    let max_cols = x_spans.iter().map(|(start, end)| end - start).max().unwrap_or(1) as u64;
+    let max_rows = y_spans
+        .iter()
+        .map(|(start, end)| end - start)
+        .max()
+        .unwrap_or(1) as u64;
+    let max_cols = x_spans
+        .iter()
+        .map(|(start, end)| end - start)
+        .max()
+        .unwrap_or(1) as u64;
     // 32-bit sums fit whenever `max_rows * max_cols * 255 + count / 2 <= u32::MAX`.
     if max_rows.saturating_mul(max_cols) <= u64::from(u32::MAX / 256) {
         box_sums_u32(image, &x_spans, &y_spans, out);
@@ -603,7 +611,8 @@ mod tests {
         for count in [1u32, 2, 3, 4, 7, 255, 256, 1023, 65534, 65535] {
             let recip = (1u64 << 40).div_ceil(u64::from(count));
             let half = count >> 1;
-            let exact = |s: u32| ((2 * u64::from(s) + u64::from(count)) / (2 * u64::from(count))) as u8;
+            let exact =
+                |s: u32| ((2 * u64::from(s) + u64::from(count)) / (2 * u64::from(count))) as u8;
             for q in [0u32, 1, 127, 254, 255] {
                 for r in [0, half.saturating_sub(1), half, count - 1] {
                     let s = q * count + r;
