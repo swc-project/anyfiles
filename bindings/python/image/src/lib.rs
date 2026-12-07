@@ -2231,12 +2231,36 @@ fn hash_distance(py: Python<'_>, a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> 
 
 pyo3::import_exception!(io, UnsupportedOperation);
 
+/// Returns the `OSError` subclass for an I/O error of `kind`. The classes
+/// are the classes of `impl From<io::Error> for PyErr` in PyO3. This
+/// function does not make an exception, so the module does not need the
+/// constructors of that implementation.
+fn os_error_class(py: Python<'_>, kind: io::ErrorKind) -> Bound<'_, PyType> {
+    use pyo3::exceptions as e;
+    match kind {
+        io::ErrorKind::BrokenPipe => py.get_type::<e::PyBrokenPipeError>(),
+        io::ErrorKind::ConnectionRefused => py.get_type::<e::PyConnectionRefusedError>(),
+        io::ErrorKind::ConnectionAborted => py.get_type::<e::PyConnectionAbortedError>(),
+        io::ErrorKind::ConnectionReset => py.get_type::<e::PyConnectionResetError>(),
+        io::ErrorKind::Interrupted => py.get_type::<e::PyInterruptedError>(),
+        io::ErrorKind::NotFound => py.get_type::<e::PyFileNotFoundError>(),
+        io::ErrorKind::PermissionDenied => py.get_type::<e::PyPermissionError>(),
+        io::ErrorKind::AlreadyExists => py.get_type::<e::PyFileExistsError>(),
+        io::ErrorKind::WouldBlock => py.get_type::<e::PyBlockingIOError>(),
+        io::ErrorKind::TimedOut => py.get_type::<e::PyTimeoutError>(),
+        io::ErrorKind::OutOfMemory => py.get_type::<e::PyMemoryError>(),
+        io::ErrorKind::IsADirectory => py.get_type::<e::PyIsADirectoryError>(),
+        io::ErrorKind::NotADirectory => py.get_type::<e::PyNotADirectoryError>(),
+        _ => py.get_type::<e::PyOSError>(),
+    }
+}
+
 /// Makes the `OSError` subclass for an I/O error on the file at `path`, as
 /// `open` does. For example, a missing file gives `FileNotFoundError`, and
 /// the `filename` of the exception is `path`.
 fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
     let py = path.py();
-    let class = PyErr::from(io::Error::from(error.kind())).get_type(py);
+    let class = os_error_class(py, error.kind());
     let message = error.to_string();
     let result = match error.raw_os_error() {
         Some(code) => {
