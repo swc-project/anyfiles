@@ -137,22 +137,28 @@ impl LanczosCache {
         (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 48) as usize & mask
     }
 
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) {
+        let new_len = self.entries.len() * 2;
+        let mask = new_len - 1;
+        let mut next = vec![(Self::EMPTY, 0.0); new_len];
+        for &(k, v) in &self.entries {
+            if k != Self::EMPTY {
+                let mut i = Self::slot(k, mask);
+                while next[i].0 != Self::EMPTY {
+                    i = (i + 1) & mask;
+                }
+                next[i] = (k, v);
+            }
+        }
+        self.entries = next;
+    }
+
     fn get_or_insert(&mut self, argument: f64) -> f64 {
         let key = argument.to_bits();
         if self.len * 2 >= self.entries.len() {
-            let new_len = self.entries.len() * 2;
-            let mask = new_len - 1;
-            let mut next = vec![(Self::EMPTY, 0.0); new_len];
-            for &(k, v) in &self.entries {
-                if k != Self::EMPTY {
-                    let mut i = Self::slot(k, mask);
-                    while next[i].0 != Self::EMPTY {
-                        i = (i + 1) & mask;
-                    }
-                    next[i] = (k, v);
-                }
-            }
-            self.entries = next;
+            self.grow();
         }
         let mask = self.entries.len() - 1;
         let mut i = Self::slot(key, mask);
