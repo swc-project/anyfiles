@@ -18,12 +18,12 @@
 //! - The mean is over the pixels that are 5 or more pixels from each edge.
 
 use fearless_simd::{Level, Simd, dispatch};
-use rayon::prelude::*;
 
 use crate::codec::DecodeOptions;
 use crate::color::byte_of_integer;
 use crate::error::ImageError;
 use crate::io::ImageInput;
+use crate::par;
 use crate::raw::{PixelFormat, RawImage, RawImageRef, alloc_data};
 
 /// The radius of the Gaussian window: `int(3.5 * 1.5 + 0.5)`, as SciPy
@@ -94,10 +94,15 @@ pub fn ssim(a: RawImageRef<'_>, b: RawImageRef<'_>, map: bool) -> Result<SsimRes
         )));
     }
 
-    let rows_per_job = (JOB_PIXELS / width).max(1);
+    let base_rows = (JOB_PIXELS / width).max(1);
+    let rows_per_job = if height > base_rows {
+        base_rows.max(height.div_ceil(par::max_tasks()))
+    } else {
+        base_rows
+    };
     let parallel = height > rows_per_job;
     let (luma_a, luma_b) = if parallel {
-        rayon::join(|| luma(a, rows_per_job), || luma(b, rows_per_job))
+        par::join(|| luma(a, rows_per_job), || luma(b, rows_per_job))
     } else {
         (luma(a, rows_per_job), luma(b, rows_per_job))
     };
@@ -123,24 +128,14 @@ pub fn ssim(a: RawImageRef<'_>, b: RawImageRef<'_>, map: bool) -> Result<SsimRes
         None
     };
     // The sum of the SSIM values of each row that is in the mean.
-    let mut map_rows = map.as_mut().map(|m| m.data_mut().chunks_mut(width * 4));
-    let jobs: Vec<(usize, Option<&mut [u8]>)> = (0..height)
-        .map(|y| (y, map_rows.as_mut().and_then(Iterator::next)))
-        .collect();
-    let row_sums: Vec<f64> = if parallel {
-        jobs.into_par_iter()
-            .with_min_len(rows_per_job)
-            .map_init(
-                || Scratch::new(width),
-                |scratch, (y, out)| filter.row(y, scratch, out),
-            )
-            .collect()
-    } else {
-        let mut scratch = Scratch::new(width);
-        jobs.into_iter()
-            .map(|(y, out)| filter.row(y, &mut scratch, out))
-            .collect()
-    };
+    let mut row_sums = vec![0.0; height];
+    filter_rows(
+        &filter,
+        0,
+        &mut row_sums,
+        map.as_mut().map(RawImage::data_mut),
+        rows_per_job,
+    );
 
     // Add the rows in order, so that the result does not depend on the
     // number of threads.
@@ -198,24 +193,57 @@ fn zeros(len: usize) -> Result<Vec<f64>, ImageError> {
     Ok(data)
 }
 
+/// Filters rows `y0..y0 + row_sums.len()`, splitting recursively until each
+/// leaf handles at most `rows_per_job` rows.
+fn filter_rows(
+    filter: &Filter<'_>,
+    y0: usize,
+    row_sums: &mut [f64],
+    map: Option<&mut [u8]>,
+    rows_per_job: usize,
+) {
+    let rows = row_sums.len();
+    if rows <= rows_per_job {
+        let mut scratch = Scratch::new(filter.width);
+        dispatch!(Level::new(), simd => filter.rows_with(simd, y0, row_sums, map, &mut scratch));
+        return;
+    }
+    let mid = rows / 2;
+    let (sums_l, sums_r) = row_sums.split_at_mut(mid);
+    let (map_l, map_r) = match map {
+        Some(m) => {
+            let (l, r) = m.split_at_mut(mid * filter.width * 4);
+            (Some(l), Some(r))
+        }
+        None => (None, None),
+    };
+    par::join_unit(
+        || filter_rows(filter, y0, sums_l, map_l, rows_per_job),
+        || filter_rows(filter, y0 + mid, sums_r, map_r, rows_per_job),
+    );
+}
+
 /// Returns the luma of each pixel after the pixel is composited over white.
 fn luma(image: RawImageRef<'_>, rows_per_job: usize) -> Result<Vec<f64>, ImageError> {
     let width = image.width() as usize;
     let mut luma = zeros(width * image.height() as usize)?;
-    let convert = |(out, row): (&mut [f64], &[u8])| {
-        dispatch!(Level::new(), simd => luma_row(simd, row, out));
-    };
-    if image.height() as usize > rows_per_job {
-        luma.par_chunks_mut(width)
-            .zip(image.data().par_chunks(width * 4))
-            .with_min_len(rows_per_job)
-            .for_each(convert);
-    } else {
-        luma.chunks_mut(width)
-            .zip(image.data().chunks(width * 4))
-            .for_each(convert);
-    }
+    luma_rows(image.data(), &mut luma, width, rows_per_job);
     Ok(luma)
+}
+
+fn luma_rows(rgba: &[u8], out: &mut [f64], width: usize, rows_per_job: usize) {
+    let rows = out.len() / width;
+    if rows <= rows_per_job {
+        dispatch!(Level::new(), simd => luma_row(simd, rgba, out));
+        return;
+    }
+    let mid = rows / 2;
+    let (rgba_l, rgba_r) = rgba.split_at(mid * width * 4);
+    let (out_l, out_r) = out.split_at_mut(mid * width);
+    par::join_unit(
+        || luma_rows(rgba_l, out_l, width, rows_per_job),
+        || luma_rows(rgba_r, out_r, width, rows_per_job),
+    );
 }
 
 /// The luma of each RGBA pixel of `row` in `out`. `dispatch!` compiles it
@@ -278,11 +306,22 @@ struct Filter<'a> {
 }
 
 impl Filter<'_> {
-    /// Calculates the SSIM of each pixel of row `y`, and writes the map row
-    /// into `out` when it is `Some`. Returns the sum of the SSIM values of
-    /// the pixels in the mean.
-    fn row(&self, y: usize, scratch: &mut Scratch, out: Option<&mut [u8]>) -> f64 {
-        dispatch!(Level::new(), simd => self.row_with(simd, y, scratch, out))
+    /// Calculates the SSIM of rows `y0..y0 + row_sums.len()` inside a single
+    /// `dispatch!` call, writing map rows into `map` when it is `Some`.
+    #[inline(always)]
+    fn rows_with<S: Simd>(
+        &self,
+        simd: S,
+        y0: usize,
+        row_sums: &mut [f64],
+        map: Option<&mut [u8]>,
+        scratch: &mut Scratch,
+    ) {
+        let mut map_rows = map.map(|m| m.chunks_mut(self.width * 4));
+        for (i, sum) in row_sums.iter_mut().enumerate() {
+            let out = map_rows.as_mut().and_then(Iterator::next);
+            *sum = self.row_with(simd, y0 + i, scratch, out);
+        }
     }
 
     /// The code of [`Filter::row`]. `dispatch!` compiles it for each SIMD
