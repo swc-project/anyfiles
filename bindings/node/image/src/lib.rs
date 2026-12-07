@@ -2,7 +2,8 @@
 
 #![deny(clippy::all)]
 
-use std::io;
+use std::mem::MaybeUninit;
+use std::{io, ptr, slice};
 
 use anyformat::image::ImageFormat;
 use anyformat::source::errno_name;
@@ -26,7 +27,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 /// A format identified by `detect`.
-#[napi(object)]
+#[napi(object, object_from_js = false, object_to_js = false)]
 pub struct DetectedFormat {
     /// The stable lowercase identifier of the format, for example `"png"`.
     pub format: String,
@@ -414,6 +415,253 @@ object_from_js! {
 }
 
 // ---------------------------------------------------------------------------
+// Objects to JavaScript
+// ---------------------------------------------------------------------------
+
+/// The largest number of properties that [`create_object`] sets.
+const MAX_PROPERTIES: usize = 16;
+
+/// Converts `value` to a JavaScript value. After the first error, it drops
+/// `value`, returns a null pointer, and keeps the error in `error`.
+///
+/// This function is compiled once for each field type, not once for each
+/// field of each object type.
+///
+/// # Safety
+///
+/// `env` must be a valid N-API handle.
+#[inline(never)]
+unsafe fn field_value<T: ToNapiValue>(
+    env: sys::napi_env,
+    value: T,
+    error: &mut Option<Error>,
+) -> sys::napi_value {
+    if error.is_none() {
+        match unsafe { T::to_napi_value(env, value) } {
+            Ok(value) => return value,
+            Err(first) => *error = Some(first),
+        }
+    }
+    ptr::null_mut()
+}
+
+/// Converts `value` to a JavaScript value, or to `null` when it is `None`.
+///
+/// # Safety
+///
+/// `env` must be a valid N-API handle.
+unsafe fn nullable_value<T: ToNapiValue>(
+    env: sys::napi_env,
+    value: Option<T>,
+    error: &mut Option<Error>,
+) -> sys::napi_value {
+    match value {
+        Some(value) => unsafe { field_value(env, value, error) },
+        None => unsafe { field_value(env, Null, error) },
+    }
+}
+
+/// Makes an object with the properties `names` and `values`, as the code
+/// that `#[napi(object)]` generates does. Each name ends with a NUL byte.
+/// Does nothing after an error.
+///
+/// # Safety
+///
+/// `env` and each value must be valid N-API handles.
+#[inline(never)]
+unsafe fn create_object(
+    env: sys::napi_env,
+    names: &[&str],
+    values: &[sys::napi_value],
+    error: &mut Option<Error>,
+) -> sys::napi_value {
+    if error.is_some() {
+        return ptr::null_mut();
+    }
+    let len = names.len().min(values.len()).min(MAX_PROPERTIES);
+    let mut properties =
+        [const { MaybeUninit::<sys::napi_property_descriptor>::uninit() }; MAX_PROPERTIES];
+    for i in 0..len {
+        properties[i].write(sys::napi_property_descriptor {
+            utf8name: names[i].as_ptr().cast(),
+            name: ptr::null_mut(),
+            method: None,
+            getter: None,
+            setter: None,
+            value: values[i],
+            attributes: sys::PropertyAttributes::writable
+                | sys::PropertyAttributes::enumerable
+                | sys::PropertyAttributes::configurable,
+            data: ptr::null_mut(),
+        });
+    }
+    // SAFETY: the loop initialized the first `len` descriptors.
+    let properties = unsafe { slice::from_raw_parts(properties.as_ptr().cast(), len) };
+    match unsafe { create_object_with_properties(env, properties) } {
+        Ok(object) => object,
+        Err(first) => {
+            *error = Some(first);
+            ptr::null_mut()
+        }
+    }
+}
+
+/// Sets the property `name` of `object` to `value`. `name` ends with a NUL
+/// byte. Does nothing after an error.
+///
+/// # Safety
+///
+/// `env`, `object`, and `value` must be valid N-API handles.
+#[inline(never)]
+unsafe fn set_property(
+    env: sys::napi_env,
+    object: sys::napi_value,
+    name: &str,
+    value: sys::napi_value,
+    error: &mut Option<Error>,
+) {
+    if error.is_none()
+        && let Err(first) =
+            unsafe { set_named_property_raw(env, object, name.as_ptr().cast(), value) }
+    {
+        *error = Some(first);
+    }
+}
+
+/// Implements `ToNapiValue` for an object type that has
+/// `#[napi(object, object_to_js = false)]`. List the fields in the order of
+/// the struct, each with its JavaScript name:
+///
+/// - the fields that the object always has,
+/// - then, after `nullable`, the `Option` fields of a type with
+///   `use_nullable = true`, which are `null` when they are `None`,
+/// - then, after `optional`, the `Option` fields that the object has only
+///   when they are `Some`.
+///
+/// The conversion converts the fields in that order and stops at the first
+/// error, as the generated code does. It defines the properties of the
+/// first two groups when it makes the object, and sets the others after.
+macro_rules! object_to_js {
+    ($(
+        $name:ident {
+            $($field:ident: $js:literal),* $(,)?
+            $(; nullable $($null_field:ident: $null_js:literal),* $(,)?)?
+            $(; optional $($opt_field:ident: $opt_js:literal),* $(,)?)?
+        }
+    )*) => {$(
+        impl ToNapiValue for $name {
+            unsafe fn to_napi_value(
+                env: sys::napi_env,
+                value: Self,
+            ) -> Result<sys::napi_value> {
+                const NAMES: &[&str] = &[
+                    $(concat!($js, "\0"),)*
+                    $($(concat!($null_js, "\0"),)*)?
+                ];
+                const { assert!(NAMES.len() <= MAX_PROPERTIES) };
+                let Self {
+                    $($field,)*
+                    $($($null_field,)*)?
+                    $($($opt_field,)*)?
+                } = value;
+                let mut error = None;
+                let values = [
+                    $(unsafe { field_value(env, $field, &mut error) },)*
+                    $($(unsafe { nullable_value(env, $null_field, &mut error) },)*)?
+                ];
+                let object = unsafe { create_object(env, NAMES, &values, &mut error) };
+                $($(
+                    if let Some(inner) = $opt_field {
+                        let inner = unsafe { field_value(env, inner, &mut error) };
+                        unsafe {
+                            set_property(env, object, concat!($opt_js, "\0"), inner, &mut error)
+                        };
+                    }
+                )*)?
+                match error {
+                    None => Ok(object),
+                    Some(error) => Err(error),
+                }
+            }
+        }
+    )*};
+}
+
+object_to_js! {
+    DetectedFormat {
+        format: "format",
+        mime_type: "mimeType",
+    }
+    RawImage {
+        width: "width",
+        height: "height",
+        pixel_format: "pixelFormat",
+        data: "data",
+    }
+    ImageInfo {
+        format: "format",
+        mime_type: "mimeType",
+        width: "width",
+        height: "height",
+        has_alpha: "hasAlpha",
+        frame_count: "frameCount",
+        orientation: "orientation",
+        has_icc_profile: "hasIccProfile";
+        optional
+        bit_depth: "bitDepth",
+        color_type: "colorType",
+        interlaced: "interlaced",
+        gamma: "gamma",
+        progressive: "progressive",
+        color_space: "colorSpace",
+    }
+    DecodedImage {
+        width: "width",
+        height: "height",
+        pixel_format: "pixelFormat",
+        data: "data",
+        info: "info",
+    }
+    FormatSupport {
+        format: "format",
+        mime_type: "mimeType",
+        read_info: "readInfo",
+        decode: "decode",
+        encode: "encode",
+    }
+    Rect {
+        x: "x",
+        y: "y",
+        width: "width",
+        height: "height",
+    }
+    CompareResult {
+        width: "width",
+        height: "height",
+        diff_pixels: "diffPixels",
+        antialiased_pixels: "antialiasedPixels";
+        nullable
+        window_diff_pixels: "windowDiffPixels",
+        diff_bounds: "diffBounds",
+        diff_image: "diffImage",
+        diff_encoded: "diffEncoded",
+        decoded_a: "decodedA",
+        decoded_b: "decodedB",
+    }
+    SsimResult {
+        ssim: "ssim";
+        nullable
+        map: "map",
+    }
+    ImageHash {
+        algorithm: "algorithm",
+        rows: "rows",
+        columns: "columns",
+        hex: "hex",
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Options
 // ---------------------------------------------------------------------------
 
@@ -786,7 +1034,7 @@ impl RawImageHandle {
 }
 
 /// A raw image that a function returns.
-#[napi(object)]
+#[napi(object, object_from_js = false, object_to_js = false)]
 pub struct RawImage {
     /// The width in pixels.
     pub width: u32,
@@ -819,7 +1067,7 @@ impl RawImage {
 
 /// The header and the metadata of an encoded image. The object has only the
 /// format-specific fields of its format.
-#[napi(object)]
+#[napi(object, object_from_js = false, object_to_js = false)]
 pub struct ImageInfo {
     /// The format of the file.
     pub format: String,
@@ -887,7 +1135,7 @@ impl From<anyformat_image::ImageInfo> for ImageInfo {
 }
 
 /// A decoded image and the metadata of its file.
-#[napi(object)]
+#[napi(object, object_from_js = false, object_to_js = false)]
 pub struct DecodedImage {
     /// The width in pixels, after the orientation is applied.
     pub width: u32,
@@ -915,7 +1163,7 @@ impl DecodedImage {
 }
 
 /// The operations that are available for a format.
-#[napi(object)]
+#[napi(object, object_from_js = false, object_to_js = false)]
 pub struct FormatSupport {
     /// The format.
     pub format: String,
@@ -1454,7 +1702,7 @@ impl InputHandle {
 }
 
 /// A rectangle in pixels.
-#[napi(object)]
+#[napi(object, object_from_js = false, object_to_js = false)]
 pub struct Rect {
     /// The left edge.
     pub x: u32,
@@ -1467,7 +1715,12 @@ pub struct Rect {
 }
 
 /// The result of `compareImages`.
-#[napi(object, use_nullable = true)]
+#[napi(
+    object,
+    use_nullable = true,
+    object_from_js = false,
+    object_to_js = false
+)]
 pub struct CompareResult {
     /// The width of the images.
     pub width: u32,
@@ -1603,7 +1856,12 @@ pub struct SsimOptions {
 }
 
 /// The result of `ssim`.
-#[napi(object, use_nullable = true)]
+#[napi(
+    object,
+    use_nullable = true,
+    object_from_js = false,
+    object_to_js = false
+)]
 pub struct SsimResult {
     /// The mean SSIM, from -1 to 1. Images with identical luma give 1.
     pub ssim: f64,
@@ -2094,7 +2352,7 @@ pub struct HashImageOptions {
 }
 
 /// A perceptual hash.
-#[napi(object)]
+#[napi(object, object_from_js = false, object_to_js = false)]
 pub struct ImageHash {
     /// The algorithm that made the hash.
     pub algorithm: String,
