@@ -327,7 +327,7 @@ Copyright (c) 2018-2021 Miller Cy Chan
 
 ## colorthief
 
-`validateRegion` and `regionToPixelRect` of colorthief 3.5.0 `src/region.ts`, and `createPixelArray` of `src/pipeline.ts` (`src/palette/sample.rs`). The modified median cut of `src/pipeline.ts` and `src/quantizers/mmcq.ts` (`src/palette/algorithm/mmcq.rs`). The sRGB and OKLCH conversions of `src/color-space.ts` (`src/palette/algorithm/oklch.rs`). License: MIT.
+`validateRegion` and `regionToPixelRect` of colorthief 3.5.0 `src/region.ts`, and `createPixelArray` of `src/pipeline.ts` (`src/palette/sample.rs`). The modified median cut of `src/pipeline.ts` and `src/quantizers/mmcq.ts` (`src/palette/algorithm/mmcq.rs`). The sRGB and OKLCH conversions of `src/color-space.ts` (`src/palette/algorithm/oklch.rs`). `classifySwatches` of `src/swatches.ts` and the `isDark` rule of `src/color.ts` (`src/palette/swatch/colorthief.rs`). License: MIT.
 
 ```text
 The MIT License (MIT)
@@ -426,7 +426,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## node-vibrant
 
-`scaleDown` of node-vibrant `@vibrant/image` 4.0.4 (`src/palette/sample.rs`), and the HSL formulas of `rgbToHsl` of `@vibrant/color` 4.0.4 (`src/palette/color.rs`). The modified median cut of `@vibrant/quantizer-mmcq` 4.0.4 and 3.2.1-alpha.1 (`src/palette/algorithm/mmcq.rs`). License: MIT. The `@vibrant/*` packages have no LICENSE file, so the text is the LICENSE.md file of node-vibrant 4.0.4.
+`scaleDown` of node-vibrant `@vibrant/image` 4.0.4 (`src/palette/sample.rs`), and the HSL formulas of `rgbToHsl` of `@vibrant/color` 4.0.4 (`src/palette/color.rs`). The modified median cut of `@vibrant/quantizer-mmcq` 4.0.4 and 3.2.1-alpha.1 (`src/palette/algorithm/mmcq.rs`). The default swatch generator of `@vibrant/generator-default` 4.0.4 and the color conversions of `@vibrant/color` 4.0.4 (`src/palette/swatch/vibrant.rs`). License: MIT. The `@vibrant/*` packages have no LICENSE file, so the text is the LICENSE.md file of node-vibrant 4.0.4.
 
 ```text
 Copyright (c) 2015 Jari Zwarts
