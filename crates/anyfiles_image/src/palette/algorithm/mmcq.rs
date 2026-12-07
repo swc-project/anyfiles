@@ -29,11 +29,11 @@
 //! value that updates the minimum, so the first box can leave out pixels or
 //! be empty. This port keeps that behavior.
 
+use super::exact::KeyMap;
 use super::oklch::{js_round, oklch_to_srgb, srgb_to_oklch};
 use super::{BuildInput, MmcqColorSpace, MmcqVariant};
 use crate::error::ImageError;
 use crate::palette::color::{Color, PaletteColor};
-use std::collections::HashMap;
 
 /// The significant bits of each channel.
 const SIGBITS: i32 = 5;
@@ -120,7 +120,8 @@ fn distinct_colors<'a>(
     pixels: impl Iterator<Item = &'a Color>,
     max_colors: usize,
 ) -> Option<Vec<PaletteColor>> {
-    let mut index: HashMap<u32, usize> = HashMap::with_capacity(max_colors + 1);
+    let mut index: KeyMap<u32, u32> = KeyMap::default();
+    index.reserve(max_colors + 1);
     let mut palette: Vec<PaletteColor> = Vec::with_capacity(max_colors);
     let mut last: Option<(u32, usize)> = None;
     for pixel in pixels {
@@ -128,12 +129,12 @@ fn distinct_colors<'a>(
         let slot = match last {
             Some((last_key, slot)) if last_key == key => slot,
             _ => match index.get(&key) {
-                Some(&slot) => slot,
+                Some(&slot) => slot as usize,
                 None => {
                     if palette.len() == max_colors {
                         return None;
                     }
-                    index.insert(key, palette.len());
+                    index.insert(key, u32::try_from(palette.len()).ok()?);
                     palette.push(PaletteColor::new(pixel.opaque(), 0));
                     palette.len() - 1
                 }

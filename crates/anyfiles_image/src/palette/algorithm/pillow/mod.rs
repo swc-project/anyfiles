@@ -106,7 +106,7 @@ pub(crate) fn kmeans(
     if palette.is_empty() {
         return Vec::new();
     }
-    let distinct = Distinct::rgb(samples.iter(), false);
+    let distinct = Distinct::rgb(&[samples], false);
     let mut mapping = kmeans::map_from_first(palette, &distinct.colors);
     if kmeans == 0 {
         return kmeans::populations(palette.len(), &mapping, &distinct.counts);
@@ -174,7 +174,7 @@ fn run(
     }
 
     // Median cut and maximum coverage read r, g, and b (Pillow mode RGB).
-    let distinct = Distinct::rgb(pixels(), keep_index);
+    let distinct = Distinct::rgb(images, keep_index);
     let (mut palette, mut mapping) = match method {
         Method::MedianCut => median_cut::median_cut(&distinct, n_pixels, colors),
         _ => max_coverage::max_coverage(&distinct, first.opaque(), n_pixels, colors),
