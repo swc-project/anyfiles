@@ -180,7 +180,7 @@ fn apply_tail_with<S: Simd>(
     out: &mut [u8],
 ) {
     match filter {
-        RowFilter::None => out.copy_from_slice(tail),
+        RowFilter::None => unreachable!(),
         RowFilter::Sub => {
             for ((out, &x), &a) in out.iter_mut().zip(tail).zip(left) {
                 *out = x.wrapping_sub(a);

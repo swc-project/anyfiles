@@ -20,9 +20,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use napi::ScopedTask;
-use napi::bindgen_prelude::{
-    AsyncTask, Env, Error, Result, Task, ToNapiValue, Unknown, panic_to_error,
-};
+use napi::bindgen_prelude::{AsyncTask, Env, Error, Result, ToNapiValue, Unknown, panic_to_error};
 
 /// Runs `f` and changes a panic of `f` to an error. The message of the error
 /// is the message of the panic, as with `#[napi(catch_unwind)]`.
@@ -50,16 +48,20 @@ trait ErasedTask: Send {
     fn finally(self: Box<Self>, env: Env) -> Result<()>;
 }
 
-/// A [`Task`] and the output of its `compute`, which `resolve` takes.
-struct Erased<T: Task> {
+/// A [`ScopedTask`] and the output of its `compute`, which `resolve` takes.
+struct Erased<T, O> {
     task: T,
-    output: Option<T::Output>,
+    output: Option<O>,
 }
 
 // The methods of `Erased` do not catch panics. `PanicSafe` catches them
 // around the call through the trait object, so that the code that catches a
 // panic is compiled once, not once for each task type.
-impl<T: Task> ErasedTask for Erased<T> {
+impl<O, T> ErasedTask for Erased<T, O>
+where
+    O: Send + 'static,
+    T: for<'env> ScopedTask<'env, Output = O> + 'static,
+{
     fn compute(&mut self) -> Result<()> {
         self.output = Some(self.task.compute()?);
         Ok(())
@@ -68,15 +70,11 @@ impl<T: Task> ErasedTask for Erased<T> {
     fn resolve<'env>(&mut self, env: &'env Env) -> Result<Unknown<'env>> {
         // napi-rs calls `resolve` only after `compute` returns `Ok`.
         let output = self.output.take().ok_or_else(no_output)?;
-        self.task
-            .resolve(Env::from_raw(env.raw()), output)?
-            .into_unknown(env)
+        self.task.resolve(env, output)?.into_unknown(env)
     }
 
     fn reject<'env>(&mut self, env: &'env Env, error: Error) -> Result<Unknown<'env>> {
-        self.task
-            .reject(Env::from_raw(env.raw()), error)?
-            .into_unknown(env)
+        self.task.reject(env, error)?.into_unknown(env)
     }
 
     fn finally(self: Box<Self>, env: Env) -> Result<()> {
@@ -120,6 +118,10 @@ impl<'env> ScopedTask<'env> for PanicSafe {
 /// function, for example
 /// `#[napi(catch_unwind, ts_return_type = "Promise<number>")]`. Without it,
 /// the generated type is not the type of the `JsValue` of `task`.
-pub fn async_task<T: Task + 'static>(task: T) -> AsyncTask<PanicSafe> {
+pub fn async_task<O, T>(task: T) -> AsyncTask<PanicSafe>
+where
+    O: Send + 'static,
+    T: for<'env> ScopedTask<'env, Output = O> + 'static,
+{
     AsyncTask::new(PanicSafe(Box::new(Erased { task, output: None })))
 }

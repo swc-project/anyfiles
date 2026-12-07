@@ -521,16 +521,16 @@ pub fn hash_image_many(
     image: RawImageRef<'_>,
     options: &[HashOptions],
 ) -> Result<Vec<ImageHash>, ImageError> {
-    let plans = options
-        .iter()
-        .map(HashOptions::plan)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut plans = Vec::with_capacity(options.len());
+    for option in options {
+        plans.push(option.plan()?);
+    }
     let mut images = Images::new(image);
-    plans
-        .iter()
-        .zip(options)
-        .map(|(plan, options)| images.hash(plan, options.algorithm))
-        .collect()
+    let mut out = Vec::with_capacity(options.len());
+    for (plan, option) in plans.iter().zip(options) {
+        out.push(images.hash(plan, option.algorithm)?);
+    }
+    Ok(out)
 }
 
 /// The grayscale image and its resized copies, made on demand.
