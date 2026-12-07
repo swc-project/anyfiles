@@ -35,9 +35,13 @@ crate of the family (`crates/anyfiles_<family>`).
 The image family also decodes and encodes PNG and JPEG, compares images
 pixel by pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or
 5.3.0, calculates the structural similarity (SSIM) of images, resizes and
-crops images, and computes perceptual hashes with the same results as
-imagehash 4.3.2. It replaces pngjs, jpeg-js, and pixelmatch in Node.js and
-pixelmatch-py and imagehash in Python. See the [image API reference](https://anyfiles.swc.rs/api/image),
+crops images, computes perceptual hashes with the same results as
+imagehash 4.3.2, and extracts color palettes and swatches and reduces the
+colors of images with the same results as image-q, colorthief, node-vibrant,
+gifenc, Pillow, colorgram.py, and extcolors. It replaces pngjs, jpeg-js,
+pixelmatch, image-q, colorthief, node-vibrant, and gifenc in Node.js and
+pixelmatch-py, imagehash, colorthief, colorgram.py, and extcolors in Python.
+See the [image API reference](https://anyfiles.swc.rs/api/image),
 [Migrate from pngjs and pixelmatch](https://anyfiles.swc.rs/guide/node/migrate-from-pngjs-and-pixelmatch),
 [Migrate from jpeg-js](https://anyfiles.swc.rs/guide/node/migrate-from-jpeg-js),
 [Migrate from pixelmatch-py](https://anyfiles.swc.rs/guide/python/migrate-from-pixelmatch-py),

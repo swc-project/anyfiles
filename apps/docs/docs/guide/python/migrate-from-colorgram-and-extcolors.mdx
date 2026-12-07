@@ -1,0 +1,461 @@
+# Migrate from colorgram.py and extcolors
+
+[colorgram.py](https://github.com/obskyr/colorgram.py) and
+[extcolors](https://github.com/CairX/extract-colors-py) extract the main
+colors of an image in pure Python, on top of Pillow:
+
+- colorgram.py 1.2.0, a port of colorgram.js, puts each pixel in one of 64
+  groups by its luma, hue, and lightness. It returns the mean color of the
+  largest groups.
+- extcolors 1.0.0 counts each distinct color. Then it merges the colors that
+  are nearer than a tolerance (the CIE76 distance in the Lab color space).
+
+[`extract_palette`](../../api/image#extractpalette) of `anyfiles-image`
+gives the same colors with the preset `"colorgram"` or `"extcolors"`:
+
+- For the same pixels, it gives the same colors in the same order as
+  colorgram.py 1.2.0 (and colorgram.js 0.2.0) and as extcolors 1.0.0. For
+  the files that give other pixels, see [Compatibility](#compatibility).
+- It decodes PNG and JPEG files itself. For other formats, give it the pixels
+  that Pillow decodes.
+- Each color is a [`PaletteColor`](../../api/image#palettecolor) with the
+  number of pixels that it represents (`population`) and its `proportion`.
+  `c.rgb` and `c.proportion` work as in colorgram.py.
+- The extcolors merge compares each color with the later colors, so its
+  time grows with the square of the number of distinct colors.
+  `anyfiles-image` gives the same groups, and its time grows about
+  linearly. See [Large images](#large-images).
+- It releases the GIL, so Python threads can extract colors in parallel.
+- It also builds one palette from several images, and it has options to
+  skip transparent, white, or dark pixels.
+
+See [Palettes and quantization](../../api/image#palettes-and-quantization)
+and [`extract_palette`](../../api/image#extractpalette) in the image API
+reference for the full API. To migrate from colorthief, read
+[Migrate from colorthief](./migrate-from-colorthief).
+
+## Before you migrate
+
+`anyfiles-image` has no command-line interface. Keep extcolors for its
+command: the text output, the image of the palette (`--image`), and the
+GIMP palette file (`--gpl`).
+
+`extract_palette` decodes only PNG and JPEG files. It does not accept a path,
+a file object, or a Pillow image. For these inputs and for other formats, see
+[Give the image](#give-the-image).
+
+A pickle file that holds colorgram `Color` objects does not load as
+`PaletteColor` objects. Make the file again one time with `anyfiles-image`.
+
+Install the package:
+
+```sh
+pip install anyfiles-image
+```
+
+## Extract colors with colorgram.py
+
+With colorgram.py:
+
+```python
+import colorgram
+
+colors = colorgram.extract("photo.png", 6)
+for c in colors:
+    print(c.rgb, c.rgb.r, c.proportion)
+```
+
+With `anyfiles-image`:
+
+```python
+from pathlib import Path
+
+import anyfiles_image as ai
+
+colors = ai.extract_palette(Path("photo.png").read_bytes(), preset="colorgram", colors=6)
+for c in colors:
+    print(c.rgb, c.rgb.r, c.proportion)
+```
+
+`colors` is the number of colors of `colorgram.extract`. It is a keyword
+argument: `extract_palette(data, 6)` raises `TypeError`. The colorgram
+algorithm has 64 groups, so it returns at most 64 colors, as colorgram.py.
+A larger value, for example `2 ** 32`, gives all the groups.
+
+`c.rgb` is an `Rgb` named tuple with the fields `r`, `g`, and `b`, as in
+colorgram.py. `c.proportion` is the number of pixels of the color divided by
+the sum for the returned colors, as in colorgram.py. `c.hsl` is on another
+scale. See [The HSL of colorgram.py](#the-hsl-of-colorgrampy).
+
+The preset sets the defaults of the other options to the behavior of
+colorgram.py. An option that you give replaces the value of the preset.
+See [Presets](../../api/image#presets).
+
+| Option      | Value of the preset    | colorgram.py 1.2.0                         |
+| ----------- | ---------------------- | ------------------------------------------ |
+| `algorithm` | `"colorgram"`          | The 64 groups of colorgram.py              |
+| `colors`    | `12`                   | No default; colorgram.js uses 12           |
+| `min_alpha` | `0`                    | Uses every pixel, also transparent pixels  |
+| `alpha`     | `False`                | Uses only r, g, and b                      |
+| `sort`      | `"population"`         | The largest group first                    |
+| `decode`    | `orientation="ignore"` | Pillow does not apply the EXIF orientation |
+
+### The HSL of colorgram.py
+
+colorgram.py gives each value of `c.hsl` as an integer from 0 to 255.
+`PaletteColor.hsl` is an `Hsl` named tuple of floats that are not rounded:
+the hue in degrees from 0 up to 360, and the saturation and the lightness
+from 0 to 1. This function gives the values of colorgram.py:
+
+```python
+def colorgram_hsl(c: ai.PaletteColor) -> tuple[int, int, int]:
+    h, s, l = c.hsl
+    return int(h * 255 / 360 + 1e-9), int(s * 255 + 1e-9), int(l * 255 + 1e-9)
+```
+
+Code that compares `c.hsl` with a number on the scale of colorgram.py still
+runs, but it gives wrong results. For example, `c.hsl.l > 200` is always
+false. Change the number or use `colorgram_hsl(c)`:
+
+| colorgram.py                            | `anyfiles-image`                       |
+| --------------------------------------- | --------------------------------------- |
+| `c.hsl.l > 200`                         | `colorgram_hsl(c)[2] > 200`             |
+| `h, s, l = c.hsl` (0 to 255)            | `h, s, l = colorgram_hsl(c)`            |
+| `sorted(colors, key=lambda c: c.hsl.h)` | `sorted(colors, key=lambda c: c.hsl.h)` |
+
+The sort by `c.hsl.h` gives the same order, except for colors that have the
+same integer hue in colorgram.py. colorgram.py keeps the order of these
+colors, and the hue in degrees can sort them. For the order of colorgram.py,
+sort by `colorgram_hsl(c)[0]`.
+
+## Extract colors with extcolors
+
+With extcolors:
+
+```python
+import extcolors
+
+colors, pixel_count = extcolors.extract_from_path("photo.png", tolerance=12, limit=12)
+for rgb, count in colors:
+    print(rgb, count, count / pixel_count * 100)
+```
+
+With `anyfiles-image`:
+
+```python
+data = Path("photo.png").read_bytes()
+palette = ai.extract_palette(
+    data, preset="extcolors", algorithm=ai.ExtcolorsOptions(tolerance=12), colors=12
+)
+info = ai.read_image_info(data)
+pixel_count = info.width * info.height
+for c in palette:
+    print(c.rgb, c.population, c.population / pixel_count * 100)
+```
+
+`ExtcolorsOptions(tolerance=...)` is the `tolerance` of extcolors, from 0 to
+100, with the same default of 32. `colors` is `limit`.
+
+`extract_palette` returns only the list of colors, not the tuple
+`(colors, pixel_count)`. Do not unpack the result into two names. The
+pixel count of extcolors is the number of pixels of the image, also the
+transparent pixels: use the width and the height of the image.
+`[(c.rgb, c.population) for c in palette]` gives the list of extcolors.
+
+| extcolors                               | `anyfiles-image`                                            |
+| --------------------------------------- | ------------------------------------------------------------ |
+| `tolerance=0` (every distinct color)    | `algorithm=ai.ExtcolorsOptions(tolerance=0)`                 |
+| No `tolerance` (32)                     | No `algorithm`: the preset uses 32                           |
+| `limit=None` or `limit=0` (every group) | No `colors`, or `colors=None`                                |
+| `limit="8"` from a configuration file   | `colors=int(limit)`. A `str` or a `float` raises `TypeError` |
+| `(rgb, count)`                          | `(c.rgb, c.population)`                                      |
+| `count / pixel_count`                   | `c.population / (width * height)`                            |
+| `count / sum(n for _, n in colors)`     | `c.proportion`                                               |
+
+The preset sets these defaults:
+
+| Option      | Value of the preset          | extcolors 1.0.0                            |
+| ----------- | ---------------------------- | ------------------------------------------ |
+| `algorithm` | `"extcolors"` (tolerance 32) | `DEFAULT_TOLERANCE`, 32                    |
+| `colors`    | 2^31 − 1                     | No `limit`: every group                    |
+| `min_alpha` | `1`                          | Skips the pixels with alpha 0              |
+| `alpha`     | `False`                      | Uses only r, g, and b                      |
+| `sort`      | `"population"`               | The largest group first                    |
+| `decode`    | `orientation="ignore"`       | Pillow does not apply the EXIF orientation |
+
+`colors=0` raises `ValueError`. Use `colors=None` for every group, for
+example `colors=int(limit) or None`.
+
+## Give the image
+
+colorgram.py and extcolors take a path, a file object, or a Pillow image.
+`extract_palette` takes the bytes of an encoded file or a `RawImage`:
+
+| Input of colorgram.py or extcolors | `anyfiles-image` input             |
+| ---------------------------------- | ----------------------------------- |
+| A path                             | `Path(path).read_bytes()`           |
+| `BytesIO(content)`                 | `content` or `buf.getvalue()`       |
+| A file object                      | `f.read()`                          |
+| A Pillow image                     | `to_raw(image)` (see below)         |
+| A GIF or WebP file                 | `to_raw(Image.open(path))`          |
+| A NumPy RGBA array                 | `ai.RawImage(width, height, array)` |
+
+A `str` or a `PathLike` raises `TypeError` with a hint to use
+`Path(p).read_bytes()`. `ai.decode_file(path, orientation="ignore")` also
+reads a file. Do not leave out `orientation="ignore"`: `decode_file` applies
+the EXIF orientation by default, and Pillow does not.
+
+### Pillow images and other formats
+
+Convert the image to RGBA and give its pixels as a raw image:
+
+```python
+from PIL import Image
+
+
+def to_raw(image: Image.Image) -> ai.RawImage:
+    rgba = image.convert("RGBA")
+    return ai.RawImage(rgba.width, rgba.height, rgba.tobytes())
+
+
+with Image.open("cover.webp") as image:
+    colors = ai.extract_palette(to_raw(image), preset="colorgram", colors=6)
+```
+
+extcolors also calls `convert("RGBA")`, so the pixels are the pixels of
+extcolors. colorgram.py uses `convert("RGB")` for the modes other than RGB
+and RGBA. Its preset does not use the alpha, so `to_raw` also gives the
+result of colorgram.py.
+
+### NumPy and OpenCV arrays
+
+A `RawImage` takes a NumPy `uint8` array with the shape
+`(height, width, 4)`. The only pixel format is RGBA, so add an alpha channel
+to an RGB array:
+
+```python
+import numpy as np
+
+rgba = np.dstack([rgb, np.full(rgb.shape[:2], 255, np.uint8)])
+colors = ai.extract_palette(ai.RawImage(rgb.shape[1], rgb.shape[0], rgba), preset="colorgram", colors=6)
+```
+
+For an OpenCV image, convert with `cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA)`.
+An array that you give directly as `images` raises the decode error with a
+hint to use `RawImage`.
+
+### Several images
+
+colorgram.py and extcolors take one image. Code that pastes several images
+into one Pillow image can give a list of images to `extract_palette`. The
+pixels of all the images go into one palette:
+
+```python
+paths = ["a.png", "b.png", "c.png"]
+colors = ai.extract_palette([Path(p).read_bytes() for p in paths], preset="colorgram", colors=6)
+```
+
+## Choose the pixels
+
+colorgram.py uses every pixel, and extcolors skips only the pixels with
+alpha 0. `extract_palette` has more options. See
+[Sample options](../../api/image#sample-options).
+
+| Task                                    | Option                                                  |
+| --------------------------------------- | ------------------------------------------------------- |
+| Skip transparent pixels in colorgram.py | `min_alpha=125`, or `min_alpha=1` as extcolors          |
+| Skip a white background                 | `white_threshold=210` skips r, g, and b all above 210   |
+| Skip a black background                 | `black_threshold=30` skips r, g, and b all below 30     |
+| Use a part of the image                 | `region=ai.Rect(x, y, width, height)`                   |
+| Use only the pixels of a mask           | Put the mask in the alpha channel and set `min_alpha=1` |
+| Make the image smaller first            | `max_dimension=256` or `downscale=4`                    |
+
+`region` is a `Rect(x, y, width, height)` in pixels. It is not a Pillow box
+`(left, top, right, bottom)`: for a box, give
+`ai.Rect(left, top, right - left, bottom - top)`.
+
+colorgram.py counts a transparent pixel with the r, g, and b that it hides.
+The preset keeps this behavior. Set `min_alpha` to skip these pixels.
+
+## Use the colors
+
+A `PaletteColor` is a sequence `(r, g, b)`. It has the attributes of a
+colorgram `Color` and more:
+
+| colorgram.py `Color` `c`          | `PaletteColor` `c`                                                    |
+| --------------------------------- | --------------------------------------------------------------------- |
+| `c.rgb`, `c.rgb.r`, `list(c.rgb)` | The same                                                              |
+| `c.proportion`                    | The same                                                              |
+| `c.hsl`                           | Another scale; see [The HSL of colorgram.py](#the-hsl-of-colorgrampy) |
+| `"#%02x%02x%02x" % c.rgb`         | The same, or `c.hex`                                                  |
+| `repr(c)`                         | Shows the channels, the population, and the proportion                |
+| No equivalent                     | `c.population`, `c.hex`, `c.r`, `c.g`, `c.b`, `c.a`                   |
+| No equivalent                     | `r, g, b = c`, `c[0]`, `c[::-1]` (BGR), `np.array(colors)`            |
+| `list[colorgram.Color]`           | `list[ai.PaletteColor]`                                               |
+
+The colors of extcolors are plain tuples `(r, g, b)`. `c.rgb` is a named
+tuple, so `c.rgb == (r, g, b)`, `json.dumps(c.rgb)`,
+`"#%02x%02x%02x" % c.rgb`, and `c.rgb[::-1]` work as with the tuples of
+extcolors. `str(c.rgb)` is
+`Rgb(r=..., g=..., b=...)`, as in colorgram.py. For the text `(r, g, b)`,
+use `str(tuple(c))`.
+
+## Large images
+
+The time of extcolors grows with the square of the number of distinct
+colors. The extcolors documentation names two hours for an image with about
+340,000 colors and the default tolerance. Many users make the image smaller
+first. `extract_palette` selects the colors to compare with a grid in the
+Lab color space. The grid only selects the candidates, and the same CIE76
+test decides, so the groups are the same as with extcolors. The time grows
+about linearly with the number of colors. A tolerance of 0 skips the merge,
+as in extcolors.
+
+`max_dimension` and `downscale` make the image smaller before the palette.
+They change the counts, and they use another filter than Pillow `resize`.
+Use them only when you do not need the exact result of the full image.
+
+colorgram.py adds the channels of the pixels in an array of `long` values.
+On Windows, a large image makes it raise `OverflowError`.
+`extract_palette` has no such limit.
+
+## Find where each color is
+
+colorgram.py and extcolors give only the colors.
+[`quantize`](../../api/image#quantize) maps each pixel to a palette color. The
+result is an [`IndexedImage`](../../api/image#indexedimage): `data` has the
+palette index of each pixel, row by row:
+
+```python
+indexed = ai.quantize(data, colors=8)
+pixels_of_first = [
+    (i % indexed.width, i // indexed.width) for i, v in enumerate(indexed.data) if v == 0
+]
+print(indexed.palette[0].rgb, len(pixels_of_first))
+```
+
+Without a preset, `extract_palette` and `quantize` use Xiaolin Wu's
+quantizer. It builds up to `colors` colors and is not limited to 64 groups.
+See [Palette algorithms](../../api/image#palette-algorithms).
+
+## Threads and processes
+
+`extract_palette` releases the GIL, so threads extract colors in parallel.
+`asyncio.to_thread` passes the keyword arguments. `run_in_executor` does
+not, so use `functools.partial`:
+
+```python
+import asyncio
+import functools
+
+colors = await asyncio.to_thread(ai.extract_palette, data, preset="colorgram", colors=6)
+
+loop = asyncio.get_running_loop()
+colors = await loop.run_in_executor(
+    None, functools.partial(ai.extract_palette, data, preset="colorgram", colors=6)
+)
+```
+
+A `PaletteColor` can be pickled and copied, so a worker of
+`multiprocessing` or of a `ProcessPoolExecutor` can return a palette. The
+copy keeps the channels, `population`, and `proportion`. A pickle made with
+an earlier version of `anyfiles-image` loads with a later version. A pickle
+of colorgram `Color` objects does not load as `PaletteColor` objects: make
+it again one time.
+
+## API mapping
+
+### colorgram.py
+
+| colorgram.py 1.2.0                        | `anyfiles-image`                                                           |
+| ----------------------------------------- | --------------------------------------------------------------------------- |
+| `colorgram.extract(path, n)`              | `ai.extract_palette(Path(path).read_bytes(), preset="colorgram", colors=n)` |
+| `colorgram.extract(image, n)` (Pillow)    | `ai.extract_palette(to_raw(image), preset="colorgram", colors=n)`           |
+| `colorgram.extract(file_object, n)`       | `ai.extract_palette(file_object.read(), preset="colorgram", colors=n)`      |
+| `colorgram.Color`                         | `ai.PaletteColor`                                                           |
+| `colorgram.Color(r, g, b, proportion)`    | `ai.PaletteColor(r, g, b, population=count)`                                |
+| `colorgram.Rgb`, `colorgram.Hsl`          | `ai.Rgb`, `ai.Hsl`                                                          |
+| `c.rgb`, `c.proportion`                   | `c.rgb`, `c.proportion`                                                     |
+| `c.hsl` (0 to 255)                        | `colorgram_hsl(c)`; see [The HSL of colorgram.py](#the-hsl-of-colorgrampy)  |
+| `colorgram.extract(path, 0)` returns `[]` | `colors=0` raises `ValueError`                                              |
+
+### extcolors
+
+| extcolors 1.0.0                                   | `anyfiles-image`                                                                                                       |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `extract_from_path(path, tolerance=t, limit=n)`   | `ai.extract_palette(Path(path).read_bytes(), preset="extcolors", algorithm=ai.ExtcolorsOptions(tolerance=t), colors=n)` |
+| `extract_from_image(image, tolerance=t, limit=n)` | The same with `to_raw(image)`                                                                                           |
+| The result `(colors, pixel_count)`                | The list of colors; the pixel count is `width * height`                                                                 |
+| `(rgb, count)`                                    | `(c.rgb, c.population)`                                                                                                 |
+| `DEFAULT_TOLERANCE`                               | 32, the default of `ExtcolorsOptions`                                                                                   |
+| The command-line interface                        | No replacement                                                                                                          |
+
+## Compatibility
+
+The colors are the colors of colorgram.py and extcolors only when the pixels
+are the same. Both packages decode with Pillow. The decoder of
+`anyfiles-image` gives other pixels for these files:
+
+- **JPEG files.** The JPEG decoder is not the libjpeg-turbo decoder of
+  Pillow, so a sample can differ by a few values. See
+  [`decode`](../../api/image#decode).
+- **16-bit PNG files.** The decoder rounds each 16-bit sample to 8 bits.
+  Pillow keeps the high byte of 16-bit color samples and clips 16-bit gray
+  samples to 255, so a 16-bit gray file is almost white in colorgram.py and
+  extcolors.
+- **Gray and RGB PNG files with a `tRNS` chunk.** The decoder makes the
+  pixels of the transparent color `0, 0, 0, 0`. Pillow keeps their r, g,
+  and b.
+
+For these files, decode with Pillow and give `to_raw(image)` of
+[Pillow images and other formats](#pillow-images-and-other-formats). This
+check finds them:
+
+```python
+info = ai.read_image_info(data)
+same_pixels = (
+    isinstance(info, ai.PngInfo)
+    and info.bit_depth != 16
+    and not (info.color_type in ("gray", "rgb") and info.has_alpha)
+)
+```
+
+`read_image_info` raises `UnsupportedFormatError` for a format other than
+PNG and JPEG. Use Pillow for these formats too.
+
+The presets do not apply the EXIF orientation, as Pillow does not. A raw
+image is used as it is, so decode a file with `orientation="ignore"` before
+you give the raw image. `decode=ai.DecodeOptions(max_pixels=...)` keeps the
+orientation of the preset. See
+[Decoders of other packages](../../api/image#decoders-of-other-packages).
+
+## Differences
+
+These behaviors are different from colorgram.py and extcolors:
+
+- **Results.** The colors are `PaletteColor` objects. extcolors returns
+  tuples `(rgb, count)` and the pixel count. See
+  [Extract colors with extcolors](#extract-colors-with-extcolors).
+- **HSL.** `c.hsl` has the hue in degrees and the saturation and the
+  lightness from 0 to 1. colorgram.py uses integers from 0 to 255.
+- **Keyword arguments.** Every option is a keyword argument.
+- **No valid pixel.** When no pixel passes the filters, `extract_palette`
+  returns an empty list, as extcolors does for a fully transparent image.
+- **Errors.** The classes are different:
+
+| Condition                                     | colorgram.py                 | extcolors                    | `anyfiles-image`                         |
+| --------------------------------------------- | ---------------------------- | ---------------------------- | ----------------------------------------- |
+| The number of colors is 0                     | Returns `[]`                 | Every group                  | `ValueError`                              |
+| The number of colors is a `float` or a `str`  | `TypeError`                  | Accepted through `int()`     | `TypeError`                               |
+| The number of colors is a positional argument | Accepted                     | Accepted                     | `TypeError`                               |
+| A path or a file object                       | Accepted                     | Accepted                     | `TypeError` with a hint                   |
+| The format is unknown or has no decoder       | `PIL.UnidentifiedImageError` | `PIL.UnidentifiedImageError` | `UnsupportedFormatError` (a `ValueError`) |
+| The file is damaged                           | `OSError`                    | `OSError`                    | `ImageDecodeError` (a `ValueError`)       |
+| A large image on Windows                      | `OverflowError`              | No error                     | No error                                  |
+
+- **Large images.** `extract_palette` rejects an image with more than
+  268,435,456 pixels with `ImageLimitError`. Change the limit with
+  `decode=ai.DecodeOptions(max_pixels=...)`. Pillow warns at 89,478,485
+  pixels and raises `DecompressionBombError` at two times this number.
+
+See [Errors](../../api/image#errors) for all errors.

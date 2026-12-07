@@ -1,0 +1,532 @@
+# Migrate from gifenc
+
+[gifenc](https://github.com/mattdesl/gifenc) encodes GIF files in
+JavaScript. It also has the color tools that a GIF file needs: `quantize`
+builds a palette of 256 or fewer colors, `applyPalette` maps the pixels to
+palette indices, and `prequantize`, the `nearestColor` functions, and
+`snapColorsToPalette` help with these steps. The palette functions of
+`@swc/anyfiles-image` replace the color tools in native code. They do not
+encode GIF files, so keep `GIFEncoder` of gifenc to write the file.
+
+- The algorithm `'pnn'` is `quantize` of gifenc 1.0.3. With
+  `preset: 'gifenc'`, the palette has the same colors, in the same order, as
+  the palette of gifenc for the same pixels. See
+  [Palette algorithms](../../api/image#palette-algorithms).
+- `applyPalette` maps each pixel to the nearest palette color. gifenc keeps
+  one result for each bin of similar colors, so its indices differ for some
+  pixels. See [The remap](#the-remap).
+- One [`quantize`](../../api/image#quantize) call builds the palette and maps
+  the pixels.
+- `extractPalette` builds one palette from several frames. You do not join
+  the frames into one buffer.
+- The remap can dither, for example with Floyd–Steinberg. gifenc has no
+  dithering.
+- The asynchronous functions run on the libuv thread pool, so you do not
+  need web workers to quantize frames in parallel.
+
+See [Palettes and quantization](../../api/image#palettes-and-quantization)
+in the image API reference for the full API. To migrate from image-q, read
+[Migrate from image-q](./migrate-from-image-q).
+
+## Before you migrate
+
+`@swc/anyfiles-image` does not do all of the tasks of gifenc. Keep gifenc
+for these tasks:
+
+- **GIF encoding.** `GIFEncoder`, `writeFrame`, `finish`, and `bytes` have no
+  replacement. Use the results of this package as the inputs of
+  `writeFrame`, as the examples on this page do.
+- **Browsers.** gifenc runs in browsers and web workers. `@swc/anyfiles-image`
+  is a package for Node.js. Canvas and image elements are not valid inputs.
+  The RGBA data of `getImageData` is valid as a raw image
+  `{ width, height, data }`.
+- **A custom distance function.** The `nearestColor` functions of gifenc take
+  a `distanceFn`. `nearestColorSync` takes the name of a formula, for example
+  `'euclidean'`. It does not take a function.
+- **The indices of gifenc.** No option gives the same indices as
+  `applyPalette` of gifenc. The palette is the same, but the remap is
+  different. See [The remap](#the-remap).
+- **Other pixel orders.** The data must be RGBA. Swap BGRA or ARGB data
+  first.
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-image
+```
+
+`@swc/anyfiles-image` requires Node.js 18 or later.
+
+## Quantize one frame
+
+With gifenc:
+
+```js
+import { GIFEncoder, applyPalette, quantize } from 'gifenc'
+
+const gif = GIFEncoder()
+const palette = quantize(data, 256)
+const index = applyPalette(data, palette)
+gif.writeFrame(index, width, height, { palette })
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+import { GIFEncoder } from 'gifenc'
+import { quantizeSync } from '@swc/anyfiles-image'
+
+const gif = GIFEncoder()
+const result = quantizeSync({ width, height, data }, { preset: 'gifenc' })
+gif.writeFrame(result.data, width, height, { palette: result.palette.map((c) => c.rgb) })
+```
+
+Both packages have a function with the name `quantize`, and the functions do
+different work. Import them with other names when a file uses both:
+`import { quantize as quantizePalette } from 'gifenc'`.
+
+The differences:
+
+- **Input.** gifenc takes a bare `Uint8Array` or `Uint8ClampedArray` of RGBA
+  data. This package takes a raw image `{ width, height, data }`, or an
+  encoded file, for example the bytes of a PNG file. Do not give the bare
+  data: the functions read a `Uint8Array` as an encoded file. A subarray
+  view is valid as `data`: you do not copy it first.
+- **Result.** `quantize` returns an indexed image. `data` has one palette
+  index for each pixel, and `palette` has
+  [`PaletteColor`](../../api/image#palettecolor) objects. gifenc palettes are
+  arrays: write `palette.map((c) => c.rgb)`, or `c.rgba` for a palette with
+  alpha. See [`IndexedImage`](../../api/image#indexedimage).
+- **Order.** With the preset, the palette is in the order of gifenc: the
+  order of the bins. Without a preset, `quantize` sorts the palette.
+
+## Transparency
+
+With gifenc:
+
+```js
+const palette = quantize(data, 256, { format: 'rgba4444', oneBitAlpha: true })
+const index = applyPalette(data, palette, 'rgba4444')
+const transparentIndex = palette.findIndex((c) => c[3] === 0)
+gif.writeFrame(index, width, height, {
+  palette,
+  transparent: transparentIndex !== -1,
+  transparentIndex,
+})
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+const result = quantizeSync(image, {
+  preset: 'gifenc',
+  alpha: true,
+  algorithm: { name: 'pnn', oneBitAlpha: true },
+  posterize: { oneBitAlpha: true },
+  clearTransparent: true,
+})
+const palette = result.palette.map((c) => c.rgba)
+const transparentIndex = palette.findIndex((c) => c[3] === 0)
+gif.writeFrame(result.data, width, height, {
+  palette,
+  transparent: transparentIndex !== -1,
+  transparentIndex,
+})
+```
+
+The options:
+
+- `alpha: true` is `format: 'rgba4444'`. With alpha, the bins are always the
+  bins of `'rgba4444'`.
+- `oneBitAlpha` in the algorithm object is the option of gifenc `quantize`.
+  It makes the alpha of each palette color 0 or 255.
+- `posterize: { oneBitAlpha: true }` makes the alpha of each pixel 0 or 255
+  before the palette and the remap. Without it, the remap compares the full
+  alpha of a pixel with the palette, as gifenc does, so a pixel with alpha
+  near 128 can map to the wrong side.
+- `clearTransparent: true` treats every pixel with alpha 0 as
+  `(0, 0, 0, 0)`. The r, g, and b that a transparent pixel hides then do not
+  make palette colors, and the pixel maps to the transparent entry. The
+  preset sets `clearTransparent: false`, and `quantize` uses the value for
+  the remap too, so pass `true`.
+
+For the palette of gifenc, leave out `posterize` and `clearTransparent`. The
+indices still differ for some pixels. See [The remap](#the-remap).
+
+gifenc has two options with "alpha" in the name that do other work:
+
+- `clearAlpha: true`, the default of gifenc, makes each palette color with
+  alpha at or below `clearAlphaThreshold` the color `clearAlphaColor` with
+  alpha 0. This step is always on with `alpha: true`. Its options are
+  `clearAlphaThreshold` and `clearAlphaColor` in the algorithm object. There
+  is no option to turn it off.
+- Programs pass `clearAlpha: false` to keep the transparent pixels
+  transparent when they hide other colors. Pass `clearTransparent: true` for
+  this. `clearAlpha` is not an option of this package. TypeScript rejects it
+  in an object literal, and JavaScript ignores it, as every unknown option
+  name.
+
+## One palette for all frames
+
+With gifenc:
+
+```js
+const all = new Uint8ClampedArray(frames.length * frames[0].length)
+frames.forEach((frame, i) => all.set(frame, i * frame.length))
+const palette = quantize(all, 256)
+frames.forEach((frame, i) => {
+  gif.writeFrame(applyPalette(frame, palette), width, height, { palette: i === 0 ? palette : undefined })
+})
+```
+
+With `@swc/anyfiles-image`:
+
+```js
+import { applyPaletteSync, extractPaletteSync } from '@swc/anyfiles-image'
+
+const images = frames.map((frame) => ({ width, height, data: frame }))
+const palette = extractPaletteSync(images, { preset: 'gifenc' }).map((c) => c.rgb)
+images.forEach((image, i) => {
+  const index = applyPaletteSync(image, palette).data
+  gif.writeFrame(index, width, height, { palette: i === 0 ? palette : undefined })
+})
+```
+
+[`extractPalette`](../../api/image#extractpalette) puts the samples of all
+images into one histogram. The images can have different sizes.
+[`applyPalette`](../../api/image#applypalette) returns an indexed image by
+default, and `data` has the indices.
+
+With one-bit transparency:
+
+```js
+import { applyPalette, extractPalette } from '@swc/anyfiles-image'
+
+const posterize = { oneBitAlpha: true }
+const shared = await extractPalette(images, {
+  preset: 'gifenc',
+  alpha: true,
+  clearTransparent: true,
+  posterize,
+  algorithm: { name: 'pnn', oneBitAlpha: true },
+})
+const palette = shared.map((c) => c.rgba)
+const transparentIndex = palette.findIndex((c) => c[3] === 0)
+for (const [i, image] of images.entries()) {
+  // clearTransparent defaults to true here: the palette has a color with alpha 0.
+  const { data } = await applyPalette(image, palette, { posterize })
+  gif.writeFrame(data, image.width, image.height, {
+    palette: i === 0 ? palette : undefined,
+    transparent: transparentIndex !== -1,
+    transparentIndex,
+  })
+}
+```
+
+Do not pass `preset: 'gifenc'` to `applyPalette` here. The preset sets
+`clearTransparent: false`.
+
+To keep one entry free for transparency, as p5.js does, build 255 colors and
+add the entry:
+
+```js
+const palette = extractPaletteSync(images, {
+  preset: 'gifenc',
+  colors: 255,
+  alpha: true,
+  algorithm: { name: 'pnn', oneBitAlpha: true },
+}).map((c) => c.rgba)
+palette.push([0, 0, 0, 0])
+```
+
+## A reserved transparent index
+
+Some programs build a palette of opaque colors, and then map each pixel
+with alpha below a threshold `T` to a reserved transparent index:
+
+```js
+const colors = quantize(opaquePixels, 255)
+for (let p = 0; p < width * height; p++) {
+  if (data[p * 4 + 3] < 128) index[p] = 0
+  else index[p] = nearestColorIndex(colors, [data[p * 4], data[p * 4 + 1], data[p * 4 + 2]]) + 1
+}
+gif.writeFrame(index, width, height, { palette: [[0, 0, 0], ...colors], transparent: true, transparentIndex: 0 })
+```
+
+With `@swc/anyfiles-image`, one `applyPaletteSync` call does the loop:
+
+```js
+const T = 128
+const opaque = extractPaletteSync(image, { preset: 'gifenc', colors: 255, minAlpha: T }).map((c) => c.rgb)
+const palette = [[0, 0, 0, 0], ...opaque]
+const index = applyPaletteSync(image, palette, { posterize: { oneBitAlpha: T - 1 } }).data
+gif.writeFrame(index, width, height, { palette, transparent: true, transparentIndex: 0 })
+```
+
+Do these steps, or some pixels get the wrong transparency with no error:
+
+- Write the reserved entry as `[0, 0, 0, 0]`, not `[0, 0, 0]`. An opaque
+  entry gets no transparent pixels, and `clearTransparent` is then `false`
+  by default.
+- For code that checks `alpha < T`, pass `posterize: { oneBitAlpha: T - 1 }`.
+  For `T = 1`, pass `oneBitAlpha: 0`: 0 is a real threshold here, and gifenc
+  reads 0 as off.
+- Do not pass `preset: 'gifenc'` to `applyPalette`, or also pass
+  `clearTransparent: true`. The preset sets `clearTransparent: false`.
+
+`minAlpha: T` skips the pixels with alpha below `T` when the palette is
+built, so you do not collect the opaque pixels yourself. A program that
+takes only every N-th opaque pixel can pass `step: N`. The sample is then
+similar, but not the same, because `step` counts every pixel before
+`minAlpha` skips any.
+
+## Prequantize
+
+With gifenc, `prequantize` changes the data in place before `quantize` and
+before each `applyPalette`:
+
+```js
+prequantize(data, { roundRGB: 8 })
+const palette = quantize(data, 64, { format: 'rgb444', useSqrt: false })
+for (const frame of frames) {
+  prequantize(frame, { roundRGB: 8 })
+  gif.writeFrame(applyPalette(frame, palette, 'rgb444'), width, height, { palette })
+}
+```
+
+With `@swc/anyfiles-image`, pass the same `posterize` option to each call.
+Your data does not change:
+
+```js
+const posterize = { rgb: 8, alpha: 10 }
+const palette = extractPaletteSync(images, {
+  preset: 'gifenc',
+  algorithm: { name: 'pnn', bins: 'rgb444', sqrt: false },
+  colors: 64,
+  posterize,
+}).map((c) => c.rgb)
+for (const image of images) {
+  gif.writeFrame(applyPaletteSync(image, palette, { posterize }).data, width, height, { palette })
+}
+```
+
+The defaults of `posterize` are 1 (no change), and the defaults of
+`prequantize` are `roundRGB: 5` and `roundAlpha: 10`. So `prequantize(data)`
+is `posterize: { rgb: 5, alpha: 10 }`. Pass both steps.
+
+`posterize` rounds each channel to a multiple of the step and clamps it to
+255. gifenc does not clamp. A value that rounds above 255 changes the next
+channel. For alpha there is no next channel, so gifenc drops the overflow:
+with the default step 10 and no `oneBitAlpha`, alpha 255 becomes 4. The
+alpha step comes before `oneBitAlpha`, as in gifenc. See
+[Sample options](../../api/image#sample-options).
+
+## Find the nearest color
+
+| gifenc                                                   | `@swc/anyfiles-image`                                       |
+| -------------------------------------------------------- | ------------------------------------------------------------ |
+| `nearestColorIndex(palette, color)`                      | `nearestColorSync(palette, color).index`                     |
+| `nearestColor(palette, color)`                           | `palette[nearestColorSync(palette, color).index]`            |
+| `nearestColorIndexWithDistance(palette, color)`          | `nearestColorSync(palette, color)`, which returns `{ index, distance }` |
+| `Math.sqrt(distance) <= 5`, or `distance <= 5 ** 2`      | `distance <= 5`                                              |
+| A custom `distanceFn`                                    | The `distance` option, with a formula name                   |
+
+[`nearestColorSync`](../../api/image#nearestcolorsync) gives the distance,
+not its square. gifenc gives the squared distance, so remove `Math.sqrt`, or
+compare with the threshold and not with its square. A tie goes to the lowest
+index, as in gifenc.
+
+gifenc compares only the channels of the color: an `[r, g, b]` color ignores
+the alpha of an RGBA palette. `nearestColorSync` gives a color with 3
+channels the alpha 255, and the distance always includes the alpha. For the
+result of gifenc with an RGBA palette, give the palette as
+`palette.map((c) => c.slice(0, 3))`, or `.map((c) => c.rgb)` for
+`PaletteColor` objects.
+
+Each `nearestColorSync` call converts the whole palette. For a lookup for
+each pixel, for example in your own ordered dither, change a copy of the
+pixels and call `applyPaletteSync` one time. It finds the nearest color of
+each distinct RGBA value one time:
+
+```js
+const copy = new Uint8ClampedArray(image.data)
+for (let y = 0; y < height; y++) {
+  for (let x = 0; x < width; x++) {
+    const offset = BAYER[(y % 8) * 8 + (x % 8)] // your threshold map
+    const i = (y * width + x) * 4
+    copy[i] += offset
+    copy[i + 1] += offset
+    copy[i + 2] += offset
+  }
+}
+const index = applyPaletteSync({ width, height, data: copy }, palette).data
+```
+
+`snapColorsToPalette(palette, knownColors, 5)` has no replacement function.
+It works on arrays, so you can keep it for the `rgb` arrays of the palette.
+For palettes and known colors with 3 channels, this loop does the same:
+
+```js
+const original = palette.map((c) => c.slice())
+for (const known of knownColors) {
+  const { index, distance } = nearestColorSync(original, known)
+  if (distance > 0 && distance <= 5) palette[index] = known.slice()
+}
+```
+
+## Dithering
+
+gifenc has no dithering. Pass `dither` to `quantize` or `applyPalette`:
+
+```js
+const result = quantizeSync(image, { preset: 'gifenc', dither: 'floyd-steinberg' })
+```
+
+The kernels scan the rows in alternate directions by default. For a
+Floyd–Steinberg loop that scans each row from left to right, pass
+`dither: { kernel: 'floyd-steinberg', serpentine: false }`. See
+[Dithering](../../api/image#dithering).
+
+## Many frames in parallel
+
+gifenc runs on the main thread, so programs use a pool of web workers. The
+asynchronous functions of this package run on the libuv thread pool:
+
+```js
+import { quantize } from '@swc/anyfiles-image'
+
+const results = await Promise.all(
+  frames.map((frame) => quantize({ width, height, data: frame }, { preset: 'gifenc' })),
+)
+for (const result of results) {
+  gif.writeFrame(result.data, width, height, { palette: result.palette.map((c) => c.rgb) })
+}
+```
+
+Each call uses one thread. The pool has 4 threads by default; set
+`UV_THREADPOOL_SIZE` for more. The asynchronous functions copy their input
+buffers first, so you can reuse a buffer after the call. For many large
+frames, the `Sync` forms in a worker thread do not copy. See
+[Asynchronous calls and threads](../../api/image#asynchronous-calls-and-threads).
+
+## Options of gifenc quantize
+
+| gifenc `quantize(rgba, maxColors, options)`  | `@swc/anyfiles-image`                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------- |
+| `maxColors`                                  | `colors`. The preset sets 256                                             |
+| `format: 'rgb565'` (default)                 | The default                                                               |
+| `format: 'rgb444'`                           | `algorithm: { name: 'pnn', bins: 'rgb444' }`                              |
+| `format: 'rgba4444'`                         | `alpha: true`                                                             |
+| `useSqrt: false`                             | `algorithm: { name: 'pnn', sqrt: false }`                                 |
+| `oneBitAlpha: true` or a threshold           | `algorithm: { name: 'pnn', oneBitAlpha }`, with `alpha: true`             |
+| `oneBitAlpha: 0`                             | Leave it out: gifenc reads 0 as off, and this package as a threshold      |
+| `clearAlpha: true` (default)                 | Always on with `alpha: true`                                              |
+| `clearAlpha: false`                          | `clearTransparent: true`; see [Transparency](#transparency)               |
+| `clearAlphaThreshold`, `clearAlphaColor`     | The same names in the algorithm object, with `alpha: true`                |
+
+The options of the algorithm object that need `alpha: true` fail with
+`ERR_INVALID_ARG_VALUE` without it, also `bins: 'rgb444'` with alpha.
+`null`, `undefined`, `false`, and a value equal to the default never fail.
+`bins: 'rgb565'` is ignored with alpha. So code that selects the format at run
+time can convert the options of gifenc in one function:
+
+```js
+function fromGifenc(maxColors, { format = 'rgb565', oneBitAlpha = false, clearAlpha = true, clearAlphaThreshold = 0, clearAlphaColor = 0, useSqrt = true } = {}) {
+  const alpha = format === 'rgba4444'
+  return {
+    preset: 'gifenc',
+    colors: maxColors,
+    alpha,
+    // gifenc users who pass clearAlpha: false want the transparent pixels to stay transparent.
+    clearTransparent: alpha && clearAlpha === false ? true : undefined,
+    algorithm: {
+      name: 'pnn',
+      bins: format === 'rgb444' ? 'rgb444' : 'rgb565',
+      sqrt: useSqrt,
+      oneBitAlpha: alpha && oneBitAlpha !== 0 ? oneBitAlpha : null,
+      clearAlphaThreshold: alpha ? clearAlphaThreshold : null,
+      clearAlphaColor: alpha ? clearAlphaColor : null,
+    },
+  }
+}
+```
+
+## The remap
+
+gifenc `applyPalette` finds the nearest color for one pixel of each bin of
+similar colors, and gives the same index to every pixel of the bin. So two
+different colors in one bin get the same index, and a color can get an index
+that is not the nearest. Users of gifenc report this as flicker between
+frames ([gifenc issue 13](https://github.com/mattdesl/gifenc/issues/13)).
+`applyPalette` of this package finds the nearest color of each RGBA value
+exactly. So with the same palette, some pixels get other indices than in
+gifenc, and the GIF file is not byte-for-byte the file of gifenc. The
+`format` argument of gifenc `applyPalette` has no replacement, because there
+are no bins.
+
+The distance includes the alpha. With an opaque palette, the alpha adds the
+same amount to the distance of each color, so it does not change the result.
+See [Remapping](../../api/image#remapping).
+
+## API mapping
+
+| gifenc                                         | `@swc/anyfiles-image`                                                         |
+| ---------------------------------------------- | ------------------------------------------------------------------------------ |
+| `quantize(rgba, maxColors, options)`           | `extractPaletteSync(image, { preset: 'gifenc', colors: maxColors })`, then `.map((c) => c.rgb)` |
+| `quantize` and then `applyPalette`             | `quantizeSync(image, { preset: 'gifenc' })`                                    |
+| `quantize` of a joined buffer of frames        | `extractPaletteSync(images, { preset: 'gifenc' })`                             |
+| `applyPalette(rgba, palette, format)`          | `applyPaletteSync(image, palette).data`                                        |
+| `prequantize(rgba, { roundRGB, roundAlpha, oneBitAlpha })` | `posterize: { rgb, alpha, oneBitAlpha }` in each call                |
+| `nearestColorIndex`, `nearestColor`            | `nearestColorSync`; see [Find the nearest color](#find-the-nearest-color)      |
+| `nearestColorIndexWithDistance`                | `nearestColorSync`, with the distance and not its square                       |
+| `snapColorsToPalette`                          | Keep it, or the loop in [Find the nearest color](#find-the-nearest-color)      |
+| A palette entry `[r, g, b]` or `[r, g, b, a]`  | `color.rgb` or `color.rgba`                                                    |
+| A palette as `number[][]` input                | The same arrays                                                                |
+| `GIFEncoder`                                   | Keep gifenc                                                                    |
+
+The functions accept palettes of `[r, g, b]` or `[r, g, b, a]` arrays as
+gifenc returns them. Each channel must be an integer from 0 to 255.
+
+## Differences
+
+- **Preset.** `preset: 'gifenc'` sets `algorithm: 'pnn'`, `colors: 256`,
+  `minAlpha: 0`, `clearTransparent: false`, `alpha: false`, `sort: 'none'`,
+  and `distance: 'euclidean'`. It also sets
+  `decode: { orientation: 'ignore' }`. An option that you set replaces the
+  value of the preset. See [Presets](../../api/image#presets).
+- **Defaults without a preset.** Without the preset, the algorithm is
+  `'wu'`, not `'pnn'`. `extractPalette` builds 10 colors, skips the pixels
+  with alpha below 125, and sorts the colors by population. `quantize`
+  quantizes the alpha and sorts the colors with alpha below 255 first.
+  Keep the preset for the palette of gifenc.
+- **Number of colors.** `'pnn'` builds up to `colors` colors, and at most
+  one color for each non-empty bin. A value of `colors` above the number of
+  bins does not fail; the palette has fewer colors. The indexed output, which
+  GIF needs, accepts at most 256 colors. `population` of each color is the
+  number of pixels that it represents.
+- **Images with few colors.** Without a preset, `quantize` keeps the colors
+  of an image that has `colors` or fewer colors. The preset turns this off
+  and gives the palette of gifenc. See [Quality](../../api/image#quality).
+- **Pixels.** The palettes are equal only for the same pixels. When you give
+  an encoded file instead of the pixels that you give to gifenc, the decoder
+  can give other pixels, for example in a file with an ICC profile or 16-bit
+  samples. See
+  [Decoders of other packages](../../api/image#decoders-of-other-packages).
+- **Empty results.** When no pixel passes the sample options, for example
+  with `minAlpha` on a fully transparent frame, `extractPalette` returns an
+  empty array. `quantize` then uses a palette of one color, `(0, 0, 0)`, or
+  `(0, 0, 0, 0)` with alpha, so it gives a valid result.
+- **Errors.** gifenc throws an `Error` with a message. This package throws
+  errors with a `code`:
+
+| Condition                                                               | gifenc                                          | `code`                  |
+| ----------------------------------------------------------------------- | ----------------------------------------------- | ----------------------- |
+| The input is not a `Uint8Array` or a raw image                          | `quantize() expected RGBA Uint8Array data`      | `ERR_INVALID_ARG_TYPE`  |
+| The input is bare RGBA data, not a raw image                            | Valid                                           | An error of `decode`, for example `ERR_UNSUPPORTED_FORMAT` |
+| The data length does not match the size                                 | No check                                        | `ERR_INVALID_IMAGE`     |
+| The palette has more than 256 colors for indexed output                 | `applyPalette() only works with 256 colors or less` | `ERR_INVALID_ARG_VALUE` |
+| The palette is empty, or a channel is not an integer from 0 to 255      | No check                                        | `ERR_INVALID_ARG_VALUE` |
+| An alpha option without `alpha: true`, or `bins: 'rgb444'` with alpha   | Ignored                                         | `ERR_INVALID_ARG_VALUE` |
+| An encoded input cannot be decoded                                      | Not applicable                                  | As `decode`; with `index` for an array of images |
+
+See [Errors](../../api/image#errors).

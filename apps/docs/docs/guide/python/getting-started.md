@@ -75,4 +75,10 @@ if result.diff_pixels > 0 and result.diff_encoded is not None:
 - If you merge, split, or rotate PDF pages with pypdf or PyMuPDF, read
   [Migrate from pypdf](./migrate-from-pypdf) or
   [Migrate from PyMuPDF](./migrate-from-pymupdf).
+- If you extract palettes or reduce colors with Pillow, colorthief,
+  colorgram.py, extcolors, or imagequant, read
+  [Migrate from Pillow quantize](./migrate-from-pillow-quantize),
+  [Migrate from colorthief](./migrate-from-colorthief),
+  [Migrate from colorgram.py and extcolors](./migrate-from-colorgram-and-extcolors),
+  or [Migrate from imagequant](./migrate-from-imagequant).
 - Read [Development](../development) to build anyfiles from source.

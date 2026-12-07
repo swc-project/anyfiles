@@ -1,0 +1,636 @@
+# Migrate from Pillow quantize
+
+Python code often reduces the colors of an image with
+[Pillow](https://python-pillow.github.io/): `Image.quantize`,
+`convert("P")`, `getcolors`, and `remap_palette`. `anyfiles-image` has
+functions for the same tasks:
+
+- [`quantize`](../../api/image#quantize) builds a palette and maps the pixels
+  to it. With `preset="pillow"`, it uses the median cut, maximum coverage,
+  and fast octree methods of Pillow 13 `Image.quantize`, with the defaults
+  and the pixel mapping of Pillow. For the same pixels, the palette and the
+  indices are those of `Image.quantize(colors)`.
+- [`apply_palette`](../../api/image#applypalette) maps an image to a
+  palette that you give, for example a game palette or the Pillow WEB
+  palette.
+- [`extract_palette`](../../api/image#extractpalette) returns only the
+  palette, with the number of pixels of each color. With
+  `algorithm="exact"`, it counts the colors as `getcolors` does.
+- [`remap_palette`](../../api/image#remappalettesync) reorders a palette as
+  Pillow `remap_palette` does.
+- The functions decode the file themselves and return an
+  [`IndexedImage`](../../api/image#indexedimage). `encode` writes it as an
+  indexed PNG file in palette order. You do not need Pillow to read or write
+  the file.
+- The functions release the GIL, so Python threads can quantize files in
+  parallel.
+
+The dithered pixels are not the pixels of Pillow. See
+[Differences](#differences).
+
+See [Palettes and quantization](../../api/image#palettes-and-quantization) in
+the image API reference for the full API. For the quality limits of
+`Image.Quantize.LIBIMAGEQUANT` and the `imagequant` package, read
+[Migrate from imagequant](./migrate-from-imagequant).
+
+## Before you migrate
+
+`anyfiles-image` does not do all of the palette tasks of Pillow. Keep Pillow
+for these tasks:
+
+- **`Image.Quantize.LIBIMAGEQUANT`.** libimagequant is GPL-3.0, and this
+  package does not reproduce it. `quantize` has its own quality limits. See
+  [Migrate from imagequant](./migrate-from-imagequant).
+- **The palette or the indices of an indexed file.** `decode` returns RGBA
+  pixels. It does not return the palette or the indices of an indexed PNG
+  file, so you cannot edit the palette of an opened `P` image. Open the file
+  with Pillow and make an `IndexedImage` from it. See
+  [Use Pillow images](#use-pillow-images).
+- **GIF files.** The package does not encode GIF files. It writes indexed
+  PNG files.
+- **Pillow `Image` objects.** The functions take an encoded file or a
+  `RawImage`, and return an `IndexedImage`, a `RawImage`, or an encoded
+  file. Convert Pillow images with the functions in
+  [Use Pillow images](#use-pillow-images).
+- **Other palette tools.** `ImagePalette.negative`, `sepia`, `wedge`, palette
+  files, `ImageOps.posterize`, `convert("PA")`, and
+  `remap_palette(dest_map, source_palette)` have no replacement.
+  `remap_palette` takes only an `IndexedImage`, not an `L` image.
+- **The dither of `convert("1")` for color images.** Pillow converts the
+  image to gray first and dithers the gray values. The package has no gray
+  conversion. For a gray file, see the `convert("1")` rows of the
+  [API mapping](#api-mapping).
+- **The exact dithered pixels of Pillow.** See [Differences](#differences).
+
+`decode` reads PNG and JPEG files. For other formats, decode the file with
+Pillow and give the pixels as a raw image.
+
+Install the package:
+
+```sh
+pip install anyfiles-image
+```
+
+## Reduce the colors of a file
+
+With Pillow:
+
+```python
+from PIL import Image
+
+Image.open("photo.png").quantize(16).save("small.png")
+```
+
+With `anyfiles-image`:
+
+```python
+from pathlib import Path
+
+import anyfiles_image as ai
+
+png = Path("photo.png").read_bytes()
+small = ai.quantize(png, preset="pillow", colors=16, output=ai.PngEncodeOptions())
+Path("small.png").write_bytes(small)
+```
+
+The PNG file is indexed and keeps the palette order. It has a `tRNS` chunk
+when a palette color has alpha.
+
+`convert("P", palette=Image.Palette.ADAPTIVE, colors=16)` does the same as
+`quantize(16)` in Pillow, so it has the same migration.
+
+Without `output`, `quantize` returns an `IndexedImage`. `q.palette` is a list
+of [`PaletteColor`](../../api/image#palettecolor) objects, and `q.data` has
+one palette index for each pixel. `population` is the number of pixels of
+the result that use the color.
+
+### What the preset sets
+
+`preset="pillow"` changes only the defaults. An option that you set replaces
+the value of the preset.
+
+| Option                     | Value of the preset                                  | Pillow behavior                                    |
+| -------------------------- | ---------------------------------------------------- | -------------------------------------------------- |
+| `algorithm`                | `"median-cut"`, or `"octree"` when `alpha` is `True` | `method=None`: median cut, or fast octree for RGBA |
+| `colors`                   | 256                                                  | `colors=256`                                       |
+| `alpha`                    | `True` for an RGBA file; see below                   | The mode of the opened image                       |
+| `min_alpha`                | 0                                                    | Every pixel counts                                 |
+| `clear_transparent`        | `False`                                              | The r, g, b of a transparent pixel stay            |
+| `sort`                     | `"none"`                                             | The palette order of the method                    |
+| `mapping` (`quantize`)     | `"algorithm"`                                        | The method maps the pixels                         |
+| `dither` (`apply_palette`) | `"floyd-steinberg"`                                  | The default of `quantize(palette=...)`             |
+| `decode.orientation`       | `"ignore"` when `decode` does not set `orientation`  | Pillow does not apply the EXIF orientation         |
+
+The preset also turns off the rule that keeps an image with few colors
+unchanged (see [Quality](../../api/image#quality)), so the method of Pillow
+always builds the palette. See [Presets](../../api/image#presets) for all
+the presets.
+
+### The `alpha` choice
+
+Pillow uses fast octree with alpha for an RGBA image and median cut for the
+other modes. The preset does the same from the input:
+
+- `alpha` is `True` when the input is an encoded file or the result of
+  `decode` (a `DecodedImage`) whose PNG color type is `"rgba"` (Pillow mode
+  RGBA).
+- `alpha` is `False` for the color types `"gray"`, `"gray-alpha"`, `"rgb"`,
+  and `"indexed"`, also with a `tRNS` chunk (Pillow modes L, LA, RGB, and
+  P), and for a `RawImage`.
+- For several inputs, `alpha` is `True` only when every input is `"rgba"`.
+- When you set `algorithm="median-cut"` or `"max-coverage"`, the preset's
+  `alpha` is `False`, because these methods do not support alpha.
+
+Code that calls `convert("RGB")` before `quantize` or
+`convert("P", palette=ADAPTIVE)` maps to `alpha=False`:
+
+```python
+# Pillow: Image.open("photo.png").convert("RGB").quantize(16)
+q = ai.quantize(png, preset="pillow", alpha=False, colors=16)
+```
+
+After `resize` or `crop`, the image is a `RawImage`, so the preset gives
+`alpha=False`. Pass the color type of the file:
+
+```python
+img = ai.decode(png)
+small = ai.resize(img, width=64)
+rgba = isinstance(img.info, ai.PngInfo) and img.info.color_type == "rgba"
+q = ai.quantize(small, preset="pillow", alpha=rgba, colors=16)
+```
+
+### Dithering
+
+`quantize()` without `palette`, `convert("P", palette=ADAPTIVE)`, and
+`convert("P")` of an RGBA image ignore `dither` in Pillow. Leave it out. With
+the preset, a literal `dither="floyd-steinberg"` changes the mapping to
+`"nearest"` and dithers, which Pillow does not do. `dither="none"` is always
+valid, so `quantize(16, dither=Image.Dither.NONE)` maps to
+`ai.quantize(png, preset="pillow", colors=16, dither="none")`.
+
+To build a palette and then dither with it, Pillow code calls `quantize`
+twice. Pass `dither` to one `quantize` call:
+
+```python
+# Pillow: rgb.quantize(palette=rgb.quantize(16), dither=Image.Dither.FLOYDSTEINBERG)
+q = ai.quantize(png, preset="pillow", alpha=False, colors=16, dither="floyd-steinberg")
+```
+
+See [Dithering](../../api/image#dithering) for the kernels and their options.
+
+## Select the method
+
+With Pillow:
+
+```python
+q = im.quantize(colors=8, method=Image.Quantize.MAXCOVERAGE, kmeans=8, dither=Image.Dither.NONE)
+```
+
+With `anyfiles-image`:
+
+```python
+q = ai.quantize(png, preset="pillow", colors=8, algorithm="max-coverage", kmeans=8)
+```
+
+| Pillow `method`                    | `algorithm`               |
+| ---------------------------------- | ------------------------- |
+| `None`                             | Leave it out (the preset) |
+| `Image.Quantize.MEDIANCUT` (0)     | `"median-cut"`            |
+| `Image.Quantize.MAXCOVERAGE` (1)   | `"max-coverage"`          |
+| `Image.Quantize.FASTOCTREE` (2)    | `"octree"`                |
+| `Image.Quantize.LIBIMAGEQUANT` (3) | No replacement            |
+
+The number of palette colors is the number of Pillow:
+
+- Median cut returns up to `colors` colors.
+- Maximum coverage returns `colors` colors, and some can be duplicates.
+- Octree returns `colors` colors. It pads the palette with `(0, 0, 0, 255)`,
+  or with `(0, 0, 0, 0)` with alpha. With alpha, octree first gives every
+  pixel with alpha 0 the r, g, and b of the first pixel with alpha 0, as
+  Pillow does.
+
+To count the colors that the pixels use, as
+`len(im.quantize(n, method=FASTOCTREE).getcolors())`, count the colors with a
+population:
+
+```python
+q = ai.quantize(png, preset="pillow", colors=n, algorithm="octree")
+used = sum(1 for c in q.palette if c.population > 0)
+```
+
+`kmeans` has the meaning of Pillow: 0 does not refine the palette, and N
+repeats until N - 1 or fewer pixels change their color. Octree ignores it, as
+in Pillow. A negative `kmeans` raises `ValueError` and a float raises
+`TypeError`, as in Pillow. See
+[Palette algorithms](../../api/image#palette-algorithms).
+
+### The palette only
+
+`extract_palette` builds the same palette and does not map the pixels.
+`PaletteColor` is a sequence of `(r, g, b)`, so NumPy makes an array of the
+shape `(n, 3)`:
+
+```python
+import numpy as np
+
+# Pillow: np.array(im.quantize(k, method=0, kmeans=k).getpalette()[: k * 3]).reshape(-1, 3)
+centroids = np.array(ai.extract_palette(png, preset="pillow", algorithm="median-cut", colors=k, kmeans=k))
+```
+
+For the dominant color, take the color with the largest population:
+
+```python
+# Pillow:
+# p = im.convert("RGB").convert("P", palette=Image.Palette.ADAPTIVE, colors=5)
+# count, index = max(p.getcolors())
+# dominant = tuple(p.getpalette()[index * 3 : index * 3 + 3])
+q = ai.quantize(png, preset="pillow", alpha=False, colors=5)
+dominant = max(q.palette, key=lambda c: c.population).rgb
+```
+
+## Convert files of any mode
+
+`convert("P")` with no other argument does different things for each mode:
+
+- RGBA: fast octree with 256 colors. Pillow ignores `palette` and `dither`.
+- RGB: the WEB palette with Floyd–Steinberg dithering.
+- L, LA, and 1: a palette of 256 grays, where the index is the gray value,
+  with no dithering. The alpha is dropped.
+- P: a copy of the image.
+
+Read the color type of the file once, and use one call for each case:
+
+```python
+GRAY256 = [(v, v, v) for v in range(256)]
+data = Path("in.png").read_bytes()
+info = ai.read_image_info(data)
+ct = info.color_type if isinstance(info, ai.PngInfo) else None
+if ct == "indexed":
+    out = data                                   # P: Pillow returns a copy
+elif ct == "rgba":
+    out = ai.quantize(data, preset="pillow", output=ai.PngEncodeOptions())
+elif ct in ("gray", "gray-alpha"):
+    out = ai.apply_palette(data, GRAY256, dither="none", clear_transparent=False, output=ai.PngEncodeOptions())
+else:                                            # RGB
+    out = ai.apply_palette(data, ai.WEB_PALETTE, preset="pillow", output=ai.PngEncodeOptions())
+Path("out.png").write_bytes(out)
+```
+
+`color_type` is only on `PngInfo`, so check the class first. See
+[`ImageInfo`](../../api/image#imageinfo).
+
+For an RGB or L file with a `tRNS` chunk, Pillow also writes `tRNS` for the
+index of the transparent color, and it can add an unused 227th WEB entry.
+The recipe does not. To get that result, decode the file with Pillow.
+
+## Map to a palette that you give
+
+With Pillow, the palette is an image:
+
+```python
+pal_im = Image.new("P", (1, 1))
+pal_im.putpalette([v for c in PALETTE for v in c])
+q = im.convert("RGB").quantize(palette=pal_im)                             # Floyd–Steinberg
+q = im.convert("RGB").quantize(palette=pal_im, dither=Image.Dither.NONE)   # nearest color
+```
+
+With `anyfiles-image`, the palette is a list of colors:
+
+```python
+PALETTE = [(0, 0, 0), (255, 255, 255), (255, 0, 0), (0, 0, 255)]
+q = ai.apply_palette(png, PALETTE, preset="pillow")                 # Floyd–Steinberg
+q = ai.apply_palette(png, PALETTE, preset="pillow", dither="none")  # nearest color
+```
+
+`apply_palette` keeps the order of `PALETTE`. Add
+`output=ai.PngEncodeOptions()` for an indexed PNG file, or `output="raw"` for
+RGBA pixels, as `.convert("RGB")` after `quantize` gives. Each color can be a
+tuple, a list, or a `PaletteColor`. To use a flat Pillow palette, split it:
+
+```python
+flat = pal_im.getpalette() or []
+palette = [flat[i : i + 3] for i in range(0, len(flat), 3)]
+```
+
+Without a preset, `apply_palette` applies the EXIF orientation of the file.
+Pillow does not, so pass `preset="pillow"` or
+`decode=ai.DecodeOptions(orientation="ignore")`.
+
+### The WEB palette
+
+`ai.WEB_PALETTE` has the 226 colors of the Pillow WEB palette, in Pillow's
+order. See [`webPalette`](../../api/image#webpalette).
+
+```python
+# Pillow: im.convert("RGB").convert("P")
+web = ai.apply_palette(png, ai.WEB_PALETTE, preset="pillow", output=ai.PngEncodeOptions())
+# Pillow: im.convert("RGB").convert("P", dither=Image.Dither.NONE)
+web = ai.apply_palette(png, ai.WEB_PALETTE, preset="pillow", dither="none", output=ai.PngEncodeOptions())
+```
+
+## Count colors
+
+`getcolors` counts the distinct colors of an image. `extract_palette` with
+`algorithm="exact"` counts them too, and `population` is the count. With the
+preset, the counts are the counts of `getcolors`:
+
+```python
+# Pillow: im.convert("RGBA").getcolors(im.width * im.height)
+exact = ai.extract_palette(png, preset="pillow", algorithm="exact", alpha=True, colors=2**31 - 1)
+counts = [(c.population, c.rgba) for c in exact]
+```
+
+`getcolors` returns `None` when the image has more than `maxcolors` colors.
+`extract_palette` returns at most `colors` colors, so ask for one more:
+
+```python
+# Pillow: im.convert("RGBA").getcolors(256) is not None
+few = len(ai.extract_palette(png, preset="pillow", algorithm="exact", alpha=True, colors=257)) <= 256
+```
+
+The colors are sorted by count, largest first, and equal counts keep the
+order in which the colors first appear. Pillow does not sort them. For the
+most frequent colors, ask for fewer colors:
+
+```python
+# Pillow: [c for _, c in sorted(im.convert("RGB").getcolors(im.width * im.height), reverse=True)[:10]]
+top = [c.rgb for c in ai.extract_palette(png, preset="pillow", algorithm="exact", alpha=False, colors=10)]
+```
+
+Pillow sorts equal counts by the color, so the colors with equal counts can
+be in another order.
+
+`getcolors()` of a quantized image counts the pixels of each palette index.
+The `population` of each palette color has the same count:
+
+```python
+# Pillow: q.getcolors()
+counts = [(c.population, i) for i, c in enumerate(q.palette) if c.population]
+```
+
+## Reorder the palette
+
+With Pillow:
+
+```python
+q = Image.open("photo.png").quantize(16, dither=Image.Dither.NONE)
+q.remap_palette(order).save("reordered.png")
+```
+
+With `anyfiles-image`:
+
+```python
+q = ai.quantize(png, preset="pillow", colors=16, dither="none")
+reordered = ai.remap_palette(q, order)
+Path("reordered.png").write_bytes(ai.encode(reordered, ai.PngEncodeOptions()))
+```
+
+`order` has the meaning of Pillow `dest_map`: `order[new] = old`. For
+example, these lines move black to index 0 and drop the colors that no pixel
+uses:
+
+```python
+black = next((i for i, c in enumerate(q.palette) if c.rgb == (0, 0, 0)), -1)
+order = list(range(len(q.palette)))
+if black > 0:
+    order[0], order[black] = black, 0
+q = ai.remap_palette(q, order)
+
+# Pillow: q.remap_palette([i for _, i in q.getcolors()])
+q = ai.remap_palette(q, [i for i, c in enumerate(q.palette) if c.population])
+```
+
+The rules are the rules of Pillow, with these exceptions:
+
+- An entry that is not less than the palette length is ignored only after
+  the last valid entry, so `list(range(256))` does not change the palette. In
+  another position, it raises `ValueError`. Pillow then gives indices that do
+  not match the palette.
+- A color that `order` leaves out is dropped. When a pixel uses it,
+  `remap_palette` raises `ValueError`. Pillow maps the pixel to index 0.
+- `order` has at most 256 entries. More entries raise `ValueError`.
+
+A duplicate entry repeats the color, and the pixels go to the last
+position, as in Pillow. See
+[`remapPaletteSync`](../../api/image#remappalettesync).
+
+## Use Pillow images
+
+The functions do not accept or return Pillow `Image` objects. These
+functions convert them:
+
+```python
+from PIL import Image
+
+import anyfiles_image as ai
+
+
+def pil_to_raw(im: Image.Image) -> ai.RawImage:
+    return ai.RawImage(im.width, im.height, im.convert("RGBA").tobytes())
+
+
+def indexed_to_pil(q: ai.IndexedImage) -> Image.Image:
+    p = Image.frombytes("P", (q.width, q.height), q.data)
+    if any(c.a < 255 for c in q.palette):
+        p.putpalette(q.palette_data, rawmode="RGBA")
+    else:
+        p.putpalette(bytes(v for c in q.palette for v in c.rgb))
+    return p
+```
+
+`putpalette(..., rawmode="RGBA")` makes Pillow write a `tRNS` chunk, also
+when every alpha is 255. So `indexed_to_pil` uses RGB data when the palette
+has no alpha. `q.palette_data` has r, g, b, and a for each color, the
+same values as `getpalette("RGBA")`.
+
+Use `pil_to_raw` for a format that `decode` does not read, and for one
+palette from several frames:
+
+```python
+raws = [pil_to_raw(f) for f in frames]
+palette = ai.extract_palette(raws, preset="pillow", colors=255)
+out = [indexed_to_pil(ai.apply_palette(r, palette, dither="none")) for r in raws]
+```
+
+A `RawImage` gives `alpha=False` with the preset. For an RGBA image, pass
+`alpha=im.mode == "RGBA"`.
+
+To make an `IndexedImage` from an existing `P` image, split its palette:
+
+```python
+flat = p.getpalette() or []
+palette = [flat[i : i + 3] for i in range(0, len(flat), 3)]
+indexed = ai.IndexedImage(p.width, p.height, p.tobytes(), palette)
+```
+
+The palette of `getpalette()` has no alpha. A `P` image keeps its
+transparency in `p.info["transparency"]`, so add the alpha to those entries
+yourself. An index that is not less than the palette length raises
+`InvalidImageError`.
+
+### NumPy and transparency
+
+`q.data` has one byte for each pixel, so NumPy reads it as a label map:
+
+```python
+labels = np.frombuffer(q.data, np.uint8).reshape(q.height, q.width)
+```
+
+To save a label map with a color map, make an `IndexedImage` and encode it:
+
+```python
+# Pillow:
+# img = Image.fromarray(mask).convert("P")
+# img.putpalette(colormap.flatten(), rawmode="RGBA")
+# img.save("mask.png")
+h, w = mask.shape
+palette = [tuple(c) for c in colormap.astype(np.uint8).tolist()]
+indexed = ai.IndexedImage(w, h, np.ascontiguousarray(mask, np.uint8), palette)
+Path("mask.png").write_bytes(ai.encode(indexed, ai.PngEncodeOptions()))
+```
+
+To make one palette entry transparent, as `q.save("x.png", transparency=idx)`,
+give that entry alpha 0:
+
+```python
+q = ai.quantize(png, preset="pillow", colors=16)
+palette = [ai.PaletteColor(*c.rgb, 0) if i == idx else c for i, c in enumerate(q.palette)]
+Path("x.png").write_bytes(ai.encode(ai.IndexedImage(q.width, q.height, q.data, palette), ai.PngEncodeOptions()))
+```
+
+To find the index of a color, as `q.palette.colors[(255, 255, 255)]`, use
+[`nearest_color`](../../api/image#nearestcolorsync) and check that the
+distance is 0:
+
+```python
+r = ai.nearest_color(q.palette, (255, 255, 255))
+index = r.index if r.distance == 0 else None
+```
+
+`distance` is the Euclidean distance over r, g, b, and a, and a tie goes to
+the lowest index.
+
+### Process pools
+
+`IndexedImage` and `PaletteColor` can be pickled, as Pillow `P` images can,
+so a process pool can return them:
+
+```python
+from concurrent.futures import ProcessPoolExecutor
+
+
+def work(path: str) -> ai.IndexedImage:
+    return ai.quantize(Path(path).read_bytes(), preset="pillow", colors=16)
+
+
+with ProcessPoolExecutor() as pool:
+    results = list(pool.map(work, paths))
+```
+
+The functions release the GIL, so a thread pool also quantizes in parallel.
+
+## API mapping
+
+| Pillow                                                      | `anyfiles-image`                                                                                        |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `Image.open(path)`                                          | `Path(path).read_bytes()`, or `pil_to_raw` of [Use Pillow images](#use-pillow-images)                    |
+| `im.quantize(colors)`                                       | `quantize(data, preset="pillow", colors=colors)`                                                         |
+| `im.convert("RGB").quantize(colors)`                        | `quantize(data, preset="pillow", alpha=False, colors=colors)`                                            |
+| `convert("P", palette=Image.Palette.ADAPTIVE, colors=n)`    | `quantize(data, preset="pillow", colors=n)`                                                              |
+| `convert("P")`                                              | The recipe of [Convert files of any mode](#convert-files-of-any-mode)                                    |
+| `method=`                                                   | `algorithm=`; see [Select the method](#select-the-method)                                                |
+| `kmeans=k`                                                  | `kmeans=k`                                                                                               |
+| `dither=` without `palette`                                 | Leave it out; Pillow ignores it                                                                          |
+| `quantize(palette=pal_im)`                                  | `apply_palette(data, palette, preset="pillow")`                                                          |
+| `quantize(palette=pal_im, dither=Image.Dither.NONE)`        | `apply_palette(data, palette, preset="pillow", dither="none")`                                           |
+| `Image.Palette.WEB`                                         | `WEB_PALETTE`                                                                                            |
+| `gray.convert("1", dither=Image.Dither.NONE)`               | `apply_palette(gray_png, [(0, 0, 0), (255, 255, 255)], preset="pillow", dither="none")`                  |
+| `gray.convert("1")`                                         | `apply_palette(gray_png, [(0, 0, 0), (255, 255, 255)], preset="pillow")`, with other dithered pixels     |
+| `q.save(path)`                                              | `output=PngEncodeOptions()`, or `encode(q, PngEncodeOptions())`                                          |
+| `q.save(path, transparency=idx)`                            | Alpha 0 for that palette entry; see [NumPy and transparency](#numpy-and-transparency)                    |
+| `q.convert("RGB")`, `q.convert("RGBA")`                     | `output="raw"`                                                                                           |
+| `q.getpalette()`                                            | `[v for c in q.palette for v in c.rgb]`                                                                  |
+| `q.getpalette("RGBA")`                                      | `list(q.palette_data)`                                                                                   |
+| `q.getcolors()`                                             | `[(c.population, i) for i, c in enumerate(q.palette) if c.population]`                                   |
+| `q.palette.colors[color]`                                   | `nearest_color(q.palette, color)` with `distance == 0`                                                   |
+| `np.array(q)`                                               | `np.frombuffer(q.data, np.uint8).reshape(q.height, q.width)`                                             |
+| `q.remap_palette(dest_map)`                                 | `remap_palette(q, dest_map)`                                                                             |
+| `im.getcolors(maxcolors)`                                   | `extract_palette(data, preset="pillow", algorithm="exact", colors=maxcolors + 1)`, then check the length |
+| `Image.frombytes("P", ...)` and `putpalette`                | `IndexedImage(width, height, data, palette)`                                                             |
+| `Image.Quantize.LIBIMAGEQUANT`                              | No replacement; see [Migrate from imagequant](./migrate-from-imagequant)                                 |
+| `ImagePalette` tools, `ImageOps.posterize`, `convert("PA")` | No replacement                                                                                           |
+
+The `convert("1")` rows are for gray files only. An indexed PNG file with 2
+colors has 1 bit for each pixel. For the packed bits of `tobytes()`, use
+`np.packbits(labels, axis=1).tobytes()` with the label map of
+[NumPy and transparency](#numpy-and-transparency).
+
+## Decoding
+
+The preset uses the image as Pillow opens it. `decode` gives the same pixels
+as Pillow for most PNG files, with these exceptions:
+
+- **16-bit PNG files.** `decode` rounds each 16-bit sample to 8 bits. Pillow
+  keeps the high byte of 16-bit color samples and clips 16-bit gray values.
+- **Gray and RGB PNG files with a `tRNS` chunk.** `decode` makes the pixels
+  of the transparent color `(0, 0, 0, 0)`. Pillow opens these files as L or
+  RGB and uses the color as an ordinary color.
+- **JPEG files.** The decoder can give sample values that differ by a few
+  levels from the values of Pillow. See [`decode`](../../api/image#decode).
+
+For these files, decode with Pillow and give the pixels as a raw image. With
+the preset, also pass `alpha`, because a `RawImage` gives `alpha=False`:
+
+```python
+im = Image.open("photo.png")
+raw = ai.RawImage(im.width, im.height, im.convert("RGBA").tobytes())
+q = ai.quantize(raw, preset="pillow", alpha=im.mode == "RGBA", colors=16)
+```
+
+Every preset ignores the EXIF orientation, as Pillow does. A raw image is
+used as it is. See
+[Decoders of other packages](../../api/image#decoders-of-other-packages).
+
+## Differences
+
+These behaviors are different from Pillow:
+
+- **Dithered pixels.** Pillow maps pixels to a palette with a cache of 64³
+  entries and its own Floyd–Steinberg dither. `apply_palette` and a
+  `quantize` call with a dither find the nearest color for each pixel, so
+  some pixels get other indices. Without a dither, `quantize` with the
+  preset uses the mapping of the method, which gives the indices of
+  `Image.quantize(colors)`. See [Remapping](../../api/image#remapping).
+- **The mapping of the method.** The preset sets `mapping="algorithm"`.
+  This mapping needs every pixel and no dither. When you set an option that
+  conflicts with it, the mapping changes to `"nearest"`. These options
+  conflict: a dither other than `"none"`, `region`, `region_fraction`,
+  `downscale` above 1, `max_dimension` above 0, `step` above 1, `min_alpha`
+  above 0, `white_threshold` below 255, `black_threshold` above 0,
+  `min_saturation` above 0, and `fixed_colors`. When you set
+  `mapping="algorithm"` yourself, a conflicting option raises `ValueError`.
+- **An RGBA image with median cut.** Pillow raises `ValueError` for median
+  cut or maximum coverage on an RGBA image. With the preset, the method
+  uses the r, g, and b and ignores the alpha. Without the preset,
+  `alpha=True` with these methods raises `ValueError`.
+- **`PaletteColor` is not a tuple.** It is a sequence of `(r, g, b)` for
+  unpacking, indexing, and NumPy, but Pillow does not accept it as a color.
+  Use `c.rgb` for `fill=` and `Image.new`, and `c.rgba` for the alpha.
+  `str(c.rgb)` is `Rgb(r=..., g=..., b=...)`; use `tuple(c)` for text.
+- **Indices outside the palette.** A Pillow `P` image can have indices that
+  are not less than the palette length. `IndexedImage` raises
+  `InvalidImageError` for them.
+- **Errors.** A file that `decode` cannot read raises
+  `UnsupportedFormatError` or `ImageDecodeError`. Pillow raises
+  `UnidentifiedImageError` and `OSError`. A `colors` value less than 1, or
+  more than 256 for an `IndexedImage` or a PNG file, raises `ValueError`.
+  Median cut, maximum coverage, and octree accept at most 256 colors. A path
+  or a file object raises `TypeError` with a hint to read the bytes first.
+  See [Errors](../../api/image#errors).
+- **No sampled pixel.** The preset samples every pixel, so this happens only
+  with sample options such as `region`. Then `extract_palette` returns `[]`,
+  and `quantize` uses one color, `(0, 0, 0, 0)` with alpha and `(0, 0, 0)`
+  without.
+- **Large values of `colors`.** `extract_palette` accepts more than 256
+  colors for `"exact"`, so you can count all the colors of an image. A value
+  above 2^31 − 1 acts as 2^31 − 1.

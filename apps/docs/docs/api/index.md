@@ -8,7 +8,7 @@ Python).
 
 | Family             | Node.js functions                                                                                                                                                                         | Python functions                                                                                                                                                                                      |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Image](./image)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readImageInfo`, `readImageInfoFile`, `decode`, `decodeFile`, `encode`, `compareImages`, `ssim`, `resize`, `crop`, `alphaBounds`, `hashImage`, `hashDistanceSync` | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_image_info`, `read_image_info_file`, `decode`, `decode_file`, `encode`, `compare_images`, `ssim`, `resize`, `crop`, `alpha_bounds`, `hash_image`, `hash_distance` |
+| [Image](./image)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readImageInfo`, `readImageInfoFile`, `decode`, `decodeFile`, `encode`, `compareImages`, `ssim`, `resize`, `crop`, `alphaBounds`, `hashImage`, `hashDistanceSync`, `extractPalette`, `extractSwatches`, `selectSwatchesSync`, `applyPalette`, `quantize`, `nearestColorSync`, `remapPaletteSync` | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_image_info`, `read_image_info_file`, `decode`, `decode_file`, `encode`, `compare_images`, `ssim`, `resize`, `crop`, `alpha_bounds`, `hash_image`, `hash_distance`, `extract_palette`, `extract_swatches`, `select_swatches`, `apply_palette`, `quantize`, `nearest_color`, `remap_palette` |
 | [Audio](./audio)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readAudioInfo`, `readAudioInfoFile`                                                                       | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_audio_info`, `read_audio_info_file`                                                                         |
 | [Video](./video)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
 | [Font](./font)     | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
@@ -28,9 +28,9 @@ The functions take the bytes of a file: a `Uint8Array` in Node.js, for
 example a `Buffer`, and `bytes` in Python. Some families also accept other
 inputs; the image family, for example, accepts any object with the buffer
 protocol in Python, and raw images in `encode`, `compareImages`, `ssim`,
-`resize`, `crop`, `alphaBounds`, and `hashImage`. The page functions of
-the PDF family also take an `ArrayBuffer` or a path in Node.js, and any
-object with the buffer protocol or a path in Python. The
+`resize`, `crop`, `alphaBounds`, `hashImage`, and the palette functions.
+The page functions of the PDF family also take an `ArrayBuffer` or a path
+in Node.js, and any object with the buffer protocol or a path in Python. The
 detection functions read only the leading bytes, so you can give them the
 start of a file and not the whole file. The page of each family tells how
 many bytes it needs. The functions that decode a file, for example `decode`
