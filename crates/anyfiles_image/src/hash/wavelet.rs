@@ -237,11 +237,21 @@ fn u8_to_f64<S: Simd>(_simd: S, pixels: &[u8], out: &mut [f64]) {
     }
 }
 
-/// Applies a 2-tap downsampling filter along the rows (`axis == 1`).
-/// Preserves the exact addition order `(0.0 + w0 * input[2*o + 1]) + w1 * input[2*o]`.
+/// Applies a 2-tap downsampling filter along the rows (`axis == 1`) when
+/// `in_cols` is even (all power-of-two `whash` inputs). Preserves the exact
+/// addition order `(0.0 + w0 * input[2*o + 1]) + w1 * input[2*o]`.
 #[inline(always)]
-fn dwt_rows_2<S: Simd>(
-    _simd: S,
+fn dwt_rows_2_even<S: Simd>(_simd: S, input: &[f64], w: [f64; 2], output: &mut [f64]) {
+    let [w0, w1] = w;
+    for (&[a, b], out) in input.as_chunks::<2>().0.iter().zip(output) {
+        *out = (0.0 + w0 * b) + w1 * a;
+    }
+}
+
+/// Scalar fallback for odd row widths.
+#[cold]
+#[inline(never)]
+fn dwt_rows_2_odd(
     input: &[f64],
     in_cols: usize,
     out_cols: usize,
@@ -257,27 +267,22 @@ fn dwt_rows_2<S: Simd>(
         for (&[a, b], out) in in_row.as_chunks::<2>().0.iter().zip(&mut out_row[..pairs]) {
             *out = (0.0 + w0 * b) + w1 * a;
         }
-        if out_cols > pairs {
-            let last = in_row[in_cols - 1];
-            out_row[pairs] = (0.0 + w0 * last) + w1 * last;
-        }
+        let last = in_row[in_cols - 1];
+        out_row[pairs] = (0.0 + w0 * last) + w1 * last;
     }
 }
 
-/// Applies a 2-tap downsampling filter along the columns (`axis == 0`) in one
+/// Applies a 2-tap downsampling filter along paired rows (`axis == 0`) in one
 /// pass per output row.
 #[inline(always)]
-fn dwt_cols_2<S: Simd>(
+fn dwt_cols_2_pairs<S: Simd>(
     _simd: S,
     input: &[f64],
-    in_rows: usize,
     columns: usize,
     w: [f64; 2],
-    output: &mut [f64],
+    pair_out: &mut [f64],
 ) {
-    let pairs = in_rows / 2;
     let [w0, w1] = w;
-    let (pair_out, tail_out) = output.split_at_mut(pairs * columns);
     for (pair_in, out_row) in input
         .chunks_exact(2 * columns)
         .zip(pair_out.chunks_exact_mut(columns))
@@ -285,12 +290,6 @@ fn dwt_cols_2<S: Simd>(
         let (r0, r1) = pair_in.split_at(columns);
         for ((out, &a), &b) in out_row.iter_mut().zip(r0).zip(r1) {
             *out = (0.0 + w0 * b) + w1 * a;
-        }
-    }
-    if !tail_out.is_empty() {
-        let last = &input[(in_rows - 1) * columns..in_rows * columns];
-        for (out, &a) in tail_out.iter_mut().zip(last) {
-            *out = (0.0 + w0 * a) + w1 * a;
         }
     }
 }
@@ -345,14 +344,11 @@ fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Result<Array2, Image
         let out_cols = (array.columns + filter.len() - 1) / 2;
         let mut data = zeros(array.rows * out_cols)?;
         if let Ok(w) = <[f64; 2]>::try_from(filter) {
-            dispatch!(level, simd => dwt_rows_2(
-                simd,
-                &array.data,
-                array.columns,
-                out_cols,
-                w,
-                &mut data,
-            ));
+            if array.columns.is_multiple_of(2) {
+                dispatch!(level, simd => dwt_rows_2_even(simd, &array.data, w, &mut data));
+            } else {
+                dwt_rows_2_odd(&array.data, array.columns, out_cols, w, &mut data);
+            }
         } else {
             let plan = Plan::downsample(array.columns, filter);
             let inner_end = array.columns / 2;
@@ -387,14 +383,21 @@ fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Result<Array2, Image
         let out_rows = (array.rows + filter.len() - 1) / 2;
         let mut data = zeros(out_rows * array.columns)?;
         if let Ok(w) = <[f64; 2]>::try_from(filter) {
-            dispatch!(level, simd => dwt_cols_2(
+            let pairs = array.rows / 2;
+            let (pair_out, tail_out) = data.split_at_mut(pairs * array.columns);
+            dispatch!(level, simd => dwt_cols_2_pairs(
                 simd,
                 &array.data,
-                array.rows,
                 array.columns,
                 w,
-                &mut data,
+                pair_out,
             ));
+            if !tail_out.is_empty() {
+                let last = &array.data[(array.rows - 1) * array.columns..array.rows * array.columns];
+                for (out, &a) in tail_out.iter_mut().zip(last) {
+                    *out = (0.0 + w[0] * a) + w[1] * a;
+                }
+            }
         } else {
             let plan = Plan::downsample(array.rows, filter);
             dispatch!(level, simd => plan.apply_columns(
@@ -426,7 +429,14 @@ fn idwt_axis_haar(lo: &Array2, hi: &Array2, axis: usize) -> Result<Array2, Image
         (lo.rows, 2 * lo.columns)
     };
     let mut data = zeros(rows * columns)?;
-    dispatch!(Level::new(), simd => idwt_haar_into(simd, lo, hi, axis, &mut data));
+    dispatch!(Level::new(), simd => idwt_haar_into(
+        simd,
+        &lo.data,
+        &hi.data,
+        lo.columns,
+        axis,
+        &mut data,
+    ));
     Ok(Array2 {
         rows,
         columns,
@@ -436,26 +446,24 @@ fn idwt_axis_haar(lo: &Array2, hi: &Array2, axis: usize) -> Result<Array2, Image
 
 /// The code of [`idwt_axis_haar`].
 #[inline(always)]
-fn idwt_haar_into<S: Simd>(_simd: S, lo: &Array2, hi: &Array2, axis: usize, out: &mut [f64]) {
+fn idwt_haar_into<S: Simd>(
+    _simd: S,
+    lo: &[f64],
+    hi: &[f64],
+    columns: usize,
+    axis: usize,
+    out: &mut [f64],
+) {
     let reconstruct =
         |lo: f64, hi: f64, tap: usize| (0.0 + HAAR_LO[tap] * lo) + (0.0 + HAAR_REC_HI[tap] * hi);
     if axis == 1 {
-        for ((lo, hi), out) in lo
-            .data
-            .chunks_exact(lo.columns)
-            .zip(hi.data.chunks_exact(hi.columns))
-            .zip(out.chunks_exact_mut(2 * lo.columns))
-        {
-            for ((&lo, &hi), out) in lo.iter().zip(hi).zip(out.as_chunks_mut::<2>().0) {
-                *out = [reconstruct(lo, hi, 0), reconstruct(lo, hi, 1)];
-            }
+        for ((&lo, &hi), out) in lo.iter().zip(hi).zip(out.as_chunks_mut::<2>().0) {
+            *out = [reconstruct(lo, hi, 0), reconstruct(lo, hi, 1)];
         }
     } else {
-        let columns = lo.columns;
         for ((lo, hi), out) in lo
-            .data
             .chunks_exact(columns)
-            .zip(hi.data.chunks_exact(columns))
+            .zip(hi.chunks_exact(columns))
             .zip(out.chunks_exact_mut(2 * columns))
         {
             let (even, odd) = out.split_at_mut(columns);
