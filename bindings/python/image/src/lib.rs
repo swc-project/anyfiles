@@ -244,13 +244,14 @@ fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 
 /// Returns the bytes of a bytes-like object. `bytes` is not copied. Other
 /// objects that support the buffer protocol are copied once.
+#[inline(never)]
 fn bytes_of<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
     if let Ok(bytes) = data.cast::<PyBytes>() {
         return Ok(bytes.clone());
     }
     if data.is_instance_of::<PyString>() {
-        return Err(PyTypeError::new_err(
-            "expected a bytes-like object, not str",
+        return Err(type_error(
+            "expected a bytes-like object, not str".to_owned(),
         ));
     }
     let builtins = data.py().import("builtins")?;
@@ -366,6 +367,7 @@ fn parse_name<T: Copy>(
 
 /// Extracts an integer from 1 to `max`. A Python integer out of the range
 /// of the Rust type raises `ValueError`, not `OverflowError`.
+#[inline(never)]
 fn positive_int(option: &str, value: &Bound<'_, PyAny>, max: u64) -> PyResult<u64> {
     reject_bool(option, value)?;
     let range_error = || value_error(format!("{option} must be an integer from 1 to {max}"));
@@ -379,6 +381,7 @@ fn positive_int(option: &str, value: &Bound<'_, PyAny>, max: u64) -> PyResult<u6
 
 /// Extracts an integer from `min` to `max`. A value of the wrong type raises
 /// `TypeError`, and a value out of the range raises `ValueError`.
+#[inline(never)]
 fn int_in_range(option: &str, value: &Bound<'_, PyAny>, min: u32, max: u32) -> PyResult<u32> {
     reject_bool(option, value)?;
     let range_error = || value_error(format!("{option} must be an integer from {min} to {max}"));
@@ -394,6 +397,7 @@ fn int_in_range(option: &str, value: &Bound<'_, PyAny>, min: u32, max: u32) -> P
 
 /// Extracts a number from 0 to 1. An integer too large for a float raises
 /// `ValueError`, not `OverflowError`.
+#[inline(never)]
 fn fraction(option: &str, value: &Bound<'_, PyAny>) -> PyResult<f64> {
     match value.extract::<f64>() {
         Ok(value) => Ok(value),
@@ -416,35 +420,44 @@ fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Optio
         return Err(type_error(message()));
     }
     let iter = value.try_iter().map_err(|_| type_error(message()))?;
-    let mut items: [Option<Bound<'_, PyAny>>; 3] = [None, None, None];
+    let mut color = [0u8; 3];
     let mut count = 0usize;
+    // `Some(true)` for a ValueError, `Some(false)` for a TypeError. Kept until
+    // the length is checked so a wrong length still reports ValueError first.
+    let mut item_err: Option<bool> = None;
     for item in iter {
         let item = item?;
         if count == 3 {
             return Err(value_error(message()));
         }
-        items[count] = Some(item);
+        if item_err.is_none() {
+            match item.extract::<i64>() {
+                Ok(channel) => match u8::try_from(channel) {
+                    Ok(channel) => color[count] = channel,
+                    Err(_) => item_err = Some(true),
+                },
+                Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
+                    item_err = Some(true);
+                }
+                Err(_) => item_err = Some(false),
+            }
+        }
         count += 1;
     }
     if count != 3 {
         return Err(value_error(message()));
     }
-    let mut color = [0u8; 3];
-    for (channel, item) in color.iter_mut().zip(items.into_iter().flatten()) {
-        *channel = match item.extract::<i64>() {
-            Ok(channel) => u8::try_from(channel).map_err(|_| value_error(message()))?,
-            Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
-                return Err(value_error(message()));
-            }
-            Err(_) => return Err(type_error(message())),
-        };
+    match item_err {
+        None => Ok(Some(color)),
+        Some(true) => Err(value_error(message())),
+        Some(false) => Err(type_error(message())),
     }
-    Ok(Some(color))
 }
 
 /// Extracts a width or a height. A value of the wrong type raises
 /// `TypeError`, and a value out of the range raises `InvalidImageError`, also
 /// when it does not fit a Rust integer.
+#[inline(never)]
 fn dimension(name: &str, value: &Bound<'_, PyAny>) -> PyResult<u32> {
     let py = value.py();
     reject_bool(name, value)?;
@@ -677,14 +690,17 @@ impl JpegInfo {
     fn __repr__(slf: &Bound<'_, Self>) -> String {
         let base = slf.as_super().get();
         let jpeg = slf.get();
-        let progressive = if jpeg.progressive { "True" } else { "False" };
         format!(
-            "JpegInfo(width={}, height={}, progressive={progressive}, color_space='{}')",
-            base.width, base.height, jpeg.color_space
+            "JpegInfo(width={}, height={}, progressive={}, color_space='{}')",
+            base.width,
+            base.height,
+            py_bool(jpeg.progressive),
+            jpeg.color_space
         )
     }
 }
 
+#[inline(never)]
 fn info_to_py(py: Python<'_>, info: anyfiles_image::ImageInfo) -> PyResult<Py<PyAny>> {
     let base = ImageInfo {
         format: info.format.as_str(),
@@ -762,11 +778,11 @@ impl PngDecodeOptions {
     }
 
     fn __repr__(&self) -> String {
-        let check_crc = if self.check_crc { "True" } else { "False" };
-        format!("PngDecodeOptions(check_crc={check_crc})")
+        format!("PngDecodeOptions(check_crc={})", py_bool(self.check_crc))
     }
 }
 
+#[inline(never)]
 fn decode_options(
     formats: Option<&Bound<'_, PyAny>>,
     max_pixels: Option<&Bound<'_, PyAny>>,
@@ -876,17 +892,30 @@ impl DecodeOptions {
     }
 
     fn __repr__(&self) -> String {
-        format!(
-            "DecodeOptions(formats={}, max_pixels={}, orientation='{}', pixel_format='{}', png={})",
-            self.formats().map_or_else(
-                || "None".to_owned(),
-                |formats| format!("{formats:?}").replace('"', "'")
-            ),
+        use std::fmt::Write;
+        let mut out = String::from("DecodeOptions(formats=");
+        match &self.options.formats {
+            None => out.push_str("None"),
+            Some(formats) => {
+                out.push('[');
+                for (i, format) in formats.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    let _ = write!(out, "'{}'", format.as_str());
+                }
+                out.push(']');
+            }
+        }
+        let _ = write!(
+            out,
+            ", max_pixels={}, orientation='{}', pixel_format='{}', png=PngDecodeOptions(check_crc={}))",
             self.options.max_pixels,
             self.options.orientation.as_str(),
             self.options.pixel_format.as_str(),
-            self.png().__repr__()
-        )
+            py_bool(self.options.png.check_crc),
+        );
+        out
     }
 }
 
@@ -973,18 +1002,32 @@ impl PngEncodeOptions {
     }
 
     fn __repr__(&self) -> String {
-        format!(
-            "PngEncodeOptions(color_type='{}', compression='{}', filter={}, background={})",
+        use std::fmt::Write;
+        let mut out = format!(
+            "PngEncodeOptions(color_type='{}', compression='{}', filter=",
             self.options.color_type.as_str(),
             self.options.compression.as_str(),
-            self.options.filter.map_or_else(
-                || "None".to_owned(),
-                |filter| format!("'{}'", filter.as_str())
-            ),
-            self.options
-                .background
-                .map_or_else(|| "None".to_owned(), |[r, g, b]| format!("({r}, {g}, {b})"))
-        )
+        );
+        match self.options.filter {
+            Some(filter) => {
+                let _ = write!(out, "'{}'", filter.as_str());
+            }
+            None => out.push_str("None"),
+        }
+        out.push_str(", background=");
+        write_opt_color(&mut out, self.options.background);
+        out.push(')');
+        out
+    }
+}
+
+fn write_opt_color(out: &mut String, color: Option<[u8; 3]>) {
+    use std::fmt::Write;
+    match color {
+        Some([r, g, b]) => {
+            let _ = write!(out, "({r}, {g}, {b})");
+        }
+        None => out.push_str("None"),
     }
 }
 
@@ -1080,23 +1123,20 @@ impl JpegEncodeOptions {
     }
 
     fn __repr__(&self) -> String {
-        format!(
-            "JpegEncodeOptions(quality={}, progressive={}, chroma_subsampling='{}', color_type='{}', background={})",
+        let mut out = format!(
+            "JpegEncodeOptions(quality={}, progressive={}, chroma_subsampling='{}', color_type='{}', background=",
             self.options.quality,
-            if self.options.progressive {
-                "True"
-            } else {
-                "False"
-            },
+            py_bool(self.options.progressive),
             self.options.chroma_subsampling.as_str(),
             self.options.color_type.as_str(),
-            self.options
-                .background
-                .map_or_else(|| "None".to_owned(), |[r, g, b]| format!("({r}, {g}, {b})"))
-        )
+        );
+        write_opt_color(&mut out, self.options.background);
+        out.push(')');
+        out
     }
 }
 
+#[inline(never)]
 fn encode_options(options: &Bound<'_, PyAny>) -> PyResult<anyfiles_image::EncodeOptions> {
     if let Ok(png) = options.cast::<PngEncodeOptions>() {
         return Ok(anyfiles_image::EncodeOptions::Png(
@@ -1108,8 +1148,9 @@ fn encode_options(options: &Bound<'_, PyAny>) -> PyResult<anyfiles_image::Encode
             jpeg.get().options.clone(),
         ));
     }
-    Err(PyTypeError::new_err(
-        "options must be encode options, for example PngEncodeOptions() or JpegEncodeOptions()",
+    Err(type_error(
+        "options must be encode options, for example PngEncodeOptions() or JpegEncodeOptions()"
+            .to_owned(),
     ))
 }
 
@@ -1226,6 +1267,7 @@ impl CompareResult {
         )
     }
 
+    #[inline(never)]
     fn new(
         py: Python<'_>,
         result: anyfiles_image::compare::CompareResult,
@@ -1427,6 +1469,7 @@ enum Input<'py> {
 }
 
 impl<'py> Input<'py> {
+    #[inline(never)]
     fn new(value: &Bound<'py, PyAny>) -> PyResult<Self> {
         if let Ok(image) = value.cast::<RawImage>() {
             let image = image.borrow();
@@ -1655,6 +1698,7 @@ fn output_to_py(py: Python<'_>, output: OutputImage) -> PyResult<Py<PyAny>> {
 /// Loads the input, a `RawImage` or an encoded file, and calls `f` with its
 /// pixels without the GIL. `f` takes `&mut dyn FnMut`, so that the module
 /// has one copy of this function for all callers.
+#[inline(never)]
 fn with_loaded(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
@@ -1672,6 +1716,7 @@ fn with_loaded(
 }
 
 /// Loads the input, applies `transform` without the GIL, and makes the output.
+#[inline(never)]
 fn transform_image(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
@@ -1798,6 +1843,7 @@ fn alpha_bounds(
 // ---------------------------------------------------------------------------
 
 /// Makes the options of one hash from the keyword arguments.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn hash_options(
     algorithm: &str,
@@ -1937,28 +1983,27 @@ impl HashSpec {
     }
 
     fn __repr__(&self) -> String {
+        use std::fmt::Write;
         let options = &self.options;
         let mut text = format!("HashSpec('{}'", options.algorithm.as_str());
-        let mut add = |name: &str, value: Option<String>| {
-            if let Some(value) = value {
-                text.push_str(&format!(", {name}={value}"));
-            }
-        };
-        add("hash_size", options.hash_size.map(|v| v.to_string()));
-        add(
-            "high_freq_factor",
-            options.high_freq_factor.map(|v| v.to_string()),
-        );
-        add("image_scale", options.image_scale.map(|v| v.to_string()));
-        add(
-            "wavelet",
-            options.wavelet.map(|v| format!("'{}'", v.as_str())),
-        );
-        add(
-            "remove_max_haar_ll",
-            options.remove_max_haar_ll.map(|v| py_bool(v).to_owned()),
-        );
-        add("bin_bits", options.bin_bits.map(|v| v.to_string()));
+        if let Some(v) = options.hash_size {
+            let _ = write!(text, ", hash_size={v}");
+        }
+        if let Some(v) = options.high_freq_factor {
+            let _ = write!(text, ", high_freq_factor={v}");
+        }
+        if let Some(v) = options.image_scale {
+            let _ = write!(text, ", image_scale={v}");
+        }
+        if let Some(v) = options.wavelet {
+            let _ = write!(text, ", wavelet='{}'", v.as_str());
+        }
+        if let Some(v) = options.remove_max_haar_ll {
+            let _ = write!(text, ", remove_max_haar_ll={}", py_bool(v));
+        }
+        if let Some(v) = options.bin_bits {
+            let _ = write!(text, ", bin_bits={v}");
+        }
         text.push(')');
         text
     }
@@ -1977,6 +2022,7 @@ enum HashOperand {
 }
 
 impl HashOperand {
+    #[inline(never)]
     fn new(name: &str, value: &Bound<'_, PyAny>) -> PyResult<Self> {
         if let Ok(hash) = value.cast::<ImageHash>() {
             return Ok(Self::Hash(hash.get().hash.clone()));
@@ -1992,6 +2038,7 @@ impl HashOperand {
 }
 
 /// Counts the bits that differ. Releases the GIL while it compares.
+#[inline(never)]
 fn distance(py: Python<'_>, a: &HashOperand, b: &HashOperand) -> PyResult<u32> {
     let result = py.detach(|| match (a, b) {
         (HashOperand::Hash(a), HashOperand::Hash(b)) => a.distance(b),
@@ -2172,15 +2219,15 @@ fn hash_image(
         || bin_bits.is_some();
     let options = match (algorithm, hashes) {
         (Some(_), Some(_)) => {
-            return Err(PyValueError::new_err("give algorithm or hashes, not both"));
+            return Err(value_error("give algorithm or hashes, not both".to_owned()));
         }
         (None, Some(_)) if single_options => {
-            return Err(PyValueError::new_err(
-                "with hashes, give the options of each hash in its HashSpec",
+            return Err(value_error(
+                "with hashes, give the options of each hash in its HashSpec".to_owned(),
             ));
         }
         (None, None) => {
-            return Err(PyValueError::new_err("give algorithm or hashes"));
+            return Err(value_error("give algorithm or hashes".to_owned()));
         }
         (Some(algorithm), None) => vec![hash_options(
             algorithm,
@@ -2193,8 +2240,8 @@ fn hash_image(
         )?],
         (None, Some(hashes)) => {
             if hashes.is_instance_of::<PyString>() || hashes.is_instance_of::<HashSpec>() {
-                return Err(PyTypeError::new_err(
-                    "hashes must be a sequence of HashSpec",
+                return Err(type_error(
+                    "hashes must be a sequence of HashSpec".to_owned(),
                 ));
             }
             let mut options = Vec::new();
@@ -2271,6 +2318,8 @@ fn os_error_class(py: Python<'_>, kind: io::ErrorKind) -> Bound<'_, PyType> {
 /// Makes the `OSError` subclass for an I/O error on the file at `path`, as
 /// `open` does. For example, a missing file gives `FileNotFoundError`, and
 /// the `filename` of the exception is `path`.
+#[cold]
+#[inline(never)]
 fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
     let py = path.py();
     let class = os_error_class(py, error.kind());
