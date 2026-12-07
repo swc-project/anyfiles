@@ -55,117 +55,154 @@ struct Moments {
     data: Vec<[f64; 6]>,
 }
 
+/// The moments of `maximize`, in the order of image-q.
+const CUT_MOMENTS: [usize; 5] = [RED, GREEN, BLUE, ALPHA, WEIGHT];
+
+/// The eight corners of an inclusion-exclusion sum, `c0 - c1 - c2 + c3 - (c4
+/// - c5 - c6 + c7)`, read once for all the moments.
+type Corners = [[f64; 6]; 8];
+
+/// The corners of a face of a cube, in the order of image-q `_top` and
+/// `_bottom`. Each corner takes the maximum (`true`) or the minimum (`false`)
+/// of the axes x, y, and z of the face.
+const FACE_CORNERS: [[bool; 3]; 8] = [
+    [true, true, true],
+    [true, false, true],
+    [false, true, true],
+    [false, false, true],
+    [true, true, false],
+    [true, false, false],
+    [false, true, false],
+    [false, false, false],
+];
+
+/// The corners of the faces of a cube across one axis. See
+/// [`Moments::face`].
+struct Face {
+    /// The index of each corner without the cut axis, or `None` for a zero
+    /// cell.
+    corners: [Option<usize>; 8],
+    /// The cut axis is alpha. Its layer 0 is always zero.
+    alpha: bool,
+    /// The stride of the cut axis in `Moments::data`.
+    stride: usize,
+}
+
 impl Moments {
+    /// The moments of a cell. The alpha layer 0 is always zero.
     #[inline]
-    fn at(&self, a: usize, r: usize, g: usize, b: usize, k: usize) -> f64 {
+    fn cell(&self, a: usize, r: usize, g: usize, b: usize) -> [f64; 6] {
         if a == 0 {
-            return 0.0;
+            return [0.0; 6];
         }
-        self.data[(((a - 1) * self.side + r) * self.side + g) * self.side + b][k]
+        self.data[(((a - 1) * self.side + r) * self.side + g) * self.side + b]
     }
 
-    /// image-q `_volumeFloat`.
-    fn volume_float(&self, c: &Cube, k: usize) -> f64 {
-        let m = |a, r, g, b| self.at(a, r, g, b, k);
-        m(c.a1, c.r1, c.g1, c.b1) - m(c.a1, c.r1, c.g0, c.b1) - m(c.a1, c.r0, c.g1, c.b1)
-            + m(c.a1, c.r0, c.g0, c.b1)
-            - m(c.a0, c.r1, c.g1, c.b1)
-            + m(c.a0, c.r1, c.g0, c.b1)
-            + m(c.a0, c.r0, c.g1, c.b1)
-            - m(c.a0, c.r0, c.g0, c.b1)
-            - (m(c.a1, c.r1, c.g1, c.b0) - m(c.a0, c.r1, c.g1, c.b0) - m(c.a1, c.r1, c.g0, c.b0)
-                + m(c.a0, c.r1, c.g0, c.b0)
-                - m(c.a1, c.r0, c.g1, c.b0)
-                + m(c.a0, c.r0, c.g1, c.b0)
-                + m(c.a1, c.r0, c.g0, c.b0)
-                - m(c.a0, c.r0, c.g0, c.b0))
+    /// image-q `_volumeFloat` of each moment.
+    ///
+    /// Each moment uses the same operations in the same order as image-q.
+    /// The cells are read once for all the moments.
+    fn volume_float(&self, c: &Cube) -> [f64; 6] {
+        let m = |a, r, g, b| self.cell(a, r, g, b);
+        let cells = [
+            m(c.a1, c.r1, c.g1, c.b1),
+            m(c.a1, c.r1, c.g0, c.b1),
+            m(c.a1, c.r0, c.g1, c.b1),
+            m(c.a1, c.r0, c.g0, c.b1),
+            m(c.a0, c.r1, c.g1, c.b1),
+            m(c.a0, c.r1, c.g0, c.b1),
+            m(c.a0, c.r0, c.g1, c.b1),
+            m(c.a0, c.r0, c.g0, c.b1),
+            m(c.a1, c.r1, c.g1, c.b0),
+            m(c.a0, c.r1, c.g1, c.b0),
+            m(c.a1, c.r1, c.g0, c.b0),
+            m(c.a0, c.r1, c.g0, c.b0),
+            m(c.a1, c.r0, c.g1, c.b0),
+            m(c.a0, c.r0, c.g1, c.b0),
+            m(c.a1, c.r0, c.g0, c.b0),
+            m(c.a0, c.r0, c.g0, c.b0),
+        ];
+        std::array::from_fn(|k| {
+            let v = |i: usize| cells[i][k];
+            v(0) - v(1) - v(2) + v(3) - v(4) + v(5) + v(6)
+                - v(7)
+                - (v(8) - v(9) - v(10) + v(11) - v(12) + v(13) + v(14) - v(15))
+        })
     }
 
-    /// image-q `_volume`.
-    fn volume(&self, c: &Cube, k: usize) -> f64 {
-        f64::from(to_int32(self.volume_float(c, k)))
+    /// image-q `_volume` of each moment.
+    fn volume(&self, c: &Cube) -> [f64; 6] {
+        self.volume_float(c).map(|value| f64::from(to_int32(value)))
     }
 
-    /// image-q `_top`.
-    fn top(&self, c: &Cube, direction: Direction, p: usize, k: usize) -> f64 {
-        let m = |a, r, g, b| self.at(a, r, g, b, k);
-        let result = match direction {
-            Direction::Alpha => {
-                m(p, c.r1, c.g1, c.b1) - m(p, c.r1, c.g0, c.b1) - m(p, c.r0, c.g1, c.b1)
-                    + m(p, c.r0, c.g0, c.b1)
-                    - (m(p, c.r1, c.g1, c.b0) - m(p, c.r1, c.g0, c.b0) - m(p, c.r0, c.g1, c.b0)
-                        + m(p, c.r0, c.g0, c.b0))
-            }
-            Direction::Red => {
-                m(c.a1, p, c.g1, c.b1) - m(c.a1, p, c.g0, c.b1) - m(c.a0, p, c.g1, c.b1)
-                    + m(c.a0, p, c.g0, c.b1)
-                    - (m(c.a1, p, c.g1, c.b0) - m(c.a1, p, c.g0, c.b0) - m(c.a0, p, c.g1, c.b0)
-                        + m(c.a0, p, c.g0, c.b0))
-            }
-            Direction::Green => {
-                m(c.a1, c.r1, p, c.b1) - m(c.a1, c.r0, p, c.b1) - m(c.a0, c.r1, p, c.b1)
-                    + m(c.a0, c.r0, p, c.b1)
-                    - (m(c.a1, c.r1, p, c.b0) - m(c.a1, c.r0, p, c.b0) - m(c.a0, c.r1, p, c.b0)
-                        + m(c.a0, c.r0, p, c.b0))
-            }
-            Direction::Blue => {
-                m(c.a1, c.r1, c.g1, p) - m(c.a1, c.r1, c.g0, p) - m(c.a1, c.r0, c.g1, p)
-                    + m(c.a1, c.r0, c.g0, p)
-                    - (m(c.a0, c.r1, c.g1, p) - m(c.a0, c.r1, c.g0, p) - m(c.a0, c.r0, c.g1, p)
-                        + m(c.a0, c.r0, c.g0, p))
-            }
+    /// The corners of the faces of `c` across the axis of `direction`.
+    ///
+    /// image-q `_top` and `_bottom` read the eight cells of a face in the
+    /// same pattern for each direction; only the axes differ. Each corner
+    /// keeps the index of its cell without the cut axis, or `None` when its
+    /// alpha is 0: that cell is always zero.
+    fn face(&self, c: &Cube, direction: Direction) -> Face {
+        let side = self.side;
+        // The axes alpha, red, green, and blue.
+        let low = [c.a0, c.r0, c.g0, c.b0];
+        let high = [c.a1, c.r1, c.g1, c.b1];
+        let strides = [side * side * side, side * side, side, 1];
+        // The cut axis, then the axes x, y, and z of `FACE_CORNERS`.
+        let [axis, x, y, z] = match direction {
+            Direction::Alpha => [0, 1, 2, 3],
+            Direction::Red => [1, 0, 2, 3],
+            Direction::Green => [2, 0, 1, 3],
+            Direction::Blue => [3, 1, 2, 0],
         };
-        f64::from(to_int32(result))
+        let corners = FACE_CORNERS.map(|upper| {
+            let mut coords = [0; 4];
+            for (i, axis) in [x, y, z].into_iter().enumerate() {
+                coords[axis] = if upper[i] { high[axis] } else { low[axis] };
+            }
+            if axis != 0 && coords[0] == 0 {
+                return None;
+            }
+            let alpha = coords[0].saturating_sub(1);
+            Some(alpha * strides[0] + coords[1] * strides[1] + coords[2] * strides[2] + coords[3])
+        });
+        Face {
+            corners,
+            alpha: axis == 0,
+            stride: strides[axis],
+        }
     }
 
-    /// image-q `_bottom`, with the `| 0` of `_maximize`.
-    fn bottom(&self, c: &Cube, direction: Direction, k: usize) -> f64 {
-        let m = |a, r, g, b| self.at(a, r, g, b, k);
-        let result = match direction {
-            Direction::Alpha => {
-                -m(c.a0, c.r1, c.g1, c.b1) + m(c.a0, c.r1, c.g0, c.b1) + m(c.a0, c.r0, c.g1, c.b1)
-                    - m(c.a0, c.r0, c.g0, c.b1)
-                    - (-m(c.a0, c.r1, c.g1, c.b0)
-                        + m(c.a0, c.r1, c.g0, c.b0)
-                        + m(c.a0, c.r0, c.g1, c.b0)
-                        - m(c.a0, c.r0, c.g0, c.b0))
+    /// The sums of the moments of `maximize` over `face` at the position `p`
+    /// of the cut axis: `c0 - c1 - c2 + c3 - (c4 - c5 - c6 + c7)`, as image-q
+    /// `_top`, without the `| 0`.
+    fn face_sums(&self, face: &Face, p: usize) -> [f64; 5] {
+        let offset = if face.alpha {
+            if p == 0 {
+                return [0.0; 5];
             }
-            Direction::Red => {
-                -m(c.a1, c.r0, c.g1, c.b1) + m(c.a1, c.r0, c.g0, c.b1) + m(c.a0, c.r0, c.g1, c.b1)
-                    - m(c.a0, c.r0, c.g0, c.b1)
-                    - (-m(c.a1, c.r0, c.g1, c.b0)
-                        + m(c.a1, c.r0, c.g0, c.b0)
-                        + m(c.a0, c.r0, c.g1, c.b0)
-                        - m(c.a0, c.r0, c.g0, c.b0))
-            }
-            Direction::Green => {
-                -m(c.a1, c.r1, c.g0, c.b1) + m(c.a1, c.r0, c.g0, c.b1) + m(c.a0, c.r1, c.g0, c.b1)
-                    - m(c.a0, c.r0, c.g0, c.b1)
-                    - (-m(c.a1, c.r1, c.g0, c.b0)
-                        + m(c.a1, c.r0, c.g0, c.b0)
-                        + m(c.a0, c.r1, c.g0, c.b0)
-                        - m(c.a0, c.r0, c.g0, c.b0))
-            }
-            Direction::Blue => {
-                -m(c.a1, c.r1, c.g1, c.b0) + m(c.a1, c.r1, c.g0, c.b0) + m(c.a1, c.r0, c.g1, c.b0)
-                    - m(c.a1, c.r0, c.g0, c.b0)
-                    - (-m(c.a0, c.r1, c.g1, c.b0)
-                        + m(c.a0, c.r1, c.g0, c.b0)
-                        + m(c.a0, c.r0, c.g1, c.b0)
-                        - m(c.a0, c.r0, c.g0, c.b0))
-            }
+            (p - 1) * face.stride
+        } else {
+            p * face.stride
         };
-        f64::from(to_int32(result))
+        let corners: Corners = face
+            .corners
+            .map(|index| index.map_or([0.0; 6], |index| self.data[index + offset]));
+        CUT_MOMENTS.map(|k| {
+            let v = |i: usize| corners[i][k];
+            v(0) - v(1) - v(2) + v(3) - (v(4) - v(5) - v(6) + v(7))
+        })
     }
 
     /// image-q `_calculateVariance`.
     fn variance(&self, c: &Cube) -> f64 {
-        let red = self.volume(c, RED);
-        let green = self.volume(c, GREEN);
-        let blue = self.volume(c, BLUE);
-        let alpha = self.volume(c, ALPHA);
-        let moment = self.volume_float(c, SQUARES);
-        let weight = self.volume(c, WEIGHT);
+        let moments = self.volume_float(c);
+        let volume = |k: usize| f64::from(to_int32(moments[k]));
+        let red = volume(RED);
+        let green = volume(GREEN);
+        let blue = volume(BLUE);
+        let alpha = volume(ALPHA);
+        let moment = moments[SQUARES];
+        let weight = volume(WEIGHT);
         let distance = red * red + green * green + blue * blue + alpha * alpha;
         moment - distance / weight
     }
@@ -179,15 +216,24 @@ impl Moments {
         last: usize,
         whole: [f64; 5],
     ) -> (f64, Option<usize>) {
-        let bottom: [f64; 5] =
-            [RED, GREEN, BLUE, ALPHA, WEIGHT].map(|k| self.bottom(c, direction, k));
+        let face = self.face(c, direction);
+        // image-q `_bottom` is `-c0 + c1 + c2 - c3 - (-c4 + c5 + c6 - c7)` at
+        // the minimum of the cut axis. Negation is exact, so it is the
+        // negated sum of `face_sums`.
+        let low = match direction {
+            Direction::Alpha => c.a0,
+            Direction::Red => c.r0,
+            Direction::Green => c.g0,
+            Direction::Blue => c.b0,
+        };
+        let bottom = self
+            .face_sums(&face, low)
+            .map(|sum| f64::from(to_int32(-sum)));
         let mut result = 0.0;
         let mut cut = None;
         for position in first..last {
-            let mut half: [f64; 5] = [0.0; 5];
-            for (i, k) in [RED, GREEN, BLUE, ALPHA, WEIGHT].into_iter().enumerate() {
-                half[i] = bottom[i] + self.top(c, direction, position, k);
-            }
+            let top = self.face_sums(&face, position);
+            let half: [f64; 5] = std::array::from_fn(|i| bottom[i] + f64::from(to_int32(top[i])));
             let [mut hr, mut hg, mut hb, mut ha, mut hw] = half;
             if hw != 0.0 {
                 let mut distance = hr * hr + hg * hg + hb * hb + ha * ha;
@@ -231,7 +277,8 @@ impl Wu {
     /// image-q `_cut`. Cuts `first` and writes the other part to `second`.
     fn cut(&self, first: &mut Cube, second: &mut Cube) -> bool {
         let m = &self.moments;
-        let whole = [RED, GREEN, BLUE, ALPHA, WEIGHT].map(|k| m.volume(first, k));
+        let volume = m.volume(first);
+        let whole = CUT_MOMENTS.map(|k| volume[k]);
         let red = m.maximize(first, Direction::Red, first.r0 + 1, first.r1, whole);
         let green = m.maximize(first, Direction::Green, first.g0 + 1, first.g1, whole);
         let blue = m.maximize(first, Direction::Blue, first.b0 + 1, first.b1, whole);
@@ -409,10 +456,10 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
     let lookups: Vec<[f64; 4]> = cubes[..colors]
         .iter()
         .map(|cube| {
-            let weight = wu.moments.volume(cube, WEIGHT);
+            let volume = wu.moments.volume(cube);
+            let weight = volume[WEIGHT];
             if weight > 0.0 {
-                [RED, GREEN, BLUE, ALPHA]
-                    .map(|k| f64::from(to_int32(wu.moments.volume(cube, k) / weight)))
+                [RED, GREEN, BLUE, ALPHA].map(|k| f64::from(to_int32(volume[k] / weight)))
             } else {
                 [0.0; 4]
             }
