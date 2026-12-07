@@ -27,7 +27,7 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyBlockingIOError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple, PyType};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyList, PyString, PyTuple, PyType};
 
 /// The exception classes of the module, in the order of `ErrorClass`: the
 /// name, the qualified name, and the docstring. Each class is a subclass of
@@ -1249,9 +1249,11 @@ struct SsimResult {
 
 #[pymethods]
 impl SsimResult {
-    fn __repr__(&self) -> String {
-        // Debug formats a float as Python does, for example `1.0`.
-        format!("SsimResult(ssim={:?})", self.ssim)
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        // Python formats the float, so that the module does not need the
+        // float formatting code of Rust.
+        let ssim = PyFloat::new(py, self.ssim).repr()?;
+        Ok(format!("SsimResult(ssim={ssim})"))
     }
 }
 
