@@ -75,12 +75,12 @@ pub(crate) fn apply_orientation(
     }
     let (w, h) = (width as usize, height as usize);
     match orientation {
-        2 => {
-            dispatch!(Level::new(), simd => flip_horizontal(simd, data.as_chunks_mut::<4>().0, w));
-            (width, height, data)
-        }
-        3 => {
-            dispatch!(Level::new(), simd => reverse_pixels(simd, data.as_chunks_mut::<4>().0));
+        2 | 3 => {
+            let pixels = data.as_chunks_mut::<4>().0;
+            let stride = if orientation == 2 { w } else { pixels.len() };
+            if stride > 1 {
+                dispatch!(Level::new(), simd => reverse_rows(simd, pixels, stride));
+            }
             (width, height, data)
         }
         4 => {
@@ -92,15 +92,14 @@ pub(crate) fn apply_orientation(
             let mut out = vec![0u8; data.len()];
             let flip_ox = matches!(orientation, 6 | 7);
             let flip_oy = matches!(orientation, 7 | 8);
-            dispatch!(Level::new(), simd => transpose_tiled(
-                simd,
+            transpose_tiled(
                 data.as_chunks::<4>().0,
                 out.as_chunks_mut::<4>().0,
                 w,
                 h,
                 flip_ox,
                 flip_oy,
-            ));
+            );
             (out_w, out_h, out)
         }
     }
@@ -118,59 +117,39 @@ fn flip_vertical(data: &mut [u8], row_bytes: usize, height: usize) {
     }
 }
 
-/// Reverses a slice of RGBA pixels in place in 8-pixel blocks so the compiler
-/// vectorizes the swaps.
+/// Reverses each `stride`-pixel row of `pixels` in place in 8-pixel blocks so
+/// the compiler vectorizes the swaps.
 #[inline(always)]
-fn reverse_pixels<S: Simd>(_simd: S, pixels: &mut [[u8; 4]]) {
+fn reverse_rows<S: Simd>(_simd: S, pixels: &mut [[u8; 4]], stride: usize) {
     const BLOCK: usize = 8;
-    let len = pixels.len();
-    let pairs = len / (2 * BLOCK);
-    for i in 0..pairs {
-        let left_start = i * BLOCK;
-        let right_start = len - (i + 1) * BLOCK;
-        let (head, tail) = pixels.split_at_mut(right_start);
-        let left = &mut head[left_start..left_start + BLOCK];
-        let right = &mut tail[..BLOCK];
-        let mut a = [[0u8; 4]; BLOCK];
-        let mut b = [[0u8; 4]; BLOCK];
-        for j in 0..BLOCK {
-            a[j] = right[BLOCK - 1 - j];
-            b[j] = left[BLOCK - 1 - j];
+    for row in pixels.chunks_exact_mut(stride) {
+        let len = row.len();
+        let pairs = len / (2 * BLOCK);
+        for i in 0..pairs {
+            let left_start = i * BLOCK;
+            let right_start = len - (i + 1) * BLOCK;
+            let (head, tail) = row.split_at_mut(right_start);
+            let left = &mut head[left_start..left_start + BLOCK];
+            let right = &mut tail[..BLOCK];
+            let mut a = [[0u8; 4]; BLOCK];
+            let mut b = [[0u8; 4]; BLOCK];
+            for j in 0..BLOCK {
+                a[j] = right[BLOCK - 1 - j];
+                b[j] = left[BLOCK - 1 - j];
+            }
+            left.copy_from_slice(&a);
+            right.copy_from_slice(&b);
         }
-        left.copy_from_slice(&a);
-        right.copy_from_slice(&b);
-    }
-    let mid_start = pairs * BLOCK;
-    let mid_end = len - mid_start;
-    pixels[mid_start..mid_end].reverse();
-}
-
-/// Flips each row of `pixels` horizontally in place.
-#[inline(always)]
-fn flip_horizontal<S: Simd>(simd: S, pixels: &mut [[u8; 4]], width: usize) {
-    for row in pixels.chunks_exact_mut(width) {
-        reverse_pixels(simd, row);
+        let mid_start = pairs * BLOCK;
+        let mid_end = len - mid_start;
+        row[mid_start..mid_end].reverse();
     }
 }
 
-/// Transposes an 8x8 tile of RGBA pixels.
-#[inline(always)]
-fn transpose_8x8(src: &[[[u8; 4]; 8]; 8]) -> [[[u8; 4]; 8]; 8] {
-    let mut dst = [[[0u8; 4]; 8]; 8];
-    for r in 0..8 {
-        for c in 0..8 {
-            dst[c][r] = src[r][c];
-        }
-    }
-    dst
-}
-
-/// Transposes `src` (`w` x `h`) into `dst` (`h` x `w`) in 8x8 tiles, with
-/// optional horizontal (`flip_ox`) and vertical (`flip_oy`) flips of the
-/// output coordinates.
-#[inline(always)]
-fn transpose_tiled<S: Simd>(
-    _simd: S,
+/// Transposes `src` (`w` x `h`) into `dst` (`h` x `w`) in cache-friendly 8x8
+/// tiles, with optional horizontal (`flip_ox`) and vertical (`flip_oy`) flips
+/// of the output coordinates.
+fn transpose_tiled(
     src: &[[u8; 4]],
     dst: &mut [[u8; 4]],
     w: usize,
@@ -192,11 +171,10 @@ fn transpose_tiled<S: Simd>(
                 let sy = sy0 + if flip_ox { TILE - 1 - dy } else { dy };
                 tile_row.copy_from_slice(&src[sy * w + sx0..sy * w + sx0 + TILE]);
             }
-            let transposed = transpose_8x8(&tile);
             for r in 0..TILE {
-                let src_r = if flip_oy { TILE - 1 - r } else { r };
-                let oy = oy0 + r;
-                dst[oy * h + ox0..oy * h + ox0 + TILE].copy_from_slice(&transposed[src_r]);
+                let src_c = if flip_oy { TILE - 1 - r } else { r };
+                let col: [[u8; 4]; TILE] = std::array::from_fn(|dy| tile[dy][src_c]);
+                dst[(oy0 + r) * h + ox0..(oy0 + r) * h + ox0 + TILE].copy_from_slice(&col);
             }
         }
     }
@@ -208,9 +186,7 @@ fn transpose_tiled<S: Simd>(
     }
 }
 
-/// Handles the trailing columns and rows outside the full 8x8 tiles. Kept
-/// `#[inline(never)]` so it is not duplicated across SIMD levels.
-#[inline(never)]
+/// Handles the trailing columns and rows outside the full 8x8 tiles.
 #[allow(clippy::too_many_arguments)]
 fn transpose_edges(
     src: &[[u8; 4]],
