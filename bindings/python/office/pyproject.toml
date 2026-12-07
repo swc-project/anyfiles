@@ -40,10 +40,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://anyformat.swc.rs"
-Documentation = "https://anyformat.swc.rs/api/office"
-Repository = "https://github.com/swc-project/anyformat"
-Issues = "https://github.com/swc-project/anyformat/issues"
+Homepage = "https://anyfiles.swc.rs"
+Documentation = "https://anyfiles.swc.rs/api/office"
+Repository = "https://github.com/swc-project/anyfiles"
+Issues = "https://github.com/swc-project/anyfiles/issues"
 
 [tool.maturin]
 # The native extension module is private. The public API of the package is

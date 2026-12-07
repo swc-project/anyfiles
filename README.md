@@ -21,7 +21,7 @@ anyfiles was named anyformat before. Earlier releases are on npm as
 To identify a file of any family, for example an upload, use the `anyfiles`
 package. Its `detect` tries every family in the order image, video, audio,
 font, PDF, office, and returns the family, the format, the MIME type, and the
-usual file extensions. See the [API reference](https://anyformat.swc.rs/api/anyfiles).
+usual file extensions. See the [API reference](https://anyfiles.swc.rs/api/anyfiles).
 
 | Package    | npm package     | PyPI package | Rust crate        |
 | ---------- | --------------- | ------------ | ----------------- |
@@ -37,20 +37,20 @@ pixel by pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or
 5.3.0, calculates the structural similarity (SSIM) of images, resizes and
 crops images, and computes perceptual hashes with the same results as
 imagehash 4.3.2. It replaces pngjs, jpeg-js, and pixelmatch in Node.js and
-pixelmatch-py and imagehash in Python. See the [image API reference](https://anyformat.swc.rs/api/image),
-[Migrate from pngjs and pixelmatch](https://anyformat.swc.rs/guide/node/migrate-from-pngjs-and-pixelmatch),
-[Migrate from jpeg-js](https://anyformat.swc.rs/guide/node/migrate-from-jpeg-js),
-[Migrate from pixelmatch-py](https://anyformat.swc.rs/guide/python/migrate-from-pixelmatch-py),
-and [Migrate from imagehash](https://anyformat.swc.rs/guide/python/migrate-from-imagehash).
+pixelmatch-py and imagehash in Python. See the [image API reference](https://anyfiles.swc.rs/api/image),
+[Migrate from pngjs and pixelmatch](https://anyfiles.swc.rs/guide/node/migrate-from-pngjs-and-pixelmatch),
+[Migrate from jpeg-js](https://anyfiles.swc.rs/guide/node/migrate-from-jpeg-js),
+[Migrate from pixelmatch-py](https://anyfiles.swc.rs/guide/python/migrate-from-pixelmatch-py),
+and [Migrate from imagehash](https://anyfiles.swc.rs/guide/python/migrate-from-imagehash).
 
 The audio family also reads the codec, the duration, the sample rate, the
 channels, the bitrate, the tags, and the pictures of MP3, M4A, FLAC, WAV,
 AIFF, Ogg Vorbis, Opus, and Ogg FLAC files, without decoding the audio. It
 replaces pure-Python tag readers such as tinytag, and it releases the GIL, so
-Python threads read files in parallel. See the [audio API reference](https://anyformat.swc.rs/api/audio),
-[Migrate from music-metadata](https://anyformat.swc.rs/guide/node/migrate-from-music-metadata),
-[Migrate from tinytag](https://anyformat.swc.rs/guide/python/migrate-from-tinytag),
-and [Migrate from mutagen](https://anyformat.swc.rs/guide/python/migrate-from-mutagen).
+Python threads read files in parallel. See the [audio API reference](https://anyfiles.swc.rs/api/audio),
+[Migrate from music-metadata](https://anyfiles.swc.rs/guide/node/migrate-from-music-metadata),
+[Migrate from tinytag](https://anyfiles.swc.rs/guide/python/migrate-from-tinytag),
+and [Migrate from mutagen](https://anyfiles.swc.rs/guide/python/migrate-from-mutagen).
 
 The PDF family also merges, splits, selects, removes, reorders, duplicates,
 and rotates the pages of PDF files, and reads the page count, the page boxes,
@@ -58,11 +58,11 @@ and the page rotations. It keeps the outlines, links, page labels, and form
 fields of the copied pages, and it opens encrypted files. It replaces the
 page operations of pdf-lib in Node.js and of pypdf in Python, and it releases
 the GIL, so Python threads process files in parallel. See the
-[PDF API reference](https://anyformat.swc.rs/api/pdf),
-[Migrate from pdf-lib](https://anyformat.swc.rs/guide/node/migrate-from-pdf-lib),
-[Migrate from pdf-merger-js](https://anyformat.swc.rs/guide/node/migrate-from-pdf-merger-js),
-[Migrate from pypdf](https://anyformat.swc.rs/guide/python/migrate-from-pypdf),
-and [Migrate from PyMuPDF](https://anyformat.swc.rs/guide/python/migrate-from-pymupdf).
+[PDF API reference](https://anyfiles.swc.rs/api/pdf),
+[Migrate from pdf-lib](https://anyfiles.swc.rs/guide/node/migrate-from-pdf-lib),
+[Migrate from pdf-merger-js](https://anyfiles.swc.rs/guide/node/migrate-from-pdf-merger-js),
+[Migrate from pypdf](https://anyfiles.swc.rs/guide/python/migrate-from-pypdf),
+and [Migrate from PyMuPDF](https://anyfiles.swc.rs/guide/python/migrate-from-pymupdf).
 
 The Rust crates are not published to crates.io yet.
 
@@ -169,7 +169,7 @@ pnpm --filter @swc/anyfiles-docs build   # build the site into apps/docs/dist
 ```
 
 Cloudflare Pages builds the site from `main` and serves it at
-<https://anyformat.swc.rs>.
+<https://anyfiles.swc.rs>.
 
 ## Development
 

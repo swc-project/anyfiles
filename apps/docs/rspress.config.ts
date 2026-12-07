@@ -1,13 +1,13 @@
 import { defineConfig } from '@rspress/core'
 
-const repository = 'https://github.com/swc-project/anyformat'
+const repository = 'https://github.com/swc-project/anyfiles'
 
 const families = ['image', 'audio', 'video', 'font', 'pdf', 'office']
 
 export default defineConfig({
   root: 'docs',
   outDir: 'dist',
-  siteOrigin: 'https://anyformat.swc.rs',
+  siteOrigin: 'https://anyfiles.swc.rs',
   title: 'anyfiles',
   description:
     'High-performance processing for the file formats of the web, written in Rust and published for Node.js and Python.',

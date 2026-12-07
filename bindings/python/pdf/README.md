@@ -98,10 +98,10 @@ not a PDF file, `detect_version_file` returns `None`.
 
 ## Documentation
 
-- [Getting started](https://anyformat.swc.rs/guide/python/getting-started)
-- [API reference](https://anyformat.swc.rs/api/pdf)
-- [Migrate from pypdf](https://anyformat.swc.rs/guide/python/migrate-from-pypdf)
-- [Migrate from PyMuPDF](https://anyformat.swc.rs/guide/python/migrate-from-pymupdf)
+- [Getting started](https://anyfiles.swc.rs/guide/python/getting-started)
+- [API reference](https://anyfiles.swc.rs/api/pdf)
+- [Migrate from pypdf](https://anyfiles.swc.rs/guide/python/migrate-from-pypdf)
+- [Migrate from PyMuPDF](https://anyfiles.swc.rs/guide/python/migrate-from-pymupdf)
 
 ## Requirements
 

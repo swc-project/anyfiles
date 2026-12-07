@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/swc-project/anyformat.git",
+    "url": "git+https://github.com/swc-project/anyfiles.git",
     "directory": "bindings/node/audio"
   },
   "main": "index.js",

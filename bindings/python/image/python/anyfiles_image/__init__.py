@@ -3,7 +3,7 @@ calculate their SSIM, resize and crop images, and compute perceptual hashes.
 
 The comparison gives the same results as pixelmatch, and the perceptual
 hashes give the same results as imagehash. See
-https://anyformat.swc.rs/api/image for the API reference.
+https://anyfiles.swc.rs/api/image for the API reference.
 """
 
 # The native extension module `anyfiles_image._native` implements the API.

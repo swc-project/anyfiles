@@ -31,8 +31,8 @@ recognized, it returns `None`.
 
 ## Documentation
 
-- [Getting started](https://anyformat.swc.rs/guide/python/getting-started)
-- [API reference](https://anyformat.swc.rs/api/office)
+- [Getting started](https://anyfiles.swc.rs/guide/python/getting-started)
+- [API reference](https://anyfiles.swc.rs/api/office)
 
 ## Requirements
 

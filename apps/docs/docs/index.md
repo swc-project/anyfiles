@@ -20,7 +20,7 @@ hero:
       link: /api/
     - theme: alt
       text: GitHub
-      link: https://github.com/swc-project/anyformat
+      link: https://github.com/swc-project/anyfiles
 
 features:
   - title: Image

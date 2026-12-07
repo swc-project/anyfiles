@@ -93,7 +93,9 @@ script and run it again. Do not put numbers from a script that is not in the
 repository into a guide. See [`benchmarks/README.md`](benchmarks/README.md).
 
 Cloudflare Pages (project `anyformat`) deploys the site to
-<https://anyformat.swc.rs>. It builds `main` for production and other
+<https://anyfiles.swc.rs>. A redirect rule of the `swc.rs` zone sends
+<https://anyformat.swc.rs>, the old domain, to the same path on the new
+domain. Pages builds `main` for production and other
 branches for previews. The build settings are in the Cloudflare dashboard,
 not in this repository:
 

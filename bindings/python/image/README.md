@@ -83,11 +83,11 @@ takes 8.0 ms, and imagehash with Pillow takes 11.9 ms.
 
 ## Documentation
 
-- [Getting started](https://anyformat.swc.rs/guide/python/getting-started)
-- [API reference](https://anyformat.swc.rs/api/image)
-- [Migrate from pixelmatch-py](https://anyformat.swc.rs/guide/python/migrate-from-pixelmatch-py)
-- [Migrate from scikit-image (SSIM)](https://anyformat.swc.rs/guide/python/migrate-from-scikit-image)
-- [Migrate from imagehash](https://anyformat.swc.rs/guide/python/migrate-from-imagehash)
+- [Getting started](https://anyfiles.swc.rs/guide/python/getting-started)
+- [API reference](https://anyfiles.swc.rs/api/image)
+- [Migrate from pixelmatch-py](https://anyfiles.swc.rs/guide/python/migrate-from-pixelmatch-py)
+- [Migrate from scikit-image (SSIM)](https://anyfiles.swc.rs/guide/python/migrate-from-scikit-image)
+- [Migrate from imagehash](https://anyfiles.swc.rs/guide/python/migrate-from-imagehash)
 
 ## Requirements
 

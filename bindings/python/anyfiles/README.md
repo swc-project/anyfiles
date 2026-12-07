@@ -60,8 +60,8 @@ with open("upload.bin", "rb") as f:
 
 ## Documentation
 
-- [Getting started](https://anyformat.swc.rs/guide/python/getting-started)
-- [API reference](https://anyformat.swc.rs/api/anyfiles)
+- [Getting started](https://anyfiles.swc.rs/guide/python/getting-started)
+- [API reference](https://anyfiles.swc.rs/api/anyfiles)
 
 ## Requirements
 
