@@ -160,6 +160,10 @@ fn transpose_tiled(
     const TILE: usize = 8;
     let tiles_x = w / TILE;
     let tiles_y = h / TILE;
+    // Since `TILE` is 8, XORing an index in `0..8` with `7` reverses it
+    // without branching inside the tile loops (preventing 4x loop unswitching).
+    let dy_xor = if flip_ox { TILE - 1 } else { 0 };
+    let r_xor = if flip_oy { TILE - 1 } else { 0 };
     for ty in 0..tiles_y {
         let sy0 = ty * TILE;
         let ox0 = if flip_ox { h - TILE - sy0 } else { sy0 };
@@ -168,11 +172,11 @@ fn transpose_tiled(
             let oy0 = if flip_oy { w - TILE - sx0 } else { sx0 };
             let mut tile = [[[0u8; 4]; TILE]; TILE];
             for (dy, tile_row) in tile.iter_mut().enumerate() {
-                let sy = sy0 + if flip_ox { TILE - 1 - dy } else { dy };
+                let sy = sy0 + (dy ^ dy_xor);
                 tile_row.copy_from_slice(&src[sy * w + sx0..sy * w + sx0 + TILE]);
             }
             for r in 0..TILE {
-                let src_c = if flip_oy { TILE - 1 - r } else { r };
+                let src_c = r ^ r_xor;
                 let col: [[u8; 4]; TILE] = std::array::from_fn(|dy| tile[dy][src_c]);
                 dst[(oy0 + r) * h + ox0..(oy0 + r) * h + ox0 + TILE].copy_from_slice(&col);
             }
