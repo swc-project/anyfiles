@@ -5,7 +5,6 @@
 //! the fixed-point arithmetic of the 8-bit resampling, so that the results
 //! are the same, byte for byte.
 
-use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use fearless_simd::{Level, Simd, dispatch};
@@ -116,6 +115,63 @@ fn lanczos(x: f64) -> f64 {
     }
 }
 
+/// A small open-addressing map from finite `f64` bit patterns to `f64`,
+/// avoiding `std::collections::HashMap` (SipHash + hashbrown). `u64::MAX` is
+/// a quiet NaN and never appears as a finite filter argument.
+struct LanczosCache {
+    entries: Vec<(u64, f64)>,
+    len: usize,
+}
+
+impl LanczosCache {
+    const EMPTY: u64 = u64::MAX;
+
+    fn new() -> Self {
+        Self {
+            entries: vec![(Self::EMPTY, 0.0); 64],
+            len: 0,
+        }
+    }
+
+    fn slot(key: u64, mask: usize) -> usize {
+        (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 48) as usize & mask
+    }
+
+    fn get_or_insert(&mut self, argument: f64) -> f64 {
+        let key = argument.to_bits();
+        if self.len * 2 >= self.entries.len() {
+            let new_len = self.entries.len() * 2;
+            let mask = new_len - 1;
+            let mut next = vec![(Self::EMPTY, 0.0); new_len];
+            for &(k, v) in &self.entries {
+                if k != Self::EMPTY {
+                    let mut i = Self::slot(k, mask);
+                    while next[i].0 != Self::EMPTY {
+                        i = (i + 1) & mask;
+                    }
+                    next[i] = (k, v);
+                }
+            }
+            self.entries = next;
+        }
+        let mask = self.entries.len() - 1;
+        let mut i = Self::slot(key, mask);
+        loop {
+            let (k, v) = self.entries[i];
+            if k == key {
+                return v;
+            }
+            if k == Self::EMPTY {
+                let value = lanczos(argument);
+                self.entries[i] = (key, value);
+                self.len += 1;
+                return value;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+}
+
 /// `precompute_coeffs` and `normalize_coeffs_8bpc` of Pillow, for the box
 /// `(0, in_size)`.
 fn coefficients(in_size: usize, out_size: usize) -> Coefficients {
@@ -136,7 +192,7 @@ fn coefficients(in_size: usize, out_size: usize) -> Coefficients {
     // fraction, the arguments repeat after a few output pixels. Keep the
     // result for each argument. The key is the bits of the argument, so a
     // kept value is the value that a new call gives.
-    let mut lanczos_values: HashMap<u64, f64> = HashMap::new();
+    let mut lanczos_values = LanczosCache::new();
     for xx in 0..out_size {
         let center = f64::from(in0) + (xx as f64 + 0.5) * scale;
         // `(int)` truncates toward zero.
@@ -147,9 +203,7 @@ fn coefficients(in_size: usize, out_size: usize) -> Coefficients {
         let mut ww = 0.0;
         for (x, weight) in weights.iter_mut().enumerate().take(xmax) {
             let argument = ((x + xmin) as f64 - center + 0.5) * inv_filterscale;
-            let w = *lanczos_values
-                .entry(argument.to_bits())
-                .or_insert_with(|| lanczos(argument));
+            let w = lanczos_values.get_or_insert(argument);
             *weight = w;
             ww += w;
         }

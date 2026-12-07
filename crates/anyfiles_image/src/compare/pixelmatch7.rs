@@ -22,6 +22,10 @@ impl Pixelmatch7 {
         }
     }
 
+    pub(super) const fn reject_bound(&self) -> u32 {
+        self.reject_bound
+    }
+
     /// The background of a semi-transparent pixel at the byte offset `k`.
     fn background(&self, k: usize) -> [f64; 3] {
         if !self.checkerboard {

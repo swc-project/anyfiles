@@ -16,6 +16,10 @@ impl Pixelmatch6 {
             reject_bound: super::yiq_reject_bound(35215.0 * options.threshold * options.threshold),
         }
     }
+
+    pub(super) const fn reject_bound(&self) -> u32 {
+        self.reject_bound
+    }
 }
 
 fn rgb2y(r: f64, g: f64, b: f64) -> f64 {
