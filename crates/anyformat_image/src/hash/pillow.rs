@@ -230,11 +230,13 @@ fn resample_vertical(src: &Gray, coefficients: &Coefficients, shift: usize) -> G
     let width = src.width;
     let out_height = coefficients.bounds.len();
     let mut data = vec![0u8; width * out_height];
+    let mut sums = vec![0i32; width];
     dispatch!(Level::new(), simd => resample_vertical_into(
         simd,
         src,
         coefficients,
         shift,
+        &mut sums,
         &mut data,
     ));
     Gray {
@@ -244,19 +246,20 @@ fn resample_vertical(src: &Gray, coefficients: &Coefficients, shift: usize) -> G
     }
 }
 
-/// The loop of [`resample_vertical`].
+/// The loop of [`resample_vertical`]. `sums` is scratch space of `src.width`
+/// values.
 #[inline(always)]
 fn resample_vertical_into<S: Simd>(
     _simd: S,
     src: &Gray,
     coefficients: &Coefficients,
     shift: usize,
+    sums: &mut [i32],
     out: &mut [u8],
 ) {
     let width = src.width;
     // The sums are integers, so the order of the additions does not change
     // them. Add row by row, which reads the memory in order.
-    let mut sums = vec![0i32; width];
     for (yy, out_row) in out.chunks_exact_mut(width).enumerate() {
         let (ymin, count) = coefficients.bounds[yy];
         let ymin = ymin - shift;
@@ -268,7 +271,7 @@ fn resample_vertical_into<S: Simd>(
                 *sum = sum.wrapping_add(i32::from(*pixel).wrapping_mul(*weight));
             }
         }
-        for (out, sum) in out_row.iter_mut().zip(&sums) {
+        for (out, sum) in out_row.iter_mut().zip(sums.iter()) {
             *out = clip8(*sum);
         }
     }
