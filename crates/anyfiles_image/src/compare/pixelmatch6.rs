@@ -1,7 +1,7 @@
 //! pixelmatch 5.x and 6.x: the YIQ color metric. Semi-transparent pixels
 //! blend with white.
 
-use super::{CompareOptions, Metric};
+use super::{CompareOptions, Metric, SKIP_BLOCK};
 
 pub(super) struct Pixelmatch6 {
     max_delta: f64,
@@ -81,6 +81,15 @@ fn color_delta(img1: &[u8], img2: &[u8], k: usize, m: usize, y_only: bool) -> f6
 impl Metric for Pixelmatch6 {
     fn within_threshold(&self, p1: [u8; 4], p2: [u8; 4]) -> bool {
         super::yiq_within(p1, p2, self.reject_bound)
+    }
+
+    #[inline(always)]
+    fn block_within_threshold(
+        &self,
+        b1: &[[u8; 4]; SKIP_BLOCK],
+        b2: &[[u8; 4]; SKIP_BLOCK],
+    ) -> bool {
+        super::yiq_block_within(b1, b2, self.reject_bound)
     }
 
     fn delta(&mut self, img1: &[u8], img2: &[u8], pos: usize) -> i8 {

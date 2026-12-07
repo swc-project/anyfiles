@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use super::js::to_int32;
-use super::{CompareOptions, Metric};
+use super::{CompareOptions, Metric, SKIP_BLOCK};
 
 /// The bits of `sRGB -> linear` for each byte value, as pixelmatch computes
 /// them with `Math.pow` in JavaScript:
@@ -559,6 +559,31 @@ impl Metric for Pixelmatch8 {
             min = min.min(p1[c]).min(p2[c]);
         }
         distance <= self.step_limits[usize::from(min)]
+    }
+
+    #[inline(always)]
+    fn block_within_threshold(
+        &self,
+        b1: &[[u8; 4]; SKIP_BLOCK],
+        b2: &[[u8; 4]; SKIP_BLOCK],
+    ) -> bool {
+        let mut diff_or = 0u8;
+        let mut alpha_and = 255u8;
+        let mut max_distance = 0u8;
+        let mut min_channel = 255u8;
+        for (&p1, &p2) in b1.iter().zip(b2) {
+            diff_or |= (p1[0] ^ p2[0]) | (p1[1] ^ p2[1]) | (p1[2] ^ p2[2]) | (p1[3] ^ p2[3]);
+            alpha_and &= p1[3] & p2[3];
+            let d = p1[0]
+                .abs_diff(p2[0])
+                .max(p1[1].abs_diff(p2[1]))
+                .max(p1[2].abs_diff(p2[2]));
+            let m = p1[0].min(p1[1]).min(p1[2]).min(p2[0]).min(p2[1]).min(p2[2]);
+            max_distance = max_distance.max(d);
+            min_channel = min_channel.min(m);
+        }
+        diff_or == 0
+            || (alpha_and == 255 && max_distance <= self.step_limits[usize::from(min_channel)])
     }
 
     fn delta(&mut self, img1: &[u8], img2: &[u8], pos: usize) -> i8 {

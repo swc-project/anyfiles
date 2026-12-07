@@ -643,10 +643,7 @@ impl<'a> Images<'a> {
                 };
                 let s = scale as usize;
                 let pixels = &self.resized(s, s).data;
-                let mut values = wavelet::zeros(s * s)?;
-                for (value, &pixel) in values.iter_mut().zip(pixels) {
-                    *value = f64::from(pixel) / 255.0;
-                }
+                let values = wavelet::from_u8(pixels)?;
                 let mut data = Array2 {
                     rows: s,
                     columns: s,

@@ -195,6 +195,7 @@ name = "anyfiles_pdf"
 version = "0.2.2"
 dependencies = [
  "aes",
+ "codspeed-divan-compat",
  "flate2",
  "lopdf",
  "md-5",
