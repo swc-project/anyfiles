@@ -965,10 +965,9 @@ impl Bytes {
     }
 
     /// Copies the bytes. Call it on the JavaScript thread.
-    fn into_owned(self) -> Self {
-        match self {
-            Self::Js(_) => Self::Owned(self.as_slice().to_vec()),
-            Self::Owned(_) => self,
+    fn make_owned(&mut self) {
+        if let Self::Js(_) = self {
+            *self = Self::Owned(self.as_slice().to_vec());
         }
     }
 }
@@ -1016,11 +1015,8 @@ impl RawImageHandle {
         Ok(handle)
     }
 
-    fn into_owned(self) -> Self {
-        Self {
-            data: self.data.into_owned(),
-            ..self
-        }
+    fn make_owned(&mut self) {
+        self.data.make_owned();
     }
 
     fn image(&self) -> BindingResult<anyformat_image::RawImageRef<'_>> {
@@ -1404,32 +1400,20 @@ enum JobOutput {
 }
 
 impl Job {
-    /// Copies the JavaScript buffers for an asynchronous task.
-    fn into_owned(self) -> Self {
+    /// Copies the JavaScript buffers for an asynchronous task. Changes the
+    /// job in place, so that the job is not moved for each variant.
+    fn make_owned(&mut self) {
         match self {
-            Self::Encode(job) => Self::Encode(EncodeJob {
-                image: job.image.into_owned(),
-                ..job
-            }),
-            Self::Compare(job) => Self::Compare(job.into_owned()),
-            Self::Ssim(job) => Self::Ssim(SsimJob {
-                a: job.a.into_owned(),
-                b: job.b.into_owned(),
-                ..job
-            }),
-            Self::Transform(job) => Self::Transform(TransformJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::AlphaBounds(job) => Self::AlphaBounds(AlphaBoundsJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::Hash(job) => Self::Hash(HashJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            job => job,
+            Self::Encode(job) => job.image.make_owned(),
+            Self::Compare(job) => job.make_owned(),
+            Self::Ssim(job) => {
+                job.a.make_owned();
+                job.b.make_owned();
+            }
+            Self::Transform(job) => job.input.make_owned(),
+            Self::AlphaBounds(job) => job.input.make_owned(),
+            Self::Hash(job) => job.input.make_owned(),
+            _ => {}
         }
     }
 
@@ -1523,7 +1507,9 @@ fn spawn(job: Job) -> AsyncTask<PanicSafe> {
 
 /// Starts `job` on the thread pool, or throws its error.
 fn start_job(env: &Env, job: BindingResult<Job>) -> Result<AsyncTask<PanicSafe>> {
-    Ok(spawn(sync_result(env, job)?.into_owned()))
+    let mut job = sync_result(env, job)?;
+    job.make_owned();
+    Ok(spawn(job))
 }
 
 // ---------------------------------------------------------------------------
@@ -1686,10 +1672,10 @@ impl InputHandle {
         })
     }
 
-    fn into_owned(self) -> Self {
+    fn make_owned(&mut self) {
         match self {
-            Self::Encoded(data) => Self::Encoded(data.into_owned()),
-            Self::Raw(image) => Self::Raw(image.into_owned()),
+            Self::Encoded(data) => data.make_owned(),
+            Self::Raw(image) => image.make_owned(),
         }
     }
 
@@ -1792,14 +1778,11 @@ impl CompareJob {
     }
 
     /// Copies the JavaScript buffers for an asynchronous task.
-    fn into_owned(self) -> Self {
-        Self {
-            a: self.a.into_owned(),
-            b: self.b.into_owned(),
-            options: ParsedCompareOptions {
-                ignore_mask: self.options.ignore_mask.map(Bytes::into_owned),
-                ..self.options
-            },
+    fn make_owned(&mut self) {
+        self.a.make_owned();
+        self.b.make_owned();
+        if let Some(ignore_mask) = &mut self.options.ignore_mask {
+            ignore_mask.make_owned();
         }
     }
 
