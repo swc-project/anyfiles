@@ -56,36 +56,40 @@ struct Erased<T: Task> {
     output: Option<T::Output>,
 }
 
+// The methods of `Erased` do not catch panics. `PanicSafe` catches them
+// around the call through the trait object, so that the code that catches a
+// panic is compiled once, not once for each task type.
 impl<T: Task> ErasedTask for Erased<T> {
     fn compute(&mut self) -> Result<()> {
-        self.output = Some(catch_panic(|| self.task.compute())?);
+        self.output = Some(self.task.compute()?);
         Ok(())
     }
 
     fn resolve<'env>(&mut self, env: &'env Env) -> Result<Unknown<'env>> {
         // napi-rs calls `resolve` only after `compute` returns `Ok`.
-        let output = self
-            .output
-            .take()
-            .ok_or_else(|| Error::from_reason("The task has no output"))?;
-        catch_panic(|| {
-            self.task
-                .resolve(Env::from_raw(env.raw()), output)?
-                .into_unknown(env)
-        })
+        let output = self.output.take().ok_or_else(no_output)?;
+        self.task
+            .resolve(Env::from_raw(env.raw()), output)?
+            .into_unknown(env)
     }
 
     fn reject<'env>(&mut self, env: &'env Env, error: Error) -> Result<Unknown<'env>> {
-        catch_panic(|| {
-            self.task
-                .reject(Env::from_raw(env.raw()), error)?
-                .into_unknown(env)
-        })
+        self.task
+            .reject(Env::from_raw(env.raw()), error)?
+            .into_unknown(env)
     }
 
     fn finally(self: Box<Self>, env: Env) -> Result<()> {
-        catch_panic(|| self.task.finally(env))
+        self.task.finally(env)
     }
+}
+
+/// The error of `resolve` without the output of `compute`. It is not
+/// generic, so that all the task types share it.
+#[cold]
+#[inline(never)]
+fn no_output() -> Error {
+    Error::from_reason("The task has no output")
 }
 
 impl<'env> ScopedTask<'env> for PanicSafe {
@@ -93,19 +97,19 @@ impl<'env> ScopedTask<'env> for PanicSafe {
     type JsValue = Unknown<'env>;
 
     fn compute(&mut self) -> Result<()> {
-        self.0.compute()
+        catch_panic(|| self.0.compute())
     }
 
     fn resolve(&mut self, env: &'env Env, (): ()) -> Result<Unknown<'env>> {
-        self.0.resolve(env)
+        catch_panic(|| self.0.resolve(env))
     }
 
     fn reject(&mut self, env: &'env Env, error: Error) -> Result<Unknown<'env>> {
-        self.0.reject(env, error)
+        catch_panic(|| self.0.reject(env, error))
     }
 
     fn finally(self, env: Env) -> Result<()> {
-        self.0.finally(env)
+        catch_panic(|| self.0.finally(env))
     }
 }
 
