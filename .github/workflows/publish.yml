@@ -112,7 +112,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 24.23.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build the native addons
@@ -147,7 +147,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 24.23.0
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
@@ -278,7 +278,7 @@ jobs:
           key: python-${{ matrix.target }}
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.13'
+          python-version: '3.15.2'
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Build the wheels
         run: |
