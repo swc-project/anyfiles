@@ -774,25 +774,31 @@ fn color_class(r: u8, g: u8, b: u8, intensity: u8) -> u8 {
     // which is slow.
     let x = f64::from(h) / 6.0 + 1.0;
     let h = (if x >= 1.0 { x - 1.0 } else { x }) as f32;
-    let h = ((f64::from(h) * 255.0) as i32).clamp(0, 255);
-    let s = if minc == maxc {
-        0
-    } else {
-        ((f64::from(s) * 255.0) as i32).clamp(0, 255)
-    };
-    let bin = u8::from(h > 42)
-        + u8::from(h > 84)
-        + u8::from(h > 127)
-        + u8::from(h > 169)
-        + u8::from(h > 212);
-    let class = if s < 256 * 2 / 3 {
+    // imagehash compares `trunc(h * 255)` and `trunc(s * 255)` with integer
+    // bounds. For a color pixel, `h * 255` and `s * 255` are from 0 to 255,
+    // and for a value `v` that is not negative, `trunc(v) > n` is
+    // `v >= n + 1` and `trunc(v) < n` is `v < n`. Compare the floats: the
+    // compiler does not vectorize the saturating conversion of `as i32`.
+    let h = f64::from(h) * 255.0;
+    let s = f64::from(s) * 255.0;
+    let bin = u8::from(h >= 43.0)
+        + u8::from(h >= 85.0)
+        + u8::from(h >= 128.0)
+        + u8::from(h >= 170.0)
+        + u8::from(h >= 213.0);
+    let class = if s < f64::from(256 * 2 / 3) {
         CLASS_FAINT as u8 + bin
-    } else if s > 256 * 2 / 3 {
+    } else if s >= f64::from(256 * 2 / 3 + 1) {
         CLASS_BRIGHT as u8 + bin
     } else {
         CLASS_NONE as u8
     };
-    let class = if s < 256 / 3 { CLASS_GRAY as u8 } else { class };
+    // A gray pixel has a saturation of 0. Its `s` here is 0 or NaN.
+    let class = if minc == maxc || s < f64::from(256 / 3) {
+        CLASS_GRAY as u8
+    } else {
+        class
+    };
     if u32::from(intensity) < 256 / 8 {
         CLASS_BLACK as u8
     } else {
