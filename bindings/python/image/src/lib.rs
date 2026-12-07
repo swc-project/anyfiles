@@ -501,6 +501,13 @@ struct RawImage {
     data: Py<PyBytes>,
 }
 
+/// Copies a raw image of the family crate to a new `RawImage` object. The
+/// image is dropped after its copy.
+#[inline(never)]
+fn raw_image_py(py: Python<'_>, image: anyformat_image::RawImage) -> PyResult<Py<RawImage>> {
+    Py::new(py, RawImage::from_core(py, image))
+}
+
 impl RawImage {
     fn from_core(py: Python<'_>, image: anyformat_image::RawImage) -> Self {
         Self {
@@ -867,6 +874,15 @@ impl DecodeOptions {
     }
 }
 
+/// Returns the options of a `decode` argument, or the default options for
+/// None.
+#[inline(never)]
+fn decode_options_of(decode: Option<PyRef<'_, DecodeOptions>>) -> anyformat_image::DecodeOptions {
+    decode
+        .map(|decode| decode.options.clone())
+        .unwrap_or_default()
+}
+
 /// Encode options for PNG files.
 #[pyclass(frozen, module = "anyformat_image")]
 struct PngEncodeOptions {
@@ -1179,7 +1195,7 @@ impl CompareResult {
     fn from_core(py: Python<'_>, output: CompareImagesResult) -> PyResult<Self> {
         let diff_image = output
             .diff_image
-            .map(|image| Py::new(py, RawImage::from_core(py, image)))
+            .map(|image| raw_image_py(py, image))
             .transpose()?;
         let diff_encoded = output
             .diff_encoded
@@ -1216,12 +1232,8 @@ impl CompareResult {
             diff_encoded,
             // Each image is dropped after its copy, so that the peak memory
             // has only one more image.
-            decoded_a: decoded_a
-                .map(|image| Py::new(py, RawImage::from_core(py, image)))
-                .transpose()?,
-            decoded_b: decoded_b
-                .map(|image| Py::new(py, RawImage::from_core(py, image)))
-                .transpose()?,
+            decoded_a: decoded_a.map(|image| raw_image_py(py, image)).transpose()?,
+            decoded_b: decoded_b.map(|image| raw_image_py(py, image)).transpose()?,
         })
     }
 }
@@ -1321,6 +1333,16 @@ fn decode(
     let decoded = py
         .detach(|| anyformat_image::decode(bytes, &options))
         .map_err(|error| to_py_err(py, error))?;
+    decoded_to_py(py, decoded)
+}
+
+/// Makes the `DecodedImage` object of the result of `decode` or
+/// `decode_file`.
+#[inline(never)]
+fn decoded_to_py(
+    py: Python<'_>,
+    decoded: anyformat_image::DecodedImage,
+) -> PyResult<Py<DecodedImage>> {
     let info = info_to_py(py, decoded.info)?;
     let initializer = PyClassInitializer::from(RawImage::from_core(py, decoded.image))
         .add_subclass(DecodedImage { info });
@@ -1363,10 +1385,7 @@ fn decode_file(
         .detach(|| anyformat_image::decode_file(&file, &options))
         .map_err(|error| io_error(error, path))?
         .map_err(|error| to_py_err(py, error))?;
-    let info = info_to_py(py, decoded.info)?;
-    let initializer = PyClassInitializer::from(RawImage::from_core(py, decoded.image))
-        .add_subclass(DecodedImage { info });
-    Py::new(py, initializer)
+    decoded_to_py(py, decoded)
 }
 
 /// Encodes a raw image in the format that `options` selects.
@@ -1508,9 +1527,7 @@ fn compare_images(
     compare.ignore_mask = ignore_mask.as_ref().map(|mask| mask.as_bytes());
     let mut options = CompareImagesOptions::default();
     options.compare = compare;
-    options.decode = decode
-        .map(|decode| decode.options.clone())
-        .unwrap_or_default();
+    options.decode = decode_options_of(decode);
     options.diff = diff;
     options.decoded = decoded.unwrap_or(false);
 
@@ -1583,9 +1600,7 @@ fn ssim(
     let b = Input::new(b)?;
     let mut options = anyformat_image::ssim::SsimOptions::default();
     options.map = map.unwrap_or(false);
-    options.decode = decode
-        .map(|decode| decode.options.clone())
-        .unwrap_or_default();
+    options.decode = decode_options_of(decode);
 
     let (a, b) = (a.core(), b.core());
     let result = py
@@ -1595,7 +1610,7 @@ fn ssim(
         ssim: result.ssim,
         map: result
             .map
-            .map(|image| Py::new(py, RawImage::from_core(py, image)))
+            .map(|image| raw_image_py(py, image))
             .transpose()?,
     })
 }
@@ -1619,9 +1634,28 @@ fn image_output(value: Option<&Bound<'_, PyAny>>) -> PyResult<ImageOutput> {
 
 fn output_to_py(py: Python<'_>, output: OutputImage) -> PyResult<Py<PyAny>> {
     Ok(match output {
-        OutputImage::Raw(image) => Py::new(py, RawImage::from_core(py, image))?.into_any(),
+        OutputImage::Raw(image) => raw_image_py(py, image)?.into_any(),
         OutputImage::Encoded(data) => PyBytes::new(py, &data).into_any().unbind(),
     })
+}
+
+/// Loads the input, a `RawImage` or an encoded file, and calls `f` with its
+/// pixels without the GIL. `f` takes `&mut dyn FnMut`, so that the module
+/// has one copy of this function for all callers.
+fn with_loaded(
+    py: Python<'_>,
+    image: &Bound<'_, PyAny>,
+    decode: Option<PyRef<'_, DecodeOptions>>,
+    f: &mut (dyn FnMut(anyformat_image::RawImageRef<'_>) -> Result<(), ImageError> + Send),
+) -> PyResult<()> {
+    let input = Input::new(image)?;
+    let decode = decode_options_of(decode);
+    let input = input.core();
+    py.detach(|| {
+        let loaded = input.load(&decode)?;
+        f(loaded.image())
+    })
+    .map_err(|error| to_py_err(py, error))
 }
 
 /// Loads the input, applies `transform` without the GIL, and makes the output.
@@ -1630,23 +1664,20 @@ fn transform_image(
     image: &Bound<'_, PyAny>,
     decode: Option<PyRef<'_, DecodeOptions>>,
     output: ImageOutput,
-    transform: impl FnOnce(
-        anyformat_image::RawImageRef<'_>,
-    ) -> Result<anyformat_image::RawImage, ImageError>
-    + Send,
+    transform: &(
+         dyn Fn(anyformat_image::RawImageRef<'_>) -> Result<anyformat_image::RawImage, ImageError>
+             + Sync
+     ),
 ) -> PyResult<Py<PyAny>> {
-    let input = Input::new(image)?;
-    let decode = decode
-        .map(|decode| decode.options.clone())
-        .unwrap_or_default();
-    let input = input.core();
-    let result = py
-        .detach(|| {
-            let loaded = input.load(&decode)?;
-            output.write(transform(loaded.image())?)
-        })
-        .map_err(|error| to_py_err(py, error))?;
-    output_to_py(py, result)
+    let mut result = None;
+    with_loaded(py, image, decode, &mut |image| {
+        result = Some(output.write(transform(image)?)?);
+        Ok(())
+    })?;
+    match result {
+        Some(result) => output_to_py(py, result),
+        None => unreachable!("set when with_loaded succeeds"),
+    }
 }
 
 /// Resizes an image that is a `RawImage` or an encoded file.
@@ -1696,7 +1727,7 @@ fn resize(
         options.filter = parse_name("filter", filter, ResizeFilter::ALL, ResizeFilter::as_str)?;
     }
     let output = image_output(output)?;
-    transform_image(py, image, decode, output, |image| {
+    transform_image(py, image, decode, output, &|image| {
         anyformat_image::resize(image, &options)
     })
 }
@@ -1719,7 +1750,7 @@ fn crop(
 ) -> PyResult<Py<PyAny>> {
     let rect = rect.to_core();
     let output = image_output(output)?;
-    transform_image(py, image, decode, output, |image| {
+    transform_image(py, image, decode, output, &|image| {
         anyformat_image::crop(image, rect)
     })
 }
@@ -1741,17 +1772,11 @@ fn alpha_bounds(
         .map(|value| int_in_range("min_alpha", value, 0, 255))
         .transpose()?
         .unwrap_or(255) as u8;
-    let input = Input::new(image)?;
-    let decode = decode
-        .map(|decode| decode.options.clone())
-        .unwrap_or_default();
-    let input = input.core();
-    let rect = py
-        .detach(|| {
-            let loaded = input.load(&decode)?;
-            Ok(anyformat_image::alpha_bounds(loaded.image(), min_alpha))
-        })
-        .map_err(|error| to_py_err(py, error))?;
+    let mut rect = None;
+    with_loaded(py, image, decode, &mut |image| {
+        rect = anyformat_image::alpha_bounds(image, min_alpha);
+        Ok(())
+    })?;
     Ok(rect.map(Rect::from))
 }
 
@@ -2179,17 +2204,11 @@ fn hash_image(
     for options in &options {
         options.check().map_err(|error| to_py_err(py, error))?;
     }
-    let input = Input::new(image)?;
-    let decode = decode
-        .map(|decode| decode.options.clone())
-        .unwrap_or_default();
-    let input = input.core();
-    let results = py
-        .detach(|| {
-            let loaded = input.load(&decode)?;
-            anyformat_image::hash::hash_image_many(loaded.image(), &options)
-        })
-        .map_err(|error| to_py_err(py, error))?;
+    let mut results = Vec::new();
+    with_loaded(py, image, decode, &mut |image| {
+        results = anyformat_image::hash::hash_image_many(image, &options)?;
+        Ok(())
+    })?;
     if hashes.is_none() {
         let hash = results.into_iter().next().expect("one hash");
         return Ok(Py::new(py, ImageHash { hash })?.into_any());
