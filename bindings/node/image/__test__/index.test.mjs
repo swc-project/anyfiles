@@ -373,6 +373,16 @@ test('shows the number of a bad option as JavaScript formats it', async () => {
   assert.throws(() => compareImagesSync(image, image, { alpha: -1 }), invalid('alpha must be from 0 to 1, not -1'))
   assert.throws(() => compareImagesSync(image, image, { threshold: Infinity }), invalid('threshold must be from 0 to 1, not Infinity'))
   await assert.rejects(compareImages(image, image, { alpha: 2 }), invalid('alpha must be from 0 to 1, not 2'))
+  await assert.rejects(decode(encoder.encode('x'), { maxPixels: 0.5 }), invalid('maxPixels must be a positive integer, not 0.5'))
+  assert.throws(() => decodeSync(encoder.encode('x'), { maxPixels: 0.5 }), invalid('maxPixels must be a positive integer, not 0.5'))
+  assert.throws(() => encodeSync(image, { format: 'jpeg', quality: 101 }), invalid('quality must be an integer from 1 to 100, not 101'))
+  assert.throws(() => encodeSync(image, { format: 'jpeg', quality: 1e21 }), invalid('quality must be an integer from 1 to 100, not 1e+21'))
+  assert.throws(() => cropSync(image, { x: 0.25, y: 0, width: 1, height: 1 }), invalid(/^rect\.x must be an integer from 0 to \d+, not 0\.25$/))
+  assert.throws(() => compareImagesSync({ width: 1.5, height: 2, data: image.data }, image), {
+    code: 'ERR_INVALID_IMAGE',
+    input: 'a',
+    message: /^input a: invalid image: width must be an integer from 1 to \d+, not 1\.5$/,
+  })
 })
 
 test('treats null options as the defaults', async () => {

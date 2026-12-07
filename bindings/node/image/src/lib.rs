@@ -109,6 +109,8 @@ pub fn detect_file(path: String) -> AsyncTask<PanicSafe> {
 pub enum BindingError {
     Image(ImageError),
     Argument(String),
+    /// The error, with `, not <value>` at the end of its message.
+    Value(Box<BindingError>, f64),
 }
 
 impl BindingError {
@@ -124,6 +126,19 @@ impl BindingError {
                 (error.code(), error.to_string(), value)
             }
             Self::Argument(message) => ("ERR_INVALID_ARG_VALUE", message.clone(), None),
+            Self::Value(error, value) => {
+                let (code, message, _) = error.parts();
+                (code, message, Some(*value))
+            }
+        }
+    }
+
+    /// Returns the error of the family crate, when there is one.
+    fn image(&self) -> Option<&ImageError> {
+        match self {
+            Self::Image(error) => Some(error),
+            Self::Argument(_) => None,
+            Self::Value(error, _) => error.image(),
         }
     }
 }
@@ -167,7 +182,7 @@ fn to_js_error(env: &Env, error: BindingError) -> Error {
         }
         let mut object = env.create_error(Error::from_reason(message))?;
         object.set_named_property("code", code)?;
-        if let BindingError::Image(error) = &error {
+        if let Some(error) = error.image() {
             if let Some(format) = error.format() {
                 object.set_named_property("format", format.as_str())?;
             }
@@ -287,9 +302,10 @@ fn parse_color(option: &str, value: Option<Vec<f64>>) -> BindingResult<Option<[u
 fn parse_dimension(name: &str, value: f64) -> BindingResult<u32> {
     let max = anyformat_image::MAX_DIMENSION;
     if value.fract() != 0.0 || !(1.0..=f64::from(max)).contains(&value) {
-        return Err(BindingError::Image(ImageError::InvalidImage {
-            message: integer_message(name, value, 1, max),
-        }));
+        let error = BindingError::Image(ImageError::InvalidImage {
+            message: integer_message(name, 1, max),
+        });
+        return Err(BindingError::Value(Box::new(error), value));
     }
     Ok(value as u32)
 }
@@ -344,9 +360,8 @@ impl DecodeOptions {
         core.formats = parse_formats(options.formats)?;
         if let Some(max_pixels) = options.max_pixels {
             if max_pixels.fract() != 0.0 || max_pixels < 1.0 {
-                return Err(argument(format!(
-                    "maxPixels must be a positive integer, not {max_pixels}"
-                )));
+                let error = argument("maxPixels must be a positive integer");
+                return Err(BindingError::Value(Box::new(error), max_pixels));
             }
             core.max_pixels = max_pixels as u64;
         }
@@ -1204,6 +1219,22 @@ impl ParsedCompareOptions {
 /// An input of `compareImages`: an encoded file or a raw image.
 type ImageInput = Either<Uint8Array, RawImageInput>;
 
+/// Adds the input of a comparison to an error, as a decode error has it.
+fn in_input(error: BindingError, which: CompareInput) -> BindingError {
+    match error {
+        BindingError::Image(error) => BindingError::Image(ImageError::Input {
+            input: which,
+            error: Box::new(error),
+        }),
+        BindingError::Argument(message) => {
+            BindingError::Argument(format!("input {}: {message}", which.as_str()))
+        }
+        BindingError::Value(error, value) => {
+            BindingError::Value(Box::new(in_input(*error, which)), value)
+        }
+    }
+}
+
 enum InputHandle {
     Encoded(Bytes),
     Raw(RawImageHandle),
@@ -1220,15 +1251,7 @@ impl InputHandle {
     /// Makes the handle of an input of a comparison. An error in a raw image
     /// names its input, as a decode error does.
     fn compared(input: ImageInput, which: CompareInput) -> BindingResult<Self> {
-        Self::new(input).map_err(|error| match error {
-            BindingError::Image(error) => BindingError::Image(ImageError::Input {
-                input: which,
-                error: Box::new(error),
-            }),
-            BindingError::Argument(message) => {
-                BindingError::Argument(format!("input {}: {message}", which.as_str()))
-            }
-        })
+        Self::new(input).map_err(|error| in_input(error, which))
     }
 
     fn into_owned(self) -> Self {
@@ -1520,15 +1543,16 @@ fn parse_integer(option: &str, value: f64, min: u32, max: u32) -> BindingResult<
 #[cold]
 #[inline(never)]
 fn integer_error(option: &str, value: f64, min: u32, max: u32) -> BindingError {
-    argument(integer_message(option, value, min, max))
+    let error = argument(integer_message(option, min, max));
+    BindingError::Value(Box::new(error), value)
 }
 
 /// The message of an integer option that is not an integer from `min` to
-/// `max`. Only the error paths format the `f64` value.
+/// `max`, without the value. `to_js_error` adds the value.
 #[cold]
 #[inline(never)]
-fn integer_message(option: &str, value: f64, min: u32, max: u32) -> String {
-    format!("{option} must be an integer from {min} to {max}, not {value}")
+fn integer_message(option: &str, min: u32, max: u32) -> String {
+    format!("{option} must be an integer from {min} to {max}")
 }
 
 /// An image that `resize` or `crop` returns: a raw image, or an encoded file
