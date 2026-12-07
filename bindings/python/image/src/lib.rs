@@ -1,6 +1,8 @@
 //! Python binding for `anyformat_image`.
 
+use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::PathBuf;
 
@@ -154,9 +156,25 @@ fn invalid_image(py: Python<'_>, message: String) -> PyErr {
     )
 }
 
+/// Hashes the numbers and then the strings with `DefaultHasher`. The result
+/// is the hash of `#[derive(Hash)]` for a struct with these fields in this
+/// order. The `__hash__` methods call this one function, so that the module
+/// does not have an inlined hasher for each class.
+#[inline(never)]
+fn hash_fields(numbers: &[u32], strings: &[&str]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for number in numbers {
+        number.hash(&mut hasher);
+    }
+    for string in strings {
+        string.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// A format identified by `detect`.
-#[pyclass(frozen, eq, hash, get_all, module = "anyformat_image")]
-#[derive(PartialEq, Eq, Hash)]
+#[pyclass(frozen, eq, get_all, module = "anyformat_image")]
+#[derive(PartialEq, Eq)]
 struct DetectedFormat {
     /// The stable lowercase identifier of the format, for example `"png"`.
     format: &'static str,
@@ -166,6 +184,10 @@ struct DetectedFormat {
 
 #[pymethods]
 impl DetectedFormat {
+    fn __hash__(&self) -> u64 {
+        hash_fields(&[], &[self.format, self.mime_type])
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "DetectedFormat(format='{}', mime_type='{}')",
@@ -884,15 +906,33 @@ impl DecodeOptions {
     fn __repr__(&self) -> String {
         format!(
             "DecodeOptions(formats={}, max_pixels={}, orientation='{}', pixel_format='{}', png={})",
-            self.formats().map_or_else(
-                || "None".to_owned(),
-                |formats| format!("{formats:?}").replace('"', "'")
-            ),
+            self.formats_repr(),
             self.options.max_pixels,
             self.options.orientation.as_str(),
             self.options.pixel_format.as_str(),
             self.png().__repr__()
         )
+    }
+}
+
+impl DecodeOptions {
+    /// Returns the `formats` part of the `repr`, for example
+    /// `['png', 'jpeg']`.
+    fn formats_repr(&self) -> String {
+        let Some(formats) = &self.options.formats else {
+            return "None".to_owned();
+        };
+        let mut text = String::from("[");
+        for (index, format) in formats.iter().enumerate() {
+            if index > 0 {
+                text.push_str(", ");
+            }
+            text.push('\'');
+            text.push_str(format.as_str());
+            text.push('\'');
+        }
+        text.push(']');
+        text
     }
 }
 
@@ -1123,8 +1163,8 @@ fn encode_options(options: &Bound<'_, PyAny>) -> PyResult<anyformat_image::Encod
 }
 
 /// A rectangle in pixels.
-#[pyclass(frozen, eq, hash, get_all, module = "anyformat_image")]
-#[derive(PartialEq, Eq, Hash)]
+#[pyclass(frozen, eq, get_all, module = "anyformat_image")]
+#[derive(PartialEq, Eq)]
 struct Rect {
     x: u32,
     y: u32,
@@ -1171,6 +1211,10 @@ impl Rect {
             width: int_in_range("width", width, 0, max)?,
             height: int_in_range("height", height, 0, max)?,
         })
+    }
+
+    fn __hash__(&self) -> u64 {
+        hash_fields(&[self.x, self.y, self.width, self.height], &[])
     }
 
     fn __repr__(&self) -> String {
@@ -1936,28 +1980,26 @@ impl HashSpec {
     }
 
     fn __repr__(&self) -> String {
+        use std::fmt::Write;
+
         let options = &self.options;
         let mut text = format!("HashSpec('{}'", options.algorithm.as_str());
-        let mut add = |name: &str, value: Option<String>| {
+        // Writing to a `String` does not fail.
+        let number = |text: &mut String, name: &str, value: Option<u32>| {
             if let Some(value) = value {
-                text.push_str(&format!(", {name}={value}"));
+                let _ = write!(text, ", {name}={value}");
             }
         };
-        add("hash_size", options.hash_size.map(|v| v.to_string()));
-        add(
-            "high_freq_factor",
-            options.high_freq_factor.map(|v| v.to_string()),
-        );
-        add("image_scale", options.image_scale.map(|v| v.to_string()));
-        add(
-            "wavelet",
-            options.wavelet.map(|v| format!("'{}'", v.as_str())),
-        );
-        add(
-            "remove_max_haar_ll",
-            options.remove_max_haar_ll.map(|v| py_bool(v).to_owned()),
-        );
-        add("bin_bits", options.bin_bits.map(|v| v.to_string()));
+        number(&mut text, "hash_size", options.hash_size);
+        number(&mut text, "high_freq_factor", options.high_freq_factor);
+        number(&mut text, "image_scale", options.image_scale);
+        if let Some(wavelet) = options.wavelet {
+            let _ = write!(text, ", wavelet='{}'", wavelet.as_str());
+        }
+        if let Some(remove) = options.remove_max_haar_ll {
+            let _ = write!(text, ", remove_max_haar_ll={}", py_bool(remove));
+        }
+        number(&mut text, "bin_bits", options.bin_bits);
         text.push(')');
         text
     }
@@ -2092,10 +2134,7 @@ impl ImageHash {
     }
 
     fn __hash__(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (self.hash.rows(), self.hash.columns(), self.hash.hex()).hash(&mut hasher);
-        hasher.finish()
+        hash_fields(&[self.hash.rows(), self.hash.columns()], &[self.hash.hex()])
     }
 
     fn __str__(&self) -> &str {
