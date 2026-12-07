@@ -8,6 +8,7 @@ use std::io;
 use anyfiles::audio::AudioFormat;
 use anyfiles::source::errno_name;
 use anyfiles_audio::{AudioError, DurationMode, FormatDetails, PictureMode, TagKey};
+use anyfiles_malloc as _;
 use anyfiles_napi::{PanicSafe, async_task};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;

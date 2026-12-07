@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 use anyfiles::audio::AudioFormat;
 use anyfiles_audio::{AudioError, DurationMode, FormatDetails, PictureMode, TagMap};
+use anyfiles_malloc as _;
 use pyo3::create_exception;
 use pyo3::exceptions::{PyBlockingIOError, PyTypeError, PyValueError};
 use pyo3::prelude::*;

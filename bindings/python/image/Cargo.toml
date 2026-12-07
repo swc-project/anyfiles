@@ -15,6 +15,7 @@ test = false
 
 [dependencies]
 anyfiles = { workspace = true }
+anyfiles_malloc = { workspace = true }
 anyfiles_image = { workspace = true }
 pyo3 = { workspace = true }
 

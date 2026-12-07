@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 use anyfiles_audio::{
     AudioFormat, DurationMode, PictureMode, ReadInfoOptions, read_info, read_info_source,
 };
+use anyfiles_malloc as _;
 use divan::{Bencher, black_box};
 
 fn main() {

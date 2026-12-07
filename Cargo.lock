@@ -53,6 +53,7 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 name = "anyfiles"
 version = "0.2.2"
 dependencies = [
+ "anyfiles_malloc",
  "codspeed-divan-compat",
 ]
 
@@ -61,6 +62,7 @@ name = "anyfiles_audio"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "codspeed-divan-compat",
  "flate2",
 ]
@@ -71,6 +73,7 @@ version = "0.2.2"
 dependencies = [
  "anyfiles",
  "anyfiles_audio",
+ "anyfiles_malloc",
  "anyfiles_napi",
  "napi",
  "napi-build",
@@ -83,6 +86,7 @@ version = "0.2.2"
 dependencies = [
  "anyfiles",
  "anyfiles_audio",
+ "anyfiles_malloc",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -96,6 +100,7 @@ name = "anyfiles_font_node"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "anyfiles_napi",
  "napi",
  "napi-build",
@@ -107,6 +112,7 @@ name = "anyfiles_font_python"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -116,6 +122,7 @@ name = "anyfiles_image"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "codspeed-divan-compat",
  "crc32fast",
  "fearless_simd",
@@ -132,6 +139,7 @@ version = "0.2.2"
 dependencies = [
  "anyfiles",
  "anyfiles_image",
+ "anyfiles_malloc",
  "anyfiles_napi",
  "napi",
  "napi-build",
@@ -144,8 +152,16 @@ version = "0.2.2"
 dependencies = [
  "anyfiles",
  "anyfiles_image",
+ "anyfiles_malloc",
  "pyo3",
  "pyo3-build-config",
+]
+
+[[package]]
+name = "anyfiles_malloc"
+version = "0.2.2"
+dependencies = [
+ "mimalloc",
 ]
 
 [[package]]
@@ -160,6 +176,7 @@ name = "anyfiles_node"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "anyfiles_napi",
  "napi",
  "napi-build",
@@ -175,6 +192,7 @@ name = "anyfiles_office_node"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "anyfiles_napi",
  "napi",
  "napi-build",
@@ -186,6 +204,7 @@ name = "anyfiles_office_python"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -195,6 +214,7 @@ name = "anyfiles_pdf"
 version = "0.2.2"
 dependencies = [
  "aes",
+ "anyfiles_malloc",
  "codspeed-divan-compat",
  "flate2",
  "lopdf",
@@ -208,6 +228,7 @@ name = "anyfiles_pdf_node"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "anyfiles_napi",
  "anyfiles_pdf",
  "napi",
@@ -220,6 +241,7 @@ name = "anyfiles_pdf_python"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "anyfiles_pdf",
  "pyo3",
  "pyo3-build-config",
@@ -230,6 +252,7 @@ name = "anyfiles_python"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -243,6 +266,7 @@ name = "anyfiles_video_node"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "anyfiles_napi",
  "napi",
  "napi-build",
@@ -254,6 +278,7 @@ name = "anyfiles_video_python"
 version = "0.2.2"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -825,6 +850,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "libmimalloc-sys"
+version = "0.1.49"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "link-section"
 version = "0.19.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -883,6 +917,15 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "mimalloc"
+version = "0.1.52"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
+dependencies = [
+ "libmimalloc-sys",
+]
 
 [[package]]
 name = "miniz_oxide"

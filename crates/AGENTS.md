@@ -20,6 +20,12 @@ Instructions for the crates in `crates/`. Also read the
   `anyfiles_image` and `anyfiles_audio` have code; the other family crates
   are empty. A family crate that needs the format enum depends on
   `anyfiles`.
+- `anyfiles_malloc` sets [mimalloc](https://github.com/microsoft/mimalloc)
+  as the global allocator, with the same settings as swc-next. It is not a
+  format family. Each binding crate and each benchmark file links it with
+  `use anyfiles_malloc as _;`. A library crate does not depend on it, except
+  as a dev-dependency for its benchmarks. On WebAssembly, the crate does
+  nothing, and the default allocator of Rust stays.
 - `anyfiles_napi` holds the Rust helpers that every Node.js binding shares,
   for example the panic handling. It is not a format family. It depends on
   napi, so it sets `test = false` like the binding crates: a test binary
@@ -78,6 +84,9 @@ benchmarks in `benches/`. CodSpeed runs them in CI
 - Use the `divan` workspace dependency. It is the CodSpeed compatibility
   layer `codspeed-divan-compat`, so `#[divan::bench]` works on CodSpeed and
   with `cargo bench`. Do not add Criterion or another benchmark framework.
+- Put `use anyfiles_malloc as _;` in each benchmark file, and add
+  `anyfiles_malloc` to the `[dev-dependencies]` of the crate. The benchmarks
+  then use the same allocator as the bindings.
 - Declare each benchmark file in `[[bench]]` of the crate with
   `harness = false`, and add a new benchmarked crate to `matrix.crate` in
   `.github/workflows/benchmark.yml`.

@@ -19,6 +19,7 @@ rayon = { workspace = true }
 zune-jpeg = { workspace = true }
 
 [dev-dependencies]
+anyfiles_malloc = { workspace = true }
 divan = { workspace = true }
 
 [[bench]]

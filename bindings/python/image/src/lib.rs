@@ -21,6 +21,7 @@ use anyfiles_image::{
     CompareInput, FormatDetails, ImageError, ImageOutput, LoadedImage, Orientation, OutputImage,
     PixelFormat, ResizeFilter, ResizeFit,
 };
+use anyfiles_malloc as _;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyList, PyString, PyTuple, PyType};

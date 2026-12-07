@@ -19,6 +19,7 @@ use anyfiles_image::{
     FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat, ResizeFilter,
     ResizeFit,
 };
+use anyfiles_malloc as _;
 use anyfiles_napi::async_task;
 use napi::ScopedTask;
 use napi::bindgen_prelude::*;

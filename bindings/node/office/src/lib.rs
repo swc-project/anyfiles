@@ -6,6 +6,7 @@ use std::io;
 
 use anyfiles::office::OfficeFormat;
 use anyfiles::source::errno_name;
+use anyfiles_malloc as _;
 use anyfiles_napi::{PanicSafe, async_task};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;

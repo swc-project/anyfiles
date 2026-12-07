@@ -6,6 +6,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use anyfiles::{Family, Format};
+use anyfiles_malloc as _;
 use divan::black_box;
 
 fn main() {

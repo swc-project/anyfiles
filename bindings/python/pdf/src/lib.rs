@@ -5,6 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use anyfiles_malloc as _;
 use anyfiles_pdf::{
     CopyOptions, ErrorKind, FormFields, MergeOptions, PageAngles, PageRange, Part, Password,
     RotateMode, SelectionItem, SplitBy, SplitOptions, WriteOptions,

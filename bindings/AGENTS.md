@@ -44,6 +44,9 @@ To add or change a binding function, make the change in both languages:
 
 ## Shared rules
 
+- Each binding crate depends on `anyfiles_malloc` and has
+  `use anyfiles_malloc as _;` in `src/lib.rs`. This sets mimalloc as the
+  global allocator. Without the `use`, the crate does not link it.
 - Each binding crate is a `cdylib` with `publish = false`, `doctest = false`,
   and `test = false`. Test the bindings through the tests of the package, not
   through `cargo test`.
