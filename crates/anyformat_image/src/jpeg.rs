@@ -5,7 +5,10 @@
 use std::io;
 
 use anyformat::source::{ByteSource, MAX_PREFIX_LEN, read_to};
-use jpeg_encoder::{ChromaSubsamplingMethod, ColorType, Encoder, SamplingFactor};
+use fearless_simd::{Level, Simd, dispatch};
+use jpeg_encoder::{
+    ChromaSubsamplingMethod, Encoder, ImageBuffer, JpegColorType, SamplingFactor, rgb_to_ycbcr,
+};
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::errors::DecodeErrors;
 use zune_jpeg::zune_core::bytestream::ZCursor;
@@ -459,6 +462,76 @@ fn add_alpha(data: &mut [u8]) {
     }
 }
 
+/// The gray or RGB samples of an image, as the input of `jpeg-encoder`.
+///
+/// `Encoder::encode` compiles a copy of the encoder for each of its input
+/// types, with and without AVX2. For gray and RGB samples, the binary gets
+/// five copies, and one of them never runs. `Encoder::encode_image` with
+/// one input type for both color types gives two copies.
+///
+/// The conversion from RGB to YCbCr uses `rgb_to_ycbcr` of `jpeg-encoder`,
+/// which gives the same values as the AVX2 conversion of `Encoder::encode`.
+/// So the output is the same as the output of `Encoder::encode`.
+struct Samples<'a> {
+    /// One byte for each pixel when `gray` is true, else three.
+    data: &'a [u8],
+    width: u16,
+    height: u16,
+    gray: bool,
+    level: Level,
+}
+
+impl ImageBuffer for Samples<'_> {
+    fn get_jpeg_color_type(&self) -> JpegColorType {
+        if self.gray {
+            JpegColorType::Luma
+        } else {
+            JpegColorType::Ycbcr
+        }
+    }
+
+    fn width(&self) -> u16 {
+        self.width
+    }
+
+    fn height(&self) -> u16 {
+        self.height
+    }
+
+    fn fill_buffers(&self, y: u16, buffers: &mut [Vec<u8>; 4]) {
+        let width = usize::from(self.width);
+        let y = usize::from(y);
+        if self.gray {
+            buffers[0].extend_from_slice(&self.data[y * width..(y + 1) * width]);
+            return;
+        }
+        let line = &self.data[y * width * 3..(y + 1) * width * 3];
+        let [y_buffer, cb_buffer, cr_buffer, _] = buffers;
+        let y_out = extend(y_buffer, width);
+        let cb_out = extend(cb_buffer, width);
+        let cr_out = extend(cr_buffer, width);
+        dispatch!(self.level, simd => rgb_to_ycbcr_row(simd, line, y_out, cb_out, cr_out));
+    }
+}
+
+/// Adds `len` zeros to `buffer` and returns them.
+fn extend(buffer: &mut Vec<u8>, len: usize) -> &mut [u8] {
+    let start = buffer.len();
+    buffer.resize(start + len, 0);
+    &mut buffer[start..]
+}
+
+/// Converts a row of RGB samples to YCbCr. `dispatch!` compiles the loop
+/// for each SIMD level of the CPU, and the compiler vectorizes it.
+/// `rgb_to_ycbcr` uses integer operations, so each level gives the same
+/// result.
+#[inline(always)]
+fn rgb_to_ycbcr_row<S: Simd>(_simd: S, rgb: &[u8], y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
+    for (((pixel, y), cb), cr) in rgb.as_chunks::<3>().0.iter().zip(y).zip(cb).zip(cr) {
+        (*y, *cb, *cr) = rgb_to_ycbcr(pixel[0], pixel[1], pixel[2]);
+    }
+}
+
 /// Encodes a raw image as a JPEG file.
 pub(crate) fn encode(
     image: RawImageRef<'_>,
@@ -479,9 +552,14 @@ pub(crate) fn encode(
         )));
     };
     let background = options.background.unwrap_or(WHITE);
-    let (samples, color_type) = match options.color_type {
-        JpegEncodeColorType::Rgb => (flatten(image.data(), background, false), ColorType::Rgb),
-        JpegEncodeColorType::Gray => (flatten(image.data(), background, true), ColorType::Luma),
+    let gray = options.color_type == JpegEncodeColorType::Gray;
+    let samples = flatten(image.data(), background, gray);
+    let samples = Samples {
+        data: &samples,
+        width,
+        height,
+        gray,
+        level: Level::new(),
     };
 
     let mut out = Vec::new();
@@ -496,7 +574,7 @@ pub(crate) fn encode(
     // block.
     encoder.set_chroma_subsampling_method(ChromaSubsamplingMethod::Average);
     encoder
-        .encode(&samples, width, height, color_type)
+        .encode_image(samples)
         .map_err(|error| encode_error(error.to_string()))?;
     Ok(out)
 }
@@ -521,6 +599,7 @@ mod tests {
         read_info_source,
     };
     use crate::error::Dimensions;
+    use jpeg_encoder::ColorType;
 
     /// An opaque image with smooth gradients, which JPEG keeps well.
     fn gradient(width: u32, height: u32) -> RawImage {
@@ -680,6 +759,75 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code(), "ERR_IMAGE_ENCODE", "{error}");
+    }
+
+    /// Encodes `image` as [`encode`] does, but with `Encoder::encode` of
+    /// `jpeg-encoder` and its own input types.
+    fn encode_with_jpeg_encoder(image: &RawImage, options: &JpegEncodeOptions) -> Vec<u8> {
+        let gray = options.color_type == JpegEncodeColorType::Gray;
+        let samples = flatten(image.data(), options.background.unwrap_or(WHITE), gray);
+        let color_type = if gray {
+            ColorType::Luma
+        } else {
+            ColorType::Rgb
+        };
+        let mut data = Vec::new();
+        let mut encoder = Encoder::new(&mut data, options.quality);
+        encoder.set_progressive(options.progressive);
+        encoder.set_sampling_factor(options.chroma_subsampling.sampling_factor());
+        encoder.set_chroma_subsampling_method(ChromaSubsamplingMethod::Average);
+        let width = u16::try_from(image.width()).unwrap();
+        let height = u16::try_from(image.height()).unwrap();
+        encoder.encode(&samples, width, height, color_type).unwrap();
+        data
+    }
+
+    #[test]
+    fn matches_the_input_types_of_jpeg_encoder() {
+        // Widths and heights below, at, and above the multiples of 8 and
+        // 16 of the blocks and of the conversion chunks.
+        let sizes = [
+            (1, 1),
+            (7, 5),
+            (8, 8),
+            (16, 16),
+            (17, 9),
+            (33, 31),
+            (48, 2),
+            (70, 23),
+        ];
+        let mut state = 0x1234_5678_u32;
+        for (width, height) in sizes {
+            let data = (0..width * height * 4)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    state as u8
+                })
+                .collect();
+            let image = RawImage::new(width, height, PixelFormat::Rgba8, data).unwrap();
+            for &color_type in JpegEncodeColorType::ALL {
+                for &chroma_subsampling in JpegChromaSubsampling::ALL {
+                    for progressive in [false, true] {
+                        for quality in [1, 75, 100] {
+                            let options = JpegEncodeOptions {
+                                quality,
+                                progressive,
+                                chroma_subsampling,
+                                color_type,
+                                background: Some([10, 200, 90]),
+                            };
+                            assert!(
+                                encode_jpeg(&image, options.clone())
+                                    == encode_with_jpeg_encoder(&image, &options),
+                                "{width}x{height} {options:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Encodes 8x8 samples of `color_type` with `jpeg-encoder`, which can
