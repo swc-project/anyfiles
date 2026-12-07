@@ -300,6 +300,7 @@ fn parse_format(name: &str) -> PyResult<ImageFormat> {
 }
 
 /// Extracts `formats`: a sequence of format names, or None.
+#[inline(never)]
 fn parse_formats(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<ImageFormat>>> {
     let Some(names) = names else {
         return Ok(None);
@@ -308,14 +309,18 @@ fn parse_formats(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<ImageF
     if names.is_instance_of::<PyString>() {
         return Err(type_error(format!("{message}, not a string")));
     }
-    let names: Vec<String> = names
-        .extract()
+    let iter = names
+        .try_iter()
         .map_err(|_| type_error(message.to_owned()))?;
-    names
-        .iter()
-        .map(|name| parse_format(name))
-        .collect::<PyResult<_>>()
-        .map(Some)
+    let mut formats = Vec::new();
+    for item in iter {
+        let item = item?;
+        let name = item
+            .cast::<PyString>()
+            .map_err(|_| type_error(message.to_owned()))?;
+        formats.push(parse_format(name.to_str()?)?);
+    }
+    Ok(Some(formats))
 }
 
 /// Lists the names of the values for an error message, for example
@@ -401,6 +406,7 @@ fn fraction(option: &str, value: &Bound<'_, PyAny>) -> PyResult<f64> {
 
 /// Extracts a color: a sequence of three integers from 0 to 255, for
 /// example a tuple or a list.
+#[inline(never)]
 fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<[u8; 3]>> {
     let Some(value) = value else {
         return Ok(None);
@@ -409,14 +415,24 @@ fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Optio
     if value.is_instance_of::<PyString>() {
         return Err(type_error(message()));
     }
-    let items: Vec<Bound<'_, PyAny>> = value.extract().map_err(|_| type_error(message()))?;
-    let mut color = [0u8; 3];
-    if items.len() != 3 {
+    let iter = value.try_iter().map_err(|_| type_error(message()))?;
+    let mut items: [Option<Bound<'_, PyAny>>; 3] = [None, None, None];
+    let mut count = 0usize;
+    for item in iter {
+        let item = item?;
+        if count == 3 {
+            return Err(value_error(message()));
+        }
+        items[count] = Some(item);
+        count += 1;
+    }
+    if count != 3 {
         return Err(value_error(message()));
     }
-    for (channel, item) in color.iter_mut().zip(&items) {
+    let mut color = [0u8; 3];
+    for (channel, item) in color.iter_mut().zip(items.into_iter().flatten()) {
         *channel = match item.extract::<i64>() {
-            Ok(value) => u8::try_from(value).map_err(|_| value_error(message()))?,
+            Ok(channel) => u8::try_from(channel).map_err(|_| value_error(message()))?,
             Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
                 return Err(value_error(message()));
             }
@@ -1481,19 +1497,7 @@ fn compare_images(
         })
         .transpose()?;
     let ignore_mask = ignore_mask.map(bytes_of).transpose()?;
-    let diff = match diff {
-        None => DiffOutput::None,
-        Some(value) if value.is_instance_of::<PyString>() => {
-            let name: String = value.extract()?;
-            if name != "raw" {
-                return Err(value_error(format!(
-                    "diff must be 'raw', encode options, or None, not '{name}'"
-                )));
-            }
-            DiffOutput::Raw
-        }
-        Some(value) => DiffOutput::Encoded(encode_options(value)?),
-    };
+    let diff = parse_output_option("diff", diff)?;
     let a = Input::new(a)?;
     let b = Input::new(b)?;
 
@@ -1615,21 +1619,30 @@ fn ssim(
     })
 }
 
-/// Extracts `output`: "raw", encode options, or None for "raw".
-fn image_output(value: Option<&Bound<'_, PyAny>>) -> PyResult<ImageOutput> {
+/// Extracts a `'raw'` / encode-options / `None` option for `option`.
+#[inline(never)]
+fn parse_output_option(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<DiffOutput> {
     match value {
-        None => Ok(ImageOutput::Raw),
+        None => Ok(DiffOutput::None),
         Some(value) if value.is_instance_of::<PyString>() => {
-            let name: String = value.extract()?;
+            let name = value.cast::<PyString>()?.to_str()?;
             if name != "raw" {
                 return Err(value_error(format!(
-                    "output must be 'raw', encode options, or None, not '{name}'"
+                    "{option} must be 'raw', encode options, or None, not '{name}'"
                 )));
             }
-            Ok(ImageOutput::Raw)
+            Ok(DiffOutput::Raw)
         }
-        Some(value) => Ok(ImageOutput::Encoded(encode_options(value)?)),
+        Some(value) => Ok(DiffOutput::Encoded(encode_options(value)?)),
     }
+}
+
+/// Extracts `output`: "raw", encode options, or None for "raw".
+fn image_output(value: Option<&Bound<'_, PyAny>>) -> PyResult<ImageOutput> {
+    Ok(match parse_output_option("output", value)? {
+        DiffOutput::Encoded(options) => ImageOutput::Encoded(options),
+        _ => ImageOutput::Raw,
+    })
 }
 
 fn output_to_py(py: Python<'_>, output: OutputImage) -> PyResult<Py<PyAny>> {
