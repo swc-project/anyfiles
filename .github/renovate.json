@@ -6,24 +6,29 @@
   "timezone": "Asia/Shanghai",
   "schedule": ["* * * * 1"],
   "rangeStrategy": "bump",
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
   "packageRules": [
     {
       "matchManagers": ["cargo"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "cargo non-major dependencies",
-      "groupSlug": "cargo-minor-patch"
+      "groupSlug": "cargo-minor-patch",
+      "automerge": true
     },
     {
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "npm non-major dependencies",
-      "groupSlug": "npm-minor-patch"
+      "groupSlug": "npm-minor-patch",
+      "automerge": true
     },
     {
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "groupName": "github-actions non-major dependencies",
-      "groupSlug": "github-actions-minor-patch"
+      "groupSlug": "github-actions-minor-patch",
+      "automerge": true
     }
   ]
 }
