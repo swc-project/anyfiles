@@ -773,7 +773,7 @@ fn decode_options(
     max_pixels: Option<&Bound<'_, PyAny>>,
     orientation: Option<&str>,
     pixel_format: Option<&str>,
-    png: Option<&PngDecodeOptions>,
+    png: Option<CorePngDecodeOptions>,
 ) -> PyResult<anyformat_image::DecodeOptions> {
     let mut options = anyformat_image::DecodeOptions::default();
     options.formats = parse_formats(formats)?;
@@ -797,11 +797,22 @@ fn decode_options(
         )?;
     }
     if let Some(png) = png {
-        let mut png_options = CorePngDecodeOptions::default();
-        png_options.check_crc = png.check_crc;
-        options.png = png_options;
+        options.png = png;
     }
     Ok(options)
+}
+
+/// Extracts a `png` argument: `PngDecodeOptions` or None. The wrappers call
+/// this one function through `from_py_with`, so that the module has one copy
+/// of the type check. The error is the error of a `PyRef` argument.
+#[inline(never)]
+fn png_decode_arg(value: &Bound<'_, PyAny>) -> PyResult<Option<CorePngDecodeOptions>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    let mut options = CorePngDecodeOptions::default();
+    options.check_crc = value.cast::<PngDecodeOptions>()?.get().check_crc;
+    Ok(Some(options))
 }
 
 /// Options of `decode`, for `compare_images`.
@@ -829,15 +840,9 @@ impl DecodeOptions {
         max_pixels: Option<&Bound<'_, PyAny>>,
         orientation: Option<&str>,
         pixel_format: Option<&str>,
-        png: Option<PyRef<'_, PngDecodeOptions>>,
+        #[pyo3(from_py_with = png_decode_arg)] png: Option<CorePngDecodeOptions>,
     ) -> PyResult<Self> {
-        let options = decode_options(
-            formats,
-            max_pixels,
-            orientation,
-            pixel_format,
-            png.as_deref(),
-        )?;
+        let options = decode_options(formats, max_pixels, orientation, pixel_format, png)?;
         Ok(Self { options })
     }
 
@@ -891,13 +896,16 @@ impl DecodeOptions {
     }
 }
 
-/// Returns the options of a `decode` argument, or the default options for
-/// None.
+/// Extracts a `decode` argument: the options of a `DecodeOptions`, or the
+/// default options for None. The wrappers call this one function through
+/// `from_py_with`, so that the module has one copy of the type check. The
+/// error is the error of a `PyRef` argument.
 #[inline(never)]
-fn decode_options_of(decode: Option<PyRef<'_, DecodeOptions>>) -> anyformat_image::DecodeOptions {
-    decode
-        .map(|decode| decode.options.clone())
-        .unwrap_or_default()
+fn decode_arg(value: &Bound<'_, PyAny>) -> PyResult<anyformat_image::DecodeOptions> {
+    if value.is_none() {
+        return Ok(anyformat_image::DecodeOptions::default());
+    }
+    Ok(value.cast::<DecodeOptions>()?.get().options.clone())
 }
 
 /// Encode options for PNG files.
@@ -1336,15 +1344,9 @@ fn decode(
     max_pixels: Option<&Bound<'_, PyAny>>,
     orientation: Option<&str>,
     pixel_format: Option<&str>,
-    png: Option<PyRef<'_, PngDecodeOptions>>,
+    #[pyo3(from_py_with = png_decode_arg)] png: Option<CorePngDecodeOptions>,
 ) -> PyResult<Py<DecodedImage>> {
-    let options = decode_options(
-        formats,
-        max_pixels,
-        orientation,
-        pixel_format,
-        png.as_deref(),
-    )?;
+    let options = decode_options(formats, max_pixels, orientation, pixel_format, png)?;
     let data = bytes_of(data)?;
     let bytes = data.as_bytes();
     let decoded = py
@@ -1388,15 +1390,9 @@ fn decode_file(
     max_pixels: Option<&Bound<'_, PyAny>>,
     orientation: Option<&str>,
     pixel_format: Option<&str>,
-    png: Option<PyRef<'_, PngDecodeOptions>>,
+    #[pyo3(from_py_with = png_decode_arg)] png: Option<CorePngDecodeOptions>,
 ) -> PyResult<Py<DecodedImage>> {
-    let options = decode_options(
-        formats,
-        max_pixels,
-        orientation,
-        pixel_format,
-        png.as_deref(),
-    )?;
+    let options = decode_options(formats, max_pixels, orientation, pixel_format, png)?;
     let file: PathBuf = path.extract()?;
     let decoded = py
         .detach(|| anyformat_image::decode_file(&file, &options))
@@ -1467,7 +1463,7 @@ impl<'py> Input<'py> {
     checkerboard = None,
     window_size = None,
     ignore_mask = None,
-    decode = None,
+    decode = Default::default(),
     diff = None,
     decoded = None,
 ))]
@@ -1487,7 +1483,7 @@ fn compare_images(
     checkerboard: Option<bool>,
     window_size: Option<&Bound<'_, PyAny>>,
     ignore_mask: Option<&Bound<'_, PyAny>>,
-    decode: Option<PyRef<'_, DecodeOptions>>,
+    #[pyo3(from_py_with = decode_arg)] decode: anyformat_image::DecodeOptions,
     diff: Option<&Bound<'_, PyAny>>,
     decoded: Option<bool>,
 ) -> PyResult<CompareResult> {
@@ -1544,7 +1540,7 @@ fn compare_images(
     compare.ignore_mask = ignore_mask.as_ref().map(|mask| mask.as_bytes());
     let mut options = CompareImagesOptions::default();
     options.compare = compare;
-    options.decode = decode_options_of(decode);
+    options.decode = decode;
     options.diff = diff;
     options.decoded = decoded.unwrap_or(false);
 
@@ -1605,19 +1601,19 @@ fn compare_with_raw_diff(
 /// same size, and each side must be 11 pixels or more.
 #[pyfunction]
 #[pyo3(text_signature = "(a, b, *, map=False, decode=None)")]
-#[pyo3(signature = (a, b, *, map = None, decode = None))]
+#[pyo3(signature = (a, b, *, map = None, decode = Default::default()))]
 fn ssim(
     py: Python<'_>,
     a: &Bound<'_, PyAny>,
     b: &Bound<'_, PyAny>,
     map: Option<bool>,
-    decode: Option<PyRef<'_, DecodeOptions>>,
+    #[pyo3(from_py_with = decode_arg)] decode: anyformat_image::DecodeOptions,
 ) -> PyResult<SsimResult> {
     let a = Input::new(a)?;
     let b = Input::new(b)?;
     let mut options = anyformat_image::ssim::SsimOptions::default();
     options.map = map.unwrap_or(false);
-    options.decode = decode_options_of(decode);
+    options.decode = decode;
 
     let (a, b) = (a.core(), b.core());
     let result = py
@@ -1662,11 +1658,10 @@ fn output_to_py(py: Python<'_>, output: OutputImage) -> PyResult<Py<PyAny>> {
 fn with_loaded(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
-    decode: Option<PyRef<'_, DecodeOptions>>,
+    decode: anyformat_image::DecodeOptions,
     f: &mut (dyn FnMut(anyformat_image::RawImageRef<'_>) -> Result<(), ImageError> + Send),
 ) -> PyResult<()> {
     let input = Input::new(image)?;
-    let decode = decode_options_of(decode);
     let input = input.core();
     py.detach(|| {
         let loaded = input.load(&decode)?;
@@ -1679,7 +1674,7 @@ fn with_loaded(
 fn transform_image(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
-    decode: Option<PyRef<'_, DecodeOptions>>,
+    decode: anyformat_image::DecodeOptions,
     output: ImageOutput,
     transform: &(
          dyn Fn(anyformat_image::RawImageRef<'_>) -> Result<anyformat_image::RawImage, ImageError>
@@ -1714,7 +1709,7 @@ fn transform_image(
     height = None,
     fit = None,
     filter = None,
-    decode = None,
+    decode = Default::default(),
     output = None,
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -1725,7 +1720,7 @@ fn resize(
     height: Option<&Bound<'_, PyAny>>,
     fit: Option<&str>,
     filter: Option<&str>,
-    decode: Option<PyRef<'_, DecodeOptions>>,
+    #[pyo3(from_py_with = decode_arg)] decode: anyformat_image::DecodeOptions,
     output: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
     let max = anyformat_image::MAX_DIMENSION;
@@ -1757,12 +1752,12 @@ fn resize(
 /// `RawImage`, or `bytes` when `output` is encode options.
 #[pyfunction]
 #[pyo3(text_signature = "(image, rect, *, decode=None, output='raw')")]
-#[pyo3(signature = (image, rect, *, decode = None, output = None))]
+#[pyo3(signature = (image, rect, *, decode = Default::default(), output = None))]
 fn crop(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
     rect: PyRef<'_, Rect>,
-    decode: Option<PyRef<'_, DecodeOptions>>,
+    #[pyo3(from_py_with = decode_arg)] decode: anyformat_image::DecodeOptions,
     output: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
     let rect = rect.to_core();
@@ -1778,12 +1773,12 @@ fn crop(
 /// The input is a `RawImage` or an encoded file.
 #[pyfunction]
 #[pyo3(text_signature = "(image, *, min_alpha=255, decode=None)")]
-#[pyo3(signature = (image, *, min_alpha = None, decode = None))]
+#[pyo3(signature = (image, *, min_alpha = None, decode = Default::default()))]
 fn alpha_bounds(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
     min_alpha: Option<&Bound<'_, PyAny>>,
-    decode: Option<PyRef<'_, DecodeOptions>>,
+    #[pyo3(from_py_with = decode_arg)] decode: anyformat_image::DecodeOptions,
 ) -> PyResult<Option<Rect>> {
     let min_alpha = min_alpha
         .map(|value| int_in_range("min_alpha", value, 0, 255))
@@ -2152,7 +2147,7 @@ impl ImageHash {
     remove_max_haar_ll = None,
     bin_bits = None,
     hashes = None,
-    decode = None,
+    decode = Default::default(),
 ))]
 #[allow(clippy::too_many_arguments)]
 fn hash_image(
@@ -2166,7 +2161,7 @@ fn hash_image(
     remove_max_haar_ll: Option<bool>,
     bin_bits: Option<&Bound<'_, PyAny>>,
     hashes: Option<&Bound<'_, PyAny>>,
-    decode: Option<PyRef<'_, DecodeOptions>>,
+    #[pyo3(from_py_with = decode_arg)] decode: anyformat_image::DecodeOptions,
 ) -> PyResult<Py<PyAny>> {
     let single_options = hash_size.is_some()
         || high_freq_factor.is_some()
