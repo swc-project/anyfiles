@@ -180,6 +180,240 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
 }
 
 // ---------------------------------------------------------------------------
+// Objects from JavaScript
+// ---------------------------------------------------------------------------
+
+/// The type of a field of an object from JavaScript.
+trait FieldValue: Sized {
+    /// Converts `raw`, the value of the field, or `None` when the field is
+    /// `undefined`. The checks and the error messages are the same as in
+    /// the code that `#[napi(object)]` generates.
+    ///
+    /// # Safety
+    ///
+    /// `env` and `raw` must be valid N-API handles.
+    unsafe fn from_field(
+        env: sys::napi_env,
+        raw: Option<sys::napi_value>,
+        object: &str,
+        field: &str,
+    ) -> Result<Self>;
+
+    /// A value for a field after an error. The conversion drops it.
+    fn placeholder() -> Self;
+}
+
+/// An optional field: `undefined` is `None`.
+impl<T: FromNapiValue> FieldValue for Option<T> {
+    unsafe fn from_field(
+        env: sys::napi_env,
+        raw: Option<sys::napi_value>,
+        object: &str,
+        field: &str,
+    ) -> Result<Self> {
+        unsafe { from_raw_optional_field(env, raw, object, field) }
+    }
+
+    fn placeholder() -> Self {
+        None
+    }
+}
+
+/// Implements [`FieldValue`] for the types of required fields.
+macro_rules! required_field {
+    ($($ty:ty => $placeholder:expr),* $(,)?) => {$(
+        impl FieldValue for $ty {
+            unsafe fn from_field(
+                env: sys::napi_env,
+                raw: Option<sys::napi_value>,
+                object: &str,
+                field: &str,
+            ) -> Result<Self> {
+                unsafe { from_raw_required_field(env, raw, object, field) }
+            }
+
+            fn placeholder() -> Self {
+                $placeholder
+            }
+        }
+    )*};
+}
+
+required_field! {
+    f64 => 0.0,
+    String => String::new(),
+    PixelData => Either::A(Uint8Array::new(Vec::new())),
+}
+
+/// Reads the field `name` of `object`, an object of the type `type_name`.
+/// `name` ends with a NUL byte. After the first error, it reads no more
+/// fields: it returns a placeholder and keeps the error in `error`.
+///
+/// The code that `#[napi(object)]` generates inlines this for each field of
+/// each object type, and returns at the first error, so it also has code
+/// that drops the fields before the error for each field. This function is
+/// compiled once for each field type, and the caller drops all the fields
+/// at one place.
+///
+/// # Safety
+///
+/// `env` and `object` must be valid N-API handles.
+#[inline(never)]
+unsafe fn read_field<T: FieldValue>(
+    env: sys::napi_env,
+    object: sys::napi_value,
+    type_name: &str,
+    name: &str,
+    error: &mut Option<Error>,
+) -> T {
+    if error.is_none() {
+        let field = &name[..name.len() - 1];
+        let result = unsafe { get_named_property_raw(env, object, name.as_ptr().cast()) }
+            .and_then(|raw| unsafe { T::from_field(env, raw, type_name, field) });
+        match result {
+            Ok(value) => return value,
+            Err(first) => *error = Some(first),
+        }
+    }
+    T::placeholder()
+}
+
+/// Implements `FromNapiValue` for an object type that has
+/// `#[napi(object, object_from_js = false)]`. List the fields in the order of
+/// the struct, each with its JavaScript name. The conversion reads the fields
+/// in that order and stops at the first error, as the generated code does,
+/// and gives the same errors.
+macro_rules! object_from_js {
+    ($($name:ident { $($field:ident: $js:literal),* $(,)? })*) => {$(
+        impl FromNapiValue for $name {
+            unsafe fn from_napi_value(
+                env: sys::napi_env,
+                value: sys::napi_value,
+            ) -> Result<Self> {
+                let mut error = None;
+                let object = Self {
+                    $($field: unsafe {
+                        read_field(
+                            env,
+                            value,
+                            stringify!($name),
+                            concat!($js, "\0"),
+                            &mut error,
+                        )
+                    },)*
+                };
+                match error {
+                    None => Ok(object),
+                    Some(error) => Err(error),
+                }
+            }
+        }
+
+        impl ValidateNapiValue for $name {}
+    )*};
+}
+
+object_from_js! {
+    ReadImageInfoOptions {
+        formats: "formats",
+    }
+    PngDecodeOptionsInput {
+        check_crc: "checkCrc",
+    }
+    DecodeOptions {
+        formats: "formats",
+        max_pixels: "maxPixels",
+        orientation: "orientation",
+        pixel_format: "pixelFormat",
+        png: "png",
+    }
+    EncodeOptions {
+        format: "format",
+        background: "background",
+        color_type: "colorType",
+        compression: "compression",
+        filter: "filter",
+        quality: "quality",
+        progressive: "progressive",
+        chroma_subsampling: "chromaSubsampling",
+    }
+    RawImageInput {
+        width: "width",
+        height: "height",
+        pixel_format: "pixelFormat",
+        data: "data",
+    }
+    CompareOptions {
+        algorithm: "algorithm",
+        threshold: "threshold",
+        include_aa: "includeAA",
+        alpha: "alpha",
+        aa_color: "aaColor",
+        diff_color: "diffColor",
+        diff_color_alt: "diffColorAlt",
+        diff_mask: "diffMask",
+        checkerboard: "checkerboard",
+        window_size: "windowSize",
+        ignore_mask: "ignoreMask",
+        decode: "decode",
+        diff: "diff",
+        decoded: "decoded",
+    }
+    SsimOptions {
+        map: "map",
+        decode: "decode",
+    }
+    ResizeOptions {
+        width: "width",
+        height: "height",
+        fit: "fit",
+        filter: "filter",
+        decode: "decode",
+        output: "output",
+    }
+    CropOptions {
+        decode: "decode",
+        output: "output",
+    }
+    RectInput {
+        x: "x",
+        y: "y",
+        width: "width",
+        height: "height",
+    }
+    AlphaBoundsOptions {
+        min_alpha: "minAlpha",
+        decode: "decode",
+    }
+    HashSpec {
+        algorithm: "algorithm",
+        hash_size: "hashSize",
+        high_freq_factor: "highFreqFactor",
+        image_scale: "imageScale",
+        wavelet: "wavelet",
+        remove_max_haar_ll: "removeMaxHaarLL",
+        bin_bits: "binBits",
+    }
+    HashImageOptions {
+        algorithm: "algorithm",
+        hash_size: "hashSize",
+        high_freq_factor: "highFreqFactor",
+        image_scale: "imageScale",
+        wavelet: "wavelet",
+        remove_max_haar_ll: "removeMaxHaarLL",
+        bin_bits: "binBits",
+        hashes: "hashes",
+        decode: "decode",
+    }
+    ImageHashInput {
+        hex: "hex",
+        rows: "rows",
+        columns: "columns",
+        algorithm: "algorithm",
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Options
 // ---------------------------------------------------------------------------
 
@@ -268,7 +502,7 @@ fn parse_dimension(name: &str, value: f64) -> BindingResult<u32> {
 }
 
 /// Options of `readImageInfo`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct ReadImageInfoOptions {
     /// Accept only these formats.
     pub formats: Option<Vec<String>>,
@@ -285,7 +519,7 @@ impl ReadImageInfoOptions {
 }
 
 /// Decode options for PNG files.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct PngDecodeOptionsInput {
     /// true: reject a bad CRC in IHDR, PLTE, or IDAT, and ignore an ancillary
     /// chunk with a bad CRC. false: use every chunk without a CRC check.
@@ -294,7 +528,7 @@ pub struct PngDecodeOptionsInput {
 }
 
 /// Options of `decode`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct DecodeOptions {
     /// Accept only these formats.
     pub formats: Option<Vec<String>>,
@@ -351,7 +585,7 @@ impl DecodeOptions {
 }
 
 /// Options of `encode`. `format` selects the output format.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct EncodeOptions {
     /// The output format.
     pub format: String,
@@ -492,7 +726,7 @@ impl Bytes {
 }
 
 /// A raw image from JavaScript: pixels in memory, not an encoded file.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct RawImageInput {
     /// The width in pixels.
     pub width: f64,
@@ -1049,7 +1283,7 @@ fn start_job(env: &Env, job: BindingResult<Job>) -> Result<AsyncTask<PanicSafe>>
 // ---------------------------------------------------------------------------
 
 /// Options of `compareImages`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CompareOptions {
     /// 'pixelmatch8', 'pixelmatch7', or 'pixelmatch6'.
     pub algorithm: Option<String>,
@@ -1360,7 +1594,7 @@ pub fn compare_images(
 // ---------------------------------------------------------------------------
 
 /// Options of `ssim`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct SsimOptions {
     /// Return the SSIM map: a raw 'rgba8' image with gray pixels.
     pub map: Option<bool>,
@@ -1516,7 +1750,7 @@ fn image_result(env: &Env, output: OutputImage) -> Result<ImageResult> {
 }
 
 /// Options of `resize`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct ResizeOptions {
     /// The target width.
     pub width: Option<f64>,
@@ -1534,7 +1768,7 @@ pub struct ResizeOptions {
 }
 
 /// Options of `crop`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct CropOptions {
     /// The decode options for an input that is an encoded file.
     pub decode: Option<DecodeOptions>,
@@ -1544,7 +1778,7 @@ pub struct CropOptions {
 }
 
 /// A rectangle from JavaScript.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct RectInput {
     /// The left edge.
     pub x: f64,
@@ -1569,7 +1803,7 @@ impl RectInput {
 }
 
 /// Options of `alphaBounds`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct AlphaBoundsOptions {
     /// From 0 to 255.
     pub min_alpha: Option<f64>,
@@ -1784,7 +2018,7 @@ pub fn alpha_bounds(
 // ---------------------------------------------------------------------------
 
 /// The algorithm and the options of one hash of `hashImage`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct HashSpec {
     /// The name of the imagehash function, for example 'phash'.
     pub algorithm: String,
@@ -1836,7 +2070,7 @@ impl HashSpec {
 }
 
 /// Options of `hashImage`: one algorithm and its options, or `hashes`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct HashImageOptions {
     /// The name of the imagehash function, for example 'phash'.
     pub algorithm: Option<String>,
@@ -1890,7 +2124,7 @@ impl From<CoreImageHash> for ImageHash {
 
 /// A hash as `hashDistanceSync` takes it: an object with `hex`, `rows`, and
 /// `columns`, and optionally `algorithm`.
-#[napi(object, object_to_js = false)]
+#[napi(object, object_to_js = false, object_from_js = false)]
 pub struct ImageHashInput {
     /// The hexadecimal form.
     pub hex: String,
