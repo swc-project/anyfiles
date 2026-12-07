@@ -1,6 +1,10 @@
 import { useState, type ReactNode } from 'react'
-
-type Lang = 'node' | 'python'
+import {
+  NodeIcon,
+  PythonIcon,
+  useLanguage,
+  type RuntimeLang,
+} from './LanguageSwitcher'
 
 interface Snippet {
   label: string
@@ -9,7 +13,7 @@ interface Snippet {
   render: () => ReactNode
 }
 
-const SNIPPETS: Record<Lang, Snippet> = {
+const SNIPPETS: Record<RuntimeLang, Snippet> = {
   node: {
     label: 'Node.js',
     install: 'npm i @swc/anyfiles @swc/anyfiles-image',
@@ -118,7 +122,7 @@ diff = anyfiles_image.compare_images(expected_png, actual_png, threshold=0.1)`,
 }
 
 export function HomePreview() {
-  const [lang, setLang] = useState<Lang>('node')
+  const { lang, setLang } = useLanguage()
   const [copied, setCopied] = useState(false)
   const current = SNIPPETS[lang]
 
@@ -137,21 +141,27 @@ export function HomePreview() {
       <div className="af-preview__card">
         <div className="af-preview__bar">
           <div className="af-preview__tabs" role="tablist" aria-label="Language">
-            {(['node', 'python'] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={lang === key}
-                className={`af-preview__tab${lang === key ? ' af-preview__tab--active' : ''}`}
-                onClick={() => {
-                  setLang(key)
-                  setCopied(false)
-                }}
-              >
-                {SNIPPETS[key].label}
-              </button>
-            ))}
+            {(['node', 'python'] as const).map((key) => {
+              const Icon = key === 'node' ? NodeIcon : PythonIcon
+              const active = lang === key
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-lang={key}
+                  className={`af-preview__tab${active ? ' af-preview__tab--active' : ''}`}
+                  onClick={() => {
+                    setLang(key, { navigate: false })
+                    setCopied(false)
+                  }}
+                >
+                  <Icon className="af-preview__tab-icon" />
+                  <span>{SNIPPETS[key].label}</span>
+                </button>
+              )
+            })}
           </div>
 
           <div className="af-preview__meta">

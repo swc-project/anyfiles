@@ -52,7 +52,7 @@ export default defineConfig({
   ],
   themeConfig: {
     nav: [
-      { text: 'Guide', link: '/guide/introduction' },
+      { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/' },
       { text: 'API', link: '/api/' },
     ],
     sidebar: {
