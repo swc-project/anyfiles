@@ -4,11 +4,8 @@
 //! node-vibrant, gifenc, Pillow, colorgram.py, and extcolors, selects named
 //! swatches, and maps images to a palette.
 
-// The functions of the palette API, which come in a later change, use the
-// crate-private items of this module.
-#![allow(dead_code)]
-
 pub(crate) mod algorithm;
+mod api;
 mod color;
 mod distance;
 mod fdlibm;
@@ -22,6 +19,12 @@ pub(crate) mod test_support;
 
 pub use algorithm::{
     MmcqColorSpace, MmcqVariant, PaletteAlgorithm, PnnBins, PnnOptions, RgbQuantHistogram,
+};
+pub use api::{
+    ApplyPaletteOptions, Fallback, MAX_COLORS, Mapping, PaletteDecode, PaletteImage,
+    PaletteOptions, PaletteOutput, PaletteResult, PaletteSort, Preset, QualityOptions,
+    QuantizeOptions, QuantizeSort, SampleSettings, SwatchOptions, apply_palette, extract_palette,
+    extract_swatches, quantize,
 };
 pub use color::{Color, PaletteColor, WEB_PALETTE, hsl, proportions};
 pub use distance::ColorDistance;
