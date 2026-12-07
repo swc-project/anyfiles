@@ -44,6 +44,15 @@ struct Entry {
 }
 
 impl Entry {
+    /// The derived entry with the hue and saturation of `self` and the
+    /// lightness `l`. Not inlined: `generate_empty_swatches` calls it nine
+    /// times.
+    #[inline(never)]
+    fn with_lightness(&self, l: f64) -> Self {
+        let [h, s, _] = self.hsl;
+        Self::derived(hsl_to_rgb(h, s, l))
+    }
+
     /// `new Swatch(rgb, 0)` for a derived role.
     fn derived(rgb: [f64; 3]) -> Self {
         Self {
@@ -269,10 +278,7 @@ fn generate_empty_swatches(roles: &mut [Option<Entry>; 6], t: &SwatchTargets) {
         dark_muted,
         light_muted,
     ] = roles;
-    let with_lightness = |entry: &Entry, l: f64| {
-        let [h, s, _] = entry.hsl;
-        Entry::derived(hsl_to_rgb(h, s, l))
-    };
+    let with_lightness = Entry::with_lightness;
 
     if vibrant.is_none() && dark_vibrant.is_none() && light_vibrant.is_none() {
         if dark_vibrant.is_none()
