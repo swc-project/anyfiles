@@ -29,7 +29,7 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyBlockingIOError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyType};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyMemoryView, PyString, PyType};
 
 /// The exception classes of the module, in the order of `ErrorClass`: the
 /// name, the qualified name, and the docstring. Each class is a subclass of
@@ -290,18 +290,14 @@ fn bytes_of<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
             "expected a bytes-like object, not str",
         ));
     }
-    let builtins = data.py().import("builtins")?;
-    let view = builtins
-        .getattr("memoryview")?
-        .call1((data,))
-        .map_err(|_| {
-            type_error(format!(
-                "expected a bytes-like object, not {}",
-                data.get_type()
-                    .name()
-                    .map_or_else(|_| "?".to_owned(), |n| n.to_string())
-            ))
-        })?;
+    let view = PyMemoryView::from(data).map_err(|_| {
+        type_error(format!(
+            "expected a bytes-like object, not {}",
+            data.get_type()
+                .name()
+                .map_or_else(|_| "?".to_owned(), |n| n.to_string())
+        ))
+    })?;
     Ok(view.call_method0("tobytes")?.cast_into::<PyBytes>()?)
 }
 
