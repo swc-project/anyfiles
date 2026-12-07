@@ -314,15 +314,11 @@ const checkHashImage = (args) => {
   if (copy.algorithm === undefined && !hasHashes) {
     throw invalidArgValue('give algorithm or hashes')
   }
-  const normalized = {
-    hashes: hasHashes ? hashes : [copy],
-    many: hasHashes,
-  }
-  if (copy.decode !== undefined) {
-    normalized.decode = flattenDecodeOptions(copy.decode)
-    delete copy.decode
-  }
-  args[1] = normalized
+  const decode = copy.decode !== undefined ? flattenDecodeOptions(copy.decode) : undefined
+  if (copy.decode !== undefined) delete copy.decode
+  args[1] = hasHashes ? hashes : [copy]
+  args[2] = hasHashes
+  args[3] = decode
 }
 
 // Returns a plain copy of a hash for `hashDistanceSync`: a string, or an
@@ -346,12 +342,14 @@ const checkHashes = (args) => {
   args[1] = normalizeHash('b', args[1])
 }
 
-module.exports.detect = wrap(binding.detect, true, checkData)
-module.exports.detectSync = wrap(binding.detectSync, false, checkData)
-module.exports.detectFile = wrap(binding.detectFile, true, checkPath)
-module.exports.detectFileSync = wrap(binding.detectFileSync, false, checkPath)
+const call = (fn, isAsync) => (...args) => fn(isAsync, ...args)
+
+module.exports.detect = wrap(call(binding.detect, true), true, checkData)
+module.exports.detectSync = wrap(call(binding.detect, false), false, checkData)
+module.exports.detectFile = wrap(call(binding.detectFile, true), true, checkPath)
+module.exports.detectFileSync = wrap(call(binding.detectFile, false), false, checkPath)
 module.exports.detectPrefixLenSync = wrap(binding.detectPrefixLenSync, false, checkData)
-module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, binding.detectSync)
+module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, call(binding.detect, false))
 module.exports.supportedFormats = wrap(binding.supportedFormats, false)
 module.exports.formatSupport = Object.freeze(
   binding
@@ -370,26 +368,26 @@ module.exports.formatSupport = Object.freeze(
     }),
 )
 
-module.exports.readImageInfo = wrap(binding.readImageInfo, true, checkReadInfo)
-module.exports.readImageInfoSync = wrap(binding.readImageInfoSync, false, checkReadInfo)
-module.exports.readImageInfoFile = wrap(binding.readImageInfoFile, true, checkReadInfoFile)
-module.exports.readImageInfoFileSync = wrap(binding.readImageInfoFileSync, false, checkReadInfoFile)
-module.exports.decode = wrap(binding.decode, true, checkDecode)
-module.exports.decodeSync = wrap(binding.decodeSync, false, checkDecode)
-module.exports.decodeFile = wrap(binding.decodeFile, true, checkDecodeFile)
-module.exports.decodeFileSync = wrap(binding.decodeFileSync, false, checkDecodeFile)
-module.exports.encode = wrap(binding.encode, true, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
-module.exports.encodeSync = wrap(binding.encodeSync, false, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
-module.exports.compareImages = wrap(binding.compareImages, true, checkCompare)
-module.exports.compareImagesSync = wrap(binding.compareImagesSync, false, checkCompare)
-module.exports.ssim = wrap(binding.ssim, true, checkSsim)
-module.exports.ssimSync = wrap(binding.ssimSync, false, checkSsim)
-module.exports.resize = wrap(binding.resize, true, checkResize)
-module.exports.resizeSync = wrap(binding.resizeSync, false, checkResize)
-module.exports.crop = wrap(binding.crop, true, checkCrop)
-module.exports.cropSync = wrap(binding.cropSync, false, checkCrop)
-module.exports.alphaBounds = wrap(binding.alphaBounds, true, checkAlphaBounds)
-module.exports.alphaBoundsSync = wrap(binding.alphaBoundsSync, false, checkAlphaBounds)
-module.exports.hashImage = wrap(binding.hashImage, true, checkHashImage)
-module.exports.hashImageSync = wrap(binding.hashImageSync, false, checkHashImage)
+module.exports.readImageInfo = wrap(call(binding.readImageInfo, true), true, checkReadInfo)
+module.exports.readImageInfoSync = wrap(call(binding.readImageInfo, false), false, checkReadInfo)
+module.exports.readImageInfoFile = wrap(call(binding.readImageInfoFile, true), true, checkReadInfoFile)
+module.exports.readImageInfoFileSync = wrap(call(binding.readImageInfoFile, false), false, checkReadInfoFile)
+module.exports.decode = wrap(call(binding.decode, true), true, checkDecode)
+module.exports.decodeSync = wrap(call(binding.decode, false), false, checkDecode)
+module.exports.decodeFile = wrap(call(binding.decodeFile, true), true, checkDecodeFile)
+module.exports.decodeFileSync = wrap(call(binding.decodeFile, false), false, checkDecodeFile)
+module.exports.encode = wrap(call(binding.encode, true), true, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
+module.exports.encodeSync = wrap(call(binding.encode, false), false, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
+module.exports.compareImages = wrap(call(binding.compareImages, true), true, checkCompare)
+module.exports.compareImagesSync = wrap(call(binding.compareImages, false), false, checkCompare)
+module.exports.ssim = wrap(call(binding.ssim, true), true, checkSsim)
+module.exports.ssimSync = wrap(call(binding.ssim, false), false, checkSsim)
+module.exports.resize = wrap(call(binding.resize, true), true, checkResize)
+module.exports.resizeSync = wrap(call(binding.resize, false), false, checkResize)
+module.exports.crop = wrap(call(binding.crop, true), true, checkCrop)
+module.exports.cropSync = wrap(call(binding.crop, false), false, checkCrop)
+module.exports.alphaBounds = wrap(call(binding.alphaBounds, true), true, checkAlphaBounds)
+module.exports.alphaBoundsSync = wrap(call(binding.alphaBounds, false), false, checkAlphaBounds)
+module.exports.hashImage = wrap(call(binding.hashImage, true), true, checkHashImage)
+module.exports.hashImageSync = wrap(call(binding.hashImage, false), false, checkHashImage)
 module.exports.hashDistanceSync = wrap(binding.hashDistanceSync, false, checkHashes)

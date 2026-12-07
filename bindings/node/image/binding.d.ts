@@ -9,20 +9,14 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
-/** Returns the bounds of the pixels with a minimum alpha on the thread pool. */
-export declare function alphaBounds(image: ImageInput, minAlpha?: number | undefined | null, decode?: DecodeOptions | undefined | null): Promise<Rect | null>
-
 /**
  * Returns the smallest rectangle that contains every pixel whose alpha is
  * `minAlpha` or more. Returns `null` when there is no such pixel.
  */
-export declare function alphaBoundsSync(image: ImageInput, minAlpha?: number | undefined | null, decode?: DecodeOptions | undefined | null): Rect | null
-
-/** Compares two images on the thread pool. */
-export declare function compareImages(a: ImageInput, b: ImageInput, options?: CompareOptions | undefined | null): Promise<CompareResult>
+export declare function alphaBounds(isAsync: boolean, image: ImageInput, minAlpha?: number | undefined | null, decode?: DecodeOptions | undefined | null): Promise<Rect | null> | Rect | null
 
 /** Compares two images that are raw images or encoded files. */
-export declare function compareImagesSync(a: ImageInput, b: ImageInput, options?: CompareOptions | undefined | null): CompareResult
+export declare function compareImages(isAsync: boolean, a: ImageInput, b: ImageInput, options?: CompareOptions | undefined | null): Promise<CompareResult> | CompareResult
 
 /** Options of `compareImages`. */
 export interface CompareOptions {
@@ -82,14 +76,11 @@ export interface CompareResult {
   decodedB: RawImage | null
 }
 
-/** Copies a rectangle of an image on the thread pool. */
-export declare function crop(image: ImageInput, rect: RectInput, decode?: DecodeOptions | undefined | null, output?: EncodeOptions | undefined | null): Promise<RawImage | Buffer>
-
 /** Copies a rectangle of an image that is a raw image or an encoded file. */
-export declare function cropSync(image: ImageInput, rect: RectInput, decode?: DecodeOptions | undefined | null, output?: EncodeOptions | undefined | null): RawImage | Buffer
+export declare function crop(isAsync: boolean, image: ImageInput, rect: RectInput, decode?: DecodeOptions | undefined | null, output?: EncodeOptions | undefined | null): Promise<RawImage | Buffer> | RawImage | Buffer
 
-/** Decodes an encoded image on the thread pool. */
-export declare function decode(data: Uint8Array, options?: DecodeOptions | undefined | null): Promise<DecodedImage>
+/** Decodes an encoded image. */
+export declare function decode(isAsync: boolean, data: Uint8Array, options?: DecodeOptions | undefined | null): Promise<DecodedImage> | DecodedImage
 
 /** A decoded image and the metadata of its file. */
 export interface DecodedImage {
@@ -106,17 +97,10 @@ export interface DecodedImage {
 }
 
 /**
- * Decodes the image in the file at `path` on the thread pool. Reads the
- * whole file only when the format has a decoder and is in
- * `options.formats`.
- */
-export declare function decodeFile(path: string, options?: DecodeOptions | undefined | null): Promise<DecodedImage>
-
-/**
  * Decodes the image in the file at `path`. Reads the whole file only when
  * the format has a decoder and is in `options.formats`.
  */
-export declare function decodeFileSync(path: string, options?: DecodeOptions | undefined | null): DecodedImage
+export declare function decodeFile(isAsync: boolean, path: string, options?: DecodeOptions | undefined | null): Promise<DecodedImage> | DecodedImage
 
 /** Options of `decode`, with `png.checkCrc` flattened by `index.js`. */
 export interface DecodeOptions {
@@ -132,17 +116,14 @@ export interface DecodeOptions {
   pngCheckCrc?: boolean
 }
 
-/** Decodes an encoded image. */
-export declare function decodeSync(data: Uint8Array, options?: DecodeOptions | undefined | null): DecodedImage
-
 /**
- * Identifies the image format of `data` from its leading bytes, on the
- * thread pool. Copies only the leading bytes that `detectPrefixLenSync` asks
- * for, so the caller can change `data` after the call.
+ * Identifies the image format of `data` from its leading bytes.
  *
- * Returns `null` when the format is not recognized.
+ * When `is_async` is `true`, runs on the thread pool and copies only the
+ * leading bytes that `detectPrefixLenSync` asks for. Returns `null` when the
+ * format is not recognized.
  */
-export declare function detect(data: Uint8Array): Promise<DetectedFormat | null>
+export declare function detect(isAsync: boolean, data: Uint8Array): Promise<DetectedFormat | null> | DetectedFormat | null
 
 /** A format identified by `detect`. */
 export interface DetectedFormat {
@@ -153,20 +134,12 @@ export interface DetectedFormat {
 }
 
 /**
- * Identifies the image format of the file at `path` on the thread pool.
- * Reads only the leading bytes that `detectPrefixLenSync` asks for.
- *
- * Returns `null` when the format is not recognized.
- */
-export declare function detectFile(path: string): Promise<DetectedFormat | null>
-
-/**
  * Identifies the image format of the file at `path`. Reads only the leading
  * bytes that `detectPrefixLenSync` asks for.
  *
  * Returns `null` when the format is not recognized.
  */
-export declare function detectFileSync(path: string): DetectedFormat | null
+export declare function detectFile(isAsync: boolean, path: string): Promise<DetectedFormat | null> | DetectedFormat | null
 
 /**
  * The number of leading bytes that `detect` needs to give its final result
@@ -175,15 +148,8 @@ export declare function detectFileSync(path: string): DetectedFormat | null
  */
 export declare function detectPrefixLenSync(data: Uint8Array): number
 
-/**
- * Identifies the image format of `data` from its leading bytes.
- *
- * Returns `null` when the format is not recognized.
- */
-export declare function detectSync(data: Uint8Array): DetectedFormat | null
-
-/** Encodes a raw image on the thread pool. */
-export declare function encode(image: RawImageInput, options: EncodeOptions): Promise<Buffer>
+/** Encodes a raw image in the format that `options.format` selects. */
+export declare function encode(isAsync: boolean, image: RawImageInput, options: EncodeOptions): Promise<Buffer> | Buffer
 
 /** Options of `encode`. `format` selects the output format. */
 export interface EncodeOptions {
@@ -205,34 +171,18 @@ export interface EncodeOptions {
   chromaSubsampling?: string
 }
 
-/** Encodes a raw image in the format that `options.format` selects. */
-export declare function encodeSync(image: RawImageInput, options: EncodeOptions): Buffer
-
 /**
  * Returns the number of bits that differ between two hashes. Each hash is
  * an `ImageHash` or its hexadecimal form.
  */
 export declare function hashDistanceSync(a: ImageHashInput, b: ImageHashInput): number
 
-/** Computes perceptual hashes on the thread pool. */
-export declare function hashImage(image: ImageInput, options: HashImageOptions): Promise<ImageHash | Array<ImageHash>>
-
-/** Options of `hashImage`, normalized by `index.js`. */
-export interface HashImageOptions {
-  /** The hashes to compute. */
-  hashes: Array<HashSpec>
-  /** Return an array instead of a single hash. */
-  many: boolean
-  /** The decode options for an input that is an encoded file. */
-  decode?: DecodeOptions
-}
-
 /**
  * Computes the perceptual hash of an image with the algorithm of
  * imagehash, or several hashes with `hashes`. The input is a raw image or
  * an encoded file.
  */
-export declare function hashImageSync(image: ImageInput, options: HashImageOptions): ImageHash | Array<ImageHash>
+export declare function hashImage(isAsync: boolean, image: ImageInput, hashes: Array<HashSpec>, many: boolean, decode?: DecodeOptions | undefined | null): Promise<ImageHash | Array<ImageHash>> | ImageHash | Array<ImageHash>
 
 /** The algorithm and the options of one hash of `hashImage`. */
 export interface HashSpec {
@@ -352,26 +302,15 @@ export interface RawImageInput {
   data: Uint8Array
 }
 
-/** Reads the header and the metadata of an encoded image on the thread pool. */
-export declare function readImageInfo(data: Uint8Array, formats?: Array<string> | undefined | null): Promise<ImageInfo>
-
-/**
- * Reads the header and the metadata of the image in the file at `path` on
- * the thread pool. Reads only the byte ranges that it needs. For PNG, it
- * stops at the first `IDAT` chunk. For JPEG, it stops at the end of the
- * first `SOS` header.
- */
-export declare function readImageInfoFile(path: string, formats?: Array<string> | undefined | null): Promise<ImageInfo>
+/** Reads the header and the metadata of an encoded image. */
+export declare function readImageInfo(isAsync: boolean, data: Uint8Array, formats?: Array<string> | undefined | null): Promise<ImageInfo> | ImageInfo
 
 /**
  * Reads the header and the metadata of the image in the file at `path`.
  * Reads only the byte ranges that it needs. For PNG, it stops at the first
  * `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
  */
-export declare function readImageInfoFileSync(path: string, formats?: Array<string> | undefined | null): ImageInfo
-
-/** Reads the header and the metadata of an encoded image. */
-export declare function readImageInfoSync(data: Uint8Array, formats?: Array<string> | undefined | null): ImageInfo
+export declare function readImageInfoFile(isAsync: boolean, path: string, formats?: Array<string> | undefined | null): Promise<ImageInfo> | ImageInfo
 
 /** A rectangle in pixels. */
 export interface Rect {
@@ -397,8 +336,8 @@ export interface RectInput {
   height: number
 }
 
-/** Resizes an image on the thread pool. */
-export declare function resize(image: ImageInput, options: ResizeOptions): Promise<RawImage | Buffer>
+/** Resizes an image that is a raw image or an encoded file. */
+export declare function resize(isAsync: boolean, image: ImageInput, options: ResizeOptions): Promise<RawImage | Buffer> | RawImage | Buffer
 
 /** Options of `resize`. */
 export interface ResizeOptions {
@@ -416,11 +355,13 @@ export interface ResizeOptions {
   output?: EncodeOptions
 }
 
-/** Resizes an image that is a raw image or an encoded file. */
-export declare function resizeSync(image: ImageInput, options: ResizeOptions): RawImage | Buffer
-
-/** Calculates the SSIM of two images on the thread pool. */
-export declare function ssim(a: ImageInput, b: ImageInput, map?: boolean | undefined | null, decode?: DecodeOptions | undefined | null): Promise<SsimResult>
+/**
+ * Calculates the structural similarity (SSIM) of two images.
+ *
+ * Each input is a raw image or an encoded file. The images must have the
+ * same size, and each side must be 11 pixels or more.
+ */
+export declare function ssim(isAsync: boolean, a: ImageInput, b: ImageInput, map?: boolean | undefined | null, decode?: DecodeOptions | undefined | null): Promise<SsimResult> | SsimResult
 
 /** The result of `ssim`. */
 export interface SsimResult {
@@ -429,14 +370,6 @@ export interface SsimResult {
   /** The SSIM map when `map` is true. */
   map: RawImage | null
 }
-
-/**
- * Calculates the structural similarity (SSIM) of two images.
- *
- * Each input is a raw image or an encoded file. The images must have the
- * same size, and each side must be 11 pixels or more.
- */
-export declare function ssimSync(a: ImageInput, b: ImageInput, map?: boolean | undefined | null, decode?: DecodeOptions | undefined | null): SsimResult
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>
