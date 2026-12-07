@@ -1,8 +1,11 @@
 """Detect image formats, decode and encode PNG and JPEG, compare images,
-calculate their SSIM, resize and crop images, and compute perceptual hashes.
+calculate their SSIM, resize and crop images, compute perceptual hashes,
+extract color palettes, and reduce the colors of images.
 
-The comparison gives the same results as pixelmatch, and the perceptual
-hashes give the same results as imagehash. See
+The comparison gives the same results as pixelmatch, the perceptual hashes
+give the same results as imagehash, and the palette functions give the same
+results as colorthief, node-vibrant, image-q, gifenc, Pillow, colorgram.py,
+and extcolors. See
 https://anyfiles.swc.rs/api/image for the API reference.
 """
 
@@ -12,6 +15,8 @@ https://anyfiles.swc.rs/api/image for the API reference.
 
 from __future__ import annotations
 
+import collections
+import collections.abc
 import io
 import operator
 import os
@@ -36,6 +41,15 @@ _OP_ALPHA_BOUNDS = 13
 _OP_HASH_IMAGE = 14
 _OP_HASH_FROM_HEX = 15
 _OP_HASH_DISTANCE = 16
+_OP_EXTRACT_PALETTE = 17
+_OP_EXTRACT_SWATCHES = 18
+_OP_SELECT_SWATCHES = 19
+_OP_APPLY_PALETTE = 20
+_OP_QUANTIZE = 21
+_OP_NEAREST_COLOR = 22
+_OP_INDEXED_IMAGE = 23
+_OP_REMAP_PALETTE = 24
+_OP_ENCODE_INDEXED = 25
 
 DEFAULT_MAX_PIXELS = 16384 * 16384
 _MAX_DIMENSION = (1 << 31) - 1
@@ -44,18 +58,20 @@ _MAX_U64 = (1 << 64) - 1
 _MAX_HASH_SIZE = 256
 _MAX_HASH_IMAGE_SIZE = 4096
 _MAX_BIN_BITS = 16
+# The largest value of `colors` of the palette functions: 2^31 - 1.
+_MAX_COLORS = (1 << 31) - 1
 
 # Enum tables matching `T::ALL` in `crates/anyfiles_image`.
 _PIXEL_FORMATS = ("rgba8",)
 _ORIENTATIONS = ("apply", "ignore")
-_PNG_COLOR_TYPES = ("rgba", "rgb", "gray", "gray-alpha", "auto")
+_PNG_COLOR_TYPES = ("rgba", "rgb", "gray", "gray-alpha", "auto", "indexed")
 _PNG_COMPRESSIONS = ("none", "fastest", "fast", "balanced", "high")
 _PNG_FILTERS = ("adaptive", "none", "sub", "up", "average", "paeth")
 _JPEG_SUBSAMPLINGS = ("4:4:4", "4:2:2", "4:2:0")
 _JPEG_COLOR_TYPES = ("rgb", "gray")
 _COMPARE_ALGORITHMS = ("pixelmatch8", "pixelmatch7", "pixelmatch6")
 _RESIZE_FITS = ("fill", "inside", "outside")
-_RESIZE_FILTERS = ("box", "nearest")
+_RESIZE_FILTERS = ("box", "nearest", "jimp")
 _HASH_ALGORITHMS = (
     "average_hash",
     "phash",
@@ -66,6 +82,54 @@ _HASH_ALGORITHMS = (
     "colorhash",
 )
 _HASH_WAVELETS = ("haar", "db4")
+_PRESETS = (
+    "colorthief3",
+    "colorthief2",
+    "colorthief-py",
+    "node-vibrant",
+    "image-q",
+    "gifenc",
+    "pillow",
+    "colorgram",
+    "extcolors",
+)
+_COLOR_DISTANCES = (
+    "euclidean",
+    "euclidean-bt709",
+    "euclidean-bt709-noalpha",
+    "manhattan",
+    "manhattan-bt709",
+    "manhattan-nommyde",
+    "cie94-textiles",
+    "cie94-graphic-arts",
+    "ciede2000",
+    "color-metric",
+    "pngquant",
+)
+_DITHER_KERNELS = (
+    "none",
+    "floyd-steinberg",
+    "false-floyd-steinberg",
+    "stucki",
+    "atkinson",
+    "jarvis",
+    "burkes",
+    "sierra",
+    "two-sierra",
+    "sierra-lite",
+    "riemersma",
+)
+# The tables of `src/palette.rs`.
+_PALETTE_SORTS = ("none", "population")
+_QUANTIZE_SORTS = ("none", "population", "transparent-first")
+_FALLBACKS = ("none", "colorthief")
+_MAPPINGS = ("nearest", "algorithm")
+_MMCQ_VARIANTS = ("colorthief", "colorthief-legacy", "colorthief-py", "node-vibrant")
+_MMCQ_COLOR_SPACES = ("rgb", "oklch")
+_RGBQUANT_HISTOGRAMS = ("min-pop", "top-pop")
+_PNN_BINS = ("rgb565", "rgb444")
+_PNG_FILE_COLOR_TYPES = ("gray", "gray-alpha", "rgb", "rgba", "indexed")
+_SWATCH_GENERATORS = ("node-vibrant", "colorthief3")
 
 _ORIENTATION_INDEX = {name: i for i, name in enumerate(_ORIENTATIONS)}
 _PNG_COLOR_TYPE_INDEX = {name: i for i, name in enumerate(_PNG_COLOR_TYPES)}
@@ -78,6 +142,19 @@ _RESIZE_FIT_INDEX = {name: i for i, name in enumerate(_RESIZE_FITS)}
 _RESIZE_FILTER_INDEX = {name: i for i, name in enumerate(_RESIZE_FILTERS)}
 _HASH_ALGORITHM_INDEX = {name: i for i, name in enumerate(_HASH_ALGORITHMS)}
 _HASH_WAVELET_INDEX = {name: i for i, name in enumerate(_HASH_WAVELETS)}
+_PRESET_INDEX = {name: i for i, name in enumerate(_PRESETS)}
+_COLOR_DISTANCE_INDEX = {name: i for i, name in enumerate(_COLOR_DISTANCES)}
+_DITHER_KERNEL_INDEX = {name: i for i, name in enumerate(_DITHER_KERNELS)}
+_PALETTE_SORT_INDEX = {name: i for i, name in enumerate(_PALETTE_SORTS)}
+_QUANTIZE_SORT_INDEX = {name: i for i, name in enumerate(_QUANTIZE_SORTS)}
+_FALLBACK_INDEX = {name: i for i, name in enumerate(_FALLBACKS)}
+_MAPPING_INDEX = {name: i for i, name in enumerate(_MAPPINGS)}
+_MMCQ_VARIANT_INDEX = {name: i for i, name in enumerate(_MMCQ_VARIANTS)}
+_MMCQ_COLOR_SPACE_INDEX = {name: i for i, name in enumerate(_MMCQ_COLOR_SPACES)}
+_RGBQUANT_HISTOGRAM_INDEX = {name: i for i, name in enumerate(_RGBQUANT_HISTOGRAMS)}
+_PNN_BIN_INDEX = {name: i for i, name in enumerate(_PNN_BINS)}
+_PNG_FILE_COLOR_TYPE_INDEX = {name: i for i, name in enumerate(_PNG_FILE_COLOR_TYPES)}
+_SWATCH_GENERATOR_INDEX = {name: i for i, name in enumerate(_SWATCH_GENERATORS)}
 
 
 # ---------------------------------------------------------------------------
@@ -90,6 +167,7 @@ class UnsupportedFormatError(ValueError):
 
     format: ImageFormat | None = None
     input: Literal["a", "b"] | None = None
+    index: int | None = None
 
 
 class ImageDecodeError(ValueError):
@@ -97,6 +175,7 @@ class ImageDecodeError(ValueError):
 
     format: ImageFormat | None = None
     input: Literal["a", "b"] | None = None
+    index: int | None = None
 
 
 class ImageEncodeError(ValueError):
@@ -104,13 +183,15 @@ class ImageEncodeError(ValueError):
 
     format: ImageFormat | None = None
     input: Literal["a", "b"] | None = None
+    index: int | None = None
 
 
 class ImageLimitError(ValueError):
-    """The image has more pixels than `max_pixels` allows."""
+    """The image has more pixels than `max_pixels` allows, or an operation needs more memory than its limit, for example the tables of Wu's quantizer."""
 
     format: ImageFormat | None = None
     input: Literal["a", "b"] | None = None
+    index: int | None = None
 
 
 class InvalidImageError(ValueError):
@@ -118,6 +199,7 @@ class InvalidImageError(ValueError):
 
     format: ImageFormat | None = None
     input: Literal["a", "b"] | None = None
+    index: int | None = None
 
 
 class ImageSizeMismatchError(ValueError):
@@ -125,8 +207,19 @@ class ImageSizeMismatchError(ValueError):
 
     format: ImageFormat | None = None
     input: Literal["a", "b"] | None = None
+    index: int | None = None
     expected: tuple[int, int]
     actual: tuple[int, int]
+
+
+class ImageQualityError(ValueError):
+    """The result does not reach `quality_min`."""
+
+    format: ImageFormat | None = None
+    input: Literal["a", "b"] | None = None
+    index: int | None = None
+    quality: float
+    quality_min: float
 
 
 # ---------------------------------------------------------------------------
@@ -674,11 +767,12 @@ def _build_decode_options(
     orientation: Any,
     pixel_format: Any,
     png: Any,
-) -> tuple[tuple[int, ...] | None, int, int, bool]:
+) -> tuple[tuple[int, ...] | None, int, int | None, bool]:
     fmt_codes = _parse_formats(formats)
     mp = DEFAULT_MAX_PIXELS if max_pixels is None else _positive_int("max_pixels", max_pixels, _MAX_U64)
+    # None is "apply", or "ignore" when a preset of a palette function sets it.
     orient = (
-        0
+        None
         if orientation is None
         else _parse_name("orientation", orientation, _ORIENTATIONS, _ORIENTATION_INDEX)
     )
@@ -703,7 +797,7 @@ class DecodeOptions(_Frozen):
         *,
         formats: Sequence[ImageFormat] | None = None,
         max_pixels: int | None = DEFAULT_MAX_PIXELS,
-        orientation: Literal["apply", "ignore"] | None = "apply",
+        orientation: Literal["apply", "ignore"] | None = None,
         pixel_format: Literal["rgba8"] | None = "rgba8",
         png: PngDecodeOptions | None = None,
     ) -> None:
@@ -715,7 +809,7 @@ class DecodeOptions(_Frozen):
         object.__setattr__(self, "_orientation", orient)
         object.__setattr__(self, "_check_crc", check_crc)
 
-    def _to_native(self) -> tuple[tuple[int, ...] | None, int, int, bool]:
+    def _to_native(self) -> tuple[tuple[int, ...] | None, int, int | None, bool]:
         return (self._formats, self._max_pixels, self._orientation, self._check_crc)
 
     @property
@@ -731,8 +825,11 @@ class DecodeOptions(_Frozen):
         return self._max_pixels
 
     @property
-    def orientation(self) -> Literal["apply", "ignore"]:
-        """"apply" or "ignore"."""
+    def orientation(self) -> Literal["apply", "ignore"] | None:
+        """"apply", "ignore", or None. None means "apply", or "ignore" when a
+        preset of a palette function sets it."""
+        if self._orientation is None:
+            return None
         return _ORIENTATIONS[self._orientation]  # type: ignore[return-value]
 
     @property
@@ -747,9 +844,10 @@ class DecodeOptions(_Frozen):
 
     def __repr__(self) -> str:
         formats = self.formats
+        orientation = "None" if self._orientation is None else f"'{_ORIENTATIONS[self._orientation]}'"
         return (
             f"DecodeOptions(formats={formats!r}, max_pixels={self._max_pixels}, "
-            f"orientation='{_ORIENTATIONS[self._orientation]}', pixel_format='rgba8', "
+            f"orientation={orientation}, pixel_format='rgba8', "
             f"png=PngDecodeOptions(check_crc={self._check_crc}))"
         )
 
@@ -762,13 +860,13 @@ class PngEncodeOptions(_Frozen):
     def __init__(
         self,
         *,
-        color_type: Literal["rgba", "rgb", "gray", "gray-alpha", "auto"] | None = "rgba",
+        color_type: Literal["rgba", "rgb", "gray", "gray-alpha", "auto", "indexed"] | None = None,
         compression: Literal["none", "fastest", "fast", "balanced", "high"] | None = "balanced",
         filter: Literal["adaptive", "none", "sub", "up", "average", "paeth"] | None = None,
         background: Sequence[int] | None = None,
     ) -> None:
         ct = (
-            0
+            None
             if color_type is None
             else _parse_name("color_type", color_type, _PNG_COLOR_TYPES, _PNG_COLOR_TYPE_INDEX)
         )
@@ -797,8 +895,11 @@ class PngEncodeOptions(_Frozen):
         return "png"
 
     @property
-    def color_type(self) -> Literal["rgba", "rgb", "gray", "gray-alpha", "auto"]:
-        """The color type of the file."""
+    def color_type(self) -> Literal["rgba", "rgb", "gray", "gray-alpha", "auto", "indexed"] | None:
+        """The color type of the file, or None: "indexed" for an indexed image
+        and for the output of `apply_palette` and `quantize`, "rgba" otherwise."""
+        if self._color_type is None:
+            return None
         return _PNG_COLOR_TYPES[self._color_type]  # type: ignore[return-value]
 
     @property
@@ -818,8 +919,9 @@ class PngEncodeOptions(_Frozen):
 
     def __repr__(self) -> str:
         flt = "None" if self._filter is None else f"'{_PNG_FILTERS[self._filter]}'"
+        ct = "None" if self._color_type is None else f"'{_PNG_COLOR_TYPES[self._color_type]}'"
         return (
-            f"PngEncodeOptions(color_type='{_PNG_COLOR_TYPES[self._color_type]}', "
+            f"PngEncodeOptions(color_type={ct}, "
             f"compression='{_PNG_COMPRESSIONS[self._compression]}', filter={flt}, "
             f"background={self._background!r})"
         )
@@ -1373,6 +1475,1498 @@ def _hash_operand(name: str, value: Any) -> Any:
 
 
 # ---------------------------------------------------------------------------
+# Palette helpers
+# ---------------------------------------------------------------------------
+
+
+def _type_name(value: Any) -> str:
+    return type(value).__name__
+
+
+def _float_text(value: float) -> str:
+    """Formats a float as Rust `Display` does in the messages of the
+    family crate: no exponent, and no `.0` for an integer."""
+    if value != value:
+        return "NaN"
+    if value in (float("inf"), float("-inf")):
+        return "inf" if value > 0 else "-inf"
+    if value == int(value):
+        text = str(int(value))
+        return "-0" if text == "0" and str(value).startswith("-") else text
+    text = repr(value)
+    if "e" not in text:
+        return text
+    # Only a value below 1e-4 has an exponent here.
+    mantissa, exponent = text.split("e")
+    sign = "-" if mantissa.startswith("-") else ""
+    digits = mantissa.lstrip("-").replace(".", "")
+    return f"{sign}0.{'0' * (-int(exponent) - 1)}{digits}"
+
+
+def _number(option: str, value: Any) -> float:
+    """Extracts a real number. An integer too large for a float raises
+    `ValueError`, not `OverflowError`."""
+    if isinstance(value, bool):
+        raise TypeError(f"{option} must be a number, not bool")
+    if isinstance(value, float):
+        return value
+    kind = type(value)
+    if not (hasattr(kind, "__float__") or hasattr(kind, "__index__")):
+        raise TypeError(f"{option} must be a number, not {kind.__name__}")
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError(f"{option} is too large") from None
+
+
+def _number_in_range(option: str, value: Any, minimum: float, maximum: float) -> float:
+    n = _number(option, value)
+    if not (minimum <= n <= maximum):
+        raise ValueError(
+            f"{option} must be from {_float_text(minimum)} to {_float_text(maximum)}, not {_float_text(n)}"
+        )
+    return n
+
+
+def _opt_name(option: str, value: Any, names: tuple[str, ...], index: dict[str, int]) -> int | None:
+    return None if value is None else _parse_name(option, value, names, index)
+
+
+def _opt_bool(option: str, value: Any) -> bool | None:
+    return None if value is None else _parse_bool(option, value)
+
+
+def _parse_colors(value: Any) -> int:
+    """Extracts `colors`: an integer of 1 or more. A value above 2^31 - 1 acts
+    as 2^31 - 1."""
+    if isinstance(value, bool):
+        raise TypeError("colors must be an integer, not bool")
+    n = operator.index(value)
+    if n < 1:
+        raise ValueError(f"colors must be an integer of 1 or more, not {n}")
+    return min(n, _MAX_COLORS)
+
+
+def _parse_one_bit_alpha(value: Any) -> bool | int:
+    """False, True, or a threshold from 0 to 255."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    return _int_in_range("one_bit_alpha", value, 0, 255)
+
+
+def _one_bit_alpha_native(value: bool | int) -> int | None:
+    if value is False:
+        return None
+    if value is True:
+        return 127
+    return value
+
+
+def _one_bit_alpha_key(value: bool | int) -> tuple[bool, int]:
+    # True and 1 are different values.
+    return (isinstance(value, bool), int(value))
+
+
+def _color_input(option: str, value: Any) -> bytes:
+    """Extracts a color as `r, g, b, a` bytes: a `PaletteColor`, or a sequence
+    of 3 or 4 integers from 0 to 255."""
+    if isinstance(value, PaletteColor):
+        return bytes((*value._rgb, value._a))
+    message = f"{option} must be a PaletteColor or a sequence of 3 or 4 integers from 0 to 255"
+    if isinstance(value, str):
+        raise TypeError(f"{message}, not str")
+    if not isinstance(value, collections.abc.Sequence):
+        raise TypeError(f"{message}, not {_type_name(value)}")
+    items = list(value)
+    if len(items) not in (3, 4):
+        raise ValueError(f"{message}, not {len(items)} values")
+    channels = [255, 255, 255, 255]
+    for i, item in enumerate(items):
+        channel = None
+        if not isinstance(item, bool):
+            try:
+                channel = operator.index(item)
+            except TypeError:
+                pass
+        if channel is None or not (0 <= channel <= 255):
+            raise ValueError(f"{option} has the channel {item!r}, which is not an integer from 0 to 255")
+        channels[i] = channel
+    return bytes(channels)
+
+
+def _colors_list(option: str, value: Any) -> bytes:
+    """Extracts a sequence of colors as `r, g, b, a` bytes."""
+    if isinstance(value, str):
+        raise TypeError(f"{option} must be a sequence of colors, not str")
+    try:
+        iterator = iter(value)
+    except TypeError:
+        raise TypeError(f"{option} must be a sequence of colors, not {_type_name(value)}") from None
+    data = bytearray()
+    for index, item in enumerate(iterator):
+        data += _color_input(f"{option}[{index}]", item)
+    return bytes(data)
+
+
+def _has_buffer(value: Any) -> bool:
+    try:
+        memoryview(value).release()
+    except TypeError:
+        return False
+    return True
+
+
+def _palette_input(name: str, value: Any, index: int | None) -> Any:
+    """Extracts one input image of a palette function. `name` is the name of
+    the argument for the error messages, and `index` is the position in a
+    list."""
+    if isinstance(value, RawImage):
+        color_type = None
+        if isinstance(value, DecodedImage) and isinstance(value._info, PngInfo):
+            color_type = _PNG_FILE_COLOR_TYPE_INDEX.get(value._info._color_type)
+        return (value._width, value._height, value._data, color_type)
+    if isinstance(value, bytes):
+        return value
+    expected = "a RawImage or the bytes of an encoded file"
+    if isinstance(value, str):
+        raise TypeError(f"{name} must be {expected}, not str; to read a file, pass Path(p).read_bytes()")
+    try:
+        view = memoryview(value)
+    except TypeError:
+        view = None
+    if view is not None:
+        try:
+            if view.ndim >= 2:
+                error = ImageDecodeError(
+                    f"{name} is an array with {view.ndim} dimensions, not an encoded file; for "
+                    "pixels, pass RawImage(width, height, array)"
+                )
+                error.index = index
+                raise error
+            # A copy: the caller can change a bytearray while the GIL is released.
+            return view.tobytes()
+        finally:
+            view.release()
+    if hasattr(value, "__fspath__"):
+        raise TypeError(f"{name} must be {expected}, not a path; pass Path(p).read_bytes()")
+    if hasattr(value, "read"):
+        raise TypeError(
+            f"{name} must be {expected}, not a file object; pass f.read(), or "
+            "buf.getbuffer() for an io.BytesIO"
+        )
+    raise TypeError(f"{name} must be {expected}, not {_type_name(value)}")
+
+
+def _palette_images(value: Any) -> tuple[tuple[Any, ...], bool]:
+    """Extracts `images`: one image, or a sequence of images. Returns the
+    inputs and whether `images` is a sequence."""
+    single = (
+        isinstance(value, (RawImage, bytes, str))
+        or hasattr(value, "__fspath__")
+        or hasattr(value, "read")
+        or _has_buffer(value)
+    )
+    if single:
+        return ((_palette_input("images", value, None),), False)
+    try:
+        iterator = iter(value)
+    except TypeError:
+        raise TypeError(
+            "images must be a RawImage, the bytes of an encoded file, or a sequence of them, "
+            f"not {_type_name(value)}"
+        ) from None
+    inputs = tuple(
+        _palette_input(f"images[{index}]", item, index) for index, item in enumerate(iterator)
+    )
+    return (inputs, True)
+
+
+def _algorithm_native(value: Any) -> tuple[Any, ...]:
+    if isinstance(value, str):
+        native = _ALGORITHM_DEFAULTS.get(value)
+        if native is None:
+            raise ValueError(
+                f"algorithm must be {_one_of(tuple(_ALGORITHM_DEFAULTS))}, or algorithm options "
+                f"such as WuOptions(), not '{value}'"
+            )
+        return native
+    if isinstance(value, (WuOptions, MmcqOptions, RgbQuantOptions, PnnOptions, ExtcolorsOptions)):
+        return value._to_native()
+    raise TypeError(
+        f"algorithm must be a name or algorithm options such as WuOptions(), not {_type_name(value)}"
+    )
+
+
+def _dither_native(value: Any) -> tuple[Any, ...] | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        kernel = _parse_name("dither", value, _DITHER_KERNELS, _DITHER_KERNEL_INDEX)
+        return (kernel, 1.0, True, 0.0, False, 16, 1.0)
+    if isinstance(value, DitherOptions):
+        return value._to_native()
+    raise TypeError(f"dither must be a kernel name or DitherOptions, not {_type_name(value)}")
+
+
+def _posterize_native(value: Any) -> tuple[int, int, int | None] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Posterize):
+        raise TypeError(f"posterize must be a Posterize, not {_type_name(value)}")
+    return value._to_native()
+
+
+def _fraction_rect(value: Any) -> tuple[bool, float, float, float, float]:
+    """Extracts `region_fraction`: `(x, y, width, height)` as fractions."""
+    message = "region_fraction must be a tuple (x, y, width, height) of four numbers"
+    if isinstance(value, str) or not isinstance(value, collections.abc.Sequence):
+        raise TypeError(message)
+    items = list(value)
+    if len(items) != 4:
+        raise TypeError(message)
+    return (
+        True,
+        _number("region_fraction x", items[0]),
+        _number("region_fraction y", items[1]),
+        _number("region_fraction width", items[2]),
+        _number("region_fraction height", items[3]),
+    )
+
+
+def _palette_options(
+    preset: Any,
+    colors: Any,
+    algorithm: Any,
+    alpha: Any,
+    distance: Any,
+    fixed_colors: Any,
+    kmeans: Any,
+    region: Any,
+    region_fraction: Any,
+    downscale: Any,
+    max_dimension: Any,
+    clear_transparent: Any,
+    posterize: Any,
+    step: Any,
+    min_alpha: Any,
+    white_threshold: Any,
+    black_threshold: Any,
+    min_saturation: Any,
+    decode: Any,
+) -> tuple[Any, ...]:
+    """Validates the palette options and the sample options, and returns
+    their native form."""
+    preset_code = _opt_name("preset", preset, _PRESETS, _PRESET_INDEX)
+    colors_value = None if colors is None else _parse_colors(colors)
+    algorithm_native = None if algorithm is None else _algorithm_native(algorithm)
+    alpha_value = _opt_bool("alpha", alpha)
+    distance_code = _opt_name("distance", distance, _COLOR_DISTANCES, _COLOR_DISTANCE_INDEX)
+    fixed = None if fixed_colors is None else _colors_list("fixed_colors", fixed_colors)
+    kmeans_value = None if kmeans is None else _int_in_range("kmeans", kmeans, 0, _MAX_U32)
+    if region is not None and not isinstance(region, Rect):
+        raise TypeError(f"region must be a Rect, not {_type_name(region)}")
+    if region is not None and region_fraction is not None:
+        raise ValueError("give region or region_fraction, not both")
+    if region is not None:
+        region_native: Any = (False, region._x, region._y, region._width, region._height)
+    elif region_fraction is not None:
+        region_native = _fraction_rect(region_fraction)
+    else:
+        region_native = None
+    sample = (
+        region_native,
+        None if downscale is None else _number("downscale", downscale),
+        None if max_dimension is None else _int_in_range("max_dimension", max_dimension, 0, _MAX_U32),
+        _posterize_native(posterize),
+        _opt_bool("clear_transparent", clear_transparent),
+        None if step is None else _int_in_range("step", step, 1, _MAX_U32),
+        None if min_alpha is None else _int_in_range("min_alpha", min_alpha, 0, 256),
+        None if white_threshold is None else _int_in_range("white_threshold", white_threshold, 0, 255),
+        None if black_threshold is None else _int_in_range("black_threshold", black_threshold, 0, 255),
+        None if min_saturation is None else _number_in_range("min_saturation", min_saturation, 0.0, 1.0),
+    )
+    return (
+        preset_code,
+        colors_value,
+        algorithm_native,
+        alpha_value,
+        distance_code,
+        fixed,
+        kmeans_value,
+        sample,
+        _check_decode_options(decode),
+    )
+
+
+def _palette_output(value: Any) -> Any:
+    """Extracts `output`: "indexed", "raw", encode options, or None for
+    "indexed"."""
+    if value is None:
+        return 0
+    if isinstance(value, str):
+        if value == "indexed":
+            return 0
+        if value == "raw":
+            return 1
+        raise ValueError(f"output must be 'indexed', 'raw', encode options, or None, not '{value}'")
+    return _encode_options_native(value)
+
+
+def _palette_result(raw: Any) -> Any:
+    if isinstance(raw, bytes):
+        return raw
+    if len(raw) == 3:
+        return RawImage._from_native(raw)
+    return IndexedImage._from_native(raw)
+
+
+def _generator_native(generator: Any, targets: Any) -> tuple[int, tuple[float, ...] | None]:
+    if targets is not None and not isinstance(targets, SwatchTargets):
+        raise TypeError(f"targets must be a SwatchTargets, not {_type_name(targets)}")
+    code = (
+        0
+        if generator is None
+        else _parse_name("generator", generator, _SWATCH_GENERATORS, _SWATCH_GENERATOR_INDEX)
+    )
+    if code == 1 and targets is not None:
+        raise ValueError("targets apply only to the generator 'node-vibrant'")
+    return (code, None if targets is None else targets._values)
+
+
+# ---------------------------------------------------------------------------
+# Palette classes
+# ---------------------------------------------------------------------------
+
+
+Rgb = collections.namedtuple("Rgb", ["r", "g", "b"], module="anyfiles_image")
+Rgb.__doc__ = "The red, green, and blue channels of a color, from 0 to 255."
+
+Hsl = collections.namedtuple("Hsl", ["h", "s", "l"], module="anyfiles_image")
+Hsl.__doc__ = "The hue, the saturation, and the lightness of a color."
+Hsl.h.__doc__ = "The hue in degrees from 0 up to 360 (0 for a gray)."
+Hsl.s.__doc__ = "The saturation from 0 to 1."
+Hsl.l.__doc__ = "The lightness from 0 to 1."
+
+
+def _hsl(r: int, g: int, b: int) -> tuple[float, float, float]:
+    """The formulas of `rgbToHsl` in node-vibrant 4 and colorthief 3, in the
+    order of the operations of `hsl` in `crates/anyfiles_image`."""
+    rf = r / 255.0
+    gf = g / 255.0
+    bf = b / 255.0
+    high = max(rf, gf, bf)
+    low = min(rf, gf, bf)
+    lightness = (high + low) / 2.0
+    if high == low:
+        return (0.0, 0.0, lightness)
+    d = high - low
+    saturation = d / (2.0 - high - low) if lightness > 0.5 else d / (high + low)
+    if high == rf:
+        hue = (gf - bf) / d + (6.0 if gf < bf else 0.0)
+    elif high == gf:
+        hue = (bf - rf) / d + 2.0
+    else:
+        hue = (rf - gf) / d + 4.0
+    return (hue / 6.0 * 360.0, saturation, lightness)
+
+
+class PaletteColor(_Frozen):
+    """A color of a palette. A sequence `(r, g, b)` (registered as
+    `collections.abc.Sequence`; negative indexes and slices work as on a
+    tuple, and a slice gives a tuple)
+    for unpacking, indexing, `len`, and NumPy: `np.array(palette)` has the
+    shape `(n, 3)`. Equal to another `PaletteColor` with the same channels and
+    population, and hashable in agreement with `==`. It is not a tuple: use
+    `.rgb` for Pillow colors (`fill=`, `Image.new`), `%` formatting, JSON, and
+    comparison with a tuple, and `tuple(c)` for text (`str(c.rgb)` is
+    `Rgb(r=..., g=..., b=...)`). `repr` shows the channels, the population,
+    and the proportion. `index` and `count` work as on a tuple. It can be
+    pickled and copied (`copy`, `deepcopy`, `multiprocessing`,
+    `ProcessPoolExecutor`): `__reduce__` rebuilds the channels, `population`,
+    and `proportion` with a private constructor in `anyfiles_image`. The
+    name of that constructor stays, and it accepts the arguments of earlier
+    versions, so a pickle made with an earlier version loads with a later
+    version.
+    """
+
+    __slots__ = ("_rgb", "_a", "_population", "_proportion")
+
+    def __init__(self, r: int, g: int, b: int, a: int = 255, *, population: int = 0) -> None:
+        rgb = (
+            _int_in_range("r", r, 0, 255),
+            _int_in_range("g", g, 0, 255),
+            _int_in_range("b", b, 0, 255),
+        )
+        alpha = 255 if a is None else _int_in_range("a", a, 0, 255)
+        if population is None:
+            pop = 0
+        elif isinstance(population, bool):
+            raise TypeError("population must be an integer, not bool")
+        else:
+            pop = operator.index(population)
+            if not (0 <= pop <= _MAX_U64):
+                raise ValueError("population must be an integer from 0 to 2^64 - 1")
+        object.__setattr__(self, "_rgb", rgb)
+        object.__setattr__(self, "_a", alpha)
+        object.__setattr__(self, "_population", pop)
+        object.__setattr__(self, "_proportion", 0.0)
+
+    @property
+    def r(self) -> int:
+        """The red channel."""
+        return self._rgb[0]
+
+    @property
+    def g(self) -> int:
+        """The green channel."""
+        return self._rgb[1]
+
+    @property
+    def b(self) -> int:
+        """The blue channel."""
+        return self._rgb[2]
+
+    @property
+    def a(self) -> int:
+        """The alpha. 255 unless the palette has alpha."""
+        return self._a
+
+    @property
+    def rgb(self) -> Rgb:
+        """`(r, g, b)`. The form of colorthief `get_color` and of Pillow colors."""
+        return Rgb(*self._rgb)
+
+    @property
+    def rgba(self) -> tuple[int, int, int, int]:
+        """`(r, g, b, a)`."""
+        return (*self._rgb, self._a)
+
+    @property
+    def hex(self) -> str:
+        """`"#rrggbb"` in lowercase. Leaves out the alpha."""
+        r, g, b = self._rgb
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    @property
+    def hsl(self) -> Hsl:
+        """`(h, s, l)`, not rounded, computed as in Node.js (the hue in
+        degrees; s and l from 0 to 1, with the node-vibrant and colorthief
+        saturation formula). colorgram.py gives each channel from 0 to 255:
+        `int(h * 255 / 360 + 1e-9)`, `int(s * 255 + 1e-9)`, and
+        `int(l * 255 + 1e-9)` give its values. colorsys
+        `rgb_to_hls(*(v / 255 for v in c))` gives `(h / 360, l, s)`: another
+        order and another hue scale, so use the names `c.hsl.s` and
+        `c.hsl.l`, not unpacking. s and l are equal to colorsys on Python
+        3.11.5 and later (3.10 and 3.11.0–3.11.4 compute s as
+        `d / (2 - (max + min))`, which can differ by up to 7e-15). `h / 360`
+        can differ from the colorsys hue by up to 4e-16, so compare with a
+        tolerance, not `==`.
+        """
+        return Hsl(*_hsl(*self._rgb))
+
+    @property
+    def population(self) -> int:
+        """The number of pixels that the color represents: the sampled pixels
+        for `extract_palette`, the pixels of the result for `apply_palette`
+        and `quantize`. 0 for a color that no pixel uses, for example an
+        empty MMCQ box (the MMCQ variants can return duplicates) or padding.
+        """
+        return self._population
+
+    @property
+    def proportion(self) -> float:
+        """`population` divided by the sum of the populations of the returned
+        colors, from 0 to 1."""
+        return self._proportion
+
+    def __len__(self) -> int:
+        return 3
+
+    def __getitem__(self, index: Any) -> Any:
+        return self._rgb[index]
+
+    def __iter__(self) -> Any:
+        return iter(self._rgb)
+
+    def __contains__(self, value: object) -> bool:
+        return value in self._rgb
+
+    def __reversed__(self) -> Any:
+        return reversed(self._rgb)
+
+    def index(self, value: Any, start: Any = 0, stop: Any = None, /) -> int:
+        """As `tuple.index` on `(r, g, b)`."""
+        if stop is None:
+            return self._rgb.index(value, start)
+        return self._rgb.index(value, start, stop)
+
+    def count(self, value: Any, /) -> int:
+        """As `tuple.count` on `(r, g, b)`."""
+        return self._rgb.count(value)
+
+    def _key(self) -> tuple[tuple[int, int, int], int, int]:
+        return (self._rgb, self._a, self._population)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, PaletteColor):
+            return NotImplemented
+        return self._key() == other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
+
+    def _fields_repr(self) -> str:
+        r, g, b = self._rgb
+        alpha = "" if self._a == 255 else f", a={self._a}"
+        return f"r={r}, g={g}, b={b}{alpha}, population={self._population}, proportion={self._proportion!r}"
+
+    def __repr__(self) -> str:
+        return f"PaletteColor({self._fields_repr()})"
+
+    def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
+        return (_palette_color, (*self._rgb, self._a, self._population, self._proportion))
+
+
+collections.abc.Sequence.register(PaletteColor)
+
+
+def _new_color(cls: Any, rgb: tuple[int, int, int], a: int, population: int, proportion: float) -> Any:
+    obj = object.__new__(cls)
+    object.__setattr__(obj, "_rgb", rgb)
+    object.__setattr__(obj, "_a", a)
+    object.__setattr__(obj, "_population", population)
+    object.__setattr__(obj, "_proportion", proportion)
+    return obj
+
+
+def _palette_list(palette_data: bytes, populations: tuple[int, ...]) -> list[PaletteColor]:
+    """Makes the palette of a result, with the proportions."""
+    total = float(sum(populations))
+    colors = []
+    for i, population in enumerate(populations):
+        r, g, b, a = palette_data[4 * i : 4 * i + 4]
+        proportion = 0.0 if total == 0 else float(population) / total
+        colors.append(_new_color(PaletteColor, (r, g, b), a, population, proportion))
+    return colors
+
+
+def _palette_color(
+    r: int, g: int, b: int, a: int = 255, population: int = 0, proportion: float = 0.0
+) -> PaletteColor:
+    """The private constructor of `PaletteColor` for `pickle`. Later versions
+    keep the name and accept these arguments."""
+    color = PaletteColor(r, g, b, a, population=population)
+    object.__setattr__(color, "_proportion", float(proportion))
+    return color
+
+
+class _Options(_Frozen):
+    """The equality, `repr`, and pickling of an option class."""
+
+    __slots__ = ()
+
+    def _args(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        raise NotImplementedError
+
+    def _key(self) -> Any:
+        return self._args()
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        return self._key() == other._key()  # type: ignore[attr-defined]
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __getnewargs_ex__(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return self._args()
+
+    def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
+        args, kwargs = self._args()
+        return (_rebuild_options, (type(self), args, kwargs))
+
+    def __repr__(self) -> str:
+        args, kwargs = self._args()
+        parts = [repr(arg) for arg in args]
+        parts.extend(f"{name}={value!r}" for name, value in kwargs.items())
+        return f"{type(self).__name__}({', '.join(parts)})"
+
+
+def _rebuild_options(cls: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    """The private constructor of the option classes for `pickle`."""
+    return cls(*args, **kwargs)
+
+
+class WuOptions(_Options):
+    """Xiaolin Wu's quantizer, as image-q `WuQuant`."""
+
+    __slots__ = ("_bits",)
+
+    def __init__(self, *, bits: int | None = None) -> None:
+        object.__setattr__(self, "_bits", 5 if bits is None else _int_in_range("bits", bits, 1, 8))
+
+    def _args(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return ((), {"bits": self._bits})
+
+    def _to_native(self) -> tuple[Any, ...]:
+        return (0, self._bits)
+
+    @property
+    def name(self) -> Literal["wu"]:
+        """"wu"."""
+        return "wu"
+
+    @property
+    def bits(self) -> int:
+        """The significant bits of each channel, from 1 to 8. jimp uses 4. The
+        tables need about `6 * 8 * (2^bits + 1)^4` bytes with alpha and
+        `6 * 8 * (2^bits + 1)^3` bytes without alpha (f64 moments, as image-q).
+        More than 4 GiB raises `ImageLimitError`: with alpha, 7 and 8 bits
+        fail."""
+        return self._bits
+
+
+class MmcqOptions(_Options):
+    """Modified median cut quantization. `colors` must be from 2 to 256."""
+
+    __slots__ = ("_variant", "_color_space")
+
+    def __init__(
+        self,
+        *,
+        variant: Literal["colorthief", "colorthief-legacy", "colorthief-py", "node-vibrant"] | None = None,
+        color_space: Literal["rgb", "oklch"] | None = None,
+    ) -> None:
+        v = 0 if variant is None else _parse_name("variant", variant, _MMCQ_VARIANTS, _MMCQ_VARIANT_INDEX)
+        cs = (
+            0
+            if color_space is None
+            else _parse_name("color_space", color_space, _MMCQ_COLOR_SPACES, _MMCQ_COLOR_SPACE_INDEX)
+        )
+        if cs == 1 and v != 0:
+            raise ValueError("color_space 'oklch' needs the variant 'colorthief'")
+        object.__setattr__(self, "_variant", v)
+        object.__setattr__(self, "_color_space", cs)
+
+    def _args(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return ((), {"variant": self.variant, "color_space": self.color_space})
+
+    def _to_native(self) -> tuple[Any, ...]:
+        return (1, self._variant, self._color_space)
+
+    @property
+    def name(self) -> Literal["mmcq"]:
+        """"mmcq"."""
+        return "mmcq"
+
+    @property
+    def variant(self) -> Literal["colorthief", "colorthief-legacy", "colorthief-py", "node-vibrant"]:
+        """- "colorthief": quantize 1.4.0, as colorthief 2.6 and later, and
+          colorthief 2.2.1–2.4.0 installed with quantize 1.4.0. With `colors` or
+          fewer distinct r, g, b values, it returns them in the order of first
+          appearance. With "oklch", this test is on r, g, b before the
+          conversion, and MMCQ on the OKLCH values has no short cut, as in
+          colorthief 3.5.
+        - "colorthief-legacy": quantize 1.2.0 (git) and 1.3.0, as colorthief
+          2.2.1–2.4.0 with a lockfile from before 2024-10-04: the "colorthief"
+          rules without the distinct-color short cut, and a one-cell box gives
+          `(r1 << 3) + 4` (the center of the cell), not `r1 << 3`.
+        - "colorthief-py": colorthief 0.2.1 on PyPI (color-thief-py) and
+          quantize 1.0.2. It can return one color more or fewer than `colors`.
+        - "node-vibrant": the quantizer of node-vibrant 3.2 and 4. It usually
+          returns `ceil(0.75 * colors)` colors.
+        """
+        return _MMCQ_VARIANTS[self._variant]  # type: ignore[return-value]
+
+    @property
+    def color_space(self) -> Literal["rgb", "oklch"]:
+        """Only with "colorthief". "oklch" is the colorthief 3 default."""
+        return _MMCQ_COLOR_SPACES[self._color_space]  # type: ignore[return-value]
+
+
+class RgbQuantOptions(_Options):
+    """RgbQuant, as image-q `RGBQuant`."""
+
+    __slots__ = ("_histogram",)
+
+    def __init__(self, *, histogram: Literal["min-pop", "top-pop"] | None = None) -> None:
+        h = (
+            0
+            if histogram is None
+            else _parse_name("histogram", histogram, _RGBQUANT_HISTOGRAMS, _RGBQUANT_HISTOGRAM_INDEX)
+        )
+        object.__setattr__(self, "_histogram", h)
+
+    def _args(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return ((), {"histogram": self.histogram})
+
+    def _to_native(self) -> tuple[Any, ...]:
+        return (4, self._histogram)
+
+    @property
+    def name(self) -> Literal["rgbquant"]:
+        """"rgbquant"."""
+        return "rgbquant"
+
+    @property
+    def histogram(self) -> Literal["min-pop", "top-pop"]:
+        """The histogram: "min-pop" or "top-pop"."""
+        return _RGBQUANT_HISTOGRAMS[self._histogram]  # type: ignore[return-value]
+
+
+class PnnOptions(_Options):
+    """Pairwise nearest neighbor, as gifenc `quantize`."""
+
+    __slots__ = ("_bins", "_sqrt", "_one_bit_alpha", "_clear_alpha_threshold", "_clear_alpha_color")
+
+    def __init__(
+        self,
+        *,
+        bins: Literal["rgb565", "rgb444"] | None = None,
+        sqrt: bool | None = None,
+        one_bit_alpha: bool | int | None = None,
+        clear_alpha_threshold: int | None = None,
+        clear_alpha_color: int | None = None,
+    ) -> None:
+        b = 0 if bins is None else _parse_name("bins", bins, _PNN_BINS, _PNN_BIN_INDEX)
+        s = True if sqrt is None else _parse_bool("sqrt", sqrt)
+        oba = _parse_one_bit_alpha(one_bit_alpha)
+        threshold = (
+            0
+            if clear_alpha_threshold is None
+            else _int_in_range("clear_alpha_threshold", clear_alpha_threshold, 0, 255)
+        )
+        color = (
+            0 if clear_alpha_color is None else _int_in_range("clear_alpha_color", clear_alpha_color, 0, 255)
+        )
+        object.__setattr__(self, "_bins", b)
+        object.__setattr__(self, "_sqrt", s)
+        object.__setattr__(self, "_one_bit_alpha", oba)
+        object.__setattr__(self, "_clear_alpha_threshold", threshold)
+        object.__setattr__(self, "_clear_alpha_color", color)
+
+    def _args(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return (
+            (),
+            {
+                "bins": self.bins,
+                "sqrt": self._sqrt,
+                "one_bit_alpha": self._one_bit_alpha,
+                "clear_alpha_threshold": self._clear_alpha_threshold,
+                "clear_alpha_color": self._clear_alpha_color,
+            },
+        )
+
+    def _key(self) -> Any:
+        return (
+            self._bins,
+            self._sqrt,
+            _one_bit_alpha_key(self._one_bit_alpha),
+            self._clear_alpha_threshold,
+            self._clear_alpha_color,
+        )
+
+    def _to_native(self) -> tuple[Any, ...]:
+        return (
+            5,
+            self._bins,
+            self._sqrt,
+            _one_bit_alpha_native(self._one_bit_alpha),
+            self._clear_alpha_threshold,
+            self._clear_alpha_color,
+        )
+
+    @property
+    def name(self) -> Literal["pnn"]:
+        """"pnn"."""
+        return "pnn"
+
+    @property
+    def bins(self) -> Literal["rgb565", "rgb444"]:
+        """The bins of the histogram without alpha. With `alpha=True`, the bins
+        are always gifenc's "rgba4444": "rgb444" raises `ValueError`, and
+        "rgb565" (the default) is ignored."""
+        return _PNN_BINS[self._bins]  # type: ignore[return-value]
+
+    @property
+    def sqrt(self) -> bool:
+        """Weight the bins by the square root of their counts, as gifenc
+        `useSqrt`. As in gifenc, the weight is off anyway when `colors^2`
+        divided by the number of non-empty bins (of all images together) is
+        less than 0.022."""
+        return self._sqrt
+
+    @property
+    def one_bit_alpha(self) -> bool | int:
+        """Only with `alpha=True`. True or a threshold from 0 to 255: an alpha
+        at or below the threshold becomes 0, and a larger alpha becomes 255.
+        True means 127. 0 is a real threshold here; gifenc reads 0 as off."""
+        return self._one_bit_alpha
+
+    @property
+    def clear_alpha_threshold(self) -> int:
+        """Only with `alpha=True`. From 0 to 255. After `one_bit_alpha`, a
+        palette color with alpha at or below this value becomes
+        `clear_alpha_color` with alpha 0, and duplicates are merged. This step
+        is gifenc's `clearAlpha: true`, which is always on; it is not the
+        sample option `clear_transparent`."""
+        return self._clear_alpha_threshold
+
+    @property
+    def clear_alpha_color(self) -> int:
+        """Only with `alpha=True`. The r, g, and b of a cleared color, from 0
+        to 255."""
+        return self._clear_alpha_color
+
+
+class ExtcolorsOptions(_Options):
+    """The tolerance grouping of extcolors 1.0."""
+
+    __slots__ = ("_tolerance",)
+
+    def __init__(self, *, tolerance: float | None = None) -> None:
+        value = 32.0 if tolerance is None else _number_in_range("tolerance", tolerance, 0.0, 100.0)
+        object.__setattr__(self, "_tolerance", value)
+
+    def _args(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return ((), {"tolerance": self._tolerance})
+
+    def _to_native(self) -> tuple[Any, ...]:
+        return (11, self._tolerance)
+
+    @property
+    def name(self) -> Literal["extcolors"]:
+        """"extcolors"."""
+        return "extcolors"
+
+    @property
+    def tolerance(self) -> float:
+        """The CIE76 tolerance in Lab, from 0 to 100. 0 gives every distinct
+        color."""
+        return self._tolerance
+
+
+# The native form of each algorithm name, with the default options.
+_ALGORITHM_DEFAULTS: dict[str, tuple[Any, ...]] = {
+    "wu": (0, 5),
+    "mmcq": (1, 0, 0),
+    "neuquant": (2,),
+    "neuquant-float": (3,),
+    "rgbquant": (4, 0),
+    "pnn": (5, 0, True, None, 0, 0),
+    "median-cut": (6,),
+    "max-coverage": (7,),
+    "octree": (8,),
+    "exact": (9,),
+    "colorgram": (10,),
+    "extcolors": (11, 32.0),
+}
+
+
+class Posterize(_Options):
+    """Round the channels to multiples of a step before the palette and the
+    remap: `min(255, round(v / step) * step)`. This is gifenc `prequantize`,
+    except that gifenc does not clamp. The alpha step is applied before
+    `one_bit_alpha`, as in gifenc."""
+
+    __slots__ = ("_rgb", "_alpha", "_one_bit_alpha")
+
+    def __init__(
+        self,
+        *,
+        rgb: int | None = None,
+        alpha: int | None = None,
+        one_bit_alpha: bool | int | None = None,
+    ) -> None:
+        r = 1 if rgb is None else _int_in_range("rgb", rgb, 1, 255)
+        a = 1 if alpha is None else _int_in_range("alpha", alpha, 1, 255)
+        oba = _parse_one_bit_alpha(one_bit_alpha)
+        object.__setattr__(self, "_rgb", r)
+        object.__setattr__(self, "_alpha", a)
+        object.__setattr__(self, "_one_bit_alpha", oba)
+
+    def _args(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return ((), {"rgb": self._rgb, "alpha": self._alpha, "one_bit_alpha": self._one_bit_alpha})
+
+    def _key(self) -> Any:
+        return (self._rgb, self._alpha, _one_bit_alpha_key(self._one_bit_alpha))
+
+    def _to_native(self) -> tuple[int, int, int | None]:
+        return (self._rgb, self._alpha, _one_bit_alpha_native(self._one_bit_alpha))
+
+    @property
+    def rgb(self) -> int:
+        """The step of r, g, and b. gifenc's default is 5. 1 makes no change."""
+        return self._rgb
+
+    @property
+    def alpha(self) -> int:
+        """The step of the alpha. gifenc's default is 10. 1 makes no change."""
+        return self._alpha
+
+    @property
+    def one_bit_alpha(self) -> bool | int:
+        """True or a threshold, as `PnnOptions.one_bit_alpha`, but it needs no
+        `alpha=True` and also works in `apply_palette`. With
+        `clear_transparent`, a pixel that it makes transparent is cleared too."""
+        return self._one_bit_alpha
+
+
+class DitherOptions(_Options):
+    """A dither kernel and its options. The kernels and the defaults are those
+    of image-q 4."""
+
+    __slots__ = (
+        "_kernel",
+        "_strength",
+        "_serpentine",
+        "_min_distance",
+        "_gimp_error",
+        "_queue_size",
+        "_propagation",
+    )
+
+    def __init__(
+        self,
+        kernel: DitherKernel,
+        *,
+        strength: float | None = None,
+        serpentine: bool | None = None,
+        min_distance: float | None = None,
+        gimp_error: bool | None = None,
+        queue_size: int | None = None,
+        propagation: float | None = None,
+    ) -> None:
+        code = _parse_name("kernel", kernel, _DITHER_KERNELS, _DITHER_KERNEL_INDEX)
+        s = 1.0 if strength is None else _number_in_range("strength", strength, 0.0, 1.0)
+        serp = True if serpentine is None else _parse_bool("serpentine", serpentine)
+        md = 0.0 if min_distance is None else _number_in_range("min_distance", min_distance, 0.0, 1.0)
+        ge = False if gimp_error is None else _parse_bool("gimp_error", gimp_error)
+        qs = 16 if queue_size is None else _int_in_range("queue_size", queue_size, 2, _MAX_U32)
+        prop = 1.0
+        if propagation is not None:
+            prop = _number("propagation", propagation)
+            if not (prop >= 0.0 and prop != float("inf")):
+                raise ValueError(f"propagation must be a finite number of 0 or more, not {_float_text(prop)}")
+        # An option that does not apply to the kernel fails, unless it is
+        # equal to the default.
+        none = code == 0
+        riemersma = code == _DITHER_KERNEL_INDEX["riemersma"]
+        not_applied = [
+            ("strength", none and s != 1.0),
+            ("serpentine", (none or riemersma) and not serp),
+            ("min_distance", (none or riemersma) and md != 0.0),
+            ("gimp_error", (none or riemersma) and ge),
+            ("queue_size", not riemersma and qs != 16),
+            ("propagation", not riemersma and prop != 1.0),
+        ]
+        for name, failed in not_applied:
+            if failed:
+                raise ValueError(f"{name} does not apply to the kernel '{_DITHER_KERNELS[code]}'")
+        object.__setattr__(self, "_kernel", code)
+        object.__setattr__(self, "_strength", s)
+        object.__setattr__(self, "_serpentine", serp)
+        object.__setattr__(self, "_min_distance", md)
+        object.__setattr__(self, "_gimp_error", ge)
+        object.__setattr__(self, "_queue_size", qs)
+        object.__setattr__(self, "_propagation", prop)
+
+    def _args(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return (
+            (_DITHER_KERNELS[self._kernel],),
+            {
+                "strength": self._strength,
+                "serpentine": self._serpentine,
+                "min_distance": self._min_distance,
+                "gimp_error": self._gimp_error,
+                "queue_size": self._queue_size,
+                "propagation": self._propagation,
+            },
+        )
+
+    def _to_native(self) -> tuple[Any, ...]:
+        return (
+            self._kernel,
+            self._strength,
+            self._serpentine,
+            self._min_distance,
+            self._gimp_error,
+            self._queue_size,
+            self._propagation,
+        )
+
+    @property
+    def kernel(self) -> DitherKernel:
+        """The kernel."""
+        return _DITHER_KERNELS[self._kernel]  # type: ignore[return-value]
+
+    @property
+    def strength(self) -> float:
+        """Multiply the diffused error by this value, from 0 to 1. This is not
+        the curve of imagequant `dithering_level`; for about its result, pass
+        `(1 - (1 - level) ** 2) * 15 / 16`. Default: 1."""
+        return self._strength
+
+    @property
+    def serpentine(self) -> bool:
+        """Alternate the scan direction of rows. Default: True."""
+        return self._serpentine
+
+    @property
+    def min_distance(self) -> float:
+        """Do not diffuse the error of a pixel whose distance to its palette
+        color is less than this value. The distance is between the original
+        pixel and its palette color, divided by the distance from
+        (0, 0, 0, 0) to (255, 255, 255, 255): from 0 to 1, as image-q
+        `minimumColorDistanceToDither`. Default: 0."""
+        return self._min_distance
+
+    @property
+    def gimp_error(self) -> bool:
+        """Compute the error as GIMP does (image-q `calculateErrorLikeGIMP`).
+        Default: False."""
+        return self._gimp_error
+
+    @property
+    def queue_size(self) -> int:
+        """"riemersma" only. An integer of 2 or more. Default: 16."""
+        return self._queue_size
+
+    @property
+    def propagation(self) -> float:
+        """"riemersma" only. 0 or more. Default: 1."""
+        return self._propagation
+
+
+_SWATCH_TARGET_FIELDS = (
+    ("target_dark_luma", 0.26),
+    ("max_dark_luma", 0.45),
+    ("min_light_luma", 0.55),
+    ("target_light_luma", 0.74),
+    ("min_normal_luma", 0.3),
+    ("target_normal_luma", 0.5),
+    ("max_normal_luma", 0.7),
+    ("target_mutes_saturation", 0.3),
+    ("max_mutes_saturation", 0.4),
+    ("target_vibrant_saturation", 1.0),
+    ("min_vibrant_saturation", 0.35),
+    ("weight_saturation", 3.0),
+    ("weight_luma", 6.5),
+    ("weight_population", 0.5),
+)
+
+
+class SwatchTargets(_Options):
+    """The targets and weights of the node-vibrant generator. The defaults are
+    those of node-vibrant 4. `target_mutes_saturation` is also the lightness of
+    derived muted swatches, as in node-vibrant."""
+
+    __slots__ = ("_values",)
+
+    def __init__(
+        self,
+        *,
+        target_dark_luma: float | None = None,
+        max_dark_luma: float | None = None,
+        min_light_luma: float | None = None,
+        target_light_luma: float | None = None,
+        min_normal_luma: float | None = None,
+        target_normal_luma: float | None = None,
+        max_normal_luma: float | None = None,
+        target_mutes_saturation: float | None = None,
+        max_mutes_saturation: float | None = None,
+        target_vibrant_saturation: float | None = None,
+        min_vibrant_saturation: float | None = None,
+        weight_saturation: float | None = None,
+        weight_luma: float | None = None,
+        weight_population: float | None = None,
+    ) -> None:
+        given = (
+            target_dark_luma,
+            max_dark_luma,
+            min_light_luma,
+            target_light_luma,
+            min_normal_luma,
+            target_normal_luma,
+            max_normal_luma,
+            target_mutes_saturation,
+            max_mutes_saturation,
+            target_vibrant_saturation,
+            min_vibrant_saturation,
+            weight_saturation,
+            weight_luma,
+            weight_population,
+        )
+        values = tuple(
+            default if value is None else _number(name, value)
+            for (name, default), value in zip(_SWATCH_TARGET_FIELDS, given)
+        )
+        object.__setattr__(self, "_values", values)
+
+    def _args(self) -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return ((), {name: value for (name, _), value in zip(_SWATCH_TARGET_FIELDS, self._values)})
+
+
+def _swatch_target_property(index: int) -> property:
+    return property(lambda self: self._values[index])
+
+
+# The properties of the fields. `__init__.pyi` types them.
+for _index, (_name, _default) in enumerate(_SWATCH_TARGET_FIELDS):
+    setattr(SwatchTargets, _name, _swatch_target_property(_index))
+del _index, _name, _default
+
+
+class NearestColorResult(_Frozen):
+    """The result of `nearest_color`."""
+
+    __slots__ = ("_index", "_distance")
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> NearestColorResult:
+        raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
+
+    @property
+    def index(self) -> int:
+        """The index of the nearest palette color. A tie goes to the lowest
+        index."""
+        return self._index
+
+    @property
+    def distance(self) -> float:
+        """The raw value of the distance formula, as image-q `calculateRaw`:
+        for "euclidean", the square root of the sum of squared differences of
+        r, g, b, and a. gifenc gives the squared value."""
+        return self._distance
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, NearestColorResult):
+            return NotImplemented
+        return (self._index, self._distance) == (other._index, other._distance)
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return f"NearestColorResult(index={self._index}, distance={self._distance!r})"
+
+
+class Swatch(PaletteColor):
+    """A color selected for a role. It can be pickled and copied, as
+    `PaletteColor`; `__reduce__` also keeps the text colors and `derived`."""
+
+    __slots__ = ("_hsl", "_title_text_color", "_body_text_color", "_derived")
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Swatch:
+        raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
+
+    @property
+    def hsl(self) -> Hsl:
+        """`(h, s, l)` of the unrounded channels, as in node-vibrant."""
+        return Hsl(*self._hsl)
+
+    @property
+    def title_text_color(self) -> str:
+        """The color for title text on this color. "node-vibrant": `"#fff"` or
+        `"#000"`. "colorthief3": `"#ffffff"` or `"#000000"`."""
+        return self._title_text_color
+
+    @property
+    def body_text_color(self) -> str:
+        """The color for body text on this color, in the same form."""
+        return self._body_text_color
+
+    @property
+    def derived(self) -> bool:
+        """True when node-vibrant derived the swatch from another role because
+        no palette color fit. A derived swatch has population 0 and proportion
+        0, and its channels are integers as in node-vibrant's `hex`; its `hsl`
+        and text colors come from the unrounded channels, as in node-vibrant."""
+        return self._derived
+
+    def __repr__(self) -> str:
+        return (
+            f"Swatch({self._fields_repr()}, title_text_color='{self._title_text_color}', "
+            f"body_text_color='{self._body_text_color}', derived={self._derived})"
+        )
+
+    def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
+        return (
+            _swatch,
+            (
+                *self._rgb,
+                self._population,
+                self._proportion,
+                *self._hsl,
+                self._title_text_color,
+                self._body_text_color,
+                self._derived,
+            ),
+        )
+
+
+def _swatch(
+    r: int,
+    g: int,
+    b: int,
+    population: int,
+    proportion: float,
+    h: float,
+    s: float,
+    l: float,  # noqa: E741
+    title_text_color: str,
+    body_text_color: str,
+    derived: bool,
+) -> Swatch:
+    """The private constructor of `Swatch` for `pickle`. Later versions keep
+    the name and accept these arguments."""
+    color = PaletteColor(r, g, b, population=population)
+    swatch = _new_color(Swatch, color._rgb, 255, color._population, float(proportion))
+    object.__setattr__(swatch, "_hsl", (float(h), float(s), float(l)))
+    object.__setattr__(swatch, "_title_text_color", str(title_text_color))
+    object.__setattr__(swatch, "_body_text_color", str(body_text_color))
+    object.__setattr__(swatch, "_derived", bool(derived))
+    return swatch
+
+
+SWATCH_ROLES: tuple[SwatchRole, ...] = (
+    "Vibrant",
+    "DarkVibrant",
+    "LightVibrant",
+    "Muted",
+    "DarkMuted",
+    "LightMuted",
+)
+_SWATCH_ROLE_INDEX = {name: i for i, name in enumerate(SWATCH_ROLES)}
+
+
+class Swatches(_Frozen):
+    """The swatches. A mapping from the role names, in the order of
+    `SWATCH_ROLES`, and also properties with snake_case names. A role is None
+    when no color fits it and none can be derived."""
+
+    __slots__ = ("_items",)
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Swatches:
+        raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
+
+    @classmethod
+    def _from_items(cls, items: tuple[Swatch | None, ...]) -> Swatches:
+        obj = object.__new__(cls)
+        object.__setattr__(obj, "_items", items)
+        return obj
+
+    @classmethod
+    def _from_native(cls, raw: tuple[Any, ...]) -> Swatches:
+        return cls._from_items(tuple(None if item is None else _swatch(*item) for item in raw))
+
+    def _role(self, key: Any) -> int | None:
+        return _SWATCH_ROLE_INDEX.get(key) if isinstance(key, str) else None
+
+    def __getitem__(self, key: Any) -> Swatch | None:
+        role = self._role(key)
+        if role is None:
+            raise KeyError(key)
+        return self._items[role]
+
+    def __len__(self) -> int:
+        return len(SWATCH_ROLES)
+
+    def __iter__(self) -> Any:
+        return iter(SWATCH_ROLES)
+
+    def __contains__(self, key: object) -> bool:
+        return self._role(key) is not None
+
+    def get(self, key: Any, default: Any = None, /) -> Any:
+        """Returns the swatch of the role `key`, or `default` when `key` is not
+        a role."""
+        role = self._role(key)
+        return default if role is None else self._items[role]
+
+    def keys(self) -> collections.abc.KeysView[SwatchRole]:
+        """The role names."""
+        return collections.abc.KeysView(self)  # type: ignore[arg-type]
+
+    def values(self) -> collections.abc.ValuesView[Swatch | None]:
+        """The swatches."""
+        return collections.abc.ValuesView(self)  # type: ignore[arg-type]
+
+    def items(self) -> collections.abc.ItemsView[SwatchRole, Swatch | None]:
+        """The pairs of a role name and its swatch."""
+        return collections.abc.ItemsView(self)  # type: ignore[arg-type]
+
+    @property
+    def vibrant(self) -> Swatch | None:
+        """The swatch of the role Vibrant."""
+        return self._items[0]
+
+    @property
+    def dark_vibrant(self) -> Swatch | None:
+        """The swatch of the role DarkVibrant."""
+        return self._items[1]
+
+    @property
+    def light_vibrant(self) -> Swatch | None:
+        """The swatch of the role LightVibrant."""
+        return self._items[2]
+
+    @property
+    def muted(self) -> Swatch | None:
+        """The swatch of the role Muted."""
+        return self._items[3]
+
+    @property
+    def dark_muted(self) -> Swatch | None:
+        """The swatch of the role DarkMuted."""
+        return self._items[4]
+
+    @property
+    def light_muted(self) -> Swatch | None:
+        """The swatch of the role LightMuted."""
+        return self._items[5]
+
+    def _dict(self) -> dict[str, Swatch | None]:
+        return dict(zip(SWATCH_ROLES, self._items))
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, collections.abc.Mapping):
+            return NotImplemented
+        return self._dict() == dict(other)
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return f"Swatches({self._dict()!r})"
+
+    def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
+        return (_swatches, (self._items,))
+
+
+collections.abc.Mapping.register(Swatches)
+
+
+def _swatches(items: Sequence[Swatch | None]) -> Swatches:
+    """The private constructor of `Swatches` for `pickle`: the swatch of each
+    role in the order of `SWATCH_ROLES`."""
+    swatches: list[Swatch | None] = [None] * len(SWATCH_ROLES)
+    for i, item in zip(range(len(SWATCH_ROLES)), items):
+        if item is not None and not isinstance(item, Swatch):
+            raise TypeError(f"each item must be a Swatch or None, not {_type_name(item)}")
+        swatches[i] = item
+    return Swatches._from_items(tuple(swatches))
+
+
+class IndexedImage(_Frozen):
+    """An image whose pixels are palette indices."""
+
+    __slots__ = ("_width", "_height", "_data", "_palette_data", "_populations", "_quality")
+
+    def __init__(self, width: int, height: int, data: Any, palette: Any) -> None:
+        """`palette` has one item for each color. An index that is not less
+        than the palette length raises `InvalidImageError`. The populations
+        of `palette` are counted from `data`."""
+        w = _dimension("width", width)
+        h = _dimension("height", height)
+        raw = _bytes_of(data)
+        palette_data = _colors_list("palette", palette)
+        populations = _invoke(_OP_INDEXED_IMAGE, ((w, h, raw, palette_data),))
+        self._set(w, h, raw, palette_data, populations, None)
+
+    def _set(
+        self,
+        width: int,
+        height: int,
+        data: bytes,
+        palette_data: bytes,
+        populations: tuple[int, ...],
+        quality: float | None,
+    ) -> None:
+        object.__setattr__(self, "_width", width)
+        object.__setattr__(self, "_height", height)
+        object.__setattr__(self, "_data", data)
+        object.__setattr__(self, "_palette_data", palette_data)
+        object.__setattr__(self, "_populations", populations)
+        object.__setattr__(self, "_quality", quality)
+
+    @classmethod
+    def _from_native(cls, raw: tuple[Any, ...], quality: float | None = None) -> IndexedImage:
+        obj = object.__new__(cls)
+        obj._set(raw[0], raw[1], raw[2], raw[3], raw[4], raw[5] if quality is None else quality)
+        return obj
+
+    def _to_native(self) -> tuple[int, int, bytes, bytes]:
+        return (self._width, self._height, self._data, self._palette_data)
+
+    @property
+    def width(self) -> int:
+        """The width in pixels."""
+        return self._width
+
+    @property
+    def height(self) -> int:
+        """The height in pixels."""
+        return self._height
+
+    @property
+    def palette(self) -> list[PaletteColor]:
+        """1 to 256 colors. `population` counts the pixels of this image."""
+        return _palette_list(self._palette_data, self._populations)
+
+    @property
+    def palette_data(self) -> bytes:
+        """r, g, b, a for each color."""
+        return self._palette_data
+
+    @property
+    def data(self) -> bytes:
+        """`width * height` bytes, row-major: the palette index of each pixel."""
+        return self._data
+
+    @property
+    def quality(self) -> float | None:
+        """The quality when `quantize` had `quality_min` or `quality_target`, otherwise None."""
+        return self._quality
+
+    def __repr__(self) -> str:
+        return f"IndexedImage(width={self._width}, height={self._height}, colors={len(self._populations)})"
+
+    def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
+        """Pickling and copying keep the pixels, the palette with its
+        populations, and `quality`, so a result can come back from a process
+        pool. The same version rule as `PaletteColor` applies."""
+        return (
+            _indexed_image,
+            (self._width, self._height, self._data, self._palette_data, self._quality),
+        )
+
+
+def _indexed_image(
+    width: int, height: int, data: bytes, palette_data: bytes, quality: float | None = None
+) -> IndexedImage:
+    """The private constructor of `IndexedImage` for `pickle`. Later versions
+    keep the name and accept these arguments."""
+    w = _dimension("width", width)
+    h = _dimension("height", height)
+    raw = _bytes_of(data)
+    palette = _bytes_of(palette_data)
+    # Whole colors only, as the native constructor reads them.
+    palette = palette[: len(palette) - len(palette) % 4]
+    populations = _invoke(_OP_INDEXED_IMAGE, ((w, h, raw, palette),))
+    image = object.__new__(IndexedImage)
+    image._set(w, h, raw, palette, populations, None if quality is None else float(quality))
+    return image
+
+
+# The 226 colors of the Pillow WEB palette, in Pillow's order: 10 black
+# entries, then the 6x6x6 cube of the values 0, 51, 102, 153, 204, and 255
+# with red changing fastest.
+WEB_PALETTE: tuple[tuple[int, int, int], ...] = ((0, 0, 0),) * 10 + tuple(
+    (i % 6 * 51, i // 6 % 6 * 51, i // 36 * 51) for i in range(216)
+)
+
+
+# ---------------------------------------------------------------------------
 # Module constants derived from the native crate
 # ---------------------------------------------------------------------------
 
@@ -1504,14 +3098,15 @@ def decode_file(
     return DecodedImage._from_decoded_native(raw)
 
 
-def encode(image: RawImage, options: EncodeOptions) -> bytes:
-    """Encodes a raw image in the format that `options` selects."""
+def encode(image: RawImage | IndexedImage, options: EncodeOptions) -> bytes:
+    """Encodes a raw image or an indexed image in the format that `options`
+    selects."""
+    native_options = _encode_options_native(options)
+    if isinstance(image, IndexedImage):
+        return _invoke(_OP_ENCODE_INDEXED, (image._to_native(), native_options))
     if not isinstance(image, RawImage):
-        raise TypeError(f"image must be a RawImage, not {type(image).__name__}")
-    return _invoke(
-        _OP_ENCODE,
-        ((image._width, image._height, image._data), _encode_options_native(options)),
-    )
+        raise TypeError(f"image must be a RawImage or an IndexedImage, not {type(image).__name__}")
+    return _invoke(_OP_ENCODE, ((image._width, image._height, image._data), native_options))
 
 
 def compare_images(
@@ -1744,6 +3339,382 @@ def hash_distance(a: ImageHash | str, b: ImageHash | str) -> int:
     return _invoke(_OP_HASH_DISTANCE, (_hash_operand("a", a), _hash_operand("b", b)))
 
 
+# ---------------------------------------------------------------------------
+# Palette functions
+# ---------------------------------------------------------------------------
+
+
+def extract_palette(
+    images: Any,
+    *,
+    preset: Preset | None = None,
+    colors: int | None = None,
+    algorithm: PaletteAlgorithm | None = None,
+    alpha: bool | None = None,
+    distance: ColorDistance | None = None,
+    fixed_colors: Sequence[ColorInput] | None = None,
+    kmeans: int | None = None,
+    sort: Literal["none", "population"] | None = None,
+    fallback: Literal["none", "colorthief"] | None = None,
+    region: Rect | None = None,
+    region_fraction: tuple[float, float, float, float] | None = None,
+    downscale: float | None = None,
+    max_dimension: int | None = None,
+    clear_transparent: bool | None = None,
+    posterize: Posterize | None = None,
+    step: int | None = None,
+    min_alpha: int | None = None,
+    white_threshold: int | None = None,
+    black_threshold: int | None = None,
+    min_saturation: float | None = None,
+    decode: DecodeOptions | None = None,
+) -> list[PaletteColor]:
+    """Builds a palette from one image or from several images.
+
+    Each input is a `RawImage` or an encoded file; an object with the buffer
+    protocol is one encoded file, not a sequence. A `str` or `PathLike`
+    raises `TypeError` that suggests `Path(p).read_bytes()`. A file object
+    raises `TypeError` that suggests `f.read()` or `buf.getbuffer()`. A
+    buffer with `ndim >= 2` (for example a NumPy image) raises the decode
+    error with a hint to use `RawImage(width, height, array)`. `region` is `Rect(x, y, width, height)`;
+    for a Pillow box use `Rect(l, t, r - l, b - t)`. `Rect` takes integers;
+    for fractions use `region_fraction`.
+
+    Defaults without a preset: colors 10, algorithm "wu", alpha False,
+    distance "euclidean", kmeans 0, sort "population", fallback "none",
+    downscale 1, max_dimension 0, clear_transparent = alpha, step 1, min_alpha 125
+    (0 when alpha is True), white_threshold 255, black_threshold 0,
+    min_saturation 0. `region_fraction` is `(x, y, width, height)` as
+    fractions.
+    """
+    options = _palette_options(
+        preset,
+        colors,
+        algorithm,
+        alpha,
+        distance,
+        fixed_colors,
+        kmeans,
+        region,
+        region_fraction,
+        downscale,
+        max_dimension,
+        clear_transparent,
+        posterize,
+        step,
+        min_alpha,
+        white_threshold,
+        black_threshold,
+        min_saturation,
+        decode,
+    )
+    sort_code = _opt_name("sort", sort, _PALETTE_SORTS, _PALETTE_SORT_INDEX)
+    fallback_code = _opt_name("fallback", fallback, _FALLBACKS, _FALLBACK_INDEX)
+    inputs, is_list = _palette_images(images)
+    raw = _invoke(_OP_EXTRACT_PALETTE, (inputs, options, sort_code, fallback_code, is_list))
+    return _palette_list(raw[0], raw[1])
+
+
+def nearest_color(
+    palette: Sequence[ColorInput], color: ColorInput, *, distance: ColorDistance | None = None
+) -> NearestColorResult:
+    """Finds the palette color nearest to `color`. `palette` has 1 or more
+    colors. A color with 3 channels has alpha 255, and the distance always
+    includes alpha (except "euclidean-bt709-noalpha"). gifenc ignores alpha
+    for an `[r, g, b]` color; pass `[c.rgb for c in palette]` for its result.
+    """
+    palette_data = _colors_list("palette", palette)
+    color_data = _color_input("color", color)
+    distance_code = _opt_name("distance", distance, _COLOR_DISTANCES, _COLOR_DISTANCE_INDEX)
+    if not palette_data:
+        raise ValueError("palette must have at least one color")
+    index, value = _invoke(_OP_NEAREST_COLOR, (palette_data, color_data, distance_code))
+    result = object.__new__(NearestColorResult)
+    object.__setattr__(result, "_index", index)
+    object.__setattr__(result, "_distance", value)
+    return result
+
+
+def select_swatches(
+    palette: Sequence[PaletteColor],
+    *,
+    generator: Literal["node-vibrant", "colorthief3"] | None = None,
+    targets: SwatchTargets | None = None,
+) -> Swatches:
+    """Selects the swatches from a palette that the caller has. An empty
+    palette gives None for every role, as node-vibrant.
+
+    `generator` is "node-vibrant" (the default generator of node-vibrant 4,
+    including the derivation of empty roles; node-vibrant 3.2 differs only for
+    palette colors or weights of 0) or "colorthief3" (`classifySwatches` of
+    colorthief 3.5). None means "node-vibrant". `targets` applies only to
+    "node-vibrant".
+    """
+    generator_native = _generator_native(generator, targets)
+    message = "palette must be a sequence of PaletteColor"
+    if isinstance(palette, str):
+        raise TypeError(message)
+    try:
+        iterator = iter(palette)
+    except TypeError:
+        raise TypeError(message) from None
+    data = bytearray()
+    populations = []
+    for index, item in enumerate(iterator):
+        if not isinstance(item, PaletteColor):
+            raise TypeError(f"palette[{index}] must be a PaletteColor, not {_type_name(item)}")
+        data += bytes((*item._rgb, item._a))
+        populations.append(item._population)
+    raw = _invoke(_OP_SELECT_SWATCHES, (bytes(data), tuple(populations), generator_native))
+    return Swatches._from_native(raw)
+
+
+def extract_swatches(
+    images: Any,
+    *,
+    generator: Literal["node-vibrant", "colorthief3"] | None = None,
+    targets: SwatchTargets | None = None,
+    preset: Preset | None = None,
+    colors: int | None = None,
+    algorithm: PaletteAlgorithm | None = None,
+    alpha: bool | None = None,
+    distance: ColorDistance | None = None,
+    fixed_colors: Sequence[ColorInput] | None = None,
+    kmeans: int | None = None,
+    sort: Literal["none", "population"] | None = None,
+    fallback: Literal["none", "colorthief"] | None = None,
+    region: Rect | None = None,
+    region_fraction: tuple[float, float, float, float] | None = None,
+    downscale: float | None = None,
+    max_dimension: int | None = None,
+    clear_transparent: bool | None = None,
+    posterize: Posterize | None = None,
+    step: int | None = None,
+    min_alpha: int | None = None,
+    white_threshold: int | None = None,
+    black_threshold: int | None = None,
+    min_saturation: float | None = None,
+    decode: DecodeOptions | None = None,
+) -> Swatches:
+    """Builds a palette and selects the swatches: `extract_palette` and then
+    `select_swatches`. With the defaults, gives the same swatches as
+    node-vibrant 4 `Vibrant.from(png).getPalette()`.
+
+    The keyword arguments of `extract_palette` default to the preset of the
+    generator: "node-vibrant", or "colorthief3" with 16 colors.
+    """
+    generator_native = _generator_native(generator, targets)
+    options = _palette_options(
+        preset,
+        colors,
+        algorithm,
+        alpha,
+        distance,
+        fixed_colors,
+        kmeans,
+        region,
+        region_fraction,
+        downscale,
+        max_dimension,
+        clear_transparent,
+        posterize,
+        step,
+        min_alpha,
+        white_threshold,
+        black_threshold,
+        min_saturation,
+        decode,
+    )
+    sort_code = _opt_name("sort", sort, _PALETTE_SORTS, _PALETTE_SORT_INDEX)
+    fallback_code = _opt_name("fallback", fallback, _FALLBACKS, _FALLBACK_INDEX)
+    inputs, is_list = _palette_images(images)
+    raw = _invoke(
+        _OP_EXTRACT_SWATCHES,
+        (inputs, options, sort_code, fallback_code, is_list, generator_native),
+    )
+    return Swatches._from_native(raw)
+
+
+def remap_palette(image: IndexedImage, order: Sequence[int]) -> IndexedImage:
+    """Reorders the palette, as Pillow `remap_palette`: `order[new] = old`.
+
+    - Entries that are not less than the palette length are allowed only
+      after the last valid entry, and are ignored (so `list(range(256))` is
+      the identity); in another position they raise `ValueError`.
+    - A duplicate entry repeats the color, with the pixels at the last
+      position, as in Pillow. At most 256 entries.
+    - The colors that `order` leaves out are dropped; a pixel that uses one
+      raises `ValueError` (Pillow maps it to index 0).
+
+    A caller-made `IndexedImage` gets populations counted from its pixels.
+    """
+    if not isinstance(image, IndexedImage):
+        raise TypeError(f"image must be an IndexedImage, not {_type_name(image)}")
+    message = "order must be a sequence of integers"
+    if isinstance(order, str):
+        raise TypeError(message)
+    try:
+        iterator = iter(order)
+    except TypeError:
+        raise TypeError(message) from None
+    entries = []
+    for item in iterator:
+        if isinstance(item, bool):
+            raise TypeError(message)
+        entry = operator.index(item)
+        if entry < 0:
+            # A value below the range of a 64-bit integer shows as -1.
+            shown = entry if entry >= -(1 << 63) else -1
+            raise ValueError(f"the entries of order must be 0 or more, not {shown}")
+        entries.append(min(entry, _MAX_U32))
+    raw = _invoke(_OP_REMAP_PALETTE, (image._to_native(), tuple(entries)))
+    return IndexedImage._from_native(raw, image._quality)
+
+
+def apply_palette(
+    image: Any,
+    palette: Sequence[ColorInput],
+    *,
+    preset: Preset | None = None,
+    dither: DitherKernel | DitherOptions | None = None,
+    distance: ColorDistance | None = None,
+    clear_transparent: bool | None = None,
+    posterize: Posterize | None = None,
+    decode: DecodeOptions | None = None,
+    output: Literal["indexed", "raw"] | EncodeOptions | None = None,
+) -> IndexedImage | RawImage | bytes:
+    """Maps each pixel of an image to a color of `palette`, and keeps the
+    order of `palette`. The input is a raw image or an encoded file.
+    `palette` has 1 or more colors, and 256 or fewer for "indexed" output and
+    indexed PNG files. Returns an `IndexedImage`, a `RawImage` for "raw", or
+    `bytes` for encode options; a PNG file is indexed in palette order unless
+    `color_type` is set.
+
+    `preset` sets the defaults of `dither`, `distance`, `clear_transparent`,
+    and the orientation of `decode`. `clear_transparent` is as in
+    `extract_palette`; image-q does not clear: pass False or its preset for
+    its pixels. For a GIF transparent index, give that palette entry alpha 0
+    (`(0, 0, 0, 0)`, not `(0, 0, 0)`).
+
+    Defaults without a preset: dither "none", distance "euclidean",
+    clear_transparent True when the palette has alpha, output "indexed".
+    """
+    palette_data = _colors_list("palette", palette)
+    preset_code = _opt_name("preset", preset, _PRESETS, _PRESET_INDEX)
+    dither_native = _dither_native(dither)
+    distance_code = _opt_name("distance", distance, _COLOR_DISTANCES, _COLOR_DISTANCE_INDEX)
+    clear = _opt_bool("clear_transparent", clear_transparent)
+    posterize_native = _posterize_native(posterize)
+    decode_native = _check_decode_options(decode)
+    output_native = _palette_output(output)
+    input_native = _palette_input("image", image, None)
+    raw = _invoke(
+        _OP_APPLY_PALETTE,
+        (
+            input_native,
+            palette_data,
+            preset_code,
+            dither_native,
+            distance_code,
+            clear,
+            posterize_native,
+            decode_native,
+            output_native,
+        ),
+    )
+    return _palette_result(raw)
+
+
+def quantize(
+    image: Any,
+    *,
+    preset: Preset | None = None,
+    colors: int | None = None,
+    algorithm: PaletteAlgorithm | None = None,
+    alpha: bool | None = None,
+    distance: ColorDistance | None = None,
+    fixed_colors: Sequence[ColorInput] | None = None,
+    kmeans: int | None = None,
+    sort: Literal["none", "population", "transparent-first"] | None = None,
+    mapping: Literal["nearest", "algorithm"] | None = None,
+    quality_min: float | None = None,
+    quality_target: float | None = None,
+    dither: DitherKernel | DitherOptions | None = None,
+    region: Rect | None = None,
+    region_fraction: tuple[float, float, float, float] | None = None,
+    downscale: float | None = None,
+    max_dimension: int | None = None,
+    clear_transparent: bool | None = None,
+    posterize: Posterize | None = None,
+    step: int | None = None,
+    min_alpha: int | None = None,
+    white_threshold: int | None = None,
+    black_threshold: int | None = None,
+    min_saturation: float | None = None,
+    decode: DecodeOptions | None = None,
+    output: Literal["indexed", "raw"] | EncodeOptions | None = None,
+) -> IndexedImage | RawImage | bytes:
+    """Reduces the colors of an image: builds a palette and maps the pixels to
+    it, with one decode. The palette order follows `sort`: the order of the
+    algorithm with a preset or `sort="none"`, otherwise "transparent-first".
+    Without a preset and with `quality_target` 100 (the default), an image
+    whose distinct colors that are not equal to a fixed color, plus the fixed
+    colors, number `colors` or fewer keeps its colors, for every algorithm; a
+    preset turns this off. The sample options apply only to the palette,
+    except `clear_transparent` and `posterize`; every pixel is mapped.
+    `distance` applies to both steps.
+
+    `colors` also has the limit of the algorithm (see extract_palette).
+    `sort` ("none", "population", "transparent-first") is as in Node.js.
+    `mapping` "algorithm" uses the mapping of "median-cut", "max-coverage",
+    and "octree" as Pillow `Image.quantize` does. `quality_min` raises
+    `ImageQualityError` when the quality of the result is less than this
+    value; `quality_target` uses the fewest colors, up to `colors`, whose
+    quality reaches this value.
+
+    Defaults without a preset: colors 256, algorithm "wu", alpha True
+    when the algorithm supports it, sort "transparent-first", mapping "nearest", quality_min 0,
+    quality_target 100, dither "none", min_alpha 0 with alpha, output
+    "indexed"; the others as extract_palette.
+    """
+    options = _palette_options(
+        preset,
+        colors,
+        algorithm,
+        alpha,
+        distance,
+        fixed_colors,
+        kmeans,
+        region,
+        region_fraction,
+        downscale,
+        max_dimension,
+        clear_transparent,
+        posterize,
+        step,
+        min_alpha,
+        white_threshold,
+        black_threshold,
+        min_saturation,
+        decode,
+    )
+    sort_code = _opt_name("sort", sort, _QUANTIZE_SORTS, _QUANTIZE_SORT_INDEX)
+    mapping_code = _opt_name("mapping", mapping, _MAPPINGS, _MAPPING_INDEX)
+    q_min = None if quality_min is None else _number("quality_min", quality_min)
+    q_target = None if quality_target is None else _number("quality_target", quality_target)
+    quality = None
+    if q_min is not None or q_target is not None:
+        quality = (0.0 if q_min is None else q_min, 100.0 if q_target is None else q_target)
+    dither_native = _dither_native(dither)
+    output_native = _palette_output(output)
+    input_native = _palette_input("image", image, None)
+    raw = _invoke(
+        _OP_QUANTIZE,
+        (input_native, options, sort_code, mapping_code, quality, dither_native, output_native),
+    )
+    return _palette_result(raw)
+
+
 # The identifier of an image format, as `detect` returns it.
 ImageFormat = Literal[
     "png", "jpeg", "gif", "webp", "avif", "heic", "jxl", "tiff", "bmp", "ico", "qoi"
@@ -1755,8 +3726,9 @@ EncodeOptions = PngEncodeOptions | JpegEncodeOptions
 # The `fit` of `resize`.
 ResizeFit = Literal["fill", "inside", "outside"]
 
-# The `filter` of `resize`.
-ResizeFilter = Literal["box", "nearest"]
+# The `filter` of `resize`. "jimp": the default resizer of jimp 0.22 (area
+# average), which node-vibrant uses.
+ResizeFilter = Literal["box", "nearest", "jimp"]
 
 # The `algorithm` of `hash_image`: the name of the imagehash function.
 HashAlgorithm = Literal[
@@ -1766,38 +3738,135 @@ HashAlgorithm = Literal[
 # The `wavelet` of `whash`.
 HashWavelet = Literal["haar", "db4"]
 
+# The `preset` of the palette functions.
+Preset = Literal[
+    "colorthief3",
+    "colorthief2",
+    "colorthief-py",
+    "node-vibrant",
+    "image-q",
+    "gifenc",
+    "pillow",
+    "colorgram",
+    "extcolors",
+]
+
+# The color distance formula. The names and the formulas are those of image-q 4.
+ColorDistance = Literal[
+    "euclidean",
+    "euclidean-bt709",
+    "euclidean-bt709-noalpha",
+    "manhattan",
+    "manhattan-bt709",
+    "manhattan-nommyde",
+    "cie94-textiles",
+    "cie94-graphic-arts",
+    "ciede2000",
+    "color-metric",
+    "pngquant",
+]
+
+# The dither kernel. The kernels are those of image-q 4.
+DitherKernel = Literal[
+    "none",
+    "floyd-steinberg",
+    "false-floyd-steinberg",
+    "stucki",
+    "atkinson",
+    "jarvis",
+    "burkes",
+    "sierra",
+    "two-sierra",
+    "sierra-lite",
+    "riemersma",
+]
+
+# The role of a swatch, with the names of node-vibrant and colorthief.
+SwatchRole = Literal["Vibrant", "DarkVibrant", "LightVibrant", "Muted", "DarkMuted", "LightMuted"]
+
+# The name of an algorithm that builds a palette.
+PaletteAlgorithmName = Literal[
+    "wu",
+    "mmcq",
+    "neuquant",
+    "neuquant-float",
+    "rgbquant",
+    "pnn",
+    "median-cut",
+    "max-coverage",
+    "octree",
+    "exact",
+    "colorgram",
+    "extcolors",
+]
+
+# A color that the caller gives: a `PaletteColor`, or a sequence of 3 or 4
+# integers from 0 to 255.
+ColorInput = PaletteColor | Sequence[int]
+
+# The algorithm that builds a palette: a name, or the options of an algorithm.
+PaletteAlgorithm = (
+    PaletteAlgorithmName | WuOptions | MmcqOptions | RgbQuantOptions | PnnOptions | ExtcolorsOptions
+)
+
 __all__ = [
     "DEFAULT_MAX_PIXELS",
     "FORMAT_SUPPORT",
+    "SWATCH_ROLES",
+    "WEB_PALETTE",
+    "ColorDistance",
+    "ColorInput",
     "CompareResult",
     "DecodedImage",
     "DecodeOptions",
     "DetectedFormat",
+    "DitherKernel",
+    "DitherOptions",
     "EncodeOptions",
+    "ExtcolorsOptions",
     "FormatSupport",
     "HashAlgorithm",
     "HashSpec",
     "HashWavelet",
+    "Hsl",
     "ImageFormat",
     "ImageDecodeError",
     "ImageEncodeError",
     "ImageHash",
     "ImageInfo",
     "ImageLimitError",
+    "ImageQualityError",
     "ImageSizeMismatchError",
+    "IndexedImage",
     "InvalidImageError",
     "JpegEncodeOptions",
     "JpegInfo",
+    "MmcqOptions",
+    "NearestColorResult",
+    "PaletteAlgorithm",
+    "PaletteAlgorithmName",
+    "PaletteColor",
     "PngDecodeOptions",
     "PngEncodeOptions",
     "PngInfo",
+    "PnnOptions",
+    "Posterize",
+    "Preset",
     "RawImage",
     "Rect",
     "ResizeFilter",
     "ResizeFit",
+    "Rgb",
+    "RgbQuantOptions",
     "SsimResult",
+    "Swatch",
+    "SwatchRole",
+    "SwatchTargets",
+    "Swatches",
     "UnsupportedFormatError",
+    "WuOptions",
     "alpha_bounds",
+    "apply_palette",
     "compare_images",
     "crop",
     "decode",
@@ -1807,11 +3876,17 @@ __all__ = [
     "detect_prefix_len",
     "detect_stream",
     "encode",
+    "extract_palette",
+    "extract_swatches",
     "hash_distance",
     "hash_image",
+    "nearest_color",
+    "quantize",
     "read_image_info",
     "read_image_info_file",
+    "remap_palette",
     "resize",
+    "select_swatches",
     "ssim",
     "supported_formats",
 ]

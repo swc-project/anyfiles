@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "anyfiles-image"
-description = "Fast image processing for Python, written in Rust: PNG and JPEG codecs, pixelmatch image diffs, SSIM, resize, and imagehash perceptual hashes"
+description = "Fast image processing for Python, written in Rust: PNG and JPEG codecs, pixelmatch image diffs, SSIM, resize, imagehash perceptual hashes, and color palettes and quantization"
 readme = "README.md"
 license = "Apache-2.0"
 # The notices of the code that the crate ports from other projects. A copy of
@@ -21,6 +21,8 @@ keywords = [
     "ssim",
     "perceptual-hash",
     "imagehash",
+    "color-palette",
+    "color-quantization",
     "resize",
     "rust",
 ]

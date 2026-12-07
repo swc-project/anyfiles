@@ -440,15 +440,20 @@ def test_reports_clear_argument_errors() -> None:
 
 def test_reads_back_decode_options() -> None:
     options = DecodeOptions(formats=["png"], max_pixels=5, png=PngDecodeOptions(check_crc=False))
-    assert (options.formats, options.max_pixels, options.orientation) == (["png"], 5, "apply")
+    # An orientation that is not set is None: "apply", or "ignore" with a
+    # preset of a palette function.
+    assert (options.formats, options.max_pixels, options.orientation) == (["png"], 5, None)
+    assert DecodeOptions(orientation="apply").orientation == "apply"
     assert options.png.check_crc is False
     assert repr(options) == (
-        "DecodeOptions(formats=['png'], max_pixels=5, orientation='apply', "
+        "DecodeOptions(formats=['png'], max_pixels=5, orientation=None, "
         "pixel_format='rgba8', png=PngDecodeOptions(check_crc=False))"
     )
     assert repr(PngEncodeOptions(filter="up")) == (
-        "PngEncodeOptions(color_type='rgba', compression='balanced', filter='up', background=None)"
+        "PngEncodeOptions(color_type=None, compression='balanced', filter='up', background=None)"
     )
+    assert PngEncodeOptions().color_type is None
+    assert PngEncodeOptions(color_type="indexed").color_type == "indexed"
 
 
 def test_uses_the_default_for_none() -> None:
