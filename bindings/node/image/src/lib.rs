@@ -237,11 +237,8 @@ fn parse_formats(names: Option<Vec<String>>) -> BindingResult<Option<Vec<ImageFo
 
 /// Lists the names of the values for an error message, for example
 /// `'apply' or 'ignore'`.
-fn one_of<T: Copy>(all: &[T], as_str: fn(T) -> &'static str) -> String {
-    let names: Vec<String> = all
-        .iter()
-        .map(|value| format!("'{}'", as_str(*value)))
-        .collect();
+fn one_of(len: usize, name: &dyn Fn(usize) -> &'static str) -> String {
+    let names: Vec<String> = (0..len).map(|i| format!("'{}'", name(i))).collect();
     match names.as_slice() {
         [] => String::new(),
         [one] => one.clone(),
@@ -256,19 +253,28 @@ fn parse_name<T: Copy>(
     all: &[T],
     as_str: fn(T) -> &'static str,
 ) -> BindingResult<Option<T>> {
-    value
-        .map(|value| {
-            all.iter()
-                .copied()
-                .find(|candidate| as_str(*candidate) == value)
-                .ok_or_else(|| {
-                    argument(format!(
-                        "{option} must be {}, not \"{value}\"",
-                        one_of(all, as_str)
-                    ))
-                })
-        })
-        .transpose()
+    Ok(find_name(option, value, all.len(), &|i| as_str(all[i]))?.map(|i| all[i]))
+}
+
+/// Finds the index of the value whose name is `value`. It is not generic, so
+/// that all the enums share one copy of the search and the error message.
+#[inline(never)]
+fn find_name(
+    option: &str,
+    value: Option<String>,
+    len: usize,
+    name: &dyn Fn(usize) -> &'static str,
+) -> BindingResult<Option<usize>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    match (0..len).find(|&i| name(i) == value) {
+        Some(index) => Ok(Some(index)),
+        None => Err(argument(format!(
+            "{option} must be {}, not \"{value}\"",
+            one_of(len, name)
+        ))),
+    }
 }
 
 fn parse_color(option: &str, value: Option<Vec<f64>>) -> BindingResult<Option<[u8; 3]>> {
@@ -290,12 +296,10 @@ fn parse_color(option: &str, value: Option<Vec<f64>>) -> BindingResult<Option<[u
 }
 
 fn parse_dimension(name: &str, value: f64) -> BindingResult<u32> {
-    if value.fract() != 0.0 || !(1.0..=f64::from(anyformat_image::MAX_DIMENSION)).contains(&value) {
+    let max = anyformat_image::MAX_DIMENSION;
+    if value.fract() != 0.0 || !(1.0..=f64::from(max)).contains(&value) {
         return Err(BindingError::Image(ImageError::InvalidImage {
-            message: format!(
-                "{name} must be an integer from 1 to {}, not {value}",
-                anyformat_image::MAX_DIMENSION
-            ),
+            message: integer_message(name, value, 1, max),
         }));
     }
     Ok(value as u32)
@@ -461,12 +465,7 @@ impl EncodeOptions {
                 let mut jpeg = JpegEncodeOptions::default();
                 jpeg.background = parse_color("background", self.background)?;
                 if let Some(quality) = self.quality {
-                    if quality.fract() != 0.0 || !(1.0..=100.0).contains(&quality) {
-                        return Err(argument(format!(
-                            "quality must be an integer from 1 to 100, not {quality}"
-                        )));
-                    }
-                    jpeg.quality = quality as u8;
+                    jpeg.quality = parse_integer("quality", quality, 1, 100)? as u8;
                 }
                 if let Some(progressive) = self.progressive {
                     jpeg.progressive = progressive;
@@ -1495,11 +1494,25 @@ fn parse_output(value: Option<Either<String, EncodeOptions>>) -> BindingResult<I
 /// Parses an integer option from `min` to `max`.
 fn parse_integer(option: &str, value: f64, min: u32, max: u32) -> BindingResult<u32> {
     if value.fract() != 0.0 || !(f64::from(min)..=f64::from(max)).contains(&value) {
-        return Err(argument(format!(
-            "{option} must be an integer from {min} to {max}, not {value}"
-        )));
+        return Err(integer_error(option, value, min, max));
     }
     Ok(value as u32)
+}
+
+/// The error of an integer option that is not an integer from `min` to
+/// `max`.
+#[cold]
+#[inline(never)]
+fn integer_error(option: &str, value: f64, min: u32, max: u32) -> BindingError {
+    argument(integer_message(option, value, min, max))
+}
+
+/// The message of an integer option that is not an integer from `min` to
+/// `max`. Only the error paths format the `f64` value.
+#[cold]
+#[inline(never)]
+fn integer_message(option: &str, value: f64, min: u32, max: u32) -> String {
+    format!("{option} must be an integer from {min} to {max}, not {value}")
 }
 
 /// An image that `resize` or `crop` returns: a raw image, or an encoded file
