@@ -64,6 +64,37 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
         (b"docProps/core.xml", b"<cp:coreProperties/>"),
         (b"word/document.xml", b"<w:document/>"),
     ]);
+    let xlsx = zip_archive(&[
+        (b"[Content_Types].xml", b"<Types/>"),
+        (b"_rels/.rels", b"<Relationships/>"),
+        (b"docProps/core.xml", b"<cp:coreProperties/>"),
+        (b"docProps/app.xml", b"<Properties/>"),
+        (b"xl/workbook.xml", b"<workbook/>"),
+    ]);
+    let odt = zip_archive(&[
+        (b"mimetype", b"application/vnd.oasis.opendocument.text"),
+        (b"content.xml", b"<office:document-content/>"),
+    ]);
+    let mut mp3_sync = Vec::with_capacity(4096);
+    // Two consecutive MPEG-1 Layer III 128 kbit/s 44.1 kHz frames (417 bytes each).
+    for _ in 0..4 {
+        let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
+        frame.resize(417, 0);
+        mp3_sync.extend_from_slice(&frame);
+    }
+    let mut mpeg_ts = vec![0u8; 4096];
+    for packet in 0..4 {
+        mpeg_ts[packet * 188] = 0x47;
+    }
+    let mut pdf_offset = vec![b' '; 4096];
+    pdf_offset[512..521].copy_from_slice(b"%PDF-2.0\n");
+    // OggS page carrying an OpusHead packet.
+    let mut opus = b"OggS\0\x02".to_vec();
+    opus.extend_from_slice(&[0; 20]);
+    opus.push(1);
+    opus.push(19);
+    opus.extend_from_slice(b"OpusHead\x01\x02\0\0\x80\xbb\0\0\0\0\0");
+    let opus = padded(&opus);
     let text = b"Plain text that matches no format. ".repeat(128);
     let samples = vec![
         sample(
@@ -82,10 +113,21 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
             Some(Format::Image(ImageFormat::Webp)),
         ),
         sample(
+            "avif",
+            padded(b"\0\0\0\x20ftypmif1\0\0\0\0mif1miafMA1Bavif"),
+            Some(Format::Image(ImageFormat::Avif)),
+        ),
+        sample(
             "mp3",
             padded(b"ID3\x04\0\0\0\0\0\x02\0\0\xff\xfb\x90\x64"),
             Some(Format::Audio(AudioFormat::Mp3)),
         ),
+        sample(
+            "mp3_frame_sync",
+            mp3_sync,
+            Some(Format::Audio(AudioFormat::Mp3)),
+        ),
+        sample("opus", opus, Some(Format::Audio(AudioFormat::Opus))),
         sample(
             "wav",
             padded(b"RIFF\0\0\0\0WAVEfmt "),
@@ -97,6 +139,12 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
             Some(Format::Video(VideoFormat::Mp4)),
         ),
         sample(
+            "webm",
+            padded(b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm"),
+            Some(Format::Video(VideoFormat::Webm)),
+        ),
+        sample("mpeg_ts", mpeg_ts, Some(Format::Video(VideoFormat::MpegTs))),
+        sample(
             "woff2",
             padded(b"wOF2\0\x01\0\0"),
             Some(Format::Font(FontFormat::Woff2)),
@@ -106,7 +154,10 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
             padded(b"%PDF-1.7\n"),
             Some(Format::Pdf(PdfFormat::Pdf)),
         ),
+        sample("pdf_offset", pdf_offset, Some(Format::Pdf(PdfFormat::Pdf))),
         sample("docx", docx, Some(Format::Office(OfficeFormat::Docx))),
+        sample("xlsx", xlsx, Some(Format::Office(OfficeFormat::Xlsx))),
+        sample("odt", odt, Some(Format::Office(OfficeFormat::Odt))),
         // Every family runs all of its checks before `detect` gives up.
         sample("unknown", text, None),
     ];
@@ -125,6 +176,12 @@ fn samples() -> impl Iterator<Item = &'static Sample> {
     SAMPLES.iter()
 }
 
+fn find_samples(names: &[&str]) -> impl Iterator<Item = &'static Sample> {
+    SAMPLES
+        .iter()
+        .filter(move |sample| names.contains(&sample.name))
+}
+
 /// Detects the format with every family.
 #[divan::bench(args = samples())]
 fn detect(sample: &Sample) -> Option<Format> {
@@ -141,4 +198,35 @@ fn detect_prefix_len(sample: &Sample) -> usize {
 #[divan::bench(args = samples())]
 fn detect_image_family(sample: &Sample) -> Option<Format> {
     Family::Image.detect(black_box(&sample.data))
+}
+
+/// Detects the format with the audio family only.
+#[divan::bench(args = find_samples(&["mp3", "mp3_frame_sync", "opus", "wav", "unknown"]))]
+fn detect_audio_family(sample: &Sample) -> Option<Format> {
+    Family::Audio.detect(black_box(&sample.data))
+}
+
+/// Detects the format with the video family only.
+#[divan::bench(args = find_samples(&["mp4", "webm", "mpeg_ts", "unknown"]))]
+fn detect_video_family(sample: &Sample) -> Option<Format> {
+    Family::Video.detect(black_box(&sample.data))
+}
+
+/// Detects the format with the office family only.
+#[divan::bench(args = find_samples(&["docx", "xlsx", "odt", "unknown"]))]
+fn detect_office_family(sample: &Sample) -> Option<Format> {
+    Family::Office.detect(black_box(&sample.data))
+}
+
+/// Reads the PDF version header, including offset scanning.
+#[divan::bench(args = find_samples(&["pdf", "pdf_offset", "unknown"]))]
+fn detect_pdf_version(sample: &Sample) -> Option<anyfiles::PdfVersion> {
+    anyfiles::pdf::detect_version(black_box(&sample.data))
+}
+
+/// Detects the format through the streaming `ByteSource` prefix reader.
+#[divan::bench(args = find_samples(&["png", "mp3", "mp4", "pdf", "docx", "unknown"]))]
+fn detect_source(sample: &Sample) -> Option<Format> {
+    let mut slice = black_box(sample.data.as_slice());
+    anyfiles::detect_source(&mut slice).unwrap()
 }

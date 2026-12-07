@@ -71,8 +71,9 @@ Instructions for the crates in `crates/`. Also read the
 
 ## Benchmarks
 
-`anyfiles`, `anyfiles_image`, and `anyfiles_audio` have benchmarks in
-`benches/`. CodSpeed runs them in CI (`.github/workflows/benchmark.yml`).
+`anyfiles`, `anyfiles_image`, `anyfiles_audio`, and `anyfiles_pdf` have
+benchmarks in `benches/`. CodSpeed runs them in CI
+(`.github/workflows/benchmark.yml`).
 
 - Use the `divan` workspace dependency. It is the CodSpeed compatibility
   layer `codspeed-divan-compat`, so `#[divan::bench]` works on CodSpeed and
