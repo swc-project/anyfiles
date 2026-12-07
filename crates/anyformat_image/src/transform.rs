@@ -230,19 +230,22 @@ fn mean(sum: u64, count: u64) -> u8 {
 fn resize_box(image: RawImageRef<'_>, target: Dimensions, out: &mut Vec<u8>) {
     let x_spans = box_spans(image.width(), target.width);
     let y_spans = box_spans(image.height(), target.height);
-    let longest = |spans: &[(usize, usize)]| spans.iter().map(|(start, end)| end - start).max();
-    let max_count = longest(&x_spans).unwrap_or(1) as u64 * longest(&y_spans).unwrap_or(1) as u64;
-    // 32-bit sums are faster. Use them when the largest sum fits.
-    if max_count * 255 <= u64::from(u32::MAX) {
+    let rows = y_spans.iter().map(|(start, end)| end - start).max();
+    // 32-bit column sums are faster. They fit unless a target row covers
+    // more than `u32::MAX / 255` source rows. Only an image with more than
+    // 16 million rows needs 64-bit column sums, so that code is compiled
+    // only for the baseline SIMD level.
+    if rows.unwrap_or(1) as u64 * 255 <= u64::from(u32::MAX) {
         dispatch!(Level::new(), simd => box_sums::<_, u32>(simd, image, &x_spans, &y_spans, out));
     } else {
-        dispatch!(Level::new(), simd => box_sums::<_, u64>(simd, image, &x_spans, &y_spans, out));
+        dispatch!(Level::baseline(), simd => box_sums::<_, u64>(simd, image, &x_spans, &y_spans, out));
     }
 }
 
 /// The sums of [`resize_box`]. `dispatch!` compiles the function for each
-/// SIMD level of the CPU, and the compiler vectorizes the loops. The sums
-/// are integers, so the results are the same on each level.
+/// SIMD level of the CPU, and the compiler vectorizes the loops. `T` is the
+/// type of the column sums. The sums of each target pixel are 64-bit. The
+/// sums are integers, so the results are the same on each level.
 #[inline(always)]
 fn box_sums<S: Simd, T>(
     _simd: S,
@@ -273,14 +276,14 @@ fn box_sums<S: Simd, T>(
         }
         let rows = (y1 - y0) as u64;
         for &(x0, x1) in x_spans {
-            let mut sum = [T::default(); 4];
+            let mut sum = [0u64; 4];
             for column in &columns[x0..x1] {
                 for (total, value) in sum.iter_mut().zip(column) {
-                    *total += *value;
+                    *total += (*value).into();
                 }
             }
             let count = rows * (x1 - x0) as u64;
-            out.extend(sum.map(|total| mean(total.into(), count)));
+            out.extend(sum.map(|total| mean(total, count)));
         }
     }
 }
@@ -508,7 +511,8 @@ mod tests {
 
     #[test]
     fn box_sums_do_not_depend_on_the_integer_type() {
-        // Large images use 64-bit sums. Check that path with small images.
+        // Images with very many rows use 64-bit column sums. Check that path
+        // with small images.
         let mut rng = Lcg(6);
         for _ in 0..50 {
             let (sw, sh) = (1 + rng.next() % 30, 1 + rng.next() % 30);
