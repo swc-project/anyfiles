@@ -1478,19 +1478,36 @@ struct JobTask {
     job: Job,
 }
 
+/// A JavaScript value that [`JobTask::resolve`] made. Each kind of output
+/// is converted in its own branch, so the task needs no type with a variant
+/// for each kind of output, and the value is not moved and converted again.
+struct TaskValue(sys::napi_value);
+
+impl TypeName for TaskValue {
+    fn type_name() -> &'static str {
+        "unknown"
+    }
+
+    fn value_type() -> ValueType {
+        ValueType::Unknown
+    }
+}
+
+impl ToNapiValue for TaskValue {
+    unsafe fn to_napi_value(_env: sys::napi_env, value: Self) -> Result<sys::napi_value> {
+        Ok(value.0)
+    }
+}
+
+/// Converts `value` to a JavaScript value.
+fn js_value<T: ToNapiValue>(env: &Env, value: T) -> Result<TaskValue> {
+    // SAFETY: `env` is the environment of the current call.
+    unsafe { T::to_napi_value(env.raw(), value) }.map(TaskValue)
+}
+
 impl Task for JobTask {
     type Output = io::Result<BindingResult<JobOutput>>;
-    type JsValue = Either9<
-        Option<DetectedFormat>,
-        ImageInfo,
-        DecodedImage,
-        Buffer,
-        CompareResult,
-        SsimResult,
-        ImageResult,
-        Option<Rect>,
-        HashResult,
-    >;
+    type JsValue = TaskValue;
 
     fn compute(&mut self) -> Result<Self::Output> {
         Ok(self.job.run())
@@ -1501,17 +1518,17 @@ impl Task for JobTask {
             Ok(result) => result.map_err(|error| to_js_error(&env, error))?,
             Err(error) => return Err(io_error(&env, error, self.job.path())),
         };
-        Ok(match output {
-            JobOutput::Detect(format) => Either9::A(format.map(DetectedFormat::from)),
-            JobOutput::ReadInfo(info) => Either9::B(info.into()),
-            JobOutput::Decode(decoded) => Either9::C(DecodedImage::from_core(&env, decoded)?),
-            JobOutput::Encode(data) => Either9::D(js_buffer(&env, &data)?),
-            JobOutput::Compare(output) => Either9::E(CompareResult::from_core(&env, output)?),
-            JobOutput::Ssim(output) => Either9::F(SsimResult::from_core(&env, output)?),
-            JobOutput::Transform(output) => Either9::G(image_result(&env, output)?),
-            JobOutput::AlphaBounds(rect) => Either9::H(rect.map(Rect::from)),
-            JobOutput::Hash { many, hashes } => Either9::I(hash_result(many, hashes)),
-        })
+        match output {
+            JobOutput::Detect(format) => js_value(&env, format.map(DetectedFormat::from)),
+            JobOutput::ReadInfo(info) => js_value(&env, ImageInfo::from(info)),
+            JobOutput::Decode(decoded) => js_value(&env, DecodedImage::from_core(&env, decoded)?),
+            JobOutput::Encode(data) => js_value(&env, js_buffer(&env, &data)?),
+            JobOutput::Compare(output) => js_value(&env, CompareResult::from_core(&env, output)?),
+            JobOutput::Ssim(output) => js_value(&env, SsimResult::from_core(&env, output)?),
+            JobOutput::Transform(output) => js_value(&env, image_result(&env, output)?),
+            JobOutput::AlphaBounds(rect) => js_value(&env, rect.map(Rect::from)),
+            JobOutput::Hash { many, hashes } => js_value(&env, hash_result(many, hashes)),
+        }
     }
 }
 
