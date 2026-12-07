@@ -152,6 +152,9 @@ pub struct CompareResult {
     pub diff_bounds: Option<Rect>,
 }
 
+/// The number of pixels checked together by the SIMD fast-skip filter.
+const SKIP_BLOCK: usize = 16;
+
 /// The parts of a pixelmatch version that differ from the other versions.
 trait Metric {
     /// Returns 0 when the colors at `pos` match. Otherwise returns 1, or -1
@@ -162,6 +165,18 @@ trait Metric {
     /// Returns `true` when the colors are provably within the threshold, so
     /// [`Metric::delta`] would return 0. A cheap check before `delta`.
     fn within_threshold(&self, _p1: [u8; 4], _p2: [u8; 4]) -> bool {
+        false
+    }
+
+    /// Returns `true` when every pixel pair in the [`SKIP_BLOCK`]-pixel block
+    /// is either identical or provably within the threshold. Compiled inside
+    /// `dispatch!` so the compiler vectorizes the block check.
+    #[inline(always)]
+    fn block_within_threshold(
+        &self,
+        _b1: &[[u8; 4]; SKIP_BLOCK],
+        _b2: &[[u8; 4]; SKIP_BLOCK],
+    ) -> bool {
         false
     }
 
@@ -194,6 +209,24 @@ fn yiq_within(p1: [u8; 4], p2: [u8; 4], bound: u32) -> bool {
     let d = |c: usize| u32::from(p1[c].abs_diff(p2[c]));
     let (dr, dg, db) = (d(0), d(1), d(2));
     dr * dr + dg * dg + db * db <= bound
+}
+
+/// Returns `true` when every pixel pair in the block is identical, or all
+/// pixels are opaque and within the squared YIQ `bound`.
+#[inline(always)]
+fn yiq_block_within(b1: &[[u8; 4]; SKIP_BLOCK], b2: &[[u8; 4]; SKIP_BLOCK], bound: u32) -> bool {
+    let mut diff_or = 0u8;
+    let mut alpha_and = 255u8;
+    let mut max_sq = 0u32;
+    for (&p1, &p2) in b1.iter().zip(b2) {
+        diff_or |= (p1[0] ^ p2[0]) | (p1[1] ^ p2[1]) | (p1[2] ^ p2[2]) | (p1[3] ^ p2[3]);
+        alpha_and &= p1[3] & p2[3];
+        let dr = u32::from(p1[0].abs_diff(p2[0]));
+        let dg = u32::from(p1[1].abs_diff(p2[1]));
+        let db = u32::from(p1[2].abs_diff(p2[2]));
+        max_sq = max_sq.max(dr * dr + dg * dg + db * db);
+    }
+    diff_or == 0 || (alpha_and == 255 && max_sq <= bound)
 }
 
 fn validate(
@@ -300,8 +333,30 @@ fn draw(output: &mut [u8], pos: usize, [r, g, b]: [u8; 3]) {
 }
 
 /// Draws the gray background of one row.
-fn draw_gray_row<M: Metric>(output: &mut [u8], row: &[u8], alpha: f64) {
-    dispatch!(Level::new(), simd => draw_gray_row_with::<_, M>(simd, output, row, alpha));
+fn draw_gray_row<M: Metric>(level: Level, output: &mut [u8], row: &[u8], alpha: f64) {
+    dispatch!(level, simd => draw_gray_row_with::<_, M>(simd, output, row, alpha));
+}
+
+/// Finds the first [`SKIP_BLOCK`]-pixel block in `row1[offset..]` and
+/// `row2[offset..]` that cannot be skipped as identical or within threshold.
+/// Returns the pixel offset of that block, or `blocks_len` when all full
+/// blocks are skipped.
+#[inline(always)]
+fn next_active_block<S: Simd, M: Metric>(
+    _simd: S,
+    metric: &M,
+    row1: &[[u8; 4]],
+    row2: &[[u8; 4]],
+    start_block: usize,
+) -> usize {
+    let blocks1 = row1.as_chunks::<SKIP_BLOCK>().0;
+    let blocks2 = row2.as_chunks::<SKIP_BLOCK>().0;
+    for index in start_block..blocks1.len() {
+        if !metric.block_within_threshold(&blocks1[index], &blocks2[index]) {
+            return index;
+        }
+    }
+    blocks1.len()
 }
 
 /// The code of [`draw_gray_row`]. `dispatch!` compiles it for each SIMD
@@ -475,6 +530,7 @@ fn run_band<M: Metric>(shared: &Shared<'_>, metric: &mut M, band: Band<'_>) -> B
     } = band;
     let row_bytes = width * 4;
     let alt_color = options.diff_color_alt.unwrap_or(options.diff_color);
+    let level = Level::new();
     let mut result = BandResult {
         min_x: usize::MAX,
         ..BandResult::default()
@@ -490,58 +546,77 @@ fn run_band<M: Metric>(shared: &Shared<'_>, metric: &mut M, band: Band<'_>) -> B
             && !options.diff_mask
         {
             draw_gray_row::<M>(
+                level,
                 &mut output[local * 4..local * 4 + row_bytes],
                 &img1[start * 4..start * 4 + row_bytes],
                 options.alpha,
             );
         }
-        if p1[start..start + width] == p2[start..start + width] {
+        let row1 = &p1[start..start + width];
+        let row2 = &p2[start..start + width];
+        if row1 == row2 {
             continue;
         }
 
-        for x in 0..width {
-            let i = start + x;
-            if p1[i] == p2[i]
-                || metric.within_threshold(p1[i], p2[i])
-                || options.ignore_mask.is_some_and(|mask| mask[i] != 0)
-            {
-                continue;
-            }
-            let pos = i * 4;
-            let delta = metric.delta(img1, img2, pos);
-            if delta == 0 {
-                continue;
-            }
-            let out_pos = (local + x) * 4;
-            let excluded_aa = !options.include_aa
-                && (antialiased(&*metric, img1, x, y, width, height, p1, p2)
-                    || antialiased(&*metric, img2, x, y, width, height, p2, p1));
-            if excluded_aa {
-                if let Some(output) = output.as_deref_mut()
-                    && !options.diff_mask
-                {
-                    draw(output, out_pos, options.aa_color);
-                }
-                if let Some(mask) = mask.as_deref_mut() {
-                    mask[local + x] = 2;
-                }
-                result.antialiased_pixels += 1;
+        let block_count = width / SKIP_BLOCK;
+        let mut block = 0;
+        loop {
+            let active =
+                dispatch!(level, simd => next_active_block(simd, &*metric, row1, row2, block));
+            let (x_start, x_end) = if active < block_count {
+                block = active + 1;
+                (active * SKIP_BLOCK, (active + 1) * SKIP_BLOCK)
             } else {
-                if let Some(output) = output.as_deref_mut() {
-                    let color = if delta < 0 {
-                        alt_color
-                    } else {
-                        options.diff_color
-                    };
-                    draw(output, out_pos, color);
+                (block_count * SKIP_BLOCK, width)
+            };
+            for x in x_start..x_end {
+                let i = start + x;
+                if p1[i] == p2[i]
+                    || metric.within_threshold(p1[i], p2[i])
+                    || options.ignore_mask.is_some_and(|mask| mask[i] != 0)
+                {
+                    continue;
                 }
-                if let Some(mask) = mask.as_deref_mut() {
-                    mask[local + x] = 1;
+                let pos = i * 4;
+                let delta = metric.delta(img1, img2, pos);
+                if delta == 0 {
+                    continue;
                 }
-                result.diff_rows = Some(result.diff_rows.map_or((y, y), |(first, _)| (first, y)));
-                result.min_x = result.min_x.min(x);
-                result.max_x = result.max_x.max(x);
-                result.diff_pixels += 1;
+                let out_pos = (local + x) * 4;
+                let excluded_aa = !options.include_aa
+                    && (antialiased(&*metric, img1, x, y, width, height, p1, p2)
+                        || antialiased(&*metric, img2, x, y, width, height, p2, p1));
+                if excluded_aa {
+                    if let Some(output) = output.as_deref_mut()
+                        && !options.diff_mask
+                    {
+                        draw(output, out_pos, options.aa_color);
+                    }
+                    if let Some(mask) = mask.as_deref_mut() {
+                        mask[local + x] = 2;
+                    }
+                    result.antialiased_pixels += 1;
+                } else {
+                    if let Some(output) = output.as_deref_mut() {
+                        let color = if delta < 0 {
+                            alt_color
+                        } else {
+                            options.diff_color
+                        };
+                        draw(output, out_pos, color);
+                    }
+                    if let Some(mask) = mask.as_deref_mut() {
+                        mask[local + x] = 1;
+                    }
+                    result.diff_rows =
+                        Some(result.diff_rows.map_or((y, y), |(first, _)| (first, y)));
+                    result.min_x = result.min_x.min(x);
+                    result.max_x = result.max_x.max(x);
+                    result.diff_pixels += 1;
+                }
+            }
+            if active >= block_count {
+                break;
             }
         }
     }
@@ -564,22 +639,16 @@ fn max_window_count(
     let mut max_count: u64 = 0;
     let mut band_total: i64 = 0;
     let y_end = (height - 1).min(last_diff_y + n - 1);
+    let level = Level::new();
 
     for y in first_diff_y..=y_end {
-        let row_start = y * width;
+        let entering = &mask[y * width..(y + 1) * width];
         if y >= n {
-            let leaving_start = (y - n) * width;
-            for x in 0..width {
-                let d = i16::from(mask[row_start + x] & 1) - i16::from(mask[leaving_start + x] & 1);
-                col_sum[x] = col_sum[x].wrapping_add_signed(d);
-                band_total += i64::from(d);
-            }
+            let leaving = &mask[(y - n) * width..(y - n + 1) * width];
+            band_total +=
+                dispatch!(level, simd => update_window_cols(simd, &mut col_sum, entering, leaving));
         } else {
-            for x in 0..width {
-                let e = mask[row_start + x] & 1;
-                col_sum[x] = col_sum[x].wrapping_add(u16::from(e));
-                band_total += i64::from(e);
-            }
+            band_total += dispatch!(level, simd => add_window_cols(simd, &mut col_sum, entering));
             if y + 1 < n {
                 continue;
             }
@@ -597,6 +666,36 @@ fn max_window_count(
         }
     }
     max_count
+}
+
+/// Adds an entering row of mask bits to `col_sum` and returns the row sum.
+#[inline(always)]
+fn add_window_cols<S: Simd>(_simd: S, col_sum: &mut [u16], entering: &[u8]) -> i64 {
+    let mut delta = 0i64;
+    for (sum, &e) in col_sum.iter_mut().zip(entering) {
+        let bit = e & 1;
+        *sum = sum.wrapping_add(u16::from(bit));
+        delta += i64::from(bit);
+    }
+    delta
+}
+
+/// Updates `col_sum` for an entering row and a leaving row, and returns the
+/// net change in total count.
+#[inline(always)]
+fn update_window_cols<S: Simd>(
+    _simd: S,
+    col_sum: &mut [u16],
+    entering: &[u8],
+    leaving: &[u8],
+) -> i64 {
+    let mut delta = 0i64;
+    for ((sum, &e), &l) in col_sum.iter_mut().zip(entering).zip(leaving) {
+        let d = i16::from(e & 1) - i16::from(l & 1);
+        *sum = sum.wrapping_add_signed(d);
+        delta += i64::from(d);
+    }
+    delta
 }
 
 /// Checks if a pixel is likely a part of anti-aliasing, based on
@@ -1192,6 +1291,66 @@ mod tests {
                     assert!(expected.0.antialiased_pixels > 0);
                     for band_rows in [1, 2, 7] {
                         assert_eq!(run(band_rows), expected, "{algorithm:?} {band_rows}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn block_within_threshold_never_hides_a_difference() {
+        let mut rng = Lcg(99);
+        for threshold in [0.0, 0.05, 0.1, 0.3] {
+            let options = CompareOptions {
+                threshold,
+                ..CompareOptions::default()
+            };
+            let pm6 = pixelmatch6::Pixelmatch6::new(&options);
+            let pm7 = pixelmatch7::Pixelmatch7::new(&options);
+            let pm8 = pixelmatch8::Pixelmatch8::new(&options);
+
+            // Identical semi-transparent block must be skipped.
+            let semi = [[10, 20, 30, 128]; SKIP_BLOCK];
+            assert!(pm6.block_within_threshold(&semi, &semi));
+            assert!(pm7.block_within_threshold(&semi, &semi));
+            assert!(pm8.block_within_threshold(&semi, &semi));
+
+            // Different semi-transparent pixel in block must not be skipped.
+            let mut semi_diff = semi;
+            semi_diff[7][0] = 11;
+            assert!(!pm6.block_within_threshold(&semi, &semi_diff));
+            assert!(!pm7.block_within_threshold(&semi, &semi_diff));
+            assert!(!pm8.block_within_threshold(&semi, &semi_diff));
+
+            // Random opaque blocks: whenever block_within_threshold returns true,
+            // every pixel pair must be identical or within_threshold.
+            for _ in 0..2000 {
+                let mut b1 = [[0u8; 4]; SKIP_BLOCK];
+                let mut b2 = [[0u8; 4]; SKIP_BLOCK];
+                let base = [rng.next(), rng.next(), rng.next()];
+                let spread = (rng.next() % 24) as i16;
+                for i in 0..SKIP_BLOCK {
+                    for c in 0..3 {
+                        b1[i][c] = base[c].saturating_add(rng.next() % 8);
+                        let d = (rng.next() as i16 % (spread * 2 + 1)) - spread;
+                        b2[i][c] = (i16::from(b1[i][c]) + d).clamp(0, 255) as u8;
+                    }
+                    b1[i][3] = 255;
+                    b2[i][3] = 255;
+                }
+                if pm6.block_within_threshold(&b1, &b2) {
+                    for (&p1, &p2) in b1.iter().zip(&b2) {
+                        assert!(p1 == p2 || pm6.within_threshold(p1, p2));
+                    }
+                }
+                if pm7.block_within_threshold(&b1, &b2) {
+                    for (&p1, &p2) in b1.iter().zip(&b2) {
+                        assert!(p1 == p2 || pm7.within_threshold(p1, p2));
+                    }
+                }
+                if pm8.block_within_threshold(&b1, &b2) {
+                    for (&p1, &p2) in b1.iter().zip(&b2) {
+                        assert!(p1 == p2 || pm8.within_threshold(p1, p2));
                     }
                 }
             }
