@@ -258,7 +258,7 @@ fn bytes_of<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
         .getattr("memoryview")?
         .call1((data,))
         .map_err(|_| {
-            PyTypeError::new_err(format!(
+            type_error(format!(
                 "expected a bytes-like object, not {}",
                 data.get_type()
                     .name()
@@ -268,12 +268,35 @@ fn bytes_of<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
     Ok(view.call_method0("tobytes")?.cast_into::<PyBytes>()?)
 }
 
+/// Makes a `ValueError`. The error paths call this function and do not
+/// inline the constructor, so that the module is smaller.
+#[cold]
+#[inline(never)]
+fn value_error(message: String) -> PyErr {
+    PyValueError::new_err(message)
+}
+
+/// Makes a `TypeError`, as `value_error` makes a `ValueError`.
+#[cold]
+#[inline(never)]
+fn type_error(message: String) -> PyErr {
+    PyTypeError::new_err(message)
+}
+
+/// Raises `TypeError` for a `bool`, which is a subclass of `int`.
+fn reject_bool(option: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
+    if value.is_instance_of::<PyBool>() {
+        return Err(type_error(format!("{option} must be an integer, not bool")));
+    }
+    Ok(())
+}
+
 fn parse_format(name: &str) -> PyResult<ImageFormat> {
     ImageFormat::ALL
         .iter()
         .copied()
         .find(|format| format.as_str() == name)
-        .ok_or_else(|| PyValueError::new_err(format!("unknown image format '{name}'")))
+        .ok_or_else(|| value_error(format!("unknown image format '{name}'")))
 }
 
 /// Extracts `formats`: a sequence of format names, or None.
@@ -283,9 +306,11 @@ fn parse_formats(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<ImageF
     };
     let message = "formats must be a sequence of format names, for example ['png']";
     if names.is_instance_of::<PyString>() {
-        return Err(PyTypeError::new_err(format!("{message}, not a string")));
+        return Err(type_error(format!("{message}, not a string")));
     }
-    let names: Vec<String> = names.extract().map_err(|_| PyTypeError::new_err(message))?;
+    let names: Vec<String> = names
+        .extract()
+        .map_err(|_| type_error(message.to_owned()))?;
     names
         .iter()
         .map(|name| parse_format(name))
@@ -295,10 +320,9 @@ fn parse_formats(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<ImageF
 
 /// Lists the names of the values for an error message, for example
 /// `'apply' or 'ignore'`.
-fn one_of<T: Copy>(all: &[T], as_str: fn(T) -> &'static str) -> String {
-    let names: Vec<String> = all
-        .iter()
-        .map(|value| format!("'{}'", as_str(*value)))
+fn one_of(count: usize, name: &dyn Fn(usize) -> &'static str) -> String {
+    let names: Vec<String> = (0..count)
+        .map(|index| format!("'{}'", name(index)))
         .collect();
     match names.as_slice() {
         [] => String::new(),
@@ -308,33 +332,38 @@ fn one_of<T: Copy>(all: &[T], as_str: fn(T) -> &'static str) -> String {
     }
 }
 
+/// Finds the index of `value` in the names of `count` values. The function
+/// is not generic, so that the module has one copy for all enums.
+#[inline(never)]
+fn find_name(
+    option: &str,
+    value: &str,
+    count: usize,
+    name: &dyn Fn(usize) -> &'static str,
+) -> PyResult<usize> {
+    match (0..count).find(|&index| name(index) == value) {
+        Some(index) => Ok(index),
+        None => Err(value_error(format!(
+            "{option} must be {}, not '{value}'",
+            one_of(count, name)
+        ))),
+    }
+}
+
 fn parse_name<T: Copy>(
     option: &str,
     value: &str,
     all: &[T],
     as_str: fn(T) -> &'static str,
 ) -> PyResult<T> {
-    all.iter()
-        .copied()
-        .find(|candidate| as_str(*candidate) == value)
-        .ok_or_else(|| {
-            PyValueError::new_err(format!(
-                "{option} must be {}, not '{value}'",
-                one_of(all, as_str)
-            ))
-        })
+    find_name(option, value, all.len(), &|index| as_str(all[index])).map(|index| all[index])
 }
 
 /// Extracts an integer from 1 to `max`. A Python integer out of the range
 /// of the Rust type raises `ValueError`, not `OverflowError`.
 fn positive_int(option: &str, value: &Bound<'_, PyAny>, max: u64) -> PyResult<u64> {
-    if value.is_instance_of::<PyBool>() {
-        return Err(PyTypeError::new_err(format!(
-            "{option} must be an integer, not bool"
-        )));
-    }
-    let range_error =
-        || PyValueError::new_err(format!("{option} must be an integer from 1 to {max}"));
+    reject_bool(option, value)?;
+    let range_error = || value_error(format!("{option} must be an integer from 1 to {max}"));
     match value.extract::<u64>() {
         Ok(value) if (1..=max).contains(&value) => Ok(value),
         Ok(_) => Err(range_error()),
@@ -346,13 +375,8 @@ fn positive_int(option: &str, value: &Bound<'_, PyAny>, max: u64) -> PyResult<u6
 /// Extracts an integer from `min` to `max`. A value of the wrong type raises
 /// `TypeError`, and a value out of the range raises `ValueError`.
 fn int_in_range(option: &str, value: &Bound<'_, PyAny>, min: u32, max: u32) -> PyResult<u32> {
-    if value.is_instance_of::<PyBool>() {
-        return Err(PyTypeError::new_err(format!(
-            "{option} must be an integer, not bool"
-        )));
-    }
-    let range_error =
-        || PyValueError::new_err(format!("{option} must be an integer from {min} to {max}"));
+    reject_bool(option, value)?;
+    let range_error = || value_error(format!("{option} must be an integer from {min} to {max}"));
     match value.extract::<i64>() {
         Ok(value) => u32::try_from(value)
             .ok()
@@ -368,9 +392,9 @@ fn int_in_range(option: &str, value: &Bound<'_, PyAny>, min: u32, max: u32) -> P
 fn fraction(option: &str, value: &Bound<'_, PyAny>) -> PyResult<f64> {
     match value.extract::<f64>() {
         Ok(value) => Ok(value),
-        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => Err(
-            PyValueError::new_err(format!("{option} must be from 0 to 1")),
-        ),
+        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
+            Err(value_error(format!("{option} must be from 0 to 1")))
+        }
         Err(error) => Err(error),
     }
 }
@@ -383,22 +407,20 @@ fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Optio
     };
     let message = || format!("{option} must be a sequence of three integers from 0 to 255");
     if value.is_instance_of::<PyString>() {
-        return Err(PyTypeError::new_err(message()));
+        return Err(type_error(message()));
     }
-    let items: Vec<Bound<'_, PyAny>> = value
-        .extract()
-        .map_err(|_| PyTypeError::new_err(message()))?;
+    let items: Vec<Bound<'_, PyAny>> = value.extract().map_err(|_| type_error(message()))?;
     let mut color = [0u8; 3];
     if items.len() != 3 {
-        return Err(PyValueError::new_err(message()));
+        return Err(value_error(message()));
     }
     for (channel, item) in color.iter_mut().zip(&items) {
         *channel = match item.extract::<i64>() {
-            Ok(value) => u8::try_from(value).map_err(|_| PyValueError::new_err(message()))?,
+            Ok(value) => u8::try_from(value).map_err(|_| value_error(message()))?,
             Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
-                return Err(PyValueError::new_err(message()));
+                return Err(value_error(message()));
             }
-            Err(_) => return Err(PyTypeError::new_err(message())),
+            Err(_) => return Err(type_error(message())),
         };
     }
     Ok(Some(color))
@@ -409,11 +431,7 @@ fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Optio
 /// when it does not fit a Rust integer.
 fn dimension(name: &str, value: &Bound<'_, PyAny>) -> PyResult<u32> {
     let py = value.py();
-    if value.is_instance_of::<PyBool>() {
-        return Err(PyTypeError::new_err(format!(
-            "{name} must be an integer, not bool"
-        )));
-    }
+    reject_bool(name, value)?;
     let value = match value.extract::<i64>() {
         Ok(value) => value,
         Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => i64::MAX,
@@ -494,8 +512,12 @@ impl RawImage {
     }
 
     fn image<'a>(&self, data: &'a [u8]) -> anyformat_image::RawImageRef<'a> {
-        anyformat_image::RawImageRef::new(self.width, self.height, self.pixel_format, data)
-            .expect("checked in the constructor")
+        match anyformat_image::RawImageRef::new(self.width, self.height, self.pixel_format, data) {
+            Ok(image) => image,
+            // `unreachable!` does not format the error, so that the module
+            // does not need the `Debug` implementation of `ImageError`.
+            Err(_) => unreachable!("checked in the constructor"),
+        }
     }
 }
 
@@ -1435,8 +1457,8 @@ fn compare_images(
 ) -> PyResult<CompareResult> {
     let window_size = window_size
         .map(|size| {
-            positive_int("window_size", size, u64::from(u32::MAX))
-                .map(|size| u32::try_from(size).expect("a u32"))
+            // The value is from 1 to `u32::MAX`, so it fits in u32.
+            positive_int("window_size", size, u64::from(u32::MAX)).map(|size| size as u32)
         })
         .transpose()?;
     let ignore_mask = ignore_mask.map(bytes_of).transpose()?;
@@ -1445,7 +1467,7 @@ fn compare_images(
         Some(value) if value.is_instance_of::<PyString>() => {
             let name: String = value.extract()?;
             if name != "raw" {
-                return Err(PyValueError::new_err(format!(
+                return Err(value_error(format!(
                     "diff must be 'raw', encode options, or None, not '{name}'"
                 )));
             }
@@ -1585,7 +1607,7 @@ fn image_output(value: Option<&Bound<'_, PyAny>>) -> PyResult<ImageOutput> {
         Some(value) if value.is_instance_of::<PyString>() => {
             let name: String = value.extract()?;
             if name != "raw" {
-                return Err(PyValueError::new_err(format!(
+                return Err(value_error(format!(
                     "output must be 'raw', encode options, or None, not '{name}'"
                 )));
             }
@@ -1924,7 +1946,7 @@ impl HashOperand {
         if let Ok(hex) = value.cast::<PyString>() {
             return Ok(Self::Hex(hex.to_str()?.to_owned()));
         }
-        Err(PyTypeError::new_err(format!(
+        Err(type_error(format!(
             "{name} must be an ImageHash or a str, not {}",
             value.get_type().name()?
         )))
@@ -2141,7 +2163,7 @@ fn hash_image(
             for item in hashes.try_iter()? {
                 let item = item?;
                 let spec = item.cast::<HashSpec>().map_err(|_| {
-                    PyTypeError::new_err(format!(
+                    type_error(format!(
                         "each item of hashes must be a HashSpec, not {}",
                         item.get_type()
                             .name()
