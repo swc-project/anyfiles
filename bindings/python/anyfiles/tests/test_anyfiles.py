@@ -10,7 +10,7 @@ from typing import Callable, TypeVar
 
 import pytest
 
-import anyfiles_core
+import anyfiles
 
 PNG = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
 M4A = b"\0\0\0\x18ftypM4A \0\0\0\0M4A mp42"
@@ -19,7 +19,7 @@ PDF = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"
 
 
 def test_detects_png() -> None:
-    result = anyfiles_core.detect(PNG)
+    result = anyfiles.detect(PNG)
     assert result is not None
     assert result.family == "image"
     assert result.format == "png"
@@ -28,16 +28,16 @@ def test_detects_png() -> None:
 
 
 def test_detects_m4a_as_audio_and_mp4_as_video() -> None:
-    m4a = anyfiles_core.detect(M4A)
+    m4a = anyfiles.detect(M4A)
     assert m4a is not None
     assert (m4a.family, m4a.format) == ("audio", "m4a")
-    mp4 = anyfiles_core.detect(MP4)
+    mp4 = anyfiles.detect(MP4)
     assert mp4 is not None
     assert (mp4.family, mp4.format) == ("video", "mp4")
 
 
 def test_detects_pdf() -> None:
-    result = anyfiles_core.detect(PDF)
+    result = anyfiles.detect(PDF)
     assert result is not None
     assert result.family == "pdf"
     assert result.format == "pdf"
@@ -52,58 +52,58 @@ def test_detects_a_format_of_each_family() -> None:
         ("image", "jpeg", b"\xff\xd8\xff\xe0\0\x10JFIF\0"),
     ]
     for family, format, data in samples:
-        result = anyfiles_core.detect(data)
+        result = anyfiles.detect(data)
         assert result is not None
         assert (result.family, result.format) == (family, format)
-    jpeg = anyfiles_core.detect(b"\xff\xd8\xff")
+    jpeg = anyfiles.detect(b"\xff\xd8\xff")
     assert jpeg is not None
     assert jpeg.extensions == ("jpg", "jpeg")
 
 
 def test_accepts_bytes_like_objects() -> None:
     for data in (bytearray(PNG), memoryview(PNG)):
-        result = anyfiles_core.detect(data)
+        result = anyfiles.detect(data)
         assert result is not None
         assert result.format == "png"
 
 
 def test_results_compare_by_value() -> None:
-    assert anyfiles_core.detect(PNG) == anyfiles_core.detect(PNG)
-    assert hash(anyfiles_core.detect(PNG)) == hash(anyfiles_core.detect(PNG))
-    assert repr(anyfiles_core.detect(PNG)) == (
+    assert anyfiles.detect(PNG) == anyfiles.detect(PNG)
+    assert hash(anyfiles.detect(PNG)) == hash(anyfiles.detect(PNG))
+    assert repr(anyfiles.detect(PNG)) == (
         "DetectedFile(family='image', format='png', mime_type='image/png', extensions=('png',))"
     )
 
 
 def test_returns_none_for_unknown_data() -> None:
-    assert anyfiles_core.detect(b"plain text") is None
-    assert anyfiles_core.detect(b"") is None
+    assert anyfiles.detect(b"plain text") is None
+    assert anyfiles.detect(b"") is None
     # 16 bytes from a fixed seed, so that the test is repeatable.
-    assert anyfiles_core.detect(random.Random(29).randbytes(16)) is None
+    assert anyfiles.detect(random.Random(29).randbytes(16)) is None
 
 
 def test_limits_the_detection_to_the_families() -> None:
-    assert anyfiles_core.detect(PNG, families=["audio"]) is None
-    assert anyfiles_core.detect(PNG, families=[]) is None
-    result = anyfiles_core.detect(PNG, families=("audio", "image"))
+    assert anyfiles.detect(PNG, families=["audio"]) is None
+    assert anyfiles.detect(PNG, families=[]) is None
+    result = anyfiles.detect(PNG, families=("audio", "image"))
     assert result is not None
     assert result.format == "png"
-    assert anyfiles_core.detect(PNG, families=None) == anyfiles_core.detect(PNG)
+    assert anyfiles.detect(PNG, families=None) == anyfiles.detect(PNG)
 
 
 def test_rejects_arguments_of_a_wrong_type() -> None:
     with pytest.raises(TypeError):
-        anyfiles_core.detect("text")  # type: ignore[arg-type]
+        anyfiles.detect("text")  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        anyfiles_core.detect(PNG, families="image")  # type: ignore[arg-type]
+        anyfiles.detect(PNG, families="image")  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        anyfiles_core.detect(PNG, ["image"])  # type: ignore[misc]
+        anyfiles.detect(PNG, ["image"])  # type: ignore[misc]
     with pytest.raises(ValueError, match="unknown family 'zip'"):
-        anyfiles_core.detect(PNG, families=["zip"])  # type: ignore[list-item]
+        anyfiles.detect(PNG, families=["zip"])  # type: ignore[list-item]
 
 
 def test_lists_the_formats_of_every_family() -> None:
-    formats = anyfiles_core.SUPPORTED_FORMATS
+    formats = anyfiles.SUPPORTED_FORMATS
     assert isinstance(formats, tuple)
     assert list(dict.fromkeys(format.family for format in formats)) == [
         "image",
@@ -113,7 +113,7 @@ def test_lists_the_formats_of_every_family() -> None:
         "pdf",
         "office",
     ]
-    assert formats[0] == anyfiles_core.detect(PNG)
+    assert formats[0] == anyfiles.detect(PNG)
     assert any(format.family == "pdf" and format.format == "pdf" for format in formats)
     for format in formats:
         assert format.extensions
@@ -123,8 +123,8 @@ def test_lists_the_formats_of_every_family() -> None:
 
 def test_returns_an_entry_of_supported_formats() -> None:
     for data in (PNG, M4A, MP4, PDF):
-        result = anyfiles_core.detect(data)
-        assert result in anyfiles_core.SUPPORTED_FORMATS
+        result = anyfiles.detect(data)
+        assert result in anyfiles.SUPPORTED_FORMATS
 
 
 # An MP3 file that starts with an ID3v2 tag: a header of 10 bytes and a body of
@@ -137,15 +137,15 @@ FAMILY_LISTS = [None, ["image"], ["audio", "pdf"], []]
 
 
 def test_detect_prefix_len_gives_the_largest_prefix_of_the_families() -> None:
-    assert anyfiles_core.detect_prefix_len(MP3) == ID3_LEN + 4096
-    assert anyfiles_core.detect_prefix_len(MP3, families=["image"]) < 1024
-    assert anyfiles_core.detect_prefix_len(MP3, families=[]) == 0
-    prefix = MP3[: anyfiles_core.detect_prefix_len(MP3)]
-    result = anyfiles_core.detect(prefix)
+    assert anyfiles.detect_prefix_len(MP3) == ID3_LEN + 4096
+    assert anyfiles.detect_prefix_len(MP3, families=["image"]) < 1024
+    assert anyfiles.detect_prefix_len(MP3, families=[]) == 0
+    prefix = MP3[: anyfiles.detect_prefix_len(MP3)]
+    result = anyfiles.detect(prefix)
     assert result is not None
     assert result.format == "mp3"
     with pytest.raises(ValueError):
-        anyfiles_core.detect_prefix_len(PNG, families=["zip"])
+        anyfiles.detect_prefix_len(PNG, families=["zip"])
 
 
 def test_detect_file_gives_the_result_of_detect(tmp_path: Path) -> None:
@@ -153,27 +153,27 @@ def test_detect_file_gives_the_result_of_detect(tmp_path: Path) -> None:
         path = tmp_path / f"sample-{index}"
         path.write_bytes(data)
         for families in FAMILY_LISTS:
-            expected = anyfiles_core.detect(data, families=families)
-            assert anyfiles_core.detect_file(path, families=families) == expected, index
-            assert anyfiles_core.detect_file(str(path), families=families) == expected, index
+            expected = anyfiles.detect(data, families=families)
+            assert anyfiles.detect_file(path, families=families) == expected, index
+            assert anyfiles.detect_file(str(path), families=families) == expected, index
 
 
 def test_detect_file_reports_errors(tmp_path: Path) -> None:
     path = tmp_path / "missing"
     with pytest.raises(FileNotFoundError) as info:
-        anyfiles_core.detect_file(path)
+        anyfiles.detect_file(path)
     assert info.value.filename == path
     assert info.value.errno == errno.ENOENT
     with pytest.raises(TypeError):
-        anyfiles_core.detect_file(42)  # type: ignore[arg-type]
+        anyfiles.detect_file(42)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        anyfiles_core.detect_file(path, families="image")  # type: ignore[arg-type]
+        anyfiles.detect_file(path, families="image")  # type: ignore[arg-type]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot open a directory as a file")
 def test_detect_file_reports_a_directory(tmp_path: Path) -> None:
     with pytest.raises(IsADirectoryError):
-        anyfiles_core.detect_file(tmp_path)
+        anyfiles.detect_file(tmp_path)
 
 
 class _CountingReader(io.BytesIO):
@@ -194,16 +194,16 @@ def test_detect_stream_gives_the_result_of_detect() -> None:
         for families in FAMILY_LISTS:
             f = io.BytesIO(b"junk" + data)
             f.seek(4)
-            expected = anyfiles_core.detect(data, families=families)
-            assert anyfiles_core.detect_stream(f, families=families) == expected, index
+            expected = anyfiles.detect(data, families=families)
+            assert anyfiles.detect_stream(f, families=families) == expected, index
             assert f.tell() == 4
 
 
 def test_detect_stream_reads_only_the_prefix() -> None:
     for families in FAMILY_LISTS:
         f = _CountingReader(MP3)
-        anyfiles_core.detect_stream(f, families=families)
-        assert f.bytes_read == anyfiles_core.detect_prefix_len(MP3, families=families)
+        anyfiles.detect_stream(f, families=families)
+        assert f.bytes_read == anyfiles.detect_prefix_len(MP3, families=families)
         assert f.tell() == 0
 
 
@@ -213,7 +213,7 @@ def test_detect_stream_requires_a_seekable_file() -> None:
             return False
 
     with pytest.raises(io.UnsupportedOperation):
-        anyfiles_core.detect_stream(Unseekable(PNG))
+        anyfiles.detect_stream(Unseekable(PNG))
 
 
 T = TypeVar("T")
@@ -242,5 +242,5 @@ def test_import_keeps_the_gil_disabled() -> None:
 
 
 def test_detect_works_from_many_threads() -> None:
-    expected = anyfiles_core.detect(PNG)
-    assert _call_in_threads(lambda: anyfiles_core.detect(PNG)) == [expected] * 8
+    expected = anyfiles.detect(PNG)
+    assert _call_in_threads(lambda: anyfiles.detect(PNG)) == [expected] * 8

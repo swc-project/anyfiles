@@ -1,6 +1,6 @@
 # Any format
 
-The `@swc/anyfiles` (Node.js) and `anyfiles-core` (Python) packages
+The `@swc/anyfiles` (Node.js) and `anyfiles` (Python) packages
 identify the format of a file of any family. Use them when a file can be of
 any family, for example a file that a user uploads. They replace `file-type`
 in Node.js, and `python-magic` (which needs libmagic) or `filetype` in Python,
@@ -9,7 +9,7 @@ for the formats that anyfiles supports.
 | Language | Package         | Module          |
 | -------- | --------------- | --------------- |
 | Node.js  | `@swc/anyfiles` | `@swc/anyfiles` |
-| Python   | `anyfiles-core` | `anyfiles_core` |
+| Python   | `anyfiles`      | `anyfiles`      |
 
 The package contains the detection code of every family and nothing else. To
 decode, encode, or compare files, install the package of the family, for
@@ -150,12 +150,12 @@ def detect(data: Buffer, *, families: Sequence[Family] | None = None) -> Detecte
 ```python
 from pathlib import Path
 
-import anyfiles_core
+import anyfiles
 
-anyfiles_core.detect(Path("photo.jpg").read_bytes())
+anyfiles.detect(Path("photo.jpg").read_bytes())
 # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
 
-anyfiles_core.detect(Path("photo.jpg").read_bytes(), families=["audio", "video"])
+anyfiles.detect(Path("photo.jpg").read_bytes(), families=["audio", "video"])
 # => None
 ```
 
@@ -209,9 +209,9 @@ def detect_file(
 ```
 
 ```python
-import anyfiles_core
+import anyfiles
 
-anyfiles_core.detect_file("upload.bin")
+anyfiles.detect_file("upload.bin")
 # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
 ```
 
@@ -262,10 +262,10 @@ def detect_stream(
 ```
 
 ```python
-import anyfiles_core
+import anyfiles
 
 with open("upload.bin", "rb") as f:
-    anyfiles_core.detect_stream(f)
+    anyfiles.detect_stream(f)
     # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
     # f.tell() is the same as before the call.
 ```
@@ -278,12 +278,12 @@ recorded position. When `f.seekable()` is false, the function raises
 
 ```python
 data = b""
-while len(data) < anyfiles_core.detect_prefix_len(data):
-    chunk = f.read(anyfiles_core.detect_prefix_len(data) - len(data))
+while len(data) < anyfiles.detect_prefix_len(data):
+    chunk = f.read(anyfiles.detect_prefix_len(data) - len(data))
     if not chunk:
         break
     data += chunk
-anyfiles_core.detect(data)
+anyfiles.detect(data)
 ```
 
 ## `detectPrefixLenSync`
@@ -357,8 +357,8 @@ SUPPORTED_FORMATS: tuple[DetectedFile, ...]
 ```
 
 ```python
-import anyfiles_core
+import anyfiles
 
-[format.format for format in anyfiles_core.SUPPORTED_FORMATS if format.family == "font"]
+[format.format for format in anyfiles.SUPPORTED_FORMATS if format.family == "font"]
 # => ['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot']
 ```

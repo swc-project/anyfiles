@@ -1,6 +1,6 @@
-# anyfiles-core
+# anyfiles
 
-File type detection for Python, written in Rust. `anyfiles-core` identifies a
+File type detection for Python, written in Rust. `anyfiles` identifies a
 file from its leading bytes and returns its family, its format, its MIME type,
 and its usual file extensions. Use it, for example, to check an upload before
 you process it.
@@ -21,17 +21,15 @@ The package has no Python dependencies, and it does not need libmagic.
 ## Install
 
 ```sh
-pip install anyfiles-core
+pip install anyfiles
 ```
-
-The import name is `anyfiles_core`.
 
 ## Detect the format of a file
 
 ```python
-import anyfiles_core
+import anyfiles
 
-anyfiles_core.detect_file("upload.bin")
+anyfiles.detect_file("upload.bin")
 # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
 ```
 
@@ -43,19 +41,19 @@ recognized, it returns `None`.
 ```python
 from pathlib import Path
 
-import anyfiles_core
+import anyfiles
 
-anyfiles_core.detect(Path("photo.jpg").read_bytes(), families=["audio", "video"])
+anyfiles.detect(Path("photo.jpg").read_bytes(), families=["audio", "video"])
 # => None
 ```
 
 ## Detect the format of a stream
 
 ```python
-import anyfiles_core
+import anyfiles
 
 with open("upload.bin", "rb") as f:
-    anyfiles_core.detect_stream(f)
+    anyfiles.detect_stream(f)
     # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
     # f.tell() is the same as before the call.
 ```

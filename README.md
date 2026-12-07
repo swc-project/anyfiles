@@ -23,9 +23,9 @@ package. Its `detect` tries every family in the order image, video, audio,
 font, PDF, office, and returns the family, the format, the MIME type, and the
 usual file extensions. See the [API reference](https://anyformat.swc.rs/api/anyfiles).
 
-| Package    | npm package     | PyPI package    | Rust crate        |
-| ---------- | --------------- | --------------- | ----------------- |
-| Any format | `@swc/anyfiles` | `anyfiles-core` | `crates/anyfiles` |
+| Package    | npm package     | PyPI package | Rust crate        |
+| ---------- | --------------- | ------------ | ----------------- |
+| Any format | `@swc/anyfiles` | `anyfiles`   | `crates/anyfiles` |
 
 The `anyfiles` crate (`crates/anyfiles`) detects the formats of every family
 from the leading bytes of a file. The packages of each family use it for
@@ -79,7 +79,7 @@ bindings/
   node/<family>/      napi-rs binding, published as @swc/anyfiles-<family>
   node/anyfiles/     napi-rs binding, published as @swc/anyfiles
   python/<family>/    PyO3 binding, published as anyfiles-<family>
-  python/anyfiles/   PyO3 binding, published as anyfiles-core
+  python/anyfiles/   PyO3 binding, published as anyfiles
 packages/
   utils/              Shared JavaScript helpers and types of the Node.js
                       bindings, published as @swc/anyfiles-utils
@@ -135,7 +135,7 @@ if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
 ```python
 from pathlib import Path
 
-import anyfiles_core
+import anyfiles
 import anyfiles_image
 import anyfiles_pdf
 
@@ -143,7 +143,7 @@ import anyfiles_pdf
 anyfiles_image.detect_file("photo.avif")
 # => DetectedFormat(format='avif', mime_type='image/avif')
 
-anyfiles_core.detect(Path("upload.bin").read_bytes())
+anyfiles.detect(Path("upload.bin").read_bytes())
 # => DetectedFile(family='video', format='mp4', mime_type='video/mp4', extensions=('mp4', 'm4v'))
 
 result = anyfiles_image.compare_images(

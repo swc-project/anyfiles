@@ -30,8 +30,8 @@ family (image, audio, video, font, pdf, office) has:
 The `anyfiles` package detects the format of a file of any family. It has
 the same layers: the crate `crates/anyfiles`, the Node.js binding
 `bindings/node/anyfiles` (`@swc/anyfiles`), and the Python binding
-`bindings/python/anyfiles` (`anyfiles-core` on PyPI, imported as
-`anyfiles_core`, private Turborepo package `@swc/anyfiles-python`). The
+`bindings/python/anyfiles` (`anyfiles` on PyPI and in imports, private
+Turborepo package `@swc/anyfiles-python`). The
 bindings of each family also use the crate `anyfiles` for `detect`.
 
 `packages/utils` is the plain JavaScript package `@swc/anyfiles-utils`. It

@@ -3,7 +3,7 @@ requires = ["maturin>=1.16,<2"]
 build-backend = "maturin"
 
 [project]
-name = "anyfiles-core"
+name = "anyfiles"
 description = "File type detection for Python, written in Rust: the format, MIME type, and extensions of image, audio, video, font, PDF, and office files"
 readme = "README.md"
 license = "Apache-2.0"
@@ -46,9 +46,9 @@ Issues = "https://github.com/swc-project/anyformat/issues"
 
 [tool.maturin]
 # The native extension module is private. The public API of the package is
-# `python/anyfiles_core/__init__.py`.
+# `python/anyfiles/__init__.py`.
 python-source = "python"
-module-name = "anyfiles_core._native"
+module-name = "anyfiles._native"
 # Keep the bytecode of local test runs out of the wheels and sdists.
 exclude = ["python/**/__pycache__/**"]
 

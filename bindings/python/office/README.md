@@ -47,7 +47,7 @@ package from the source distribution, which needs a Rust toolchain.
 ## Other anyfiles packages
 
 anyfiles processes the file formats of the web. To identify a file of any
-family, use [`anyfiles-core`](https://pypi.org/project/anyfiles-core/). The
+family, use [`anyfiles`](https://pypi.org/project/anyfiles/). The
 other families are [`anyfiles-image`](https://pypi.org/project/anyfiles-image/),
 [`anyfiles-audio`](https://pypi.org/project/anyfiles-audio/),
 [`anyfiles-video`](https://pypi.org/project/anyfiles-video/),

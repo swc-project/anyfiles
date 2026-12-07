@@ -9,8 +9,8 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "anyfiles",
     "anyfiles-audio",
-    "anyfiles-core",
     "anyfiles-font",
     "anyfiles-image",
     "anyfiles-office",
@@ -26,12 +26,12 @@ dev = [
 ]
 
 [[package]]
-name = "anyfiles-audio"
-source = { editable = "bindings/python/audio" }
+name = "anyfiles"
+source = { editable = "bindings/python/anyfiles" }
 
 [[package]]
-name = "anyfiles-core"
-source = { editable = "bindings/python/anyfiles" }
+name = "anyfiles-audio"
+source = { editable = "bindings/python/audio" }
 
 [[package]]
 name = "anyfiles-font"
