@@ -32,8 +32,9 @@
 use super::oklch::{js_round, oklch_to_srgb, srgb_to_oklch};
 use super::{BuildInput, MmcqColorSpace, MmcqVariant};
 use crate::error::ImageError;
+use crate::map::U64Map;
 use crate::palette::color::{Color, PaletteColor};
-use std::collections::HashMap;
+use crate::palette::sample::Sample;
 
 /// The significant bits of each channel.
 const SIGBITS: i32 = 5;
@@ -80,19 +81,12 @@ pub(crate) fn build(
     }
 
     let rules = Rules::of(variant);
-    let boxes = if color_space == MmcqColorSpace::Oklch {
-        quantize(
-            pixels().map(|&pixel| oklch_scaled(pixel)),
-            max_colors,
-            &rules,
-        )
-    } else {
-        quantize(
-            pixels().map(|pixel| [pixel.r, pixel.g, pixel.b].map(i32::from)),
-            max_colors,
-            &rules,
-        )
-    };
+    let boxes = quantize(
+        input.images,
+        color_space == MmcqColorSpace::Oklch,
+        max_colors,
+        &rules,
+    );
 
     Ok(boxes
         .into_iter()
@@ -120,20 +114,20 @@ fn distinct_colors<'a>(
     pixels: impl Iterator<Item = &'a Color>,
     max_colors: usize,
 ) -> Option<Vec<PaletteColor>> {
-    let mut index: HashMap<u32, usize> = HashMap::with_capacity(max_colors + 1);
+    let mut index = U64Map::with_capacity(max_colors + 1);
     let mut palette: Vec<PaletteColor> = Vec::with_capacity(max_colors);
     let mut last: Option<(u32, usize)> = None;
     for pixel in pixels {
         let key = u32::from_be_bytes([0, pixel.r, pixel.g, pixel.b]);
         let slot = match last {
             Some((last_key, slot)) if last_key == key => slot,
-            _ => match index.get(&key) {
-                Some(&slot) => slot,
+            _ => match index.get(u64::from(key)) {
+                Some(slot) => slot as usize,
                 None => {
                     if palette.len() == max_colors {
                         return None;
                     }
-                    index.insert(key, palette.len());
+                    index.insert(u64::from(key), palette.len() as u64);
                     palette.push(PaletteColor::new(pixel.opaque(), 0));
                     palette.len() - 1
                 }
@@ -444,13 +438,26 @@ impl PQueue {
         self.sorted = false;
     }
 
+    fn key(&self, vbox: &VBox) -> i128 {
+        match self.order {
+            Order::Count => i128::from(vbox.count),
+            Order::CountVolume => i128::from(vbox.count) * i128::from(vbox.volume),
+        }
+    }
+
     fn pop(&mut self) -> Option<VBox> {
         if !self.sorted {
-            match self.order {
-                Order::Count => self.contents.sort_by_key(|vbox| vbox.count),
-                Order::CountVolume => self
-                    .contents
-                    .sort_by_key(|vbox| i128::from(vbox.count) * i128::from(vbox.volume)),
+            // `PQueue` holds at most 256 boxes and is nearly sorted between
+            // pops, so a stable insertion sort is both fast and tiny.
+            for i in 1..self.contents.len() {
+                let item = self.contents[i];
+                let item_key = self.key(&item);
+                let mut j = i;
+                while j > 0 && self.key(&self.contents[j - 1]) > item_key {
+                    self.contents[j] = self.contents[j - 1];
+                    j -= 1;
+                }
+                self.contents[j] = item;
             }
             self.sorted = true;
         }
@@ -465,7 +472,8 @@ impl PQueue {
 /// Runs MMCQ on the pixels. Returns the color and the count of each box, in
 /// the order of the variant.
 fn quantize(
-    pixels: impl Iterator<Item = [i32; 3]>,
+    images: &[Sample],
+    oklch: bool,
     max_colors: usize,
     rules: &Rules,
 ) -> Vec<([i32; 3], u64)> {
@@ -473,23 +481,30 @@ fn quantize(
     let mut counts = vec![0_u64; HISTO_SIZE];
     let mut min = [1_000_000_i32; 3];
     let mut max = [0_i32; 3];
-    for pixel in pixels {
-        let cell = pixel.map(|v| v >> RSHIFT);
-        let index = (cell[0] << (2 * SIGBITS)) + (cell[1] << SIGBITS) + cell[2];
-        if let Some(count) = usize::try_from(index).ok().and_then(|i| counts.get_mut(i)) {
-            *count += 1;
-        }
-        for axis in 0..3 {
-            let v = cell[axis];
-            if rules.else_if_bounds {
-                if v < min[axis] {
-                    min[axis] = v;
-                } else if v > max[axis] {
-                    max[axis] = v;
-                }
+    for image in images {
+        for &raw in &image.pixels {
+            let pixel = if oklch {
+                oklch_scaled(raw)
             } else {
-                min[axis] = min[axis].min(v);
-                max[axis] = max[axis].max(v);
+                [raw.r, raw.g, raw.b].map(i32::from)
+            };
+            let cell = pixel.map(|v| v >> RSHIFT);
+            let index = (cell[0] << (2 * SIGBITS)) + (cell[1] << SIGBITS) + cell[2];
+            if let Some(count) = usize::try_from(index).ok().and_then(|i| counts.get_mut(i)) {
+                *count += 1;
+            }
+            for axis in 0..3 {
+                let v = cell[axis];
+                if rules.else_if_bounds {
+                    if v < min[axis] {
+                        min[axis] = v;
+                    } else if v > max[axis] {
+                        max[axis] = v;
+                    }
+                } else {
+                    min[axis] = min[axis].min(v);
+                    max[axis] = max[axis].max(v);
+                }
             }
         }
     }

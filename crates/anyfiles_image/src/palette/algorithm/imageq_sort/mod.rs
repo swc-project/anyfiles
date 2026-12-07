@@ -130,6 +130,12 @@ pub(crate) fn to_int32(value: f64) -> i32 {
     if value > -2_147_483_649.0 && value < 2_147_483_648.0 {
         return value as i32;
     }
+    to_int32_slow(value)
+}
+
+#[cold]
+#[inline(never)]
+fn to_int32_slow(value: f64) -> i32 {
     if !value.is_finite() {
         return 0;
     }
@@ -197,6 +203,17 @@ enum Terms {
 /// are not negative is not less than any of them. The search stops when the
 /// bound is greater than the best distance, so the result is the same as
 /// the result of trying every color. A tie goes to the lowest index.
+/// Total-order key for an `f64` matching `f64::total_cmp`.
+fn f64_order_key(value: f64) -> u64 {
+    let bits = value.to_bits();
+    let mask = if (bits as i64) < 0 {
+        u64::MAX
+    } else {
+        1u64 << 63
+    };
+    bits ^ mask
+}
+
 pub(crate) struct Nearest {
     distance: ColorDistance,
     palette: Vec<[f64; 4]>,
@@ -208,15 +225,12 @@ pub(crate) struct Nearest {
 
 impl Nearest {
     /// Prepares the search in `palette`.
+    #[inline(never)]
     pub(crate) fn new(palette: Vec<[f64; 4]>, distance: ColorDistance) -> Self {
-        let terms = match distance {
-            ColorDistance::Euclidean => Terms::Euclidean([1.0; 4]),
-            ColorDistance::EuclideanBt709 => Terms::Euclidean([0.2126, 0.7152, 0.0722, 1.0]),
-            ColorDistance::EuclideanBt709NoAlpha => Terms::Euclidean([0.2126, 0.7152, 0.0722, 0.0]),
-            ColorDistance::Manhattan => Terms::Manhattan([1.0; 4]),
-            ColorDistance::ManhattanBt709 => Terms::Manhattan([0.2126, 0.7152, 0.0722, 1.0]),
-            ColorDistance::ManhattanNommyde => Terms::Manhattan([0.4984, 0.8625, 0.2979, 1.0]),
-            _ => Terms::Other,
+        let terms = match distance.weights() {
+            Some((k, true)) => Terms::Euclidean(k),
+            Some((k, false)) => Terms::Manhattan(k),
+            None => Terms::Other,
         };
         // The axis is the channel with the largest weighted spread.
         let mut axis = 0;
@@ -233,12 +247,16 @@ impl Nearest {
                 }
             }
         }
-        let mut sorted: Vec<(f64, usize)> = palette
+        let mut keyed: Vec<(u64, u32)> = palette
             .iter()
             .enumerate()
-            .map(|(i, p)| (p[axis], i))
+            .map(|(i, p)| (f64_order_key(p[axis]), i as u32))
             .collect();
-        sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        keyed.sort_unstable();
+        let sorted = keyed
+            .into_iter()
+            .map(|(_, i)| (palette[i as usize][axis], i as usize))
+            .collect();
         Self {
             distance,
             palette,

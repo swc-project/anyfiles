@@ -112,6 +112,7 @@ struct UnityRoots {
 }
 
 impl UnityRoots {
+    #[inline(never)]
     fn new(n: usize) -> Self {
         let ang = unity_angle(n);
         let nval = (n + 2) / 2;
@@ -195,6 +196,7 @@ struct Pass {
 }
 
 impl Pass {
+    #[inline(never)]
     fn new(l1: usize, ido: usize, ip: usize, roots: &UnityRoots) -> Self {
         let n = ip * l1 * ido;
         let rfct = roots.n / n;
@@ -654,6 +656,7 @@ pub(crate) struct Dct2 {
 
 impl Dct2 {
     /// Plans the transform. The caller checks [`is_supported_length`].
+    #[inline(never)]
     pub(crate) fn new(n: usize) -> Self {
         debug_assert!(is_supported_length(n));
         let roots = UnityRoots::new(n);
@@ -674,6 +677,7 @@ impl Dct2 {
     }
 
     /// Transforms `data` in place. `scratch` must have the length of `data`.
+    #[inline(never)]
     pub(crate) fn run(&self, data: &mut [f64], scratch: &mut [f64]) {
         let n = self.n;
         debug_assert_eq!(data.len(), n);

@@ -174,7 +174,7 @@ pub fn select_swatches(
 ) -> Result<Swatches, ImageError> {
     vibrant::validate(palette)?;
     match generator {
-        SwatchGenerator::NodeVibrant(targets) => vibrant::select(palette, targets),
+        SwatchGenerator::NodeVibrant(targets) => Ok(vibrant::select_validated(palette, targets)),
         SwatchGenerator::Colorthief3 => colorthief::select(palette),
     }
 }

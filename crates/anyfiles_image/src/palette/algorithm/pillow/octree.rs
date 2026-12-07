@@ -74,6 +74,7 @@ impl Cube {
 
     /// `copy_color_cube`: a cube with other bits, with the sums of the
     /// buckets of this cube.
+    #[inline(never)]
     fn copy(&self, bits: [u32; 4]) -> Self {
         let mut result = Self::new(bits);
         let mut src_reduce = [0; 4];
@@ -115,13 +116,25 @@ impl Cube {
     /// `create_sorted_color_palette`: the buckets by count, largest first.
     /// glibc's `qsort` is a stable merge sort, and the compare function
     /// `b->count - a->count` compares the counts as `int`.
+    #[inline(never)]
     fn sorted(&self) -> Vec<Bucket> {
-        let mut buckets = self.buckets.clone();
-        buckets.sort_by_key(|b| std::cmp::Reverse(b.count as i32));
-        buckets
+        let mut keys: Vec<u64> = self
+            .buckets
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let order = !((b.count as i32 as u32) ^ 0x8000_0000);
+                (u64::from(order) << 32) | u64::from(i as u32)
+            })
+            .collect();
+        keys.sort_unstable();
+        keys.into_iter()
+            .map(|k| self.buckets[k as u32 as usize])
+            .collect()
     }
 
     /// `subtract_color_buckets`.
+    #[inline(never)]
     fn subtract(&mut self, buckets: &[Bucket]) {
         for bucket in buckets {
             if bucket.count == 0 {
@@ -138,6 +151,7 @@ impl Cube {
 
     /// `add_lookup_buckets`: from the last color to the first, so that the
     /// lowest index wins.
+    #[inline(never)]
     fn add_lookup(&mut self, palette: &[Bucket], range: std::ops::Range<usize>) {
         for i in range.rev() {
             let Some(bucket) = palette.get(i) else {
@@ -175,26 +189,39 @@ fn average(bucket: &Bucket) -> Color {
     Color::new(r, g, b, a)
 }
 
-/// Runs Pillow's octree on `pixels`, which already have Pillow's alpha
-/// (255 without alpha, and the r, g, b of the first alpha-0 pixel for each
-/// alpha-0 pixel with alpha). `pixels` is called twice and must give the
-/// same pixels. Returns `colors` colors and calls `map` with the palette
-/// index of each pixel.
-pub(super) fn octree<I: Iterator<Item = Color>>(
-    pixels: impl Fn() -> I,
+#[inline]
+fn prepare_pixel(pixel: Color, alpha: bool, transparent: Option<Color>) -> Color {
+    match (alpha, transparent) {
+        (false, _) => pixel.opaque(),
+        (true, Some(t)) if pixel.a == 0 => Color::new(t.r, t.g, t.b, 0),
+        (true, _) => pixel,
+    }
+}
+
+/// Runs Pillow's octree on `images`. Returns `colors` colors, populates
+/// `populations`, and appends the palette index of each pixel to `indices`
+/// when `Some`.
+#[inline(never)]
+pub(super) fn octree(
+    images: &[&[Color]],
+    transparent: Option<Color>,
     colors: u32,
     alpha: bool,
-    mut map: impl FnMut(u32),
+    populations: &mut [u64],
+    mut indices: Option<&mut Vec<u8>>,
 ) -> Vec<Color> {
     let [fine_bits, coarse_bits] = if alpha { LEVELS_ALPHA } else { LEVELS };
     let n = colors as usize;
 
     let mut fine = Cube::new(fine_bits);
-    for pixel in pixels() {
-        if let Some(bucket) = fine.bucket_mut(pixel) {
-            bucket.count = bucket.count.wrapping_add(1);
-            for (sum, value) in bucket.sum.iter_mut().zip(pixel.to_rgba()) {
-                *sum += u64::from(value);
+    for &slice in images {
+        for &raw in slice {
+            let pixel = prepare_pixel(raw, alpha, transparent);
+            if let Some(bucket) = fine.bucket_mut(pixel) {
+                bucket.count = bucket.count.wrapping_add(1);
+                for (sum, value) in bucket.sum.iter_mut().zip(pixel.to_rgba()) {
+                    *sum += u64::from(value);
+                }
             }
         }
     }
@@ -224,8 +251,18 @@ pub(super) fn octree<I: Iterator<Item = Color>>(
     let mut lookup = coarse_lookup.copy(fine_bits);
     lookup.add_lookup(&palette, n_coarse..n_coarse + n_fine);
 
-    for pixel in pixels() {
-        map(lookup.bucket(pixel).count);
+    for &slice in images {
+        for &raw in slice {
+            let pixel = prepare_pixel(raw, alpha, transparent);
+            let index = lookup.bucket(pixel).count;
+            if let Some(slot) = populations.get_mut(index as usize) {
+                *slot += 1;
+            }
+            if let Some(indices) = indices.as_deref_mut() {
+                // The index is below 256: Pillow stores it as `UINT8`.
+                indices.push(index as u8);
+            }
+        }
     }
 
     palette

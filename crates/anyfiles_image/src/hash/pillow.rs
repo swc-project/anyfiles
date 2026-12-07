@@ -116,69 +116,23 @@ fn lanczos(x: f64) -> f64 {
 }
 
 /// A small open-addressing map from finite `f64` bit patterns to `f64`,
-/// avoiding `std::collections::HashMap` (SipHash + hashbrown). `u64::MAX` is
-/// a quiet NaN and never appears as a finite filter argument.
-struct LanczosCache {
-    entries: Vec<(u64, f64)>,
-    len: usize,
-    shift: u32,
-}
+/// reusing [`crate::map::U64Map`]. `u64::MAX` is a quiet NaN and never
+/// appears as a finite filter argument.
+struct LanczosCache(crate::map::U64Map);
 
 impl LanczosCache {
-    const EMPTY: u64 = u64::MAX;
-
     fn new() -> Self {
-        Self {
-            entries: vec![(Self::EMPTY, 0.0); 64],
-            len: 0,
-            shift: 64 - 6,
-        }
-    }
-
-    fn slot(key: u64, shift: u32) -> usize {
-        (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> shift) as usize
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn grow(&mut self) {
-        let new_len = self.entries.len() * 2;
-        let new_shift = self.shift - 1;
-        let mask = new_len - 1;
-        let mut next = vec![(Self::EMPTY, 0.0); new_len];
-        for &(k, v) in &self.entries {
-            if k != Self::EMPTY {
-                let mut i = Self::slot(k, new_shift);
-                while next[i].0 != Self::EMPTY {
-                    i = (i + 1) & mask;
-                }
-                next[i] = (k, v);
-            }
-        }
-        self.entries = next;
-        self.shift = new_shift;
+        Self(crate::map::U64Map::with_capacity(32))
     }
 
     fn get_or_insert(&mut self, argument: f64) -> f64 {
         let key = argument.to_bits();
-        if self.len * 2 >= self.entries.len() {
-            self.grow();
+        if let Some(bits) = self.0.get(key) {
+            return f64::from_bits(bits);
         }
-        let mask = self.entries.len() - 1;
-        let mut i = Self::slot(key, self.shift);
-        loop {
-            let (k, v) = self.entries[i];
-            if k == key {
-                return v;
-            }
-            if k == Self::EMPTY {
-                let value = lanczos(argument);
-                self.entries[i] = (key, value);
-                self.len += 1;
-                return value;
-            }
-            i = (i + 1) & mask;
-        }
+        let value = lanczos(argument);
+        self.0.insert(key, value.to_bits());
+        value
     }
 }
 
@@ -458,11 +412,12 @@ mod tests {
             let value = cache.get_or_insert(arg);
             assert_eq!(value.to_bits(), lanczos(arg).to_bits());
         }
-        assert!(cache.entries.len() > 65_536);
+        let entries = cache.0.entries();
+        assert!(entries.len() > 65_536);
         assert!(
-            cache.entries[65_536..]
+            entries[65_536..]
                 .iter()
-                .any(|&(k, _)| k != LanczosCache::EMPTY)
+                .any(|&(k, _)| k != crate::map::U64Map::EMPTY)
         );
     }
 }

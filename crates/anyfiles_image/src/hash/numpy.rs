@@ -49,14 +49,31 @@ pub(crate) fn mean_of_rows(values: &[f64], columns: usize) -> f64 {
 
 /// `numpy.median` of values that are not NaN.
 pub(crate) fn median(values: &[f64]) -> f64 {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
+    let to_key = |value: f64| -> u64 {
+        let bits = value.to_bits();
+        bits ^ if (bits as i64) < 0 {
+            u64::MAX
+        } else {
+            1u64 << 63
+        }
+    };
+    let from_key = |key: u64| -> f64 {
+        f64::from_bits(
+            key ^ if (key as i64) < 0 {
+                1u64 << 63
+            } else {
+                u64::MAX
+            },
+        )
+    };
+    let mut sorted: Vec<u64> = values.iter().map(|&v| to_key(v)).collect();
+    sorted.sort_unstable();
     let n = sorted.len();
     if n % 2 == 1 {
-        sorted[n / 2]
+        from_key(sorted[n / 2])
     } else {
         // `numpy.mean` of the two middle values.
-        (-0.0 + sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+        (-0.0 + from_key(sorted[n / 2 - 1]) + from_key(sorted[n / 2])) / 2.0
     }
 }
 

@@ -13,8 +13,9 @@
 //! same, and the cost is about linear.
 
 use super::BuildInput;
-use super::exact::{Distinct, KeyMap};
+use super::exact::{Distinct, sort_by_population};
 use crate::error::ImageError;
+use crate::map::U64Map;
 use crate::palette::color::PaletteColor;
 
 /// `_pivot_rgb_to_xyz(v / 255.0)` of convcolors for each channel value.
@@ -75,6 +76,13 @@ fn cell_of(lab: &[f64; 3], size: f64) -> [i32; 3] {
     lab.map(|v| (v / size).floor() as i32)
 }
 
+/// Packs three signed cell coordinates (within ±200,000) into a 63-bit key
+/// that never equals `U64Map::EMPTY`.
+fn pack_cell([x, y, z]: [i32; 3]) -> u64 {
+    const MASK: u64 = (1 << 21) - 1;
+    ((x as u64) & MASK) | (((y as u64) & MASK) << 21) | (((z as u64) & MASK) << 42)
+}
+
 /// Merges the colors as extcolors `_compress` does. `colors` is sorted by
 /// count. Returns the merged count of each color, or `None` for a color
 /// that another color absorbed.
@@ -86,10 +94,18 @@ fn compress(labs: &[[f64; 3]], counts: &[u64], tolerance: f64) -> Vec<Option<u64
     let size = tolerance.max(MIN_CELL) * (1.0 + 1e-6);
     // Each cell holds the colors that are not yet processed or absorbed, in
     // ascending order.
-    let mut cells: KeyMap<[i32; 3], Vec<u32>> = KeyMap::default();
+    let mut cell_map = U64Map::new();
+    let mut cell_lists: Vec<Vec<u32>> = Vec::new();
     for (index, lab) in labs.iter().enumerate() {
         let index = u32::try_from(index).unwrap_or(u32::MAX);
-        cells.entry(cell_of(lab, size)).or_default().push(index);
+        let key = pack_cell(cell_of(lab, size));
+        let next = cell_lists.len() as u64;
+        let list_idx = *cell_map.entry_or_insert(key, next) as usize;
+        if list_idx == cell_lists.len() {
+            cell_lists.push(vec![index]);
+        } else {
+            cell_lists[list_idx].push(index);
+        }
     }
     for (i, larger) in labs.iter().enumerate() {
         let Some(mut count) = merged.get(i).copied().flatten() else {
@@ -99,10 +115,14 @@ fn compress(labs: &[[f64; 3]], counts: &[u64], tolerance: f64) -> Vec<Option<u64
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    let key = [cx + dx, cy + dy, cz + dz];
-                    let Some(cell) = cells.get_mut(&key) else {
+                    let key = pack_cell([cx + dx, cy + dy, cz + dz]);
+                    let Some(list_idx) = cell_map.get(key) else {
                         continue;
                     };
+                    let cell = &mut cell_lists[list_idx as usize];
+                    if cell.is_empty() {
+                        continue;
+                    }
                     cell.retain(|&j| {
                         let j = j as usize;
                         // The cell of `i` holds `i`, which is processed now.
@@ -124,7 +144,7 @@ fn compress(labs: &[[f64; 3]], counts: &[u64], tolerance: f64) -> Vec<Option<u64
                         }
                     });
                     if cell.is_empty() {
-                        cells.remove(&key);
+                        *cell = Vec::new();
                     }
                 }
             }
@@ -144,8 +164,7 @@ pub(crate) fn build(
     input: &BuildInput<'_>,
     tolerance: f64,
 ) -> Result<Vec<PaletteColor>, ImageError> {
-    let pixels = input.images.iter().flat_map(|image| image.pixels.iter());
-    let distinct = Distinct::rgb(pixels, false);
+    let distinct = Distinct::from_samples(input.images, false);
     let mut colors: Vec<PaletteColor> = distinct
         .colors
         .iter()
@@ -153,7 +172,7 @@ pub(crate) fn build(
         .map(|(&color, &count)| PaletteColor::new(color, count))
         .collect();
     // `colors.sort(reverse=True)` of Python is stable.
-    colors.sort_by_key(|a| std::cmp::Reverse(a.population));
+    sort_by_population(&mut colors);
     // extcolors merges unless `tolerance <= 0`. A NaN tolerance merges
     // nothing, because no distance is less than NaN.
     if tolerance > 0.0 {
@@ -169,7 +188,7 @@ pub(crate) fn build(
             .zip(merged)
             .filter_map(|(color, count)| count.map(|count| PaletteColor::new(color.color, count)))
             .collect();
-        colors.sort_by_key(|a| std::cmp::Reverse(a.population));
+        sort_by_population(&mut colors);
     }
     colors.truncate(usize::try_from(input.colors).unwrap_or(usize::MAX));
     Ok(colors)
@@ -429,10 +448,11 @@ mod tests {
         let images = [image("P1")];
         for tolerance in [1e-12, 0.5, 3.0, 12.0, 100.0, 1e9] {
             let result = run(&images, u32::MAX, tolerance);
-            let mut colors: Vec<PaletteColor> = Distinct::rgb(images[0].pixels.iter(), false)
+            let distinct = Distinct::from_samples(&images, false);
+            let mut colors: Vec<PaletteColor> = distinct
                 .colors
                 .iter()
-                .zip(Distinct::rgb(images[0].pixels.iter(), false).counts)
+                .zip(distinct.counts)
                 .map(|(&c, n)| PaletteColor::new(c, n))
                 .collect();
             colors.sort_by_key(|a| std::cmp::Reverse(a.population));

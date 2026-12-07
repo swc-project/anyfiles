@@ -12,7 +12,8 @@
 
 use super::hash::{MIN_LENGTH, pixel_hash, resize};
 use super::kmeans::Searcher;
-use crate::palette::algorithm::exact::{Distinct, KeyMap, rgb_key};
+use crate::map::U64Map;
+use crate::palette::algorithm::exact::{Distinct, rgb_key};
 use crate::palette::color::Color;
 
 /// `MAX_HASH_ENTRIES`.
@@ -38,37 +39,40 @@ fn key(channels: [u8; 3]) -> u32 {
 /// `create_pixel_hash` and `hashtable_foreach(hash_to_list)`: returns the
 /// scale, the entries in the order of the list that `hash_to_list` builds,
 /// and the entry of each key.
-fn pixel_hash_entries(distinct: &Distinct) -> (u32, Vec<Entry>, KeyMap<u32, u32>) {
+fn pixel_hash_entries(distinct: &Distinct) -> (u32, Vec<Entry>, U64Map) {
     // A new pixel adds an entry only when it is the first of its r, g, b
     // value, so the distinct colors in first-seen order give the history
     // of the table.
     let mut scale = 0;
     let mut length = MIN_LENGTH;
-    let mut keys: KeyMap<u32, ()> = KeyMap::default();
+    let mut keys = U64Map::new();
     for &color in &distinct.colors {
-        if keys.insert(key(scaled(color, scale)), ()).is_none() {
+        if keys
+            .insert(u64::from(key(scaled(color, scale))), 0)
+            .is_none()
+        {
             let count = u32::try_from(keys.len()).unwrap_or(u32::MAX);
             length = resize(length, count);
         }
         while keys.len() > MAX_HASH_ENTRIES {
             // `hashtable_rehash_compute` keeps the length.
             scale += 1;
-            keys = keys
-                .keys()
-                .map(|&k| {
-                    let [_, r, g, b] = k.to_be_bytes();
-                    key([r >> 1, g >> 1, b >> 1])
-                })
-                .map(|k| (k, ()))
-                .collect();
+            let mut next = U64Map::with_capacity(keys.len());
+            for &(k, _) in keys.entries() {
+                if k != U64Map::EMPTY {
+                    let [_, r, g, b] = (k as u32).to_be_bytes();
+                    next.insert(u64::from(key([r >> 1, g >> 1, b >> 1])), 0);
+                }
+            }
+            keys = next;
         }
     }
     let mut entries: Vec<Entry> = Vec::with_capacity(keys.len());
-    let mut index_of: KeyMap<u32, u32> = KeyMap::default();
+    let mut index_of = U64Map::new();
     for (&color, &count) in distinct.colors.iter().zip(&distinct.counts) {
         let channels = scaled(color, scale);
         let next = u32::try_from(entries.len()).unwrap_or(u32::MAX);
-        let index = *index_of.entry(key(channels)).or_insert(next);
+        let index = *index_of.entry_or_insert(u64::from(key(channels)), u64::from(next)) as u32;
         if index == next {
             entries.push(Entry { channels, count: 0 });
         }
@@ -79,44 +83,53 @@ fn pixel_hash_entries(distinct: &Distinct) -> (u32, Vec<Entry>, KeyMap<u32, u32>
     // The table iterates by bucket, then by the chain, which is sorted by
     // the full hash (`pixel_cmp`). `hash_to_list` puts each entry at the
     // front of the list, so the list is in the reverse order.
-    let hash = |entry: &Entry| {
-        let [r, g, b] = entry.channels;
-        pixel_hash(r, g, b)
-    };
-    let mut order: Vec<u32> = (0..entries.len()).map(|i| i as u32).collect();
-    order.sort_by_key(|&i| {
-        let h = entries.get(i as usize).map_or(0, hash);
-        std::cmp::Reverse((h % length, h))
-    });
+    let mut order: Vec<(u64, u32)> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let [r, g, b] = entry.channels;
+            let h = pixel_hash(r, g, b);
+            let sort_key = (u64::from(!(h % length)) << 32) | u64::from(!h);
+            (sort_key, i as u32)
+        })
+        .collect();
+    order.sort_unstable();
     let mut sorted: Vec<Entry> = Vec::with_capacity(entries.len());
     let mut taken: Vec<Option<Entry>> = entries.into_iter().map(Some).collect();
-    for &i in &order {
+    for &(_, i) in &order {
         if let Some(entry) = taken.get_mut(i as usize).and_then(Option::take) {
             sorted.push(entry);
         }
     }
-    let index_of = sorted
-        .iter()
-        .enumerate()
-        .map(|(i, entry)| (key(entry.channels), i as u32))
-        .collect();
+    let mut index_of = U64Map::with_capacity(sorted.len());
+    for (i, entry) in sorted.iter().enumerate() {
+        index_of.insert(u64::from(key(entry.channels)), i as u64);
+    }
     (scale, sorted, index_of)
 }
 
-/// `mergesort_pixels`: sorts by `value`, largest first. The first half has
-/// `ceil(n / 2)` entries, and on a tie the entry of the second half comes
-/// first.
-fn merge_sort(list: &[u32], value: &impl Fn(u32) -> u8) -> Vec<u32> {
+/// `mergesort_pixels`: sorts by `entries[entry].channels[axis]`, largest first.
+/// The first half has `ceil(n / 2)` entries, and on a tie the entry of the
+/// second half comes first.
+#[inline(never)]
+fn merge_sort(list: &[u32], entries: &[Entry], axis: usize) -> Vec<u32> {
     if list.len() <= 1 {
         return list.to_vec();
     }
     let (first, second) = list.split_at(list.len().div_ceil(2));
-    let a = merge_sort(first, value);
-    let b = merge_sort(second, value);
+    let a = merge_sort(first, entries, axis);
+    let b = merge_sort(second, entries, axis);
     let mut result = Vec::with_capacity(list.len());
     let (mut i, mut j) = (0, 0);
+    let val = |entry: u32| -> u8 {
+        entries
+            .get(entry as usize)
+            .and_then(|e| e.channels.get(axis))
+            .copied()
+            .unwrap_or(0)
+    };
     while let (Some(&x), Some(&y)) = (a.get(i), b.get(j)) {
-        if value(x) > value(y) {
+        if val(x) > val(y) {
             result.push(x);
             i += 1;
         } else {
@@ -365,15 +378,7 @@ pub(super) fn median_cut(
 ) -> (Vec<Color>, Vec<u32>) {
     let (scale, entries, index_of) = pixel_hash_entries(distinct);
     let initial: Vec<u32> = (0..entries.len()).map(|i| i as u32).collect();
-    let lists = [0, 1, 2].map(|axis| {
-        merge_sort(&initial, &|entry| {
-            entries
-                .get(entry as usize)
-                .and_then(|e| e.channels.get(axis))
-                .copied()
-                .unwrap_or(0)
-        })
-    });
+    let lists = [0, 1, 2].map(|axis| merge_sort(&initial, &entries, axis));
     let mut cut = Cut {
         entries: &entries,
         nodes: vec![BoxNode {
@@ -433,8 +438,8 @@ pub(super) fn median_cut(
         .iter()
         .map(|&color| {
             index_of
-                .get(&key(scaled(color, scale)))
-                .and_then(|&entry| box_of_entry.get(entry as usize))
+                .get(u64::from(key(scaled(color, scale))))
+                .and_then(|entry| box_of_entry.get(entry as usize))
                 .copied()
                 .unwrap_or(0)
         })
@@ -478,10 +483,15 @@ mod tests {
 
     #[test]
     fn merge_sort_puts_the_second_half_first_on_ties() {
-        let values = [5_u8, 3, 5, 3, 9];
-        let value = |i: u32| values[i as usize];
-        assert_eq!(merge_sort(&[0, 1, 2, 3, 4], &value), [4, 2, 0, 3, 1]);
-        assert_eq!(merge_sort(&[0, 2], &value), [2, 0]);
-        assert_eq!(merge_sort(&[], &value), Vec::<u32>::new());
+        let entries: Vec<Entry> = [5_u8, 3, 5, 3, 9]
+            .into_iter()
+            .map(|v| Entry {
+                channels: [v, 0, 0],
+                count: 1,
+            })
+            .collect();
+        assert_eq!(merge_sort(&[0, 1, 2, 3, 4], &entries, 0), [4, 2, 0, 3, 1]);
+        assert_eq!(merge_sort(&[0, 2], &entries, 0), [2, 0]);
+        assert_eq!(merge_sort(&[], &entries, 0), Vec::<u32>::new());
     }
 }

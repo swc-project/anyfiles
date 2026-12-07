@@ -15,6 +15,7 @@ mod error;
 pub mod hash;
 mod io;
 pub mod jpeg;
+mod map;
 mod orientation;
 pub mod palette;
 mod par;

@@ -183,6 +183,7 @@ impl IndexedImage {
 ///
 /// The populations of the result are counted from its pixels, and the
 /// quality is kept.
+#[inline(never)]
 pub fn remap_palette(image: &IndexedImage, order: &[u32]) -> Result<IndexedImage, ImageError> {
     if order.len() > MAX_COLORS {
         return Err(ImageError::invalid_argument(format!(

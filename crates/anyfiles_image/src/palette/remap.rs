@@ -5,14 +5,12 @@
 
 //! Maps pixels to the colors of a palette, with or without dithering.
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
-
 use super::color::Color;
-use super::distance::{ColorDistance, Lab, lab_of, to_int32};
+use super::distance::{ColorDistance, Lab, euclidean, lab_of, manhattan, to_int32};
 use super::fdlibm;
 use super::sample::Sample;
-use crate::error::ImageError;
+use crate::error::{ImageError, format_f64};
+use crate::map::U64Map;
 
 /// The dithering kernel. The kernels and the defaults are those of image-q 4.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -242,13 +240,13 @@ fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError>
     if !(0.0..=1.0).contains(&dither.strength) {
         return Err(ImageError::invalid_argument(format!(
             "strength must be from 0 to 1, not {}",
-            dither.strength
+            format_f64(dither.strength)
         )));
     }
     if !(0.0..=1.0).contains(&dither.min_distance) {
         return Err(ImageError::invalid_argument(format!(
             "minDistance must be from 0 to 1, not {}",
-            dither.min_distance
+            format_f64(dither.min_distance)
         )));
     }
     if dither.queue_size < 2 {
@@ -260,30 +258,10 @@ fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError>
     if dither.propagation.is_nan() || dither.propagation < 0.0 {
         return Err(ImageError::invalid_argument(format!(
             "propagation must be 0 or more, not {}",
-            dither.propagation
+            format_f64(dither.propagation)
         )));
     }
     Ok(())
-}
-
-/// A hasher for the `u32` keys of the cache: a multiplication and a fold.
-#[derive(Default)]
-struct KeyHasher(u64);
-
-impl Hasher for KeyHasher {
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> 32)
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u32(u32::from(*byte) ^ (self.0 as u32));
-        }
-    }
-
-    fn write_u32(&mut self, value: u32) {
-        self.0 = u64::from(value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    }
 }
 
 /// Finds the nearest palette color, as image-q `Palette.getNearestColor`,
@@ -295,7 +273,7 @@ struct Searcher {
     labs: Vec<Lab>,
     /// The chromas of `labs`.
     chromas: Vec<f64>,
-    cache: HashMap<u32, u32, BuildHasherDefault<KeyHasher>>,
+    cache: U64Map,
     /// The index that the last call of `nearest` returned.
     last: usize,
 }
@@ -314,7 +292,7 @@ impl Searcher {
             colors,
             labs,
             chromas,
-            cache: HashMap::default(),
+            cache: U64Map::new(),
             last: 0,
         }
     }
@@ -327,10 +305,11 @@ impl Searcher {
     /// Returns the index of the nearest color, from the cache when it has
     /// the color.
     fn nearest(&mut self, color: Color) -> u32 {
-        let key = u32::from_le_bytes(color.to_rgba());
-        if let Some(index) = self.cache.get(&key) {
-            self.last = *index as usize;
-            return *index;
+        let key = u64::from(u32::from_le_bytes(color.to_rgba()));
+        if let Some(index) = self.cache.get(key) {
+            let index = index as u32;
+            self.last = index as usize;
+            return index;
         }
         // Neighbor pixels have similar colors: the last result is a good
         // first guess for the L*a*b* search.
@@ -339,7 +318,7 @@ impl Searcher {
         // The palette length fits in `u32` for every caller; a larger index
         // saturates and then maps to `(0, 0, 0, 0)` in `color`.
         let index = u32::try_from(index).unwrap_or(u32::MAX);
-        self.cache.insert(key, index);
+        self.cache.insert(key, u64::from(index));
         index
     }
 
@@ -350,35 +329,17 @@ impl Searcher {
 
     /// Returns the nearest index and its distance. `hint` is a palette index
     /// to try first; it does not change the result.
+    #[inline(never)]
     fn search_with_hint(&self, color: [f64; 4], hint: Option<usize>) -> (usize, f64) {
         let distance = self.distance;
         let (index, value) = if distance.uses_lab() {
             self.search_lab(color, hint)
+        } else if let Some((k, true)) = distance.weights() {
+            min_index(self.colors.iter().map(|other| euclidean(k, color, *other)))
+        } else if let Some((k, false)) = distance.weights() {
+            min_index(self.colors.iter().map(|other| manhattan(k, color, *other)))
         } else {
-            // One loop for each formula, so that the compiler removes the
-            // `match` of `raw` from the loop.
-            macro_rules! search {
-                ($($formula:ident),*) => {
-                    match distance {
-                        $(ColorDistance::$formula => min_index(
-                            self.colors
-                                .iter()
-                                .map(|other| ColorDistance::$formula.raw(color, *other)),
-                        ),)*
-                        _ => min_index(self.colors.iter().map(|other| distance.raw(color, *other))),
-                    }
-                };
-            }
-            search!(
-                Euclidean,
-                EuclideanBt709,
-                EuclideanBt709NoAlpha,
-                Manhattan,
-                ManhattanBt709,
-                ManhattanNommyde,
-                ColorMetric,
-                Pngquant
-            )
+            min_index(self.colors.iter().map(|other| distance.raw(color, *other)))
         };
         match value {
             Some(value) => (index, value),
@@ -505,98 +466,93 @@ impl Context<'_> {
     }
 }
 
-/// An entry of an error diffusion kernel: the weight, the x offset in the
-/// scan direction, and the row offset.
-type KernelEntry = (f64, isize, usize);
+/// An entry of an error diffusion kernel: numerator, x offset in the scan
+/// direction, and row offset. The denominator is shared by all entries of
+/// the kernel.
+type KernelEntry = (u8, i8, u8);
 
-/// Returns the kernel of image-q `ErrorDiffusionArray._setKernel`.
-fn kernel_entries(kernel: DitherKernel) -> &'static [KernelEntry] {
-    const FLOYD_STEINBERG: &[KernelEntry] = &[
-        (7.0 / 16.0, 1, 0),
-        (3.0 / 16.0, -1, 1),
-        (5.0 / 16.0, 0, 1),
-        (1.0 / 16.0, 1, 1),
-    ];
-    const FALSE_FLOYD_STEINBERG: &[KernelEntry] =
-        &[(3.0 / 8.0, 1, 0), (3.0 / 8.0, 0, 1), (2.0 / 8.0, 1, 1)];
+/// Returns the denominator and entries of image-q `ErrorDiffusionArray._setKernel`.
+fn kernel_entries(kernel: DitherKernel) -> (f64, &'static [KernelEntry]) {
+    const FLOYD_STEINBERG: &[KernelEntry] = &[(7, 1, 0), (3, -1, 1), (5, 0, 1), (1, 1, 1)];
+    const FALSE_FLOYD_STEINBERG: &[KernelEntry] = &[(3, 1, 0), (3, 0, 1), (2, 1, 1)];
     const STUCKI: &[KernelEntry] = &[
-        (8.0 / 42.0, 1, 0),
-        (4.0 / 42.0, 2, 0),
-        (2.0 / 42.0, -2, 1),
-        (4.0 / 42.0, -1, 1),
-        (8.0 / 42.0, 0, 1),
-        (4.0 / 42.0, 1, 1),
-        (2.0 / 42.0, 2, 1),
-        (1.0 / 42.0, -2, 2),
-        (2.0 / 42.0, -1, 2),
-        (4.0 / 42.0, 0, 2),
-        (2.0 / 42.0, 1, 2),
-        (1.0 / 42.0, 2, 2),
+        (8, 1, 0),
+        (4, 2, 0),
+        (2, -2, 1),
+        (4, -1, 1),
+        (8, 0, 1),
+        (4, 1, 1),
+        (2, 2, 1),
+        (1, -2, 2),
+        (2, -1, 2),
+        (4, 0, 2),
+        (2, 1, 2),
+        (1, 2, 2),
     ];
     const ATKINSON: &[KernelEntry] = &[
-        (1.0 / 8.0, 1, 0),
-        (1.0 / 8.0, 2, 0),
-        (1.0 / 8.0, -1, 1),
-        (1.0 / 8.0, 0, 1),
-        (1.0 / 8.0, 1, 1),
-        (1.0 / 8.0, 0, 2),
+        (1, 1, 0),
+        (1, 2, 0),
+        (1, -1, 1),
+        (1, 0, 1),
+        (1, 1, 1),
+        (1, 0, 2),
     ];
     const JARVIS: &[KernelEntry] = &[
-        (7.0 / 48.0, 1, 0),
-        (5.0 / 48.0, 2, 0),
-        (3.0 / 48.0, -2, 1),
-        (5.0 / 48.0, -1, 1),
-        (7.0 / 48.0, 0, 1),
-        (5.0 / 48.0, 1, 1),
-        (3.0 / 48.0, 2, 1),
-        (1.0 / 48.0, -2, 2),
-        (3.0 / 48.0, -1, 2),
-        (5.0 / 48.0, 0, 2),
-        (3.0 / 48.0, 1, 2),
-        (1.0 / 48.0, 2, 2),
+        (7, 1, 0),
+        (5, 2, 0),
+        (3, -2, 1),
+        (5, -1, 1),
+        (7, 0, 1),
+        (5, 1, 1),
+        (3, 2, 1),
+        (1, -2, 2),
+        (3, -1, 2),
+        (5, 0, 2),
+        (3, 1, 2),
+        (1, 2, 2),
     ];
     const BURKES: &[KernelEntry] = &[
-        (8.0 / 32.0, 1, 0),
-        (4.0 / 32.0, 2, 0),
-        (2.0 / 32.0, -2, 1),
-        (4.0 / 32.0, -1, 1),
-        (8.0 / 32.0, 0, 1),
-        (4.0 / 32.0, 1, 1),
-        (2.0 / 32.0, 2, 1),
+        (8, 1, 0),
+        (4, 2, 0),
+        (2, -2, 1),
+        (4, -1, 1),
+        (8, 0, 1),
+        (4, 1, 1),
+        (2, 2, 1),
     ];
     const SIERRA: &[KernelEntry] = &[
-        (5.0 / 32.0, 1, 0),
-        (3.0 / 32.0, 2, 0),
-        (2.0 / 32.0, -2, 1),
-        (4.0 / 32.0, -1, 1),
-        (5.0 / 32.0, 0, 1),
-        (4.0 / 32.0, 1, 1),
-        (2.0 / 32.0, 2, 1),
-        (2.0 / 32.0, -1, 2),
-        (3.0 / 32.0, 0, 2),
-        (2.0 / 32.0, 1, 2),
+        (5, 1, 0),
+        (3, 2, 0),
+        (2, -2, 1),
+        (4, -1, 1),
+        (5, 0, 1),
+        (4, 1, 1),
+        (2, 2, 1),
+        (2, -1, 2),
+        (3, 0, 2),
+        (2, 1, 2),
     ];
     const TWO_SIERRA: &[KernelEntry] = &[
-        (4.0 / 16.0, 1, 0),
-        (3.0 / 16.0, 2, 0),
-        (1.0 / 16.0, -2, 1),
-        (2.0 / 16.0, -1, 1),
-        (3.0 / 16.0, 0, 1),
-        (2.0 / 16.0, 1, 1),
-        (1.0 / 16.0, 2, 1),
+        (4, 1, 0),
+        (3, 2, 0),
+        (1, -2, 1),
+        (2, -1, 1),
+        (3, 0, 1),
+        (2, 1, 1),
+        (1, 2, 1),
     ];
-    const SIERRA_LITE: &[KernelEntry] = &[(2.0 / 4.0, 1, 0), (1.0 / 4.0, -1, 1), (1.0 / 4.0, 0, 1)];
+    const SIERRA_LITE: &[KernelEntry] = &[(2, 1, 0), (1, -1, 1), (1, 0, 1)];
     match kernel {
-        DitherKernel::FloydSteinberg => FLOYD_STEINBERG,
-        DitherKernel::FalseFloydSteinberg => FALSE_FLOYD_STEINBERG,
-        DitherKernel::Stucki => STUCKI,
-        DitherKernel::Atkinson => ATKINSON,
-        DitherKernel::Jarvis => JARVIS,
-        DitherKernel::Burkes => BURKES,
-        DitherKernel::Sierra => SIERRA,
-        DitherKernel::TwoSierra => TWO_SIERRA,
-        DitherKernel::SierraLite => SIERRA_LITE,
-        DitherKernel::None | DitherKernel::Riemersma => &[],
+        DitherKernel::FloydSteinberg => (16.0, FLOYD_STEINBERG),
+        DitherKernel::FalseFloydSteinberg => (8.0, FALSE_FLOYD_STEINBERG),
+        DitherKernel::Stucki => (42.0, STUCKI),
+        DitherKernel::Atkinson => (8.0, ATKINSON),
+        DitherKernel::Jarvis => (48.0, JARVIS),
+        DitherKernel::Burkes => (32.0, BURKES),
+        DitherKernel::Sierra => (32.0, SIERRA),
+        DitherKernel::TwoSierra => (16.0, TWO_SIERRA),
+        DitherKernel::SierraLite => (4.0, SIERRA_LITE),
+        DitherKernel::None | DitherKernel::Riemersma => (1.0, &[]),
     }
 }
 
@@ -614,7 +570,7 @@ fn zeroed<T: Clone + Default>(len: usize, what: &str) -> Result<Vec<T>, ImageErr
 fn error_diffusion(
     context: &Context<'_>,
     searcher: &mut Searcher,
-    kernel: &[KernelEntry],
+    (denom, kernel): (f64, &[KernelEntry]),
     dither: &DitherOptions,
     indices: &mut [u32],
 ) -> Result<(), ImageError> {
@@ -627,7 +583,11 @@ fn error_diffusion(
     } = *context;
     // The error lines form a ring: `base` is the line of the current row,
     // and the line `dy` rows below is `(base + dy) % lines`.
-    let lines = kernel.iter().map(|entry| entry.2 + 1).max().unwrap_or(1);
+    let lines = kernel
+        .iter()
+        .map(|entry| usize::from(entry.2) + 1)
+        .max()
+        .unwrap_or(1);
     let mut errors: Vec<[f64; 4]> = zeroed(lines.saturating_mul(width), "the image")?;
     let mut base = 0;
     let max_distance = searcher.distance.max();
@@ -681,8 +641,10 @@ fn error_diffusion(
                 original
             };
             let e: [f64; 4] = std::array::from_fn(|c| (source[c] - palette_color[c]) * strength);
-            let mut diffuse = |&(weight, dx, dy): &KernelEntry| {
-                let Some(tx) = x.checked_add_signed(dx * dir) else {
+            let mut diffuse = |&(num, dx, dy): &KernelEntry| {
+                let weight = f64::from(num) / denom;
+                let dy = usize::from(dy);
+                let Some(tx) = x.checked_add_signed(isize::from(dx) * dir) else {
                     return;
                 };
                 if tx >= width || y + dy >= height {

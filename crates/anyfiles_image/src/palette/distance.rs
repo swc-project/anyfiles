@@ -81,19 +81,34 @@ impl ColorDistance {
             .find(|value| value.as_str() == name)
     }
 
+    /// Returns `Some((weights, is_euclidean))` for the Euclidean and Manhattan
+    /// formulas, and `None` for the other formulas.
+    pub(crate) const fn weights(self) -> Option<([f64; 4], bool)> {
+        match self {
+            Self::Euclidean => Some(([1.0, 1.0, 1.0, 1.0], true)),
+            Self::EuclideanBt709 => Some(([Y_RED, Y_GREEN, Y_BLUE, 1.0], true)),
+            Self::EuclideanBt709NoAlpha => Some(([Y_RED, Y_GREEN, Y_BLUE, 0.0], true)),
+            Self::Manhattan => Some(([1.0, 1.0, 1.0, 1.0], false)),
+            Self::ManhattanBt709 => Some(([Y_RED, Y_GREEN, Y_BLUE, 1.0], false)),
+            Self::ManhattanNommyde => Some(([0.4984, 0.8625, 0.2979, 1.0], false)),
+            _ => None,
+        }
+    }
+
     /// Returns the raw distance between two colors, as image-q
     /// `calculateRaw`. The channels are from 0 to 255 and can have
     /// fractions, for example during dithering.
     pub fn raw(self, a: [f64; 4], b: [f64; 4]) -> f64 {
+        if let Some((k, is_euclidean)) = self.weights() {
+            return if is_euclidean {
+                euclidean(k, a, b)
+            } else {
+                manhattan(k, a, b)
+            };
+        }
         let [r1, g1, b1, a1] = a;
         let [r2, g2, b2, a2] = b;
         match self {
-            Self::Euclidean => euclidean([1.0, 1.0, 1.0, 1.0], a, b),
-            Self::EuclideanBt709 => euclidean([Y_RED, Y_GREEN, Y_BLUE, 1.0], a, b),
-            Self::EuclideanBt709NoAlpha => euclidean([Y_RED, Y_GREEN, Y_BLUE, 0.0], a, b),
-            Self::Manhattan => manhattan([1.0, 1.0, 1.0, 1.0], a, b),
-            Self::ManhattanBt709 => manhattan([Y_RED, Y_GREEN, Y_BLUE, 1.0], a, b),
-            Self::ManhattanNommyde => manhattan([0.4984, 0.8625, 0.2979, 1.0], a, b),
             Self::Cie94Textiles | Self::Cie94GraphicArts | Self::Ciede2000 => {
                 self.raw_with_lab(a, lab_of(a), b, lab_of(b))
             }
@@ -116,6 +131,7 @@ impl ColorDistance {
                     + pngquant_channel(g1, g2, alphas)
                     + pngquant_channel(b1, b2, alphas)
             }
+            _ => 0.0,
         }
     }
 
@@ -219,7 +235,7 @@ const Y_RED: f64 = 0.2126;
 const Y_GREEN: f64 = 0.7152;
 const Y_BLUE: f64 = 0.0722;
 
-fn euclidean(k: [f64; 4], a: [f64; 4], b: [f64; 4]) -> f64 {
+pub(crate) fn euclidean(k: [f64; 4], a: [f64; 4], b: [f64; 4]) -> f64 {
     let d_r = b[0] - a[0];
     let d_g = b[1] - a[1];
     let d_b = b[2] - a[2];
@@ -227,7 +243,7 @@ fn euclidean(k: [f64; 4], a: [f64; 4], b: [f64; 4]) -> f64 {
     (k[0] * d_r * d_r + k[1] * d_g * d_g + k[2] * d_b * d_b + k[3] * d_a * d_a).sqrt()
 }
 
-fn manhattan(k: [f64; 4], a: [f64; 4], b: [f64; 4]) -> f64 {
+pub(crate) fn manhattan(k: [f64; 4], a: [f64; 4], b: [f64; 4]) -> f64 {
     let d_r = (b[0] - a[0]).abs();
     let d_g = (b[1] - a[1]).abs();
     let d_b = (b[2] - a[2]).abs();

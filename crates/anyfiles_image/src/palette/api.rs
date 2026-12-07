@@ -1,7 +1,9 @@
 //! The functions of the palette API: presets, `extract_palette`,
 //! `extract_swatches`, `apply_palette`, and `quantize`.
 
-use super::algorithm::{self, BuildInput, MmcqColorSpace, MmcqVariant, PaletteAlgorithm, pillow};
+use super::algorithm::{
+    self, BuildInput, MmcqColorSpace, MmcqVariant, PaletteAlgorithm, exact, pillow,
+};
 use super::color::{Color, PaletteColor};
 use super::distance::ColorDistance;
 use super::indexed::IndexedImage;
@@ -13,7 +15,8 @@ use super::sample::{
 };
 use super::swatch::{SwatchGenerator, SwatchSource, Swatches, select_swatches};
 use crate::codec::{DecodeOptions, EncodeOptions, FormatDetails, Orientation, decode};
-use crate::error::ImageError;
+use crate::error::{ImageError, format_f64};
+use crate::map::U64Map;
 use crate::png::{PngColorType, PngEncodeColorType};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 
@@ -461,6 +464,7 @@ fn decode_options(decode: &PaletteDecode, preset: Option<Preset>) -> DecodeOptio
     options
 }
 
+#[inline(never)]
 fn load<'a>(image: PaletteImage<'a>, options: &DecodeOptions) -> Result<Loaded<'a>, ImageError> {
     match image {
         PaletteImage::Raw {
@@ -500,11 +504,11 @@ fn load_all<'a>(
             "images must have at least one image",
         ));
     }
-    images
-        .iter()
-        .enumerate()
-        .map(|(index, image)| load(*image, options).map_err(|error| error.in_image(index)))
-        .collect()
+    let mut out = Vec::with_capacity(images.len());
+    for (index, &image) in images.iter().enumerate() {
+        out.push(load(image, options).map_err(|error| error.in_image(index))?);
+    }
+    Ok(out)
 }
 
 /// The default algorithm and `alpha` of the preset 'pillow'.
@@ -531,6 +535,7 @@ enum Function {
     Quantize,
 }
 
+#[inline(never)]
 fn resolve(
     options: &PaletteOptions,
     function: Function,
@@ -693,7 +698,8 @@ fn validate(options: &Resolved) -> Result<(), ImageError> {
         }
         PaletteAlgorithm::Extcolors { tolerance } if !(0.0..=100.0).contains(tolerance) => {
             return Err(ImageError::invalid_argument(format!(
-                "tolerance must be from 0 to 100, not {tolerance}"
+                "tolerance must be from 0 to 100, not {}",
+                format_f64(*tolerance)
             )));
         }
         _ => {}
@@ -714,21 +720,19 @@ struct ImageSamples {
     selected: Sample,
 }
 
+#[inline(never)]
 fn sample_images(
     loaded: &[Loaded<'_>],
     options: &SampleOptions,
 ) -> Result<Vec<ImageSamples>, ImageError> {
     let filters = Filters::of(options);
-    loaded
-        .iter()
-        .enumerate()
-        .map(|(index, image)| {
-            let prepared =
-                prepare(image.image(), options).map_err(|error| error.in_image(index))?;
-            let selected = select(&prepared, options.step, &filters);
-            Ok(ImageSamples { prepared, selected })
-        })
-        .collect()
+    let mut out = Vec::with_capacity(loaded.len());
+    for (index, image) in loaded.iter().enumerate() {
+        let prepared = prepare(image.image(), options).map_err(|error| error.in_image(index))?;
+        let selected = select(&prepared, options.step, &filters);
+        out.push(ImageSamples { prepared, selected });
+    }
+    Ok(out)
 }
 
 /// Returns the samples with alpha 255 when the palette has no alpha.
@@ -743,6 +747,7 @@ fn opaque_samples(samples: &mut [Sample], alpha: bool) {
 }
 
 /// Builds the palette of `samples` with the fixed colors and k-means.
+#[inline(never)]
 fn build_palette(
     options: &Resolved,
     samples: Vec<Sample>,
@@ -833,7 +838,7 @@ fn build_palette(
 /// first, with a stable sort.
 fn sort_by_population(palette: &mut [PaletteColor], fixed: usize) {
     if let Some(rest) = palette.get_mut(fixed..) {
-        rest.sort_by_key(|color| std::cmp::Reverse(color.population));
+        exact::sort_by_population(rest);
     }
 }
 
@@ -896,6 +901,7 @@ fn js_round(value: f64) -> f64 {
 
 /// Builds a palette from one image or from several images. Returns an empty
 /// palette when no pixel passes the filters (with the fallback 'none').
+#[inline(never)]
 pub fn extract_palette(
     images: &[PaletteImage<'_>],
     options: &PaletteOptions,
@@ -933,6 +939,7 @@ pub struct SwatchOptions {
 }
 
 /// Builds a palette and selects the swatches.
+#[inline(never)]
 pub fn extract_swatches(
     images: &[PaletteImage<'_>],
     options: &SwatchOptions,
@@ -1038,6 +1045,7 @@ fn check_palette(palette: &[Color], output: &PaletteOutput) -> Result<(), ImageE
 
 /// Makes the output of a remapped image. `indices` has one palette index for
 /// each pixel.
+#[inline(never)]
 fn write_output(
     width: u32,
     height: u32,
@@ -1086,6 +1094,7 @@ fn write_output(
 
 /// Maps each pixel of an image to a color of `palette`, and keeps the order
 /// of `palette`.
+#[inline(never)]
 pub fn apply_palette(
     image: PaletteImage<'_>,
     palette: &[Color],
@@ -1194,14 +1203,16 @@ fn check_quality(quality: &QualityOptions) -> Result<(), ImageError> {
     for (name, value) in [("min", quality.min), ("target", quality.target)] {
         if !(0.0..=100.0).contains(&value) {
             return Err(ImageError::invalid_argument(format!(
-                "quality.{name} must be from 0 to 100, not {value}"
+                "quality.{name} must be from 0 to 100, not {}",
+                format_f64(value)
             )));
         }
     }
     if quality.min > quality.target {
         return Err(ImageError::invalid_argument(format!(
             "quality.min ({}) must not be greater than quality.target ({})",
-            quality.min, quality.target
+            format_f64(quality.min),
+            format_f64(quality.target)
         )));
     }
     Ok(())
@@ -1211,10 +1222,11 @@ fn check_quality(quality: &QualityOptions) -> Result<(), ImageError> {
 /// the order of first appearance. Returns `None` when there are more than
 /// `limit`.
 fn distinct_colors(pixels: &[Color], fixed: &[Color], limit: usize) -> Option<Vec<Color>> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = U64Map::new();
     let mut colors = Vec::new();
     for pixel in pixels {
-        if fixed.contains(pixel) || !seen.insert(*pixel) {
+        let key = u64::from(exact::rgba_key(*pixel));
+        if fixed.contains(pixel) || seen.insert(key, 0).is_some() {
             continue;
         }
         colors.push(*pixel);
@@ -1226,6 +1238,7 @@ fn distinct_colors(pixels: &[Color], fixed: &[Color], limit: usize) -> Option<Ve
 }
 
 /// The nearest-color indices of `pixels` without dithering.
+#[inline(never)]
 fn nearest_indices(
     pixels: &Sample,
     palette: &[Color],
@@ -1245,6 +1258,7 @@ fn nearest_indices(
 
 /// Reduces the colors of an image: builds a palette and maps the pixels to
 /// it, with one decode.
+#[inline(never)]
 pub fn quantize(
     image: PaletteImage<'_>,
     options: &QuantizeOptions,
@@ -1401,17 +1415,20 @@ pub fn quantize(
         };
         let mut order: Vec<usize> = (0..palette.len()).collect();
         if let Some(rest) = order.get_mut(fixed..) {
-            rest.sort_by(|a, b| {
-                let key = |i: usize| {
+            let mut keyed: Vec<(u64, u32)> = rest
+                .iter()
+                .map(|&i| {
                     let transparent = sort == QuantizeSort::TransparentFirst
                         && palette.get(i).is_some_and(|color| color.color.a < 255);
-                    (
-                        !transparent,
-                        std::cmp::Reverse(counts.get(i).copied().unwrap_or(0)),
-                    )
-                };
-                key(*a).cmp(&key(*b))
-            });
+                    let count = counts.get(i).copied().unwrap_or(0);
+                    let key = (u64::from(!transparent) << 63) | ((!count) & 0x7fff_ffff_ffff_ffff);
+                    (key, i as u32)
+                })
+                .collect();
+            keyed.sort_unstable();
+            for (slot, (_, i)) in rest.iter_mut().zip(keyed) {
+                *slot = i as usize;
+            }
         }
         let mut new_index = vec![0u32; palette.len()];
         for (new, old) in order.iter().enumerate() {

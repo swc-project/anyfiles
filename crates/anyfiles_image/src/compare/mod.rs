@@ -270,60 +270,7 @@ fn check_ignore_mask(options: &CompareOptions<'_>, pixels: u64) -> Result<(), Im
     Ok(())
 }
 
-/// Formats a floating-point value for an invalid-argument error message
-/// without linking `core::fmt::float`.
-#[cold]
-#[inline(never)]
-fn format_f64(value: f64) -> String {
-    use std::fmt::Write;
-    if value.is_nan() {
-        return "NaN".to_owned();
-    }
-    let sign = if value.is_sign_negative() { "-" } else { "" };
-    if value.is_infinite() {
-        return format!("{sign}inf");
-    }
-    let abs = value.abs();
-    if abs == 0.0 {
-        return format!("{sign}0");
-    }
-    if abs.fract() == 0.0 && abs < ((1u64 << 53) as f64) {
-        return format!("{sign}{}", abs as u64);
-    }
-    let mut out = String::from(sign);
-    let (mantissa, exp) = if (1e-4..1e9).contains(&abs) {
-        (abs, None)
-    } else {
-        let mut m = abs;
-        let mut e = 0i32;
-        while m >= 10.0 {
-            m /= 10.0;
-            e += 1;
-        }
-        while m < 1.0 {
-            m *= 10.0;
-            e -= 1;
-        }
-        (m, Some(e))
-    };
-    const SCALE: u64 = 1_000_000_000;
-    let scaled = (mantissa * SCALE as f64).round() as u64;
-    let int_part = scaled / SCALE;
-    let mut frac = scaled % SCALE;
-    let _ = write!(out, "{int_part}");
-    if frac != 0 {
-        let mut digits = 9usize;
-        while frac.is_multiple_of(10) {
-            frac /= 10;
-            digits -= 1;
-        }
-        let _ = write!(out, ".{frac:0digits$}");
-    }
-    if let Some(e) = exp {
-        let _ = write!(out, "e{e}");
-    }
-    out
-}
+use crate::error::format_f64;
 
 fn validate_options(options: &CompareOptions<'_>) -> Result<(), ImageError> {
     if !(0.0..=1.0).contains(&options.threshold) {
@@ -351,6 +298,7 @@ fn validate_options(options: &CompareOptions<'_>) -> Result<(), ImageError> {
 /// When `output` is `Some`, the function draws the diff image into it. It
 /// writes every pixel, except with `diff_mask`, where it writes only the
 /// different pixels.
+#[inline(never)]
 pub fn compare(
     a: RawImageRef<'_>,
     b: RawImageRef<'_>,
@@ -452,19 +400,14 @@ fn next_active_block(
     row2: &[[u8; 4]],
     start_block: usize,
 ) -> usize {
-    match metric {
+    let bound = match metric {
         ActiveMetric::Pixelmatch8(m) => {
-            dispatch!(level, simd => next_active_block_with(simd, m.as_ref(), row1, row2, start_block))
+            return dispatch!(level, simd => next_active_block_with(simd, m.as_ref(), row1, row2, start_block));
         }
-        ActiveMetric::Pixelmatch7(m) => {
-            let bound = m.reject_bound();
-            dispatch!(level, simd => next_active_block_yiq(simd, bound, row1, row2, start_block))
-        }
-        ActiveMetric::Pixelmatch6(m) => {
-            let bound = m.reject_bound();
-            dispatch!(level, simd => next_active_block_yiq(simd, bound, row1, row2, start_block))
-        }
-    }
+        ActiveMetric::Pixelmatch7(m) => m.reject_bound(),
+        ActiveMetric::Pixelmatch6(m) => m.reject_bound(),
+    };
+    dispatch!(level, simd => next_active_block_yiq(simd, bound, row1, row2, start_block))
 }
 
 #[inline(always)]
@@ -849,6 +792,7 @@ fn update_window_cols(col_sum: &mut [u16], entering: &[u8], leaving: &[u8]) -> i
 /// Checks if a pixel is likely a part of anti-aliasing, based on
 /// "Anti-aliased Pixel and Intensity Slope Detector" by V. Vysniauskas, 2009.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn antialiased(
     metric: &ActiveMetric,
     img: &[u8],

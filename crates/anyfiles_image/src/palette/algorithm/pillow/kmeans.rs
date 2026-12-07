@@ -63,13 +63,17 @@ impl Searcher {
             }
         }
         let mut order: Vec<u32> = Vec::with_capacity(n * n);
+        let mut keys: Vec<u64> = Vec::with_capacity(n);
         for i in 0..n {
-            let start = order.len();
-            order.extend((0..n).map(|j| j as u32));
             let row = dist.get(i * n..(i + 1) * n).unwrap_or(&[]);
-            if let Some(slice) = order.get_mut(start..) {
-                slice.sort_by_key(|&j| (row.get(j as usize).copied().unwrap_or(0), j));
-            }
+            keys.clear();
+            keys.extend(
+                row.iter()
+                    .enumerate()
+                    .map(|(j, &d)| (u64::from(d) << 32) | u64::from(j as u32)),
+            );
+            keys.sort_unstable();
+            order.extend(keys.iter().map(|&k| k as u32));
         }
         Self::Tables { n, dist, order }
     }
@@ -78,9 +82,13 @@ impl Searcher {
     /// first mapping uses. It is faster than the tables when the search
     /// radius is large.
     pub(super) fn fresh(palette: &[Color]) -> Self {
-        let mut sorted: Vec<u32> = (0..palette.len()).map(|i| i as u32).collect();
-        sorted.sort_by_key(|&i| palette.get(i as usize).map_or(0, |c| c.r));
-        Self::Sorted(sorted)
+        let mut keys: Vec<u64> = palette
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (u64::from(c.r) << 32) | u64::from(i as u32))
+            .collect();
+        keys.sort_unstable();
+        Self::Sorted(keys.into_iter().map(|k| k as u32).collect())
     }
 
     /// `resort_distance_tables`: computes the distances again and runs

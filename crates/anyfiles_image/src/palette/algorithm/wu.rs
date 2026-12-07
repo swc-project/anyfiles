@@ -57,120 +57,86 @@ struct Moments {
 
 impl Moments {
     #[inline]
-    fn at(&self, a: usize, r: usize, g: usize, b: usize, k: usize) -> f64 {
+    fn cell(&self, a: usize, r: usize, g: usize, b: usize) -> [f64; 6] {
         if a == 0 {
-            return 0.0;
+            return [0.0; 6];
         }
-        self.data[(((a - 1) * self.side + r) * self.side + g) * self.side + b][k]
+        self.data[(((a - 1) * self.side + r) * self.side + g) * self.side + b]
     }
 
-    /// image-q `_volumeFloat`.
-    fn volume_float(&self, c: &Cube, k: usize) -> f64 {
-        let m = |a, r, g, b| self.at(a, r, g, b, k);
-        m(c.a1, c.r1, c.g1, c.b1) - m(c.a1, c.r1, c.g0, c.b1) - m(c.a1, c.r0, c.g1, c.b1)
-            + m(c.a1, c.r0, c.g0, c.b1)
-            - m(c.a0, c.r1, c.g1, c.b1)
-            + m(c.a0, c.r1, c.g0, c.b1)
-            + m(c.a0, c.r0, c.g1, c.b1)
-            - m(c.a0, c.r0, c.g0, c.b1)
-            - (m(c.a1, c.r1, c.g1, c.b0) - m(c.a0, c.r1, c.g1, c.b0) - m(c.a1, c.r1, c.g0, c.b0)
-                + m(c.a0, c.r1, c.g0, c.b0)
-                - m(c.a1, c.r0, c.g1, c.b0)
-                + m(c.a0, c.r0, c.g1, c.b0)
-                + m(c.a1, c.r0, c.g0, c.b0)
-                - m(c.a0, c.r0, c.g0, c.b0))
-    }
-
-    /// image-q `_volume`.
-    fn volume(&self, c: &Cube, k: usize) -> f64 {
-        f64::from(to_int32(self.volume_float(c, k)))
-    }
-
-    /// image-q `_top`.
-    fn top(&self, c: &Cube, direction: Direction, p: usize, k: usize) -> f64 {
-        let m = |a, r, g, b| self.at(a, r, g, b, k);
-        let result = match direction {
-            Direction::Alpha => {
-                m(p, c.r1, c.g1, c.b1) - m(p, c.r1, c.g0, c.b1) - m(p, c.r0, c.g1, c.b1)
-                    + m(p, c.r0, c.g0, c.b1)
-                    - (m(p, c.r1, c.g1, c.b0) - m(p, c.r1, c.g0, c.b0) - m(p, c.r0, c.g1, c.b0)
-                        + m(p, c.r0, c.g0, c.b0))
-            }
-            Direction::Red => {
-                m(c.a1, p, c.g1, c.b1) - m(c.a1, p, c.g0, c.b1) - m(c.a0, p, c.g1, c.b1)
-                    + m(c.a0, p, c.g0, c.b1)
-                    - (m(c.a1, p, c.g1, c.b0) - m(c.a1, p, c.g0, c.b0) - m(c.a0, p, c.g1, c.b0)
-                        + m(c.a0, p, c.g0, c.b0))
-            }
-            Direction::Green => {
-                m(c.a1, c.r1, p, c.b1) - m(c.a1, c.r0, p, c.b1) - m(c.a0, c.r1, p, c.b1)
-                    + m(c.a0, c.r0, p, c.b1)
-                    - (m(c.a1, c.r1, p, c.b0) - m(c.a1, c.r0, p, c.b0) - m(c.a0, c.r1, p, c.b0)
-                        + m(c.a0, c.r0, p, c.b0))
-            }
-            Direction::Blue => {
-                m(c.a1, c.r1, c.g1, p) - m(c.a1, c.r1, c.g0, p) - m(c.a1, c.r0, c.g1, p)
-                    + m(c.a1, c.r0, c.g0, p)
-                    - (m(c.a0, c.r1, c.g1, p) - m(c.a0, c.r1, c.g0, p) - m(c.a0, c.r0, c.g1, p)
-                        + m(c.a0, c.r0, c.g0, p))
-            }
+    /// Computes the 8-corner 3D face sum for all 6 moments at coordinate `p`
+    /// along `direction`. Negating the result gives image-q `_bottom`
+    /// bit-for-bit identically.
+    #[inline(never)]
+    fn face_raw(&self, c: &Cube, direction: Direction, p: usize) -> [f64; 6] {
+        let bounds = [(c.a0, c.a1), (c.r0, c.r1), (c.g0, c.g1), (c.b0, c.b1)];
+        let (fixed, ax0, ax1, ax2) = match direction {
+            Direction::Alpha => (0, 3, 1, 2),
+            Direction::Red => (1, 3, 0, 2),
+            Direction::Green => (2, 3, 0, 1),
+            Direction::Blue => (3, 0, 1, 2),
         };
-        f64::from(to_int32(result))
+        let get = |i0: bool, i1: bool, i2: bool| -> [f64; 6] {
+            let mut coord = [0usize; 4];
+            coord[fixed] = p;
+            coord[ax0] = if i0 { bounds[ax0].1 } else { bounds[ax0].0 };
+            coord[ax1] = if i1 { bounds[ax1].1 } else { bounds[ax1].0 };
+            coord[ax2] = if i2 { bounds[ax2].1 } else { bounds[ax2].0 };
+            self.cell(coord[0], coord[1], coord[2], coord[3])
+        };
+        let c0 = get(true, true, true);
+        let c1 = get(true, true, false);
+        let c2 = get(true, false, true);
+        let c3 = get(true, false, false);
+        let c4 = get(false, true, true);
+        let c5 = get(false, true, false);
+        let c6 = get(false, false, true);
+        let c7 = get(false, false, false);
+        std::array::from_fn(|k| (c0[k] - c1[k] - c2[k] + c3[k]) - (c4[k] - c5[k] - c6[k] + c7[k]))
     }
 
-    /// image-q `_bottom`, with the `| 0` of `_maximize`.
-    fn bottom(&self, c: &Cube, direction: Direction, k: usize) -> f64 {
-        let m = |a, r, g, b| self.at(a, r, g, b, k);
-        let result = match direction {
-            Direction::Alpha => {
-                -m(c.a0, c.r1, c.g1, c.b1) + m(c.a0, c.r1, c.g0, c.b1) + m(c.a0, c.r0, c.g1, c.b1)
-                    - m(c.a0, c.r0, c.g0, c.b1)
-                    - (-m(c.a0, c.r1, c.g1, c.b0)
-                        + m(c.a0, c.r1, c.g0, c.b0)
-                        + m(c.a0, c.r0, c.g1, c.b0)
-                        - m(c.a0, c.r0, c.g0, c.b0))
-            }
-            Direction::Red => {
-                -m(c.a1, c.r0, c.g1, c.b1) + m(c.a1, c.r0, c.g0, c.b1) + m(c.a0, c.r0, c.g1, c.b1)
-                    - m(c.a0, c.r0, c.g0, c.b1)
-                    - (-m(c.a1, c.r0, c.g1, c.b0)
-                        + m(c.a1, c.r0, c.g0, c.b0)
-                        + m(c.a0, c.r0, c.g1, c.b0)
-                        - m(c.a0, c.r0, c.g0, c.b0))
-            }
-            Direction::Green => {
-                -m(c.a1, c.r1, c.g0, c.b1) + m(c.a1, c.r0, c.g0, c.b1) + m(c.a0, c.r1, c.g0, c.b1)
-                    - m(c.a0, c.r0, c.g0, c.b1)
-                    - (-m(c.a1, c.r1, c.g0, c.b0)
-                        + m(c.a1, c.r0, c.g0, c.b0)
-                        + m(c.a0, c.r1, c.g0, c.b0)
-                        - m(c.a0, c.r0, c.g0, c.b0))
-            }
-            Direction::Blue => {
-                -m(c.a1, c.r1, c.g1, c.b0) + m(c.a1, c.r1, c.g0, c.b0) + m(c.a1, c.r0, c.g1, c.b0)
-                    - m(c.a1, c.r0, c.g0, c.b0)
-                    - (-m(c.a0, c.r1, c.g1, c.b0)
-                        + m(c.a0, c.r1, c.g0, c.b0)
-                        + m(c.a0, c.r0, c.g1, c.b0)
-                        - m(c.a0, c.r0, c.g0, c.b0))
-            }
-        };
-        f64::from(to_int32(result))
+    /// image-q `_top` (or `_bottom` when `negate` is true) for
+    /// `[RED, GREEN, BLUE, ALPHA, WEIGHT]`.
+    #[inline(never)]
+    fn face(&self, c: &Cube, direction: Direction, p: usize, negate: bool) -> [f64; 5] {
+        let raw = self.face_raw(c, direction, p);
+        let mut out = [0.0; 5];
+        for (i, k) in [RED, GREEN, BLUE, ALPHA, WEIGHT].into_iter().enumerate() {
+            let val = if negate { -raw[k] } else { raw[k] };
+            out[i] = f64::from(to_int32(val));
+        }
+        out
+    }
+
+    /// image-q `_volumeFloat` for all 6 moments at once.
+    #[inline(never)]
+    fn volume_float_all(&self, c: &Cube) -> [f64; 6] {
+        let hi = self.face_raw(c, Direction::Blue, c.b1);
+        let lo = self.face_raw(c, Direction::Blue, c.b0);
+        std::array::from_fn(|k| hi[k] - lo[k])
+    }
+
+    /// image-q `_volume` for `[RED, GREEN, BLUE, ALPHA, WEIGHT]`.
+    fn volume_five(&self, c: &Cube) -> [f64; 5] {
+        let raw = self.volume_float_all(c);
+        [RED, GREEN, BLUE, ALPHA, WEIGHT].map(|k| f64::from(to_int32(raw[k])))
     }
 
     /// image-q `_calculateVariance`.
     fn variance(&self, c: &Cube) -> f64 {
-        let red = self.volume(c, RED);
-        let green = self.volume(c, GREEN);
-        let blue = self.volume(c, BLUE);
-        let alpha = self.volume(c, ALPHA);
-        let moment = self.volume_float(c, SQUARES);
-        let weight = self.volume(c, WEIGHT);
+        let raw = self.volume_float_all(c);
+        let red = f64::from(to_int32(raw[RED]));
+        let green = f64::from(to_int32(raw[GREEN]));
+        let blue = f64::from(to_int32(raw[BLUE]));
+        let alpha = f64::from(to_int32(raw[ALPHA]));
+        let moment = raw[SQUARES];
+        let weight = f64::from(to_int32(raw[WEIGHT]));
         let distance = red * red + green * green + blue * blue + alpha * alpha;
         moment - distance / weight
     }
 
     /// image-q `_maximize`. Returns the maximum and the cut position.
+    #[inline(never)]
     fn maximize(
         &self,
         c: &Cube,
@@ -179,16 +145,22 @@ impl Moments {
         last: usize,
         whole: [f64; 5],
     ) -> (f64, Option<usize>) {
-        let bottom: [f64; 5] =
-            [RED, GREEN, BLUE, ALPHA, WEIGHT].map(|k| self.bottom(c, direction, k));
+        let lo = match direction {
+            Direction::Alpha => c.a0,
+            Direction::Red => c.r0,
+            Direction::Green => c.g0,
+            Direction::Blue => c.b0,
+        };
+        let bottom = self.face(c, direction, lo, true);
         let mut result = 0.0;
         let mut cut = None;
         for position in first..last {
-            let mut half: [f64; 5] = [0.0; 5];
-            for (i, k) in [RED, GREEN, BLUE, ALPHA, WEIGHT].into_iter().enumerate() {
-                half[i] = bottom[i] + self.top(c, direction, position, k);
-            }
-            let [mut hr, mut hg, mut hb, mut ha, mut hw] = half;
+            let top = self.face(c, direction, position, false);
+            let mut hr = bottom[0] + top[0];
+            let mut hg = bottom[1] + top[1];
+            let mut hb = bottom[2] + top[2];
+            let mut ha = bottom[3] + top[3];
+            let mut hw = bottom[4] + top[4];
             if hw != 0.0 {
                 let mut distance = hr * hr + hg * hg + hb * hb + ha * ha;
                 let mut temp = distance / hw;
@@ -231,21 +203,25 @@ impl Wu {
     /// image-q `_cut`. Cuts `first` and writes the other part to `second`.
     fn cut(&self, first: &mut Cube, second: &mut Cube) -> bool {
         let m = &self.moments;
-        let whole = [RED, GREEN, BLUE, ALPHA, WEIGHT].map(|k| m.volume(first, k));
-        let red = m.maximize(first, Direction::Red, first.r0 + 1, first.r1, whole);
-        let green = m.maximize(first, Direction::Green, first.g0 + 1, first.g1, whole);
-        let blue = m.maximize(first, Direction::Blue, first.b0 + 1, first.b1, whole);
-        let alpha = m.maximize(first, Direction::Alpha, first.a0 + 1, first.a1, whole);
-
-        let (direction, position) = if alpha.0 >= red.0 && alpha.0 >= green.0 && alpha.0 >= blue.0 {
-            (Direction::Alpha, alpha.1)
-        } else if red.0 >= alpha.0 && red.0 >= green.0 && red.0 >= blue.0 {
-            (Direction::Red, red.1)
-        } else if green.0 >= alpha.0 && green.0 >= red.0 && green.0 >= blue.0 {
-            (Direction::Green, green.1)
-        } else {
-            (Direction::Blue, blue.1)
-        };
+        let whole = m.volume_five(first);
+        // Tie-breaking order: Alpha >= Red >= Green >= Blue.
+        let dirs = [
+            (Direction::Alpha, first.a0 + 1, first.a1),
+            (Direction::Red, first.r0 + 1, first.r1),
+            (Direction::Green, first.g0 + 1, first.g1),
+            (Direction::Blue, first.b0 + 1, first.b1),
+        ];
+        let mut best_score = -1.0;
+        let mut direction = Direction::Alpha;
+        let mut position = None;
+        for (dir, lo, hi) in dirs {
+            let (score, cut) = m.maximize(first, dir, lo, hi, whole);
+            if score > best_score {
+                best_score = score;
+                direction = dir;
+                position = cut;
+            }
+        }
         // Without a position, the alpha direction cannot cut. The other
         // directions always have one: they win only with a maximum greater
         // than the alpha maximum, which is at least 0, and a maximum greater
@@ -409,10 +385,9 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
     let lookups: Vec<[f64; 4]> = cubes[..colors]
         .iter()
         .map(|cube| {
-            let weight = wu.moments.volume(cube, WEIGHT);
+            let [r, g, b, a, weight] = wu.moments.volume_five(cube);
             if weight > 0.0 {
-                [RED, GREEN, BLUE, ALPHA]
-                    .map(|k| f64::from(to_int32(wu.moments.volume(cube, k) / weight)))
+                [r, g, b, a].map(|v| f64::from(to_int32(v / weight)))
             } else {
                 [0.0; 4]
             }

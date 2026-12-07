@@ -11,11 +11,10 @@
 //! also its numeric place), and the stable sort by count keeps that order
 //! for equal counts.
 
-use std::collections::{HashMap, HashSet};
-
 use super::imageq_sort::{HUE_GROUPS, finish, hue_group, pack, rgb2hsl, unpack};
 use super::{BuildInput, RgbQuantHistogram};
 use crate::error::ImageError;
+use crate::map::U64Map;
 use crate::palette::color::{Color, PaletteColor};
 use crate::palette::distance::ColorDistance;
 use crate::palette::sample::Sample;
@@ -82,6 +81,7 @@ fn reduce(idxi32: &[u32], colors: usize, input: &BuildInput<'_>) -> Vec<Color> {
                 Some(grid) => {
                     grid.candidates(i, &pxi, &used, &mut candidates);
                     for &j in &candidates {
+                        let j = j as usize;
                         if used[j] {
                             test(j, &mut used);
                         }
@@ -105,9 +105,14 @@ fn reduce(idxi32: &[u32], colors: usize, input: &BuildInput<'_>) -> Vec<Color> {
     // Add back the removed colors of the last pass with the largest
     // distances.
     if pal_len < colors {
-        removed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        for &(index, _) in removed.iter().take(colors - pal_len) {
-            used[index] = true;
+        let mut order: Vec<(u64, u32)> = removed
+            .iter()
+            .enumerate()
+            .map(|(pos, &(_, dist))| (!dist.to_bits(), pos as u32))
+            .collect();
+        order.sort_unstable();
+        for &(_, pos) in order.iter().take(colors - pal_len) {
+            used[removed[pos as usize].0] = true;
         }
     }
     // Remove the unused colors: each is replaced by the last color.
@@ -137,10 +142,10 @@ struct Grid {
     /// The cell size of each channel, or 0 for a channel that the grid does
     /// not split.
     size: [u32; 4],
-    /// The index range in `indices` of each cell.
-    cells: HashMap<u64, (usize, usize)>,
+    /// Packed `(start << 32) | end` index range in `indices` of each cell.
+    cells: U64Map,
     /// The indices of the used colors, sorted by cell.
-    indices: Vec<usize>,
+    indices: Vec<u32>,
 }
 
 impl Grid {
@@ -153,15 +158,7 @@ impl Grid {
         distance: ColorDistance,
         max_distance: f64,
     ) -> Option<Self> {
-        let (k, euclidean): ([f64; 4], bool) = match distance {
-            ColorDistance::Euclidean => ([1.0; 4], true),
-            ColorDistance::EuclideanBt709 => ([0.2126, 0.7152, 0.0722, 1.0], true),
-            ColorDistance::EuclideanBt709NoAlpha => ([0.2126, 0.7152, 0.0722, 0.0], true),
-            ColorDistance::Manhattan => ([1.0; 4], false),
-            ColorDistance::ManhattanBt709 => ([0.2126, 0.7152, 0.0722, 1.0], false),
-            ColorDistance::ManhattanNommyde => ([0.4984, 0.8625, 0.2979, 1.0], false),
-            _ => return None,
-        };
+        let (k, euclidean) = distance.weights()?;
         let mut size = [0u32; 4];
         for (size, &k) in size.iter_mut().zip(&k) {
             if k <= 0.0 {
@@ -176,18 +173,18 @@ impl Grid {
         if size == [0; 4] {
             return None;
         }
-        let mut keyed: Vec<(u64, usize)> = points
+        let mut keyed: Vec<(u64, u32)> = points
             .iter()
             .enumerate()
             .filter(|&(i, _)| used[i])
-            .map(|(i, p)| (Self::key(Self::cell(&size, p)), i))
+            .map(|(i, p)| (Self::key(Self::cell(&size, p)), i as u32))
             .collect();
         keyed.sort_unstable();
-        let mut cells = HashMap::new();
+        let mut cells = U64Map::new();
         let mut start = 0;
         for end in 1..=keyed.len() {
             if end == keyed.len() || keyed[end].0 != keyed[start].0 {
-                cells.insert(keyed[start].0, (start, end));
+                cells.insert(keyed[start].0, ((start as u64) << 32) | (end as u64));
                 start = end;
             }
         }
@@ -212,7 +209,7 @@ impl Grid {
 
     /// Writes the indices after `i` of the used colors in the cell of `p`
     /// and in the adjacent cells to `out`, in ascending order.
-    fn candidates(&self, i: usize, p: &[f64; 4], used: &[bool], out: &mut Vec<usize>) {
+    fn candidates(&self, i: usize, p: &[f64; 4], used: &[bool], out: &mut Vec<u32>) {
         out.clear();
         let base = Self::cell(&self.size, p);
         // Each channel that the grid splits has the offsets -1, 0, and 1.
@@ -225,12 +222,14 @@ impl Grid {
                 valid &= value >= 0;
                 cell[c] = value.max(0) as u32;
             }
-            if valid && let Some(&(start, end)) = self.cells.get(&Self::key(cell)) {
+            if valid && let Some(range) = self.cells.get(Self::key(cell)) {
+                let start = (range >> 32) as usize;
+                let end = (range & 0xffff_ffff) as usize;
                 out.extend(
                     self.indices[start..end]
                         .iter()
                         .copied()
-                        .filter(|&j| j > i && used[j]),
+                        .filter(|&j| (j as usize) > i && used[j as usize]),
                 );
             }
             // The next combination of offsets.
@@ -299,11 +298,11 @@ impl HueStatistics {
         self.cols[group].push(i32);
     }
 
-    fn inject_into_dictionary(&self, histogram: &mut HashMap<u32, u64>) {
+    fn inject_into_dictionary(&self, histogram: &mut U64Map) {
         for (num, cols) in self.num.iter().zip(&self.cols) {
             if *num <= self.min_cols {
                 for &col in cols {
-                    *histogram.entry(col).or_insert(0) += 1;
+                    *histogram.entry_or_insert(u64::from(col), 0) += 1;
                 }
             }
         }
@@ -314,11 +313,11 @@ impl HueStatistics {
     /// color is added unless it was injected before, even when the array
     /// has it as a string.
     fn inject_into_array(&self, array: &mut Vec<u32>) {
-        let mut injected = HashSet::new();
+        let mut injected = U64Map::new();
         for (num, cols) in self.num.iter().zip(&self.cols) {
             if *num <= self.min_cols {
                 for &col in cols {
-                    if injected.insert(col) {
+                    if injected.insert(u64::from(col), 0).is_none() {
                         array.push(col);
                     }
                 }
@@ -331,7 +330,7 @@ impl HueStatistics {
 struct ColorHistogram {
     method: RgbQuantHistogram,
     hue_stats: HueStatistics,
-    histogram: HashMap<u32, u64>,
+    histogram: U64Map,
     init_colors: usize,
 }
 
@@ -342,7 +341,7 @@ impl ColorHistogram {
         Self {
             method,
             hue_stats: HueStatistics::new(min_hue_cols),
-            histogram: HashMap::new(),
+            histogram: U64Map::new(),
             init_colors: min_hue_cols as usize,
         }
     }
@@ -353,7 +352,7 @@ impl ColorHistogram {
                 for &pixel in &image.pixels {
                     let col = pack(pixel);
                     self.hue_stats.check(col);
-                    *self.histogram.entry(col).or_insert(0) += 1;
+                    *self.histogram.entry_or_insert(u64::from(col), 0) += 1;
                 }
             }
             RgbQuantHistogram::MinPop => self.color_stats_2d(image),
@@ -367,7 +366,7 @@ impl ColorHistogram {
         let width = image.width;
         let height = image.height;
         let area = f64::from(BOX_SIZE * BOX_SIZE);
-        let mut local: HashMap<u32, u64> = HashMap::new();
+        let mut local = U64Map::new();
         for (x, y, w, h) in boxes(width, height) {
             let mut effc = ((f64::from(w) * f64::from(h)) / area).round() * BOX_PIXELS;
             if effc < 2.0 {
@@ -381,16 +380,17 @@ impl ColorHistogram {
                         continue;
                     };
                     let col = pack(pixel);
+                    let key = u64::from(col);
                     self.hue_stats.check(col);
-                    if let Some(count) = self.histogram.get_mut(&col) {
+                    if let Some(count) = self.histogram.get_mut(key) {
                         *count += 1;
-                    } else if let Some(count) = local.get_mut(&col) {
+                    } else if let Some(count) = local.get_mut(key) {
                         *count += 1;
                         if *count as f64 >= effc {
-                            self.histogram.insert(col, *count);
+                            self.histogram.insert(key, *count);
                         }
                     } else {
-                        local.insert(col, 1);
+                        local.insert(key, 1);
                     }
                 }
             }
@@ -400,22 +400,27 @@ impl ColorHistogram {
 
     /// `getImportanceSortedColorsIDXI32`.
     fn importance_sorted_colors(&self) -> Vec<u32> {
-        let mut sorted: Vec<(u32, u64)> = self.histogram.iter().map(|(&k, &v)| (k, v)).collect();
-        // Descending count, then the key order of `Object.keys`.
-        sorted.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        // Descending count (`!v`), then ascending key (`k as u32`).
+        let mut sorted: Vec<(u64, u32)> = Vec::with_capacity(self.histogram.len());
+        for &(k, v) in self.histogram.entries() {
+            if k != U64Map::EMPTY {
+                sorted.push((!v, k as u32));
+            }
+        }
+        sorted.sort_unstable();
         if sorted.is_empty() {
             return Vec::new();
         }
         match self.method {
-            RgbQuantHistogram::MinPop => sorted.into_iter().map(|(k, _)| k).collect(),
+            RgbQuantHistogram::MinPop => sorted.into_iter().map(|(_, k)| k).collect(),
             RgbQuantHistogram::TopPop => {
                 let limit = sorted.len().min(self.init_colors);
-                let freq = sorted[limit.max(1) - 1].1;
+                let inv_freq = sorted[limit.max(1) - 1].0;
                 let mut end = limit;
-                while end < sorted.len() && sorted[end].1 == freq {
+                while end < sorted.len() && sorted[end].0 == inv_freq {
                     end += 1;
                 }
-                let mut idxi32: Vec<u32> = sorted[..end].iter().map(|&(k, _)| k).collect();
+                let mut idxi32: Vec<u32> = sorted[..end].iter().map(|&(_, k)| k).collect();
                 self.hue_stats.inject_into_array(&mut idxi32);
                 idxi32
             }

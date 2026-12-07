@@ -8,7 +8,7 @@
 //! The pixels that the palette functions sample.
 
 use super::color::Color;
-use crate::error::ImageError;
+use crate::error::{ImageError, format_f64};
 use crate::raw::{RawImageRef, Rect};
 use crate::transform::jimp::{self, js_round};
 
@@ -143,6 +143,7 @@ impl Sample {
     }
 
     /// Returns the pixels of a raw image.
+    #[inline(never)]
     pub fn from_image(image: RawImageRef<'_>) -> Self {
         Self {
             width: image.width(),
@@ -160,11 +161,12 @@ impl Sample {
 
 impl SampleOptions {
     /// Checks the values of the options that do not depend on the image.
+    #[inline(never)]
     pub(crate) fn validate(&self) -> Result<(), ImageError> {
         if !self.downscale.is_finite() {
             return Err(ImageError::invalid_argument(format!(
                 "downscale must be a finite number, not {}",
-                self.downscale
+                format_f64(self.downscale)
             )));
         }
         validate_posterize(&self.posterize)?;
@@ -182,7 +184,7 @@ impl SampleOptions {
         if !(0.0..=1.0).contains(&self.min_saturation) {
             return Err(ImageError::invalid_argument(format!(
                 "minSaturation must be from 0 to 1, not {}",
-                self.min_saturation
+                format_f64(self.min_saturation)
             )));
         }
         if let Some(Region::Fraction(rect)) = self.region {
@@ -193,6 +195,7 @@ impl SampleOptions {
 }
 
 /// Checks the steps of `posterize`: each must be 1 or more.
+#[inline(never)]
 pub(crate) fn validate_posterize(posterize: &Posterize) -> Result<(), ImageError> {
     for (name, step) in [("rgb", posterize.rgb), ("alpha", posterize.alpha)] {
         if step < 1 {
@@ -205,16 +208,19 @@ pub(crate) fn validate_posterize(posterize: &Posterize) -> Result<(), ImageError
 }
 
 /// colorthief `checkFraction`.
+#[inline(never)]
 fn check_fraction(value: f64, name: &str) -> Result<f64, ImageError> {
     if !value.is_finite() {
         return Err(ImageError::invalid_argument(format!(
-            "regionFraction.{name} must be a finite number between 0 and 1, not {value}"
+            "regionFraction.{name} must be a finite number between 0 and 1, not {}",
+            format_f64(value)
         )));
     }
     if !(0.0..=1.0).contains(&value) {
         return Err(ImageError::invalid_argument(format!(
-            "regionFraction.{name} must be between 0 and 1, not {value}; the values are \
-             fractions of the image size, not pixels"
+            "regionFraction.{name} must be between 0 and 1, not {}; the values are \
+             fractions of the image size, not pixels",
+            format_f64(value)
         )));
     }
     Ok(value)
@@ -222,6 +228,7 @@ fn check_fraction(value: f64, name: &str) -> Result<f64, ImageError> {
 
 /// colorthief `validateRegion`: checks the rectangle and clamps it to the
 /// image.
+#[inline(never)]
 fn validate_fraction(rect: FractionRect) -> Result<FractionRect, ImageError> {
     let x = check_fraction(rect.x, "x")?;
     let y = check_fraction(rect.y, "y")?;
@@ -230,14 +237,18 @@ fn validate_fraction(rect: FractionRect) -> Result<FractionRect, ImageError> {
     if width <= 0.0 || height <= 0.0 {
         return Err(ImageError::invalid_argument(format!(
             "regionFraction.width and regionFraction.height must be greater than 0, not \
-             {width} and {height}"
+             {} and {}",
+            format_f64(width),
+            format_f64(height)
         )));
     }
     let clamped_width = width.min(1.0 - x);
     let clamped_height = height.min(1.0 - y);
     if clamped_width <= 0.0 || clamped_height <= 0.0 {
         return Err(ImageError::invalid_argument(format!(
-            "regionFraction is outside the image: x={x}, y={y} leaves no area to sample"
+            "regionFraction is outside the image: x={}, y={} leaves no area to sample",
+            format_f64(x),
+            format_f64(y)
         )));
     }
     Ok(FractionRect {
@@ -407,6 +418,7 @@ fn round_step(value: u8, step: u8) -> u8 {
 /// The posterize step is gifenc `prequantize`, clamped to 255: first the
 /// alpha step, then `one_bit_alpha`, then the steps of r, g, and b. A step of
 /// 0 acts as 1; [`validate_posterize`] rejects it.
+#[inline(never)]
 pub(crate) fn posterize_and_clear(
     pixels: &mut [Color],
     posterize: &Posterize,

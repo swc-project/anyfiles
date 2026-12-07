@@ -5,7 +5,7 @@
 //! The default swatch generator of node-vibrant 4.0.4.
 
 use super::{Swatch, SwatchSource, SwatchTargets, Swatches};
-use crate::error::ImageError;
+use crate::error::{ImageError, format_f64};
 
 /// The default targets of node-vibrant 4.
 pub(crate) const DEFAULT_TARGETS: SwatchTargets = SwatchTargets {
@@ -45,7 +45,10 @@ struct Entry {
 
 impl Entry {
     /// `new Swatch(rgb, 0)` for a derived role.
-    fn derived(rgb: [f64; 3]) -> Self {
+    #[inline(never)]
+    fn derived_with_lightness(source: &Entry, l: f64) -> Self {
+        let [h, s, _] = source.hsl;
+        let rgb = hsl_to_rgb(h, s, l);
         Self {
             rgb,
             hsl: rgb_to_hsl(rgb[0], rgb[1], rgb[2]),
@@ -55,14 +58,11 @@ impl Entry {
     }
 }
 
-/// Selects the swatches as the node-vibrant generator.
-pub(crate) fn select(
-    palette: &[SwatchSource],
-    targets: &SwatchTargets,
-) -> Result<Swatches, ImageError> {
-    validate(palette)?;
+/// Selects the swatches as the node-vibrant generator (caller must validate).
+#[inline(never)]
+pub(crate) fn select_validated(palette: &[SwatchSource], targets: &SwatchTargets) -> Swatches {
     if palette.is_empty() {
-        return Ok(Swatches::default());
+        return Swatches::default();
     }
 
     let entries: Vec<Entry> = palette
@@ -91,23 +91,35 @@ pub(crate) fn select(
     let total = palette
         .iter()
         .fold(0.0_f64, |sum, source| sum + source.population);
-    Ok(roles.map(|role| role.map(|entry| to_swatch(&entry, total))))
+    roles.map(|role| role.map(|entry| to_swatch(&entry, total)))
+}
+
+/// Selects the swatches as the node-vibrant generator.
+#[cfg(test)]
+pub(crate) fn select(
+    palette: &[SwatchSource],
+    targets: &SwatchTargets,
+) -> Result<Swatches, ImageError> {
+    validate(palette)?;
+    Ok(select_validated(palette, targets))
 }
 
 /// Checks the rules of `SwatchSource`.
+#[inline(never)]
 pub(crate) fn validate(palette: &[SwatchSource]) -> Result<(), ImageError> {
     for (index, source) in palette.iter().enumerate() {
         for (name, value) in [("r", source.r), ("g", source.g), ("b", source.b)] {
             if !(value.is_finite() && (0.0..=255.0).contains(&value)) {
                 return Err(ImageError::invalid_argument(format!(
-                    "palette[{index}].{name} must be a finite number from 0 to 255, got {value}"
+                    "palette[{index}].{name} must be a finite number from 0 to 255, got {}",
+                    format_f64(value)
                 )));
             }
         }
         if !(source.population.is_finite() && source.population >= 0.0) {
             return Err(ImageError::invalid_argument(format!(
                 "palette[{index}].population must be a finite number of 0 or more, got {}",
-                source.population
+                format_f64(source.population)
             )));
         }
     }
@@ -181,40 +193,69 @@ fn generate_variation_colors(
         ),
     ];
     for (role, target_luma, min_luma, max_luma, target_sat, min_sat, max_sat) in order {
-        let mut best: Option<(usize, f64)> = None;
-        for (index, entry) in entries.iter().enumerate() {
-            let [_, s, l] = entry.hsl;
-            if s >= min_sat
-                && s <= max_sat
-                && l >= min_luma
-                && l <= max_luma
-                && !selected.contains(&Some(index))
-            {
-                let value = comparison_value(
-                    s,
-                    target_sat,
-                    l,
-                    target_luma,
-                    entry.population,
-                    max_population,
-                    t,
-                );
-                // `max === null || value > maxValue`: a NaN never replaces a
-                // color, and a NaN first color stays.
-                let replace = match best {
-                    None => true,
-                    Some((_, max_value)) => value > max_value,
-                };
-                if replace {
-                    best = Some((index, value));
-                }
-            }
-        }
+        let best = pick_variation(
+            entries,
+            &selected,
+            max_population,
+            target_luma,
+            min_luma,
+            max_luma,
+            target_sat,
+            min_sat,
+            max_sat,
+            t,
+        );
         if let Some(slot) = selected.get_mut(role) {
-            *slot = best.map(|(index, _)| index);
+            *slot = best;
         }
     }
     selected
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn pick_variation(
+    entries: &[Entry],
+    selected: &[Option<usize>; 6],
+    max_population: f64,
+    target_luma: f64,
+    min_luma: f64,
+    max_luma: f64,
+    target_sat: f64,
+    min_sat: f64,
+    max_sat: f64,
+    t: &SwatchTargets,
+) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (index, entry) in entries.iter().enumerate() {
+        let [_, s, l] = entry.hsl;
+        if s >= min_sat
+            && s <= max_sat
+            && l >= min_luma
+            && l <= max_luma
+            && !selected.contains(&Some(index))
+        {
+            let value = comparison_value(
+                s,
+                target_sat,
+                l,
+                target_luma,
+                entry.population,
+                max_population,
+                t,
+            );
+            // `max === null || value > maxValue`: a NaN never replaces a
+            // color, and a NaN first color stays.
+            let replace = match best {
+                None => true,
+                Some((_, max_value)) => value > max_value,
+            };
+            if replace {
+                best = Some((index, value));
+            }
+        }
+    }
+    best.map(|(index, _)| index)
 }
 
 /// `_createComparisonValue`.
@@ -269,60 +310,66 @@ fn generate_empty_swatches(roles: &mut [Option<Entry>; 6], t: &SwatchTargets) {
         dark_muted,
         light_muted,
     ] = roles;
-    let with_lightness = |entry: &Entry, l: f64| {
-        let [h, s, _] = entry.hsl;
-        Entry::derived(hsl_to_rgb(h, s, l))
-    };
 
     if vibrant.is_none() && dark_vibrant.is_none() && light_vibrant.is_none() {
         if dark_vibrant.is_none()
             && let Some(source) = dark_muted
         {
-            *dark_vibrant = Some(with_lightness(source, t.target_dark_luma));
+            *dark_vibrant = Some(Entry::derived_with_lightness(source, t.target_dark_luma));
         }
         // node-vibrant checks LightVibrant but writes DarkVibrant with
         // `targetDarkLuma`, so this replaces the DarkVibrant above.
         if light_vibrant.is_none()
             && let Some(source) = light_muted
         {
-            *dark_vibrant = Some(with_lightness(source, t.target_dark_luma));
+            *dark_vibrant = Some(Entry::derived_with_lightness(source, t.target_dark_luma));
         }
     }
     if vibrant.is_none() {
         if let Some(source) = dark_vibrant {
-            *vibrant = Some(with_lightness(source, t.target_normal_luma));
+            *vibrant = Some(Entry::derived_with_lightness(source, t.target_normal_luma));
         } else if let Some(source) = light_vibrant {
-            *vibrant = Some(with_lightness(source, t.target_normal_luma));
+            *vibrant = Some(Entry::derived_with_lightness(source, t.target_normal_luma));
         }
     }
     if dark_vibrant.is_none()
         && let Some(source) = vibrant
     {
-        *dark_vibrant = Some(with_lightness(source, t.target_dark_luma));
+        *dark_vibrant = Some(Entry::derived_with_lightness(source, t.target_dark_luma));
     }
     if light_vibrant.is_none()
         && let Some(source) = vibrant
     {
-        *light_vibrant = Some(with_lightness(source, t.target_light_luma));
+        *light_vibrant = Some(Entry::derived_with_lightness(source, t.target_light_luma));
     }
     if muted.is_none()
         && let Some(source) = vibrant
     {
-        *muted = Some(with_lightness(source, t.target_mutes_saturation));
+        *muted = Some(Entry::derived_with_lightness(
+            source,
+            t.target_mutes_saturation,
+        ));
     }
     if dark_muted.is_none()
         && let Some(source) = dark_vibrant
     {
-        *dark_muted = Some(with_lightness(source, t.target_mutes_saturation));
+        *dark_muted = Some(Entry::derived_with_lightness(
+            source,
+            t.target_mutes_saturation,
+        ));
     }
     if light_muted.is_none()
         && let Some(source) = light_vibrant
     {
-        *light_muted = Some(with_lightness(source, t.target_mutes_saturation));
+        *light_muted = Some(Entry::derived_with_lightness(
+            source,
+            t.target_mutes_saturation,
+        ));
     }
 }
 
 /// Builds the public swatch of an entry.
+#[inline(never)]
 fn to_swatch(entry: &Entry, total: f64) -> Swatch {
     let [r, g, b] = entry.rgb;
     let [h, s, l] = entry.hsl;
@@ -378,6 +425,7 @@ fn js_min(a: f64, b: f64) -> f64 {
 }
 
 /// `rgbToHsl` of `@vibrant/color`, with the hue from 0 to 1.
+#[inline(never)]
 fn rgb_to_hsl(r: f64, g: f64, b: f64) -> [f64; 3] {
     let r = r / 255.0;
     let g = g / 255.0;
@@ -410,6 +458,7 @@ fn rgb_to_hsl(r: f64, g: f64, b: f64) -> [f64; 3] {
 
 /// `hslToRgb` of `@vibrant/color`, with the hue from 0 to 1. The channels are
 /// from 0 to 255 and not rounded.
+#[inline(never)]
 fn hsl_to_rgb(h: f64, s: f64, l: f64) -> [f64; 3] {
     let (r, g, b);
     if s == 0.0 {

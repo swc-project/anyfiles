@@ -106,7 +106,7 @@ pub(crate) fn kmeans(
     if palette.is_empty() {
         return Vec::new();
     }
-    let distinct = Distinct::rgb(samples.iter(), false);
+    let distinct = Distinct::from_slices(&[samples], false, false);
     let mut mapping = kmeans::map_from_first(palette, &distinct.colors);
     if kmeans == 0 {
         return kmeans::populations(palette.len(), &mapping, &distinct.counts);
@@ -149,22 +149,14 @@ fn run(
         // Pillow sets alpha 255 for RGB. For RGBA, it gives each alpha-0
         // pixel the r, g, and b of the first alpha-0 pixel.
         let transparent = pixels().find(|p| p.a == 0).copied();
-        let prepared = || {
-            pixels().map(move |&p| match (alpha, transparent) {
-                (false, _) => p.opaque(),
-                (true, Some(t)) if p.a == 0 => Color::new(t.r, t.g, t.b, 0),
-                (true, _) => p,
-            })
-        };
-        let palette = octree::octree(prepared, colors, alpha, |index| {
-            if let Some(slot) = populations.get_mut(index as usize) {
-                *slot += 1;
-            }
-            if keep_index {
-                // The index is below 256: Pillow stores it as `UINT8`.
-                indices.push(index as u8);
-            }
-        });
+        let palette = octree::octree(
+            images,
+            transparent,
+            colors,
+            alpha,
+            &mut populations,
+            keep_index.then_some(&mut indices),
+        );
         let palette = palette
             .into_iter()
             .zip(populations)
@@ -174,7 +166,7 @@ fn run(
     }
 
     // Median cut and maximum coverage read r, g, and b (Pillow mode RGB).
-    let distinct = Distinct::rgb(pixels(), keep_index);
+    let distinct = Distinct::from_slices(images, false, keep_index);
     let (mut palette, mut mapping) = match method {
         Method::MedianCut => median_cut::median_cut(&distinct, n_pixels, colors),
         _ => max_coverage::max_coverage(&distinct, first.opaque(), n_pixels, colors),

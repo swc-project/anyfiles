@@ -19,30 +19,16 @@
 
 use crate::error::ImageError;
 
-/// A value of a buffer that the resizer reads: a `Uint8Array` or a
-/// `Float32Array` element.
-trait Value: Copy {
-    fn to_f64(self) -> f64;
-}
-
-impl Value for u8 {
-    #[inline]
-    fn to_f64(self) -> f64 {
-        f64::from(self)
-    }
-}
-
-impl Value for f32 {
-    #[inline]
-    fn to_f64(self) -> f64 {
-        f64::from(self)
-    }
-}
-
-/// Reads `buffer[index]`, or NaN (JavaScript `undefined`) past the end.
+/// Reads `buffer[index]` as `f64`, or NaN (JavaScript `undefined`) past the end.
 #[inline]
-fn read<T: Value>(buffer: &[T], index: usize) -> f64 {
-    buffer.get(index).map_or(f64::NAN, |value| value.to_f64())
+fn read_u8(buffer: &[u8], index: usize) -> f64 {
+    buffer.get(index).map_or(f64::NAN, |&v| f64::from(v))
+}
+
+/// Reads `buffer[index]` as `f64`, or NaN (JavaScript `undefined`) past the end.
+#[inline]
+fn read_f32(buffer: &[f32], index: usize) -> f64 {
+    buffer.get(index).map_or(f64::NAN, |&v| f64::from(v))
 }
 
 /// The truth value of a JavaScript number: false for 0 and NaN.
@@ -65,13 +51,30 @@ pub(crate) fn js_round(value: f64) -> f64 {
 
 /// The JavaScript conversion `ToUint8`: truncate toward zero, then modulo
 /// 256. NaN and infinities give 0.
-#[inline]
+#[inline(never)]
 fn to_uint8(value: f64) -> u8 {
     if !value.is_finite() {
         return 0;
     }
     // The values of the resizer are far smaller than 2^63.
     (value.trunc() as i64).rem_euclid(256) as u8
+}
+
+/// `ToUint8(Math.round(value))`.
+#[inline(never)]
+fn to_uint8_round(value: f64) -> u8 {
+    to_uint8(js_round(value))
+}
+
+#[inline(never)]
+fn accum_area_pixel(sums: &mut [f32; 4], count: &mut f64, rgba: [f64; 4], multiplier: f64) {
+    let opaque = truthy(rgba[3]);
+    for c in 0..3 {
+        let value = if opaque { rgba[c] } else { 0.0 };
+        sums[c] = (f64::from(sums[c]) + value * multiplier) as f32;
+    }
+    sums[3] = (f64::from(sums[3]) + rgba[3] * multiplier) as f32;
+    *count += if opaque { multiplier } else { 0.0 };
 }
 
 /// Writes `value` to `buffer[index]`. JavaScript ignores a write past the end
@@ -145,7 +148,13 @@ pub(crate) fn resize(
         if height == target_height {
             return Ok(data.to_vec());
         }
-        return resize_height(data, sizes);
+        // Every `u8` converts to `f32` without rounding, so the height pass
+        // only needs one concrete implementation for `&[f32]`.
+        let mut floats = alloc(data.len(), 0f32)?;
+        for (dst, &src) in floats.iter_mut().zip(data) {
+            *dst = f32::from(src);
+        }
+        return resize_height(&floats, sizes);
     }
     let width_pass = if width > target_width {
         resize_width_area(data, sizes)?
@@ -162,7 +171,7 @@ pub(crate) fn resize(
     resize_height(&width_pass, sizes)
 }
 
-fn resize_height<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Vec<u8>, ImageError> {
+fn resize_height(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, ImageError> {
     if sizes.height_original > sizes.target_height {
         resize_height_area(buffer, sizes)
     } else {
@@ -172,6 +181,7 @@ fn resize_height<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Vec<u8>, ImageE
 
 /// `_resizeWidthRGBChannels` with four channels: the area average when the
 /// width gets smaller.
+#[inline(never)]
 fn resize_width_area(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, ImageError> {
     let ratio_weight = sizes.width_original as f64 / sizes.target_width as f64;
     let ratio_weight_divisor = 1.0 / ratio_weight;
@@ -203,18 +213,13 @@ fn resize_width_area(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, ImageError
                 .enumerate()
             {
                 let offset = start + line * original_row;
-                let r = read(buffer, offset);
-                let g = read(buffer, offset + 1);
-                let b = read(buffer, offset + 2);
-                let a = read(buffer, offset + 3);
-                let opaque = truthy(a);
-                // Ignore r, g, and b of a pixel that is fully transparent.
-                for (sum, value) in sums.iter_mut().zip([r, g, b]) {
-                    let value = if opaque { value } else { 0.0 };
-                    *sum = (f64::from(*sum) + value * multiplier) as f32;
-                }
-                sums[3] = (f64::from(sums[3]) + a * multiplier) as f32;
-                *count += if opaque { multiplier } else { 0.0 };
+                let rgba = [
+                    read_u8(buffer, offset),
+                    read_u8(buffer, offset + 1),
+                    read_u8(buffer, offset + 2),
+                    read_u8(buffer, offset + 3),
+                ];
+                accum_area_pixel(sums, count, rgba, multiplier);
             }
             if weight >= amount_to_next {
                 actual_position += 4.0;
@@ -260,7 +265,8 @@ fn resize_width_area(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, ImageError
 
 /// `_resizeHeightRGBChannels` with four channels: the area average when the
 /// height gets smaller.
-fn resize_height_area<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Vec<u8>, ImageError> {
+#[inline(never)]
+fn resize_height_area(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, ImageError> {
     let ratio_weight = sizes.height_original as f64 / sizes.target_height as f64;
     let ratio_weight_divisor = 1.0 / ratio_weight;
     let target_row = sizes.target_row();
@@ -291,17 +297,13 @@ fn resize_height_area<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Vec<u8>, I
                 .enumerate()
             {
                 let caret = start + column * 4;
-                let r = read(buffer, caret);
-                let g = read(buffer, caret + 1);
-                let b = read(buffer, caret + 2);
-                let a = read(buffer, caret + 3);
-                let opaque = truthy(a);
-                for (sum, value) in sums.iter_mut().zip([r, g, b]) {
-                    let value = if opaque { value } else { 0.0 };
-                    *sum = (f64::from(*sum) + value * multiplier) as f32;
-                }
-                sums[3] = (f64::from(sums[3]) + a * multiplier) as f32;
-                *count += if opaque { multiplier } else { 0.0 };
+                let rgba = [
+                    read_f32(buffer, caret),
+                    read_f32(buffer, caret + 1),
+                    read_f32(buffer, caret + 2),
+                    read_f32(buffer, caret + 3),
+                ];
+                accum_area_pixel(sums, count, rgba, multiplier);
             }
             if weight >= amount_to_next {
                 actual_position += target_row as f64;
@@ -321,14 +323,14 @@ fn resize_height_area<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Vec<u8>, I
                 write(
                     &mut output_buffer,
                     output_offset,
-                    to_uint8(js_round(f64::from(sum) * multiplier)),
+                    to_uint8_round(f64::from(sum) * multiplier),
                 );
                 output_offset += 1;
             }
             write(
                 &mut output_buffer,
                 output_offset,
-                to_uint8(js_round(f64::from(sums[3]) * ratio_weight_divisor)),
+                to_uint8_round(f64::from(sums[3]) * ratio_weight_divisor),
             );
             output_offset += 1;
         }
@@ -341,6 +343,7 @@ fn resize_height_area<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Vec<u8>, I
 
 /// `_resizeWidthInterpolatedRGBChannels` with four channels: linear
 /// interpolation when the width gets larger.
+#[inline(never)]
 fn resize_width_interpolated(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, ImageError> {
     let ratio_weight = sizes.width_original as f64 / sizes.target_width as f64;
     let original_row = sizes.original_row();
@@ -356,7 +359,7 @@ fn resize_width_interpolated(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, Im
             let final_offset = target_position + line * target_row;
             let pixel_offset = line * original_row;
             for channel in 0..4 {
-                let value = read(buffer, pixel_offset + channel);
+                let value = read_u8(buffer, pixel_offset + channel);
                 write(&mut output_buffer, final_offset + channel, value as f32);
             }
         }
@@ -373,8 +376,8 @@ fn resize_width_interpolated(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, Im
             let final_offset = target_position + line * target_row;
             let pixel_offset = start + line * original_row;
             for channel in 0..4 {
-                let value = read(buffer, pixel_offset + channel) * first_weight
-                    + read(buffer, pixel_offset + 4 + channel) * second_weight;
+                let value = read_u8(buffer, pixel_offset + channel) * first_weight
+                    + read_u8(buffer, pixel_offset + 4 + channel) * second_weight;
                 write(&mut output_buffer, final_offset + channel, value as f32);
             }
         }
@@ -388,7 +391,7 @@ fn resize_width_interpolated(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, Im
             let final_offset = target_position + line * target_row;
             let pixel_offset = last + line * original_row;
             for channel in 0..4 {
-                let value = read(buffer, pixel_offset + channel);
+                let value = read_u8(buffer, pixel_offset + channel);
                 write(&mut output_buffer, final_offset + channel, value as f32);
             }
         }
@@ -399,7 +402,8 @@ fn resize_width_interpolated(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, Im
 
 /// `resizeHeightInterpolated`: linear interpolation when the height gets
 /// larger.
-fn resize_height_interpolated<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Vec<u8>, ImageError> {
+#[inline(never)]
+fn resize_height_interpolated(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, ImageError> {
     let ratio_weight = sizes.height_original as f64 / sizes.target_height as f64;
     let target_row = sizes.target_row();
     let final_size = sizes.final_size();
@@ -409,7 +413,7 @@ fn resize_height_interpolated<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Ve
     let mut final_offset = 0usize;
     while weight < 1.0 / 3.0 {
         for pixel_offset in 0..target_row {
-            let value = to_uint8(js_round(read(buffer, pixel_offset)));
+            let value = to_uint8_round(read_f32(buffer, pixel_offset));
             write(&mut output_buffer, final_offset, value);
             final_offset += 1;
         }
@@ -423,9 +427,9 @@ fn resize_height_interpolated<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Ve
         let first = weight.floor() as usize * target_row;
         let second = first + target_row;
         for pixel_offset in 0..target_row {
-            let value = read(buffer, first + pixel_offset) * first_weight
-                + read(buffer, second + pixel_offset) * second_weight;
-            write(&mut output_buffer, final_offset, to_uint8(js_round(value)));
+            let value = read_f32(buffer, first + pixel_offset) * first_weight
+                + read_f32(buffer, second + pixel_offset) * second_weight;
+            write(&mut output_buffer, final_offset, to_uint8_round(value));
             final_offset += 1;
         }
         weight += ratio_weight;
@@ -433,7 +437,7 @@ fn resize_height_interpolated<T: Value>(buffer: &[T], sizes: Sizes) -> Result<Ve
     while final_offset < final_size {
         let first = stop * target_row;
         for pixel_offset in 0..target_row {
-            let value = to_uint8(js_round(read(buffer, first + pixel_offset)));
+            let value = to_uint8_round(read_f32(buffer, first + pixel_offset));
             write(&mut output_buffer, final_offset, value);
             final_offset += 1;
         }
