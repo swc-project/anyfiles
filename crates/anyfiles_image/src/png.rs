@@ -10,6 +10,7 @@ use std::io::{self, Cursor};
 
 use ::png::{BitDepth, ColorType, Transformations};
 use anyfiles::source::{ByteSource, MAX_PREFIX_LEN, read_to};
+use fearless_simd::{Level, Simd, dispatch};
 
 use self::filter::{FilterMode, RowFilter, filter_image};
 
@@ -454,10 +455,11 @@ pub(crate) fn read_info(data: &[u8]) -> Result<ImageInfo, ImageError> {
 }
 
 /// Scales a 16-bit sample to 8 bits as pngjs does:
-/// `floor(v * 255 / 65535 + 0.5)`.
+/// `floor(v * 255 / 65535 + 0.5)`, which simplifies to `(2 * v + 257) / 514`.
+#[inline(always)]
 const fn scale_16(high: u8, low: u8) -> u8 {
     let value = (high as u32) << 8 | low as u32;
-    ((2 * value * 255 + 65535) / 131070) as u8
+    ((2 * value + 257) / 514) as u8
 }
 
 /// Converts the output of the `png` crate with the `EXPAND` transformation to
@@ -472,53 +474,103 @@ fn to_rgba8(
     if color_type == ColorType::Rgba && bit_depth == BitDepth::Eight {
         return Ok(data);
     }
-    let mut out = Vec::with_capacity(pixels * 4);
-    match bit_depth {
-        BitDepth::Eight => {
-            for pixel in data.chunks_exact(samples) {
-                match *pixel {
-                    [g] => out.extend_from_slice(&[g, g, g, 255]),
-                    [g, a] => out.extend_from_slice(&[g, g, g, a]),
-                    [r, g, b] => out.extend_from_slice(&[r, g, b, 255]),
-                    _ => unreachable!("chunks of 1 to 3 samples"),
-                }
-            }
-        }
-        BitDepth::Sixteen => {
-            for pixel in data.chunks_exact(samples * 2) {
-                let s = |index: usize| scale_16(pixel[index * 2], pixel[index * 2 + 1]);
-                match samples {
-                    1 => out.extend_from_slice(&[s(0), s(0), s(0), 255]),
-                    2 => out.extend_from_slice(&[s(0), s(0), s(0), s(1)]),
-                    3 => out.extend_from_slice(&[s(0), s(1), s(2), 255]),
-                    _ => out.extend_from_slice(&[s(0), s(1), s(2), s(3)]),
-                }
-            }
-        }
+    let bytes_per_sample = match bit_depth {
+        BitDepth::Eight => 1,
+        BitDepth::Sixteen => 2,
         _ => {
             return Err(ImageError::Decode {
                 format: ImageFormat::Png,
                 message: format!("unexpected decoder output: {bit_depth:?} bits"),
             });
         }
-    }
-    if out.len() != pixels * 4 {
+    };
+    let pixel_bytes = samples * bytes_per_sample;
+    if data.len() / pixel_bytes != pixels {
         return Err(ImageError::Decode {
             format: ImageFormat::Png,
             message: "the decoder returned a wrong number of pixels".to_owned(),
         });
     }
+    let src = &data[..pixels * pixel_bytes];
+    let mut out = vec![0u8; pixels * 4];
+    dispatch!(Level::new(), simd => to_rgba8_with(simd, src, samples, bit_depth == BitDepth::Sixteen, &mut out));
     Ok(out)
+}
+
+/// The conversion loops of [`to_rgba8`]. `dispatch!` compiles them for each
+/// SIMD level of the CPU. All operations are on integers, so each level gives
+/// the same bytes.
+#[inline(always)]
+fn to_rgba8_with<S: Simd>(_simd: S, src: &[u8], samples: usize, is_16_bit: bool, out: &mut [u8]) {
+    let out_pixels = out.as_chunks_mut::<4>().0;
+    if !is_16_bit {
+        match samples {
+            1 => {
+                for (dst, &g) in out_pixels.iter_mut().zip(src) {
+                    *dst = [g, g, g, 255];
+                }
+            }
+            2 => {
+                for (dst, &[g, a]) in out_pixels.iter_mut().zip(src.as_chunks::<2>().0) {
+                    *dst = [g, g, g, a];
+                }
+            }
+            _ => {
+                for (dst, &[r, g, b]) in out_pixels.iter_mut().zip(src.as_chunks::<3>().0) {
+                    *dst = [r, g, b, 255];
+                }
+            }
+        }
+    } else {
+        match samples {
+            1 => {
+                for (dst, &[gh, gl]) in out_pixels.iter_mut().zip(src.as_chunks::<2>().0) {
+                    let g = scale_16(gh, gl);
+                    *dst = [g, g, g, 255];
+                }
+            }
+            2 => {
+                for (dst, &[gh, gl, ah, al]) in out_pixels.iter_mut().zip(src.as_chunks::<4>().0) {
+                    let g = scale_16(gh, gl);
+                    *dst = [g, g, g, scale_16(ah, al)];
+                }
+            }
+            3 => {
+                for (dst, &[rh, rl, gh, gl, bh, bl]) in
+                    out_pixels.iter_mut().zip(src.as_chunks::<6>().0)
+                {
+                    *dst = [scale_16(rh, rl), scale_16(gh, gl), scale_16(bh, bl), 255];
+                }
+            }
+            _ => {
+                for (dst, &[rh, rl, gh, gl, bh, bl, ah, al]) in
+                    out_pixels.iter_mut().zip(src.as_chunks::<8>().0)
+                {
+                    *dst = [
+                        scale_16(rh, rl),
+                        scale_16(gh, gl),
+                        scale_16(bh, bl),
+                        scale_16(ah, al),
+                    ];
+                }
+            }
+        }
+    }
 }
 
 /// Sets the pixels that the `tRNS` chunk makes transparent to `0, 0, 0, 0`, as
 /// pngjs does for grayscale and truecolor images. Only these pixels have an
 /// alpha of 0 in an image without an alpha channel.
 fn clear_transparent(rgba: &mut [u8]) {
+    dispatch!(Level::new(), simd => clear_transparent_with(simd, rgba));
+}
+
+/// The branchless loop of [`clear_transparent`].
+#[inline(always)]
+fn clear_transparent_with<S: Simd>(_simd: S, rgba: &mut [u8]) {
     for pixel in rgba.as_chunks_mut::<4>().0 {
-        if pixel[3] == 0 {
-            pixel.copy_from_slice(&[0, 0, 0, 0]);
-        }
+        let mask = u8::from(pixel[3] != 0).wrapping_neg();
+        *pixel = [pixel[0] & mask, pixel[1] & mask, pixel[2] & mask, pixel[3]];
     }
 }
 
@@ -618,24 +670,95 @@ fn pack_indices(indices: &[u8], width: usize, bits: u8) -> Vec<u8> {
     out
 }
 
+/// Returns `(opaque, grayscale)` for `rgba` in one block-wise SIMD pass.
+fn scan_rgba_properties(rgba: &[u8]) -> (bool, bool) {
+    dispatch!(Level::new(), simd => scan_rgba_properties_with(simd, rgba))
+}
+
+#[inline(always)]
+fn scan_rgba_properties_with<S: Simd>(_simd: S, rgba: &[u8]) -> (bool, bool) {
+    const BLOCK: usize = 64;
+    let pixels = rgba.as_chunks::<4>().0;
+    let mut opaque = true;
+    let mut grayscale = true;
+    let (blocks, rest) = pixels.as_chunks::<BLOCK>();
+    for block in blocks {
+        let mut alpha_and = 255u8;
+        let mut chroma_or = 0u8;
+        for &[r, g, b, a] in block {
+            alpha_and &= a;
+            chroma_or |= (r ^ g) | (g ^ b);
+        }
+        opaque &= alpha_and == 255;
+        grayscale &= chroma_or == 0;
+        if !opaque && !grayscale {
+            return (false, false);
+        }
+    }
+    for &[r, g, b, a] in rest {
+        opaque &= a == 255;
+        grayscale &= r == g && g == b;
+    }
+    (opaque, grayscale)
+}
+
+/// Target format for packing RGBA8 pixels without alpha blending.
+#[derive(Clone, Copy)]
+enum PackTarget {
+    /// First channel only (input is already grayscale).
+    GrayCopy,
+    /// First and alpha channels (input is already grayscale).
+    GrayAlphaCopy,
+    /// `trunc((r + g + b) / 3)` and alpha.
+    GrayAlphaAvg,
+    /// RGB channels without alpha.
+    Rgb,
+}
+
+fn pack_rgba(rgba: &[u8], target: PackTarget) -> Vec<u8> {
+    let samples = match target {
+        PackTarget::GrayCopy => 1,
+        PackTarget::GrayAlphaCopy | PackTarget::GrayAlphaAvg => 2,
+        PackTarget::Rgb => 3,
+    };
+    let mut out = vec![0u8; rgba.len() / 4 * samples];
+    dispatch!(Level::new(), simd => pack_rgba_with(simd, rgba, target, &mut out));
+    out
+}
+
+#[inline(always)]
+fn pack_rgba_with<S: Simd>(_simd: S, rgba: &[u8], target: PackTarget, out: &mut [u8]) {
+    let pixels = rgba.as_chunks::<4>().0;
+    match target {
+        PackTarget::GrayCopy => {
+            for (dst, &[r, _, _, _]) in out.iter_mut().zip(pixels) {
+                *dst = r;
+            }
+        }
+        PackTarget::GrayAlphaCopy => {
+            for (dst, &[r, _, _, a]) in out.as_chunks_mut::<2>().0.iter_mut().zip(pixels) {
+                *dst = [r, a];
+            }
+        }
+        PackTarget::GrayAlphaAvg => {
+            for (dst, &[r, g, b, a]) in out.as_chunks_mut::<2>().0.iter_mut().zip(pixels) {
+                *dst = [gray(r, g, b), a];
+            }
+        }
+        PackTarget::Rgb => {
+            for (dst, &[r, g, b, _]) in out.as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+                *dst = [r, g, b];
+            }
+        }
+    }
+}
+
 /// Selects the first lossless color type of gray, indexed, gray with alpha,
 /// RGB, and RGBA, and packs the pixels.
 fn pack_auto(rgba: &[u8], width: usize) -> Packed<'_> {
-    let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
-    let grayscale = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .all(|p| p[0] == p[1] && p[1] == p[2]);
+    let (opaque, grayscale) = scan_rgba_properties(rgba);
     if grayscale && opaque {
-        return Packed::simple(
-            ColorType::Grayscale,
-            rgba.as_chunks::<4>()
-                .0
-                .iter()
-                .map(|p| p[0])
-                .collect::<Vec<u8>>(),
-        );
+        return Packed::simple(ColorType::Grayscale, pack_rgba(rgba, PackTarget::GrayCopy));
     }
 
     // Try a palette of 256 colors or fewer.
@@ -708,22 +831,11 @@ fn pack_auto(rgba: &[u8], width: usize) -> Packed<'_> {
     if grayscale {
         return Packed::simple(
             ColorType::GrayscaleAlpha,
-            rgba.as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|p| [p[0], p[3]])
-                .collect::<Vec<u8>>(),
+            pack_rgba(rgba, PackTarget::GrayAlphaCopy),
         );
     }
     if opaque {
-        return Packed::simple(
-            ColorType::Rgb,
-            rgba.as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|p| [p[0], p[1], p[2]])
-                .collect::<Vec<u8>>(),
-        );
+        return Packed::simple(ColorType::Rgb, pack_rgba(rgba, PackTarget::Rgb));
     }
     Packed::simple(ColorType::Rgba, rgba)
 }
@@ -744,11 +856,7 @@ pub(crate) fn encode(
         }
         PngEncodeColorType::GrayAlpha => Packed::simple(
             ColorType::GrayscaleAlpha,
-            rgba.as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|p| [gray(p[0], p[1], p[2]), p[3]])
-                .collect::<Vec<u8>>(),
+            pack_rgba(rgba, PackTarget::GrayAlphaAvg),
         ),
         PngEncodeColorType::Auto => pack_auto(rgba, image.width() as usize),
     };
@@ -912,9 +1020,33 @@ mod tests {
         )
         .unwrap();
         let many_colors = rgba_image(40, 40, 2);
+        let gray_alpha = RawImage::new(
+            20,
+            20,
+            PixelFormat::Rgba8,
+            (0..400usize)
+                .flat_map(|i| {
+                    let g = (i % 256) as u8;
+                    let a = ((i * 7) % 255) as u8;
+                    [g, g, g, a]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let opaque_rgb = RawImage::new(
+            20,
+            20,
+            PixelFormat::Rgba8,
+            (0..400usize)
+                .flat_map(|i| [(i % 256) as u8, ((i * 3) % 256) as u8, (i / 2) as u8, 255])
+                .collect(),
+        )
+        .unwrap();
         let cases = [
             (&opaque_gray, PngColorType::Gray),
             (&few_colors, PngColorType::Indexed),
+            (&gray_alpha, PngColorType::GrayAlpha),
+            (&opaque_rgb, PngColorType::Rgb),
             (&many_colors, PngColorType::Rgba),
         ];
         for (image, color_type) in cases {
