@@ -36,7 +36,6 @@ const OP_CROP = 12
 const OP_ALPHA_BOUNDS = 13
 const OP_HASH_IMAGE = 14
 const OP_HASH_DISTANCE = 15
-const OP_PALETTE_CONSTANTS = 16
 const OP_EXTRACT_PALETTE = 17
 const OP_EXTRACT_SWATCHES = 18
 const OP_SELECT_SWATCHES = 19
@@ -918,6 +917,7 @@ const SWATCH_TARGETS = {
 }
 // The native code takes the targets in this order.
 const SWATCH_TARGET_KEYS = Object.keys(SWATCH_TARGETS)
+const SWATCH_TARGET_DEFAULTS = [0.26, 0.45, 0.55, 0.74, 0.3, 0.5, 0.7, 0.3, 0.4, 1.0, 0.35, 3.0, 6.5, 0.5]
 const SELECT_SWATCHES_OPTIONS = { generator: STRING, targets: SWATCH_TARGETS }
 const SWATCH_OPTIONS = { ...PALETTE_OPTIONS, ...SELECT_SWATCHES_OPTIONS }
 const APPLY_PALETTE_OPTIONS = {
@@ -1208,8 +1208,15 @@ function encodePaletteOptions(copy, withSort) {
 function encodeGenerator(copy) {
   const { generator, targets } = copy
   if (generator === undefined || generator === 'node-vibrant') {
-    const values =
-      targets === undefined ? null : SWATCH_TARGET_KEYS.map((key) => (targets[key] === undefined ? null : targets[key]))
+    let values = null
+    if (targets !== undefined) {
+      const floats = new Float64Array(SWATCH_TARGET_DEFAULTS)
+      for (let i = 0; i < SWATCH_TARGET_KEYS.length; i++) {
+        const value = targets[SWATCH_TARGET_KEYS[i]]
+        if (value !== undefined) floats[i] = value
+      }
+      values = new Uint8Array(floats.buffer)
+    }
     return [SWATCH_GENERATOR_INDEX.get('node-vibrant'), values]
   }
   if (generator === 'colorthief3') {
@@ -1504,24 +1511,42 @@ function color(r, g, b, a, hsl, population, proportion) {
   }
 }
 
+function rgbToHsl(r, g, b) {
+  r /= 255
+  g /= 255
+  b /= 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  if (max === min) return [0, 0, l]
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  let h
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0)
+  else if (max === g) h = (b - r) / d + 2
+  else h = (r - g) / d + 4
+  return [(h / 6) * 360, s, l]
+}
+
 // Makes the `PaletteColor` objects from the compact result of the native
-// code: r, g, b, and a in `rgba`, and h, s, l, population, and proportion
-// as little-endian float64 values in `values`.
-function paletteColors(rgba, values) {
-  const view = new DataView(values.buffer, values.byteOffset, values.byteLength)
-  const colors = new Array(rgba.length / 4)
-  for (let i = 0; i < colors.length; i++) {
-    const v = i * 40
+// code: r, g, b, and a in `rgba`, and populations as little-endian float64
+// values in `populations`.
+function paletteColors(rgba, populations) {
+  const view = new DataView(populations.buffer, populations.byteOffset, populations.byteLength)
+  const count = rgba.length / 4
+  let total = 0
+  for (let i = 0; i < count; i++) {
+    total += view.getFloat64(i * 8, true)
+  }
+  const colors = new Array(count)
+  for (let i = 0; i < count; i++) {
     const c = i * 4
-    colors[i] = color(
-      rgba[c],
-      rgba[c + 1],
-      rgba[c + 2],
-      rgba[c + 3],
-      [view.getFloat64(v, true), view.getFloat64(v + 8, true), view.getFloat64(v + 16, true)],
-      view.getFloat64(v + 24, true),
-      view.getFloat64(v + 32, true),
-    )
+    const r = rgba[c]
+    const g = rgba[c + 1]
+    const b = rgba[c + 2]
+    const a = rgba[c + 3]
+    const population = view.getFloat64(i * 8, true)
+    colors[i] = color(r, g, b, a, rgbToHsl(r, g, b), population, total === 0 ? 0 : population / total)
   }
   return colors
 }
@@ -1530,12 +1555,14 @@ function makePalette(raw) {
   return paletteColors(raw[0], raw[1])
 }
 
-const [webPaletteData, swatchRoleNames] = binding.invoke(OP_PALETTE_CONSTANTS, false, [])
-const webPalette = new Array(webPaletteData.length / 3)
-for (let i = 0; i < webPalette.length; i++) {
-  webPalette[i] = Object.freeze([webPaletteData[i * 3], webPaletteData[i * 3 + 1], webPaletteData[i * 3 + 2]])
+const webPalette = new Array(226)
+for (let i = 0; i < 10; i++) {
+  webPalette[i] = Object.freeze([0, 0, 0])
 }
-const swatchRoles = Object.freeze(swatchRoleNames.split('\n'))
+for (let i = 0; i < 216; i++) {
+  webPalette[10 + i] = Object.freeze([(i % 6) * 51, (Math.floor(i / 6) % 6) * 51, Math.floor(i / 36) * 51])
+}
+const swatchRoles = Object.freeze(['Vibrant', 'DarkVibrant', 'LightVibrant', 'Muted', 'DarkMuted', 'LightMuted'])
 
 // Makes the `Swatches` object, with the keys in the order of `swatchRoles`.
 function makeSwatches(raw) {

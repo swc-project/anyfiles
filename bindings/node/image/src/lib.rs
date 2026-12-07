@@ -68,13 +68,81 @@ fn js_bool<'env>(env: &'env Env, value: bool) -> Result<Unknown<'env>> {
     value.into_unknown(env)
 }
 
-#[inline(never)]
-fn js_array<'env>(env: &'env Env, items: Vec<Unknown<'env>>) -> Result<Unknown<'env>> {
-    let mut array = env.create_array(items.len() as u32)?;
-    for (index, item) in items.into_iter().enumerate() {
-        array.set(index as u32, item)?;
+struct JsArray<'env> {
+    env: &'env Env,
+    array: Array<'env>,
+    len: u32,
+}
+
+impl<'env> JsArray<'env> {
+    #[inline(never)]
+    fn new(env: &'env Env, cap: u32) -> Result<Self> {
+        Ok(Self {
+            env,
+            array: env.create_array(cap)?,
+            len: 0,
+        })
     }
-    Ok(array.coerce_to_object()?.to_unknown())
+
+    #[inline(never)]
+    fn push(&mut self, value: Unknown<'env>) -> Result<()> {
+        let index = self.len;
+        self.len = index + 1;
+        self.array.set(index, value)
+    }
+
+    #[inline(never)]
+    fn u32(&mut self, value: u32) -> Result<()> {
+        let value = js_u32(self.env, value)?;
+        self.push(value)
+    }
+
+    #[inline(never)]
+    fn f64(&mut self, value: f64) -> Result<()> {
+        let value = js_f64(self.env, value)?;
+        self.push(value)
+    }
+
+    #[inline(never)]
+    fn bool(&mut self, value: bool) -> Result<()> {
+        let value = js_bool(self.env, value)?;
+        self.push(value)
+    }
+
+    #[inline(never)]
+    fn str(&mut self, value: &str) -> Result<()> {
+        let value = js_str(self.env, value)?;
+        self.push(value)
+    }
+
+    #[inline(never)]
+    fn null(&mut self) -> Result<()> {
+        let value = null_value(self.env)?;
+        self.push(value)
+    }
+
+    #[inline(never)]
+    fn bytes(&mut self, data: &[u8]) -> Result<()> {
+        let value = js_buffer(self.env, data)?;
+        self.push(value)
+    }
+
+    #[inline(never)]
+    fn finish(self) -> Result<Unknown<'env>> {
+        Ok(self.array.coerce_to_object()?.to_unknown())
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn invalid_arg() -> Error {
+    Error::from_status(Status::InvalidArg)
+}
+
+#[inline(never)]
+fn check_index(len: usize, index: u32) -> Result<usize> {
+    let i = index as usize;
+    if i < len { Ok(i) } else { Err(invalid_arg()) }
 }
 
 #[inline(never)]
@@ -115,15 +183,13 @@ fn arg_req_u32(args: &Array<'_>, index: u32) -> Result<u32> {
 }
 
 #[inline(never)]
-fn arg_req_f64(args: &Array<'_>, index: u32) -> Result<f64> {
-    args.get::<Option<f64>>(index)?
-        .flatten()
-        .ok_or_else(|| Error::from_status(Status::NumberExpected))
+fn arg_opt_f64(args: &Array<'_>, index: u32) -> Result<Option<f64>> {
+    Ok(args.get::<Option<f64>>(index)?.flatten())
 }
 
 #[inline(never)]
-fn arg_opt_f64(args: &Array<'_>, index: u32) -> Result<Option<f64>> {
-    Ok(args.get::<Option<f64>>(index)?.flatten())
+fn arg_req_f64(args: &Array<'_>, index: u32) -> Result<f64> {
+    arg_opt_f64(args, index)?.ok_or_else(|| Error::from_status(Status::NumberExpected))
 }
 
 #[inline(never)]
@@ -136,10 +202,9 @@ fn arg_req_array<'env>(args: &Array<'env>, index: u32) -> Result<Array<'env>> {
     arg_opt_array(args, index)?.ok_or_else(|| Error::from_status(Status::ArrayExpected))
 }
 
+#[inline]
 fn enum_at<T: Copy>(all: &[T], index: u32) -> Result<T> {
-    all.get(index as usize)
-        .copied()
-        .ok_or_else(|| Error::from_status(Status::InvalidArg))
+    Ok(all[check_index(all.len(), index)?])
 }
 
 // ---------------------------------------------------------------------------
@@ -162,7 +227,6 @@ const OP_CROP: u32 = 12;
 const OP_ALPHA_BOUNDS: u32 = 13;
 const OP_HASH_IMAGE: u32 = 14;
 const OP_HASH_DISTANCE: u32 = 15;
-const OP_PALETTE_CONSTANTS: u32 = 16;
 const OP_EXTRACT_PALETTE: u32 = 17;
 const OP_EXTRACT_SWATCHES: u32 = 18;
 const OP_SELECT_SWATCHES: u32 = 19;
@@ -171,6 +235,47 @@ const OP_QUANTIZE: u32 = 21;
 const OP_NEAREST_COLOR: u32 = 22;
 const OP_REMAP_PALETTE: u32 = 23;
 const OP_ENCODE_INDEXED: u32 = 24;
+
+/// Dispatches all image operations through a single native entry point so
+#[inline(never)]
+fn build_job(op: u32, args: &Array<'_>) -> BindingResult<Job> {
+    Ok(match op {
+        OP_DETECT => Job::Detect(Bytes::Js(arg_req_bytes(args, 0)?)),
+        OP_DETECT_FILE => Job::DetectFile(arg_req_str(args, 0)?),
+        OP_READ_IMAGE_INFO => Job::ReadInfo {
+            data: Bytes::Js(arg_req_bytes(args, 0)?),
+            options: read_info_options(arg_opt_array(args, 1)?)?,
+        },
+        OP_READ_IMAGE_INFO_FILE => Job::ReadInfoFile {
+            path: arg_req_str(args, 0)?,
+            options: read_info_options(arg_opt_array(args, 1)?)?,
+        },
+        OP_DECODE => Job::Decode {
+            data: Bytes::Js(arg_req_bytes(args, 0)?),
+            options: parse_decode_options(arg_opt_array(args, 1)?)?,
+        },
+        OP_DECODE_FILE => Job::DecodeFile {
+            path: arg_req_str(args, 0)?,
+            options: parse_decode_options(arg_opt_array(args, 1)?)?,
+        },
+        OP_ENCODE => Job::Encode(EncodeJob {
+            image: RawImageHandle::new(&arg_req_array(args, 0)?)?,
+            options: parse_encode_options(&arg_req_array(args, 1)?)?,
+        }),
+        OP_COMPARE_IMAGES => Job::Compare(CompareJob::new(args)?),
+        OP_SSIM => Job::Ssim(SsimJob::new(args)?),
+        OP_RESIZE => Job::Transform(TransformJob::resize(args)?),
+        OP_CROP => Job::Transform(TransformJob::crop(args)?),
+        OP_ALPHA_BOUNDS => Job::AlphaBounds(AlphaBoundsJob::new(args)?),
+        OP_HASH_IMAGE => Job::Hash(HashJob::new(args)?),
+        OP_EXTRACT_PALETTE | OP_EXTRACT_SWATCHES => {
+            Job::Extract(ExtractJob::new(args, op == OP_EXTRACT_SWATCHES)?)
+        }
+        OP_APPLY_PALETTE | OP_QUANTIZE => Job::Remap(RemapJob::new(args, op == OP_QUANTIZE)?),
+        OP_ENCODE_INDEXED => Job::EncodeIndexed(EncodeIndexedJob::new(args)?),
+        _ => return Err(BindingError::Napi(invalid_arg())),
+    })
+}
 
 /// Dispatches all image operations through a single native entry point so
 /// `catch_unwind` and napi callback boilerplate are compiled once.
@@ -182,125 +287,20 @@ pub fn invoke<'env>(
     args: Array<'env>,
 ) -> Result<Unknown<'env>> {
     match op {
-        OP_DETECT => {
-            let data = arg_req_bytes(&args, 0)?;
-            if is_async {
-                let len = anyfiles::image::detect_prefix_len(&data).min(data.len());
-                spawn_unknown(env, Job::Detect(data[..len].to_vec()))
-            } else {
-                resolve_job_output(
-                    env,
-                    Ok(Ok(JobOutput::Detect(anyfiles::image::detect(&data)))),
-                    "",
-                )
-            }
-        }
         OP_DETECT_PREFIX_LEN => {
             let data = arg_req_bytes(&args, 0)?;
             let len = u32::try_from(anyfiles::image::detect_prefix_len(&data)).unwrap_or(u32::MAX);
             js_u32(env, len)
         }
-        OP_DETECT_FILE => {
-            let path = arg_req_str(&args, 0)?;
-            dispatch_job(env, is_async, Ok(Job::DetectFile(path)))
-        }
         OP_FORMAT_SUPPORT => js_str(env, &list_format_support()),
-        OP_READ_IMAGE_INFO => {
-            let data = arg_req_bytes(&args, 0)?;
-            let options = read_info_options(arg_opt_array(&args, 1)?)?;
-            if is_async {
-                spawn_unknown(
-                    env,
-                    Job::ReadInfo {
-                        data: data.to_vec(),
-                        options,
-                    },
-                )
-            } else {
-                let output = Ok(anyfiles_image::read_info(&data, &options)
-                    .map(JobOutput::ReadInfo)
-                    .map_err(BindingError::from));
-                resolve_job_output(env, output, "")
-            }
-        }
-        OP_READ_IMAGE_INFO_FILE => {
-            let path = arg_req_str(&args, 0)?;
-            let options = read_info_options(arg_opt_array(&args, 1)?)?;
-            dispatch_job(env, is_async, Ok(Job::ReadInfoFile { path, options }))
-        }
-        OP_DECODE => {
-            let data = arg_req_bytes(&args, 0)?;
-            let options = parse_decode_options(arg_opt_array(&args, 1)?)?;
-            if is_async {
-                spawn_unknown(
-                    env,
-                    Job::Decode {
-                        data: data.to_vec(),
-                        options,
-                    },
-                )
-            } else {
-                let output = Ok(anyfiles_image::decode(&data, &options)
-                    .map(JobOutput::Decode)
-                    .map_err(BindingError::from));
-                resolve_job_output(env, output, "")
-            }
-        }
-        OP_DECODE_FILE => {
-            let path = arg_req_str(&args, 0)?;
-            let options = parse_decode_options(arg_opt_array(&args, 1)?)?;
-            dispatch_job(env, is_async, Ok(Job::DecodeFile { path, options }))
-        }
-        OP_ENCODE => {
-            let image = RawImageHandle::new(&arg_req_array(&args, 0)?)?;
-            let options = parse_encode_options(&arg_req_array(&args, 1)?)?;
-            dispatch_job(env, is_async, Ok(Job::Encode(EncodeJob { image, options })))
-        }
-        OP_COMPARE_IMAGES => {
-            let job = CompareJob::new(&args)?;
-            dispatch_job(env, is_async, Ok(Job::Compare(job)))
-        }
-        OP_SSIM => {
-            let job = SsimJob::new(&args)?;
-            dispatch_job(env, is_async, Ok(Job::Ssim(job)))
-        }
-        OP_RESIZE => {
-            let job = TransformJob::resize(&args)?;
-            dispatch_job(env, is_async, Ok(Job::Transform(job)))
-        }
-        OP_CROP => {
-            let job = TransformJob::crop(&args)?;
-            dispatch_job(env, is_async, Ok(Job::Transform(job)))
-        }
-        OP_ALPHA_BOUNDS => {
-            let job = AlphaBoundsJob::new(&args)?;
-            dispatch_job(env, is_async, Ok(Job::AlphaBounds(job)))
-        }
-        OP_HASH_IMAGE => {
-            let job = HashJob::new(&args);
-            dispatch_job(env, is_async, job.map(Job::Hash))
-        }
         OP_HASH_DISTANCE => {
             let distance = sync_result(env, hash_distance(&args))?;
             js_u32(env, distance)
         }
-        OP_PALETTE_CONSTANTS => palette_constants(env),
-        OP_EXTRACT_PALETTE | OP_EXTRACT_SWATCHES => {
-            let job = ExtractJob::new(&args, op == OP_EXTRACT_SWATCHES);
-            dispatch_job(env, is_async, job.map(Job::Extract))
-        }
         OP_SELECT_SWATCHES => select_swatches(env, &args),
-        OP_APPLY_PALETTE | OP_QUANTIZE => {
-            let job = RemapJob::new(&args, op == OP_QUANTIZE);
-            dispatch_job(env, is_async, job.map(Job::Remap))
-        }
         OP_NEAREST_COLOR => nearest_color(env, &args),
         OP_REMAP_PALETTE => remap_palette(env, &args),
-        OP_ENCODE_INDEXED => {
-            let job = EncodeIndexedJob::new(&args);
-            dispatch_job(env, is_async, job.map(Job::EncodeIndexed))
-        }
-        _ => Err(Error::from_status(Status::InvalidArg)),
+        _ => dispatch_job(env, is_async, build_job(op, &args)),
     }
 }
 
@@ -514,10 +514,9 @@ impl Bytes {
         }
     }
 
-    fn into_owned(self) -> Self {
-        match self {
-            Self::Js(data) => Self::Owned(data.to_vec()),
-            Self::Owned(_) => self,
+    fn make_owned(&mut self) {
+        if let Self::Js(data) = self {
+            *self = Self::Owned(data.to_vec());
         }
     }
 }
@@ -538,11 +537,8 @@ impl RawImageHandle {
         })
     }
 
-    fn into_owned(self) -> Self {
-        Self {
-            data: self.data.into_owned(),
-            ..self
-        }
+    fn make_owned(&mut self) {
+        self.data.make_owned();
     }
 
     fn image(&self) -> anyfiles_image::RawImageRef<'_> {
@@ -573,10 +569,11 @@ impl InputHandle {
         }
     }
 
-    fn into_owned(self) -> Self {
+    #[inline(never)]
+    fn make_owned(&mut self) {
         match self {
-            Self::Encoded(data) => Self::Encoded(data.into_owned()),
-            Self::Raw(image) => Self::Raw(image.into_owned()),
+            Self::Encoded(data) => data.make_owned(),
+            Self::Raw(image) => image.make_owned(),
         }
     }
 
@@ -600,38 +597,29 @@ fn raw_image_to_js<'env>(
     env: &'env Env,
     image: &anyfiles_image::RawImage,
 ) -> Result<Unknown<'env>> {
-    js_array(
-        env,
-        vec![
-            js_u32(env, image.width())?,
-            js_u32(env, image.height())?,
-            js_buffer(env, image.data())?,
-        ],
-    )
+    let mut a = JsArray::new(env, 3)?;
+    a.u32(image.width())?;
+    a.u32(image.height())?;
+    a.bytes(image.data())?;
+    a.finish()
 }
 
 #[inline(never)]
 fn rect_to_js<'env>(env: &'env Env, rect: anyfiles_image::Rect) -> Result<Unknown<'env>> {
-    js_array(
-        env,
-        vec![
-            js_u32(env, rect.x)?,
-            js_u32(env, rect.y)?,
-            js_u32(env, rect.width)?,
-            js_u32(env, rect.height)?,
-        ],
-    )
+    let mut a = JsArray::new(env, 4)?;
+    a.u32(rect.x)?;
+    a.u32(rect.y)?;
+    a.u32(rect.width)?;
+    a.u32(rect.height)?;
+    a.finish()
 }
 
 #[inline(never)]
 fn detected_format_to_js<'env>(env: &'env Env, format: ImageFormat) -> Result<Unknown<'env>> {
-    js_array(
-        env,
-        vec![
-            js_str(env, format.as_str())?,
-            js_str(env, format.mime_type())?,
-        ],
-    )
+    let mut a = JsArray::new(env, 2)?;
+    a.str(format.as_str())?;
+    a.str(format.mime_type())?;
+    a.finish()
 }
 
 #[inline(never)]
@@ -641,45 +629,37 @@ fn image_info_to_js<'env>(
 ) -> Result<Unknown<'env>> {
     let details = match info.details {
         FormatDetails::Png(png) => {
-            let gamma = match png.gamma {
-                Some(gamma) => js_f64(env, gamma)?,
-                None => null_value(env)?,
-            };
-            js_array(
-                env,
-                vec![
-                    js_u32(env, 0)?,
-                    js_u32(env, u32::from(png.bit_depth))?,
-                    js_str(env, png.color_type.as_str())?,
-                    js_bool(env, png.interlaced)?,
-                    gamma,
-                ],
-            )?
+            let mut d = JsArray::new(env, 5)?;
+            d.u32(0)?;
+            d.u32(u32::from(png.bit_depth))?;
+            d.str(png.color_type.as_str())?;
+            d.bool(png.interlaced)?;
+            match png.gamma {
+                Some(gamma) => d.f64(gamma)?,
+                None => d.null()?,
+            }
+            d.finish()?
         }
-        FormatDetails::Jpeg(jpeg) => js_array(
-            env,
-            vec![
-                js_u32(env, 1)?,
-                js_bool(env, jpeg.progressive)?,
-                js_str(env, jpeg.color_space.as_str())?,
-            ],
-        )?,
+        FormatDetails::Jpeg(jpeg) => {
+            let mut d = JsArray::new(env, 3)?;
+            d.u32(1)?;
+            d.bool(jpeg.progressive)?;
+            d.str(jpeg.color_space.as_str())?;
+            d.finish()?
+        }
         _ => null_value(env)?,
     };
-    js_array(
-        env,
-        vec![
-            js_str(env, info.format.as_str())?,
-            js_str(env, info.format.mime_type())?,
-            js_u32(env, info.width)?,
-            js_u32(env, info.height)?,
-            js_bool(env, info.has_alpha)?,
-            js_u32(env, info.frame_count)?,
-            js_u32(env, u32::from(info.orientation))?,
-            js_bool(env, info.has_icc_profile)?,
-            details,
-        ],
-    )
+    let mut a = JsArray::new(env, 9)?;
+    a.str(info.format.as_str())?;
+    a.str(info.format.mime_type())?;
+    a.u32(info.width)?;
+    a.u32(info.height)?;
+    a.bool(info.has_alpha)?;
+    a.u32(info.frame_count)?;
+    a.u32(u32::from(info.orientation))?;
+    a.bool(info.has_icc_profile)?;
+    a.push(details)?;
+    a.finish()
 }
 
 #[inline(never)]
@@ -687,16 +667,16 @@ fn decoded_image_to_js<'env>(
     env: &'env Env,
     decoded: anyfiles_image::DecodedImage,
 ) -> Result<Unknown<'env>> {
-    let width = js_u32(env, decoded.image.width())?;
-    let height = js_u32(env, decoded.image.height())?;
-    let data = js_buffer(env, decoded.image.data())?;
-    let info = image_info_to_js(env, decoded.info)?;
-    js_array(env, vec![width, height, data, info])
+    let mut a = JsArray::new(env, 4)?;
+    a.u32(decoded.image.width())?;
+    a.u32(decoded.image.height())?;
+    a.bytes(decoded.image.data())?;
+    a.push(image_info_to_js(env, decoded.info)?)?;
+    a.finish()
 }
 
 #[inline(never)]
 fn list_format_support() -> String {
-    use std::fmt::Write;
     let mut out = String::new();
     for (index, &format) in ImageFormat::ALL.iter().enumerate() {
         if index > 0 {
@@ -706,7 +686,11 @@ fn list_format_support() -> String {
         let flags = u8::from(support.read_info)
             | (u8::from(support.decode) << 1)
             | (u8::from(support.encode) << 2);
-        let _ = write!(out, "{}\t{}\t{flags}", format.as_str(), format.mime_type());
+        out.push_str(format.as_str());
+        out.push('\t');
+        out.push_str(format.mime_type());
+        out.push('\t');
+        out.push((b'0' + flags) as char);
     }
     out
 }
@@ -728,10 +712,10 @@ impl EncodeJob {
 }
 
 enum Job {
-    Detect(Vec<u8>),
+    Detect(Bytes),
     DetectFile(String),
     ReadInfo {
-        data: Vec<u8>,
+        data: Bytes,
         options: anyfiles_image::ReadInfoOptions,
     },
     ReadInfoFile {
@@ -739,7 +723,7 @@ enum Job {
         options: anyfiles_image::ReadInfoOptions,
     },
     Decode {
-        data: Vec<u8>,
+        data: Bytes,
         options: anyfiles_image::DecodeOptions,
     },
     DecodeFile {
@@ -774,51 +758,52 @@ enum JobOutput {
 
 impl Job {
     #[inline(never)]
-    fn into_owned(self) -> Self {
+    fn make_owned(&mut self) {
         match self {
-            Self::Encode(job) => Self::Encode(EncodeJob {
-                image: job.image.into_owned(),
-                ..job
-            }),
-            Self::Compare(job) => Self::Compare(job.into_owned()),
-            Self::Ssim(job) => Self::Ssim(SsimJob {
-                a: job.a.into_owned(),
-                b: job.b.into_owned(),
-                ..job
-            }),
-            Self::Transform(job) => Self::Transform(TransformJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::AlphaBounds(job) => Self::AlphaBounds(AlphaBoundsJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::Hash(job) => Self::Hash(HashJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::Extract(job) => Self::Extract(job.into_owned()),
-            Self::Remap(job) => Self::Remap(RemapJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            job => job,
+            Self::Detect(data) => {
+                if let Bytes::Js(arr) = data {
+                    let len = anyfiles::image::detect_prefix_len(arr).min(arr.len());
+                    *data = Bytes::Owned(arr[..len].to_vec());
+                }
+            }
+            Self::ReadInfo { data, .. } | Self::Decode { data, .. } => data.make_owned(),
+            Self::Encode(job) => job.image.make_owned(),
+            Self::Compare(job) => {
+                job.a.make_owned();
+                job.b.make_owned();
+                if let Some(mask) = &mut job.options.ignore_mask {
+                    mask.make_owned();
+                }
+            }
+            Self::Ssim(job) => {
+                job.a.make_owned();
+                job.b.make_owned();
+            }
+            Self::Transform(job) => job.input.make_owned(),
+            Self::AlphaBounds(job) => job.input.make_owned(),
+            Self::Hash(job) => job.input.make_owned(),
+            Self::Extract(job) => {
+                for image in &mut job.images {
+                    image.input.make_owned();
+                }
+            }
+            Self::Remap(job) => job.input.input.make_owned(),
+            _ => {}
         }
     }
 
     #[inline(never)]
     fn run(&self) -> io::Result<BindingResult<JobOutput>> {
         Ok(match self {
-            Self::Detect(prefix) => Ok(JobOutput::Detect(anyfiles::image::detect(prefix))),
+            Self::Detect(data) => Ok(JobOutput::Detect(anyfiles::image::detect(data.as_slice()))),
             Self::DetectFile(path) => Ok(JobOutput::Detect(anyfiles::image::detect_file(path)?)),
-            Self::ReadInfo { data, options } => anyfiles_image::read_info(data, options)
+            Self::ReadInfo { data, options } => anyfiles_image::read_info(data.as_slice(), options)
                 .map(JobOutput::ReadInfo)
                 .map_err(BindingError::from),
             Self::ReadInfoFile { path, options } => anyfiles_image::read_info_file(path, options)?
                 .map(JobOutput::ReadInfo)
                 .map_err(BindingError::from),
-            Self::Decode { data, options } => anyfiles_image::decode(data, options)
+            Self::Decode { data, options } => anyfiles_image::decode(data.as_slice(), options)
                 .map(JobOutput::Decode)
                 .map_err(BindingError::from),
             Self::DecodeFile { path, options } => anyfiles_image::decode_file(path, options)?
@@ -903,9 +888,10 @@ fn dispatch_job<'env>(
     is_async: bool,
     job: BindingResult<Job>,
 ) -> Result<Unknown<'env>> {
-    let job = sync_result(env, job)?;
+    let mut job = sync_result(env, job)?;
     if is_async {
-        spawn_unknown(env, job.into_owned())
+        job.make_owned();
+        spawn_unknown(env, job)
     } else {
         let output = job.run();
         resolve_job_output(env, output, job.path())
@@ -976,45 +962,36 @@ fn compare_result_to_js<'env>(
     output: anyfiles_image::compare::CompareImagesResult,
 ) -> Result<Unknown<'env>> {
     let result = output.result;
-    let window_diff = match result.window_diff_pixels {
-        Some(count) => js_f64(env, count as f64)?,
-        None => null_value(env)?,
-    };
-    let diff_bounds = match result.diff_bounds {
-        Some(rect) => rect_to_js(env, rect)?,
-        None => null_value(env)?,
-    };
-    let diff_image = match output.diff_image {
-        Some(image) => raw_image_to_js(env, &image)?,
-        None => null_value(env)?,
-    };
-    let diff_encoded = match output.diff_encoded {
-        Some(data) => js_buffer(env, &data)?,
-        None => null_value(env)?,
-    };
-    let decoded_a = match output.decoded_a {
-        Some(image) => raw_image_to_js(env, &image)?,
-        None => null_value(env)?,
-    };
-    let decoded_b = match output.decoded_b {
-        Some(image) => raw_image_to_js(env, &image)?,
-        None => null_value(env)?,
-    };
-    js_array(
-        env,
-        vec![
-            js_u32(env, result.width)?,
-            js_u32(env, result.height)?,
-            js_f64(env, result.diff_pixels as f64)?,
-            js_f64(env, result.antialiased_pixels as f64)?,
-            window_diff,
-            diff_bounds,
-            diff_image,
-            diff_encoded,
-            decoded_a,
-            decoded_b,
-        ],
-    )
+    let mut a = JsArray::new(env, 10)?;
+    a.u32(result.width)?;
+    a.u32(result.height)?;
+    a.f64(result.diff_pixels as f64)?;
+    a.f64(result.antialiased_pixels as f64)?;
+    match result.window_diff_pixels {
+        Some(count) => a.f64(count as f64)?,
+        None => a.null()?,
+    }
+    match result.diff_bounds {
+        Some(rect) => a.push(rect_to_js(env, rect)?)?,
+        None => a.null()?,
+    }
+    match output.diff_image {
+        Some(image) => a.push(raw_image_to_js(env, &image)?)?,
+        None => a.null()?,
+    }
+    match output.diff_encoded {
+        Some(data) => a.bytes(&data)?,
+        None => a.null()?,
+    }
+    match output.decoded_a {
+        Some(image) => a.push(raw_image_to_js(env, &image)?)?,
+        None => a.null()?,
+    }
+    match output.decoded_b {
+        Some(image) => a.push(raw_image_to_js(env, &image)?)?,
+        None => a.null()?,
+    }
+    a.finish()
 }
 
 struct CompareJob {
@@ -1031,17 +1008,6 @@ impl CompareJob {
             b: InputHandle::new(&arg_req_array(args, 1)?)?,
             options: ParsedCompareOptions::from_args(args)?,
         })
-    }
-
-    fn into_owned(self) -> Self {
-        Self {
-            a: self.a.into_owned(),
-            b: self.b.into_owned(),
-            options: ParsedCompareOptions {
-                ignore_mask: self.options.ignore_mask.map(Bytes::into_owned),
-                ..self.options
-            },
-        }
     }
 
     #[inline(never)]
@@ -1063,11 +1029,13 @@ fn ssim_result_to_js<'env>(
     env: &'env Env,
     result: anyfiles_image::ssim::SsimResult,
 ) -> Result<Unknown<'env>> {
-    let map = match result.map {
-        Some(image) => raw_image_to_js(env, &image)?,
-        None => null_value(env)?,
-    };
-    js_array(env, vec![js_f64(env, result.ssim)?, map])
+    let mut a = JsArray::new(env, 2)?;
+    a.f64(result.ssim)?;
+    match result.map {
+        Some(image) => a.push(raw_image_to_js(env, &image)?)?,
+        None => a.null()?,
+    }
+    a.finish()
 }
 
 struct SsimJob {
@@ -1230,24 +1198,20 @@ impl HashJob {
 
 #[inline(never)]
 fn hash_result_to_js<'env>(env: &'env Env, hashes: Vec<CoreImageHash>) -> Result<Unknown<'env>> {
-    let mut items = Vec::with_capacity(hashes.len());
+    let mut outer = JsArray::new(env, hashes.len() as u32)?;
     for hash in hashes {
-        items.push(js_array(
-            env,
-            vec![
-                js_str(
-                    env,
-                    hash.algorithm()
-                        .map(HashAlgorithm::as_str)
-                        .unwrap_or_default(),
-                )?,
-                js_u32(env, hash.rows())?,
-                js_u32(env, hash.columns())?,
-                js_str(env, hash.hex())?,
-            ],
-        )?);
+        let mut item = JsArray::new(env, 4)?;
+        item.str(
+            hash.algorithm()
+                .map(HashAlgorithm::as_str)
+                .unwrap_or_default(),
+        )?;
+        item.u32(hash.rows())?;
+        item.u32(hash.columns())?;
+        item.str(hash.hex())?;
+        outer.push(item.finish()?)?;
     }
-    js_array(env, items)
+    outer.finish()
 }
 
 enum ParsedHashInput {
@@ -1322,10 +1286,12 @@ fn arg_opt_u8(args: &Array<'_>, index: u32) -> Result<Option<u8>> {
     Ok(arg_opt_u32(args, index)?.map(|value| value as u8))
 }
 
+#[inline]
 fn arg_opt_enum<T: Copy>(all: &[T], args: &Array<'_>, index: u32) -> Result<Option<T>> {
-    arg_opt_u32(args, index)?
-        .map(|code| enum_at(all, code))
-        .transpose()
+    match arg_opt_u32(args, index)? {
+        Some(code) => Ok(Some(enum_at(all, code)?)),
+        None => Ok(None),
+    }
 }
 
 /// Parses the colors of a palette: r, g, b, and a of each color. index.js
@@ -1506,39 +1472,38 @@ fn parse_palette_options(input: &Array<'_>) -> Result<pal::PaletteOptions> {
     })
 }
 
-/// Parses `[generator, targets]`. `targets` has the 14 targets and weights
-/// of node-vibrant in the order of the fields of `SwatchTargets`, or is
-/// null.
+/// Parses `[generator, targets]`. `targets` is null, or a native-endian
+/// `Float64Array` of the 14 targets and weights of node-vibrant in the order
+/// of the fields of `SwatchTargets`.
 #[inline(never)]
 fn parse_generator(input: &Array<'_>) -> Result<pal::SwatchGenerator> {
     if arg_req_u32(input, 0)? != 0 {
         return Ok(pal::SwatchGenerator::Colorthief3);
     }
-    let mut core = pal::SwatchTargets::default();
-    if let Some(values) = arg_opt_array(input, 1)? {
-        let targets = [
-            &mut core.target_dark_luma,
-            &mut core.max_dark_luma,
-            &mut core.min_light_luma,
-            &mut core.target_light_luma,
-            &mut core.min_normal_luma,
-            &mut core.target_normal_luma,
-            &mut core.max_normal_luma,
-            &mut core.target_mutes_saturation,
-            &mut core.max_mutes_saturation,
-            &mut core.target_vibrant_saturation,
-            &mut core.min_vibrant_saturation,
-            &mut core.weight_saturation,
-            &mut core.weight_luma,
-            &mut core.weight_population,
-        ];
-        for (index, target) in targets.into_iter().enumerate() {
-            if let Some(value) = arg_opt_f64(&values, index as u32)? {
-                *target = value;
-            }
-        }
+    let Some(bytes) = arg_opt_bytes(input, 1)? else {
+        return Ok(pal::SwatchGenerator::default());
+    };
+    let (chunks, _) = bytes.as_chunks::<8>();
+    if chunks.len() < 14 {
+        return Err(invalid_arg());
     }
-    Ok(pal::SwatchGenerator::NodeVibrant(core))
+    let f = |i: usize| f64::from_ne_bytes(chunks[i]);
+    Ok(pal::SwatchGenerator::NodeVibrant(pal::SwatchTargets {
+        target_dark_luma: f(0),
+        max_dark_luma: f(1),
+        min_light_luma: f(2),
+        target_light_luma: f(3),
+        min_normal_luma: f(4),
+        target_normal_luma: f(5),
+        max_normal_luma: f(6),
+        target_mutes_saturation: f(7),
+        max_mutes_saturation: f(8),
+        target_vibrant_saturation: f(9),
+        min_vibrant_saturation: f(10),
+        weight_saturation: f(11),
+        weight_luma: f(12),
+        weight_population: f(13),
+    }))
 }
 
 /// An input of the palette functions, with the PNG color type of its file
@@ -1556,13 +1521,6 @@ impl PaletteInputHandle {
             png_color_type: arg_opt_enum(PNG_FILE_COLOR_TYPES, input, 3)?,
             input: InputHandle::new(input)?,
         })
-    }
-
-    fn into_owned(self) -> Self {
-        Self {
-            input: self.input.into_owned(),
-            ..self
-        }
     }
 
     fn core(&self) -> pal::PaletteImage<'_> {
@@ -1614,14 +1572,6 @@ impl ExtractJob {
             list: arg_req_bool(args, 1)?,
             kind,
         })
-    }
-
-    fn into_owned(self) -> Self {
-        let mut images = Vec::with_capacity(self.images.len());
-        for image in self.images {
-            images.push(image.into_owned());
-        }
-        Self { images, ..self }
     }
 
     #[inline(never)]
@@ -1747,43 +1697,18 @@ impl EncodeIndexedJob {
     }
 }
 
-/// Returns `[webPalette, swatchRoles]`: r, g, and b of each color of the
-/// Pillow WEB palette, and the swatch roles separated by newlines.
+/// Returns the population of each color as little-endian `f64` values.
 #[inline(never)]
-fn palette_constants(env: &Env) -> Result<Unknown<'_>> {
-    let mut roles = String::new();
-    for role in pal::SwatchRole::ALL {
-        if !roles.is_empty() {
-            roles.push('\n');
-        }
-        roles.push_str(role.as_str());
-    }
-    js_array(
-        env,
-        vec![
-            js_buffer(env, pal::WEB_PALETTE.as_flattened())?,
-            js_str(env, &roles)?,
-        ],
-    )
-}
-
-/// Returns h, s, l, population, and proportion of each color, as
-/// little-endian `f64` values.
-#[inline(never)]
-fn palette_values(colors: &[pal::PaletteColor]) -> Vec<u8> {
-    let proportions = pal::proportions(colors);
-    let mut out = Vec::with_capacity(colors.len() * 5 * 8);
-    for (color, proportion) in colors.iter().zip(proportions) {
-        let [h, s, l] = color.color.hsl();
-        for value in [h, s, l, color.population as f64, proportion] {
-            out.extend_from_slice(&value.to_le_bytes());
-        }
+fn palette_populations(colors: &[pal::PaletteColor]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(colors.len() * 8);
+    for color in colors {
+        out.extend_from_slice(&(color.population as f64).to_le_bytes());
     }
     out
 }
 
-/// Returns `[rgba, values]`: r, g, b, and a of each color, and the values of
-/// `palette_values`.
+/// Returns `[rgba, populations]`: r, g, b, and a of each color, and the
+/// populations as little-endian `f64` values.
 #[inline(never)]
 fn palette_colors_to_js<'env>(
     env: &'env Env,
@@ -1793,33 +1718,26 @@ fn palette_colors_to_js<'env>(
     for color in colors {
         rgba.extend_from_slice(&color.color.to_rgba());
     }
-    js_array(
-        env,
-        vec![
-            js_buffer(env, &rgba)?,
-            js_buffer(env, &palette_values(colors))?,
-        ],
-    )
+    let mut a = JsArray::new(env, 2)?;
+    a.bytes(&rgba)?;
+    a.bytes(&palette_populations(colors))?;
+    a.finish()
 }
 
-/// Returns `[width, height, data, paletteData, values, quality]`.
+/// Returns `[width, height, data, paletteData, populations, quality]`.
 #[inline(never)]
 fn indexed_image_to_js<'env>(env: &'env Env, image: &pal::IndexedImage) -> Result<Unknown<'env>> {
-    let quality = match image.quality() {
-        Some(quality) => js_f64(env, quality)?,
-        None => null_value(env)?,
-    };
-    js_array(
-        env,
-        vec![
-            js_u32(env, image.width())?,
-            js_u32(env, image.height())?,
-            js_buffer(env, image.data())?,
-            js_buffer(env, &image.palette_data())?,
-            js_buffer(env, &palette_values(image.palette()))?,
-            quality,
-        ],
-    )
+    let mut a = JsArray::new(env, 6)?;
+    a.u32(image.width())?;
+    a.u32(image.height())?;
+    a.bytes(image.data())?;
+    a.bytes(&image.palette_data())?;
+    a.bytes(&palette_populations(image.palette()))?;
+    match image.quality() {
+        Some(quality) => a.f64(quality)?,
+        None => a.null()?,
+    }
+    a.finish()
 }
 
 /// Returns an indexed image (an array of 6 items), a raw image (an array of
@@ -1839,32 +1757,29 @@ fn palette_result_to_js(env: &Env, result: pal::PaletteResult) -> Result<Unknown
 /// bodyTextColor, derived]`.
 #[inline(never)]
 fn swatches_to_js<'env>(env: &'env Env, swatches: &pal::Swatches) -> Result<Unknown<'env>> {
-    let mut items = Vec::with_capacity(swatches.len());
+    let mut outer = JsArray::new(env, swatches.len() as u32)?;
     for swatch in swatches {
-        items.push(match swatch {
+        match swatch {
             Some(swatch) => {
                 let [h, s, l] = swatch.hsl;
-                js_array(
-                    env,
-                    vec![
-                        js_u32(env, u32::from(swatch.r))?,
-                        js_u32(env, u32::from(swatch.g))?,
-                        js_u32(env, u32::from(swatch.b))?,
-                        js_f64(env, h)?,
-                        js_f64(env, s)?,
-                        js_f64(env, l)?,
-                        js_f64(env, swatch.population)?,
-                        js_f64(env, swatch.proportion)?,
-                        js_str(env, swatch.title_text_color)?,
-                        js_str(env, swatch.body_text_color)?,
-                        js_bool(env, swatch.derived)?,
-                    ],
-                )?
+                let mut item = JsArray::new(env, 11)?;
+                item.u32(u32::from(swatch.r))?;
+                item.u32(u32::from(swatch.g))?;
+                item.u32(u32::from(swatch.b))?;
+                item.f64(h)?;
+                item.f64(s)?;
+                item.f64(l)?;
+                item.f64(swatch.population)?;
+                item.f64(swatch.proportion)?;
+                item.str(swatch.title_text_color)?;
+                item.str(swatch.body_text_color)?;
+                item.bool(swatch.derived)?;
+                outer.push(item.finish()?)?;
             }
-            None => null_value(env)?,
-        });
+            None => outer.null()?,
+        }
     }
-    js_array(env, items)
+    outer.finish()
 }
 
 /// `selectSwatchesSync`: takes `[sources, generator]`. `sources` has r, g,
@@ -1900,16 +1815,13 @@ fn nearest_color<'env>(env: &'env Env, args: &Array<'_>) -> Result<Unknown<'env>
     let color = parse_colors(&arg_req_bytes(args, 1)?);
     let distance = enum_at(pal::ColorDistance::ALL, arg_req_u32(args, 2)?)?;
     let Some(&color) = color.first() else {
-        return Err(Error::from_status(Status::InvalidArg));
+        return Err(invalid_arg());
     };
     let (index, distance) = pal::nearest_color(&palette, color, distance);
-    js_array(
-        env,
-        vec![
-            js_u32(env, u32::try_from(index).unwrap_or(u32::MAX))?,
-            js_f64(env, distance)?,
-        ],
-    )
+    let mut a = JsArray::new(env, 2)?;
+    a.u32(u32::try_from(index).unwrap_or(u32::MAX))?;
+    a.f64(distance)?;
+    a.finish()
 }
 
 /// `remapPaletteSync`: takes `[image, order]`. `order` has native-endian
