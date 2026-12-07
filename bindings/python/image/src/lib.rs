@@ -1967,10 +1967,7 @@ impl HashSpec {
     }
 
     /// The arguments of the constructor, for `pickle` and `copy`.
-    fn __getnewargs_ex__<'py>(
-        &self,
-        py: Python<'py>,
-    ) -> PyResult<((&'static str,), Bound<'py, PyDict>)> {
+    fn __getnewargs_ex__<'py>(&self, py: Python<'py>) -> PyResult<((String,), Bound<'py, PyDict>)> {
         let options = &self.options;
         let kwargs = PyDict::new(py);
         kwargs.set_item("hash_size", options.hash_size)?;
@@ -1979,7 +1976,7 @@ impl HashSpec {
         kwargs.set_item("wavelet", options.wavelet.map(Wavelet::as_str))?;
         kwargs.set_item("remove_max_haar_ll", options.remove_max_haar_ll)?;
         kwargs.set_item("bin_bits", options.bin_bits)?;
-        Ok(((options.algorithm.as_str(),), kwargs))
+        Ok(((options.algorithm.as_str().to_owned(),), kwargs))
     }
 
     fn __repr__(&self) -> String {
@@ -2273,10 +2270,10 @@ fn hash_image(
         let hash = results.into_iter().next().expect("one hash");
         return Ok(Py::new(py, ImageHash { hash })?.into_any());
     }
-    let items = results
-        .into_iter()
-        .map(|hash| Py::new(py, ImageHash { hash }))
-        .collect::<PyResult<Vec<_>>>()?;
+    let mut items = Vec::with_capacity(results.len());
+    for hash in results {
+        items.push(Py::new(py, ImageHash { hash })?);
+    }
     Ok(PyList::new(py, items)?.into_any().unbind())
 }
 
@@ -2289,7 +2286,20 @@ fn hash_distance(py: Python<'_>, a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> 
     distance(py, &a, &b)
 }
 
-pyo3::import_exception!(io, UnsupportedOperation);
+/// Makes an `io.UnsupportedOperation` exception without a dedicated
+/// `PyOnceLock` static for this cold error path.
+#[cold]
+#[inline(never)]
+fn unsupported_operation(py: Python<'_>, message: String) -> PyErr {
+    match py
+        .import("io")
+        .and_then(|io| io.getattr("UnsupportedOperation"))
+        .and_then(|class| class.call1((message,)))
+    {
+        Ok(value) => PyErr::from_value(value),
+        Err(error) => error,
+    }
+}
 
 /// Returns the `OSError` subclass for an I/O error of `kind`. The classes
 /// are the classes of `impl From<io::Error> for PyErr` in PyO3. This
@@ -2352,9 +2362,10 @@ fn read_stream_prefix(
     fallback: &str,
 ) -> PyResult<Vec<u8>> {
     if !f.call_method0("seekable")?.is_truthy()? {
-        return Err(UnsupportedOperation::new_err(format!(
-            "the file object is not seekable; {fallback}"
-        )));
+        return Err(unsupported_operation(
+            f.py(),
+            format!("the file object is not seekable; {fallback}"),
+        ));
     }
     let position = f.call_method0("tell")?;
     let result = read_prefix(f, prefix_len);
@@ -2416,22 +2427,20 @@ fn anyfiles_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
         error_type.setattr("input", py.None())?;
     }
 
-    let support = ImageFormat::ALL
-        .iter()
-        .map(|&format| {
-            let support = anyfiles_image::format_support(format);
-            Py::new(
-                py,
-                FormatSupport {
-                    format: format.as_str(),
-                    mime_type: format.mime_type(),
-                    read_info: support.read_info,
-                    decode: support.decode,
-                    encode: support.encode,
-                },
-            )
-        })
-        .collect::<PyResult<Vec<_>>>()?;
+    let mut support = Vec::with_capacity(ImageFormat::ALL.len());
+    for &format in ImageFormat::ALL {
+        let item = anyfiles_image::format_support(format);
+        support.push(Py::new(
+            py,
+            FormatSupport {
+                format: format.as_str(),
+                mime_type: format.mime_type(),
+                read_info: item.read_info,
+                decode: item.decode,
+                encode: item.encode,
+            },
+        )?);
+    }
     m.add("FORMAT_SUPPORT", PyTuple::new(py, support)?)?;
     m.add("DEFAULT_MAX_PIXELS", anyfiles_image::DEFAULT_MAX_PIXELS)?;
 

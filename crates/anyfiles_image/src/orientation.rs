@@ -1,7 +1,5 @@
 //! EXIF orientation: parsing and application to RGBA pixels.
 
-use fearless_simd::{Level, Simd, dispatch};
-
 /// The EXIF tag of the orientation.
 const ORIENTATION_TAG: u16 = 0x0112;
 /// The EXIF type `SHORT`.
@@ -79,7 +77,7 @@ pub(crate) fn apply_orientation(
             let pixels = data.as_chunks_mut::<4>().0;
             let stride = if orientation == 2 { w } else { pixels.len() };
             if stride > 1 {
-                dispatch!(Level::new(), simd => reverse_rows(simd, pixels, stride));
+                reverse_rows(pixels, stride);
             }
             (width, height, data)
         }
@@ -119,8 +117,7 @@ fn flip_vertical(data: &mut [u8], row_bytes: usize, height: usize) {
 
 /// Reverses each `stride`-pixel row of `pixels` in place in 8-pixel blocks so
 /// the compiler vectorizes the swaps.
-#[inline(always)]
-fn reverse_rows<S: Simd>(_simd: S, pixels: &mut [[u8; 4]], stride: usize) {
+fn reverse_rows(pixels: &mut [[u8; 4]], stride: usize) {
     const BLOCK: usize = 8;
     for row in pixels.chunks_exact_mut(stride) {
         let len = row.len();
@@ -191,6 +188,8 @@ fn transpose_tiled(
 }
 
 /// Handles the trailing columns and rows outside the full 8x8 tiles.
+#[cold]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn transpose_edges(
     src: &[[u8; 4]],

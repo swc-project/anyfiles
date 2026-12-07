@@ -33,12 +33,12 @@ pub use crate::io::ImageInput;
 pub use crate::raw::Rect;
 
 use fearless_simd::{Level, Simd, dispatch};
-use rayon::prelude::*;
 
 use crate::codec::{DecodeOptions, EncodeOptions, encode, read_decode_header};
 use crate::color::byte_of_integer;
 use crate::error::{CompareInput, ImageError};
 use crate::io::LoadedImage;
+use crate::par;
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 
 /// The pixelmatch version whose results [`compare`] reproduces.
@@ -357,7 +357,13 @@ pub fn compare(
     output: Option<&mut [u8]>,
     options: &CompareOptions<'_>,
 ) -> Result<CompareResult, ImageError> {
-    let band_rows = (BAND_PIXELS / (a.width() as usize).max(1)).max(1);
+    let height = a.height() as usize;
+    let base_rows = (BAND_PIXELS / (a.width() as usize).max(1)).max(1);
+    let band_rows = if height > base_rows {
+        base_rows.max(height.div_ceil(par::max_tasks()))
+    } else {
+        base_rows
+    };
     compare_in_bands(a, b, output, options, band_rows)
 }
 
@@ -526,14 +532,6 @@ fn gray_byte(gray: f64) -> u8 {
 /// thread, because the start of parallel work costs more than it saves.
 const BAND_PIXELS: usize = 1 << 16;
 
-/// A band of rows `y0..y1`, with its part of the diff image and of the mask.
-struct Band<'a> {
-    y0: usize,
-    y1: usize,
-    output: Option<&'a mut [u8]>,
-    mask: Option<&'a mut [u8]>,
-}
-
 /// The result of one band.
 #[derive(Default)]
 struct BandResult {
@@ -555,6 +553,62 @@ struct Shared<'a> {
     options: &'a CompareOptions<'a>,
 }
 
+fn merge_band_results(left: BandResult, right: BandResult) -> BandResult {
+    let (diff_rows, min_x, max_x) = match (left.diff_rows, right.diff_rows) {
+        (Some((l_first, _)), Some((_, r_last))) => (
+            Some((l_first, r_last)),
+            left.min_x.min(right.min_x),
+            left.max_x.max(right.max_x),
+        ),
+        (Some(rows), None) => (Some(rows), left.min_x, left.max_x),
+        (None, Some(rows)) => (Some(rows), right.min_x, right.max_x),
+        (None, None) => (None, usize::MAX, 0),
+    };
+    BandResult {
+        diff_pixels: left.diff_pixels + right.diff_pixels,
+        antialiased_pixels: left.antialiased_pixels + right.antialiased_pixels,
+        diff_rows,
+        min_x,
+        max_x,
+    }
+}
+
+fn run_bands(
+    shared: &Shared<'_>,
+    y0: usize,
+    y1: usize,
+    output: Option<&mut [u8]>,
+    mask: Option<&mut [u8]>,
+    band_rows: usize,
+) -> BandResult {
+    let rows = y1 - y0;
+    if rows <= band_rows {
+        let mut metric = ActiveMetric::new(shared.options);
+        return run_band(shared, &mut metric, y0, y1, output, mask);
+    }
+    let mid_rows = rows / 2;
+    let mid_y = y0 + mid_rows;
+    let (out_l, out_r) = match output {
+        Some(out) => {
+            let (l, r) = out.split_at_mut(mid_rows * shared.width * 4);
+            (Some(l), Some(r))
+        }
+        None => (None, None),
+    };
+    let (mask_l, mask_r) = match mask {
+        Some(m) => {
+            let (l, r) = m.split_at_mut(mid_rows * shared.width);
+            (Some(l), Some(r))
+        }
+        None => (None, None),
+    };
+    let (left, right) = par::join(
+        || run_bands(shared, y0, mid_y, out_l, mask_l, band_rows),
+        || run_bands(shared, mid_y, y1, out_r, mask_r, band_rows),
+    );
+    merge_band_results(left, right)
+}
+
 fn run(
     a: RawImageRef<'_>,
     b: RawImageRef<'_>,
@@ -565,7 +619,6 @@ fn run(
     let width = a.width() as usize;
     let height = a.height() as usize;
     let len = width * height;
-    let row_bytes = width * 4;
     let (img1, img2) = (a.data(), b.data());
     let shared = Shared {
         img1,
@@ -580,62 +633,23 @@ fn run(
     // 0: same or ignored, 1: different, 2: anti-aliased.
     let mut mask = options.window_size.map(|_| vec![0u8; len]);
 
-    let mut output_chunks = output.map(|output| output.chunks_mut(band_rows * row_bytes));
-    let mut mask_chunks = mask
-        .as_deref_mut()
-        .map(|mask| mask.chunks_mut(band_rows * width));
-    let bands: Vec<Band<'_>> = (0..height)
-        .step_by(band_rows)
-        .map(|y0| Band {
-            y0,
-            y1: (y0 + band_rows).min(height),
-            output: output_chunks.as_mut().and_then(Iterator::next),
-            mask: mask_chunks.as_mut().and_then(Iterator::next),
-        })
-        .collect();
-
-    // Each worker thread makes its own metric, because a metric has a cache.
-    let results: Vec<BandResult> = if bands.len() > 1 {
-        bands
-            .into_par_iter()
-            .map_init(
-                || ActiveMetric::new(options),
-                |metric, band| run_band(&shared, metric, band),
-            )
-            .collect()
-    } else {
-        let mut metric = ActiveMetric::new(options);
-        bands
-            .into_iter()
-            .map(|band| run_band(&shared, &mut metric, band))
-            .collect()
-    };
+    // Each leaf band makes its own metric, because a metric has a cache.
+    let band = run_bands(&shared, 0, height, output, mask.as_deref_mut(), band_rows);
 
     let mut result = CompareResult {
         width: a.width(),
         height: a.height(),
-        diff_pixels: 0,
-        antialiased_pixels: 0,
+        diff_pixels: band.diff_pixels,
+        antialiased_pixels: band.antialiased_pixels,
         window_diff_pixels: options.window_size.map(|_| 0),
         diff_bounds: None,
     };
-    let mut diff_rows: Option<(usize, usize)> = None;
-    let (mut min_x, mut max_x) = (usize::MAX, 0);
-    for band in results {
-        result.diff_pixels += band.diff_pixels;
-        result.antialiased_pixels += band.antialiased_pixels;
-        if let Some((first, last)) = band.diff_rows {
-            diff_rows = Some(diff_rows.map_or((first, last), |(f, _)| (f, last)));
-            min_x = min_x.min(band.min_x);
-            max_x = max_x.max(band.max_x);
-        }
-    }
 
-    if let Some((first_diff_y, last_diff_y)) = diff_rows {
+    if let Some((first_diff_y, last_diff_y)) = band.diff_rows {
         result.diff_bounds = Some(Rect {
-            x: min_x as u32,
+            x: band.min_x as u32,
             y: first_diff_y as u32,
-            width: (max_x - min_x + 1) as u32,
+            width: (band.max_x - band.min_x + 1) as u32,
             height: (last_diff_y - first_diff_y + 1) as u32,
         });
         if let (Some(mask), Some(window_size)) = (mask, options.window_size) {
@@ -652,7 +666,15 @@ fn run(
     Ok(result)
 }
 
-fn run_band(shared: &Shared<'_>, metric: &mut ActiveMetric, band: Band<'_>) -> BandResult {
+#[inline(never)]
+fn run_band(
+    shared: &Shared<'_>,
+    metric: &mut ActiveMetric,
+    y0: usize,
+    y1: usize,
+    mut output: Option<&mut [u8]>,
+    mut mask: Option<&mut [u8]>,
+) -> BandResult {
     let Shared {
         img1,
         img2,
@@ -662,12 +684,6 @@ fn run_band(shared: &Shared<'_>, metric: &mut ActiveMetric, band: Band<'_>) -> B
         height,
         options,
     } = *shared;
-    let Band {
-        y0,
-        y1,
-        mut output,
-        mut mask,
-    } = band;
     let row_bytes = width * 4;
     let alt_color = options.diff_color_alt.unwrap_or(options.diff_color);
     let level = Level::new();
@@ -779,14 +795,12 @@ fn max_window_count(
     let mut max_count: u64 = 0;
     let mut band_total: i64 = 0;
     let y_end = (height - 1).min(last_diff_y + n - 1);
-    let level = Level::new();
 
     for y in first_diff_y..=y_end {
         let entering = &mask[y * width..(y + 1) * width];
         if y >= n {
             let leaving = &mask[(y - n) * width..(y - n + 1) * width];
-            band_total +=
-                dispatch!(level, simd => update_window_cols(simd, &mut col_sum, entering, leaving));
+            band_total += update_window_cols(&mut col_sum, entering, leaving);
         } else {
             band_total += add_window_cols(&mut col_sum, entering);
             if y + 1 < n {
@@ -822,13 +836,7 @@ fn add_window_cols(col_sum: &mut [u16], entering: &[u8]) -> i64 {
 
 /// Updates `col_sum` for an entering row and a leaving row, and returns the
 /// net change in total count.
-#[inline(always)]
-fn update_window_cols<S: Simd>(
-    _simd: S,
-    col_sum: &mut [u16],
-    entering: &[u8],
-    leaving: &[u8],
-) -> i64 {
+fn update_window_cols(col_sum: &mut [u16], entering: &[u8], leaving: &[u8]) -> i64 {
     let mut delta = 0i64;
     for ((sum, &e), &l) in col_sum.iter_mut().zip(entering).zip(leaving) {
         let d = i16::from(e & 1) - i16::from(l & 1);
