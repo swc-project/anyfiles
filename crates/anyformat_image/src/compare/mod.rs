@@ -33,12 +33,12 @@ pub use crate::io::ImageInput;
 pub use crate::raw::Rect;
 
 use fearless_simd::{Level, Simd, dispatch};
-use rayon::prelude::*;
 
 use crate::codec::{DecodeOptions, EncodeOptions, encode, read_decode_header};
 use crate::color::byte_of_integer;
 use crate::error::{CompareInput, ImageError};
 use crate::io::LoadedImage;
+use crate::parallel::{Job, local, run_jobs};
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
 
 /// The pixelmatch version whose results [`compare`] reproduces.
@@ -308,7 +308,7 @@ impl<M: Metric + Send> BandWorker for M {
 }
 
 /// Makes the worker of one thread.
-type NewWorker<'a> = dyn Fn() -> Box<dyn BandWorker + 'a> + Sync + 'a;
+type NewWorker<'a> = dyn Fn() -> Box<dyn BandWorker> + Sync + 'a;
 
 fn draw(output: &mut [u8], pos: usize, [r, g, b]: [u8; 3]) {
     output[pos..pos + 4].copy_from_slice(&[r, g, b, 255]);
@@ -417,19 +417,21 @@ fn run(
         })
         .collect();
 
-    // Each worker thread makes its own metric, because a metric has a cache.
-    let results: Vec<BandResult> = if bands.len() > 1 {
-        bands
-            .into_par_iter()
-            .map_init(new_worker, |worker, band| worker.run_band(&shared, band))
-            .collect()
-    } else {
-        let mut worker = new_worker();
-        bands
-            .into_iter()
-            .map(|band| worker.run_band(&shared, band))
-            .collect()
-    };
+    let mut results: Vec<BandResult> = bands.iter().map(|_| BandResult::default()).collect();
+    let shared = &shared;
+    let jobs = bands
+        .into_iter()
+        .zip(&mut results)
+        .map(|(band, result)| -> Job<'_> {
+            Box::new(move |state| {
+                // Each worker makes its own metric, because a metric has a
+                // cache.
+                let worker = local(state, new_worker);
+                *result = worker.run_band(shared, band);
+            })
+        })
+        .collect();
+    run_jobs(jobs);
 
     let mut result = CompareResult {
         width: a.width(),

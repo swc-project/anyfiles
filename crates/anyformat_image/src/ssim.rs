@@ -18,12 +18,12 @@
 //! - The mean is over the pixels that are 5 or more pixels from each edge.
 
 use fearless_simd::{Level, Simd, dispatch};
-use rayon::prelude::*;
 
 use crate::codec::DecodeOptions;
 use crate::color::byte_of_integer;
 use crate::error::ImageError;
 use crate::io::ImageInput;
+use crate::parallel::{Job, join, local, run_jobs};
 use crate::raw::{PixelFormat, RawImage, RawImageRef, alloc_data};
 
 /// The radius of the Gaussian window: `int(3.5 * 1.5 + 0.5)`, as SciPy
@@ -97,7 +97,7 @@ pub fn ssim(a: RawImageRef<'_>, b: RawImageRef<'_>, map: bool) -> Result<SsimRes
     let rows_per_job = (JOB_PIXELS / width).max(1);
     let parallel = height > rows_per_job;
     let (luma_a, luma_b) = if parallel {
-        rayon::join(|| luma(a, rows_per_job), || luma(b, rows_per_job))
+        join(|| luma(a, rows_per_job), || luma(b, rows_per_job))
     } else {
         (luma(a, rows_per_job), luma(b, rows_per_job))
     };
@@ -123,40 +123,25 @@ pub fn ssim(a: RawImageRef<'_>, b: RawImageRef<'_>, map: bool) -> Result<SsimRes
         None
     };
     // The sum of the SSIM values of each row that is in the mean.
-    let row_sums: Vec<f64> = match (map.as_mut(), parallel) {
-        (Some(map), true) => map
-            .data_mut()
-            .par_chunks_mut(width * 4)
-            .enumerate()
-            .with_min_len(rows_per_job)
-            .map_init(
-                || Scratch::new(width),
-                |scratch, (y, out)| filter.row(y, scratch, Some(out)),
-            )
-            .collect(),
-        (Some(map), false) => {
-            let mut scratch = Scratch::new(width);
-            map.data_mut()
-                .chunks_mut(width * 4)
-                .enumerate()
-                .map(|(y, out)| filter.row(y, &mut scratch, Some(out)))
-                .collect()
-        }
-        (None, true) => (0..height)
-            .into_par_iter()
-            .with_min_len(rows_per_job)
-            .map_init(
-                || Scratch::new(width),
-                |scratch, y| filter.row(y, scratch, None),
-            )
-            .collect(),
-        (None, false) => {
-            let mut scratch = Scratch::new(width);
-            (0..height)
-                .map(|y| filter.row(y, &mut scratch, None))
-                .collect()
-        }
-    };
+    let mut row_sums = vec![0.0; height];
+    let mut map_bands = map
+        .as_mut()
+        .map(|map| map.data_mut().chunks_mut(rows_per_job * width * 4));
+    let mut jobs: Vec<Job<'_>> = Vec::new();
+    for (index, sums) in row_sums.chunks_mut(rows_per_job).enumerate() {
+        let out = map_bands.as_mut().and_then(Iterator::next);
+        let filter = &filter;
+        jobs.push(Box::new(move |state| {
+            // Each worker has its own scratch buffers.
+            let scratch = local(state, || Scratch::new(width));
+            let mut out_rows = out.map(|out| out.chunks_mut(width * 4));
+            for (i, sum) in sums.iter_mut().enumerate() {
+                let out = out_rows.as_mut().and_then(Iterator::next);
+                *sum = filter.row(index * rows_per_job + i, scratch, out);
+            }
+        }));
+    }
+    run_jobs(jobs);
 
     // Add the rows in order, so that the result does not depend on the
     // number of threads.
@@ -218,27 +203,24 @@ fn zeros(len: usize) -> Result<Vec<f64>, ImageError> {
 fn luma(image: RawImageRef<'_>, rows_per_job: usize) -> Result<Vec<f64>, ImageError> {
     let width = image.width() as usize;
     let mut luma = zeros(width * image.height() as usize)?;
-    let convert = |(out, row): (&mut [f64], &[u8])| {
-        dispatch!(Level::new(), simd => luma_row(simd, row, out));
-    };
-    if image.height() as usize > rows_per_job {
-        luma.par_chunks_mut(width)
-            .zip(image.data().par_chunks(width * 4))
-            .with_min_len(rows_per_job)
-            .for_each(convert);
-    } else {
-        luma.chunks_mut(width)
-            .zip(image.data().chunks(width * 4))
-            .for_each(convert);
-    }
+    let job_pixels = rows_per_job.saturating_mul(width);
+    let jobs = luma
+        .chunks_mut(job_pixels)
+        .zip(image.data().chunks(job_pixels.saturating_mul(4)))
+        .map(|(out, rows)| -> Job<'_> {
+            Box::new(move |_| dispatch!(Level::new(), simd => luma_rows(simd, rows, out)))
+        })
+        .collect();
+    run_jobs(jobs);
     Ok(luma)
 }
 
-/// The luma of each RGBA pixel of `row` in `out`. `dispatch!` compiles it
-/// for each SIMD level of the CPU.
+/// The luma of each RGBA pixel of `rows` in `out`, after the pixel is
+/// composited over white. `dispatch!` compiles it for each SIMD level of the
+/// CPU.
 #[inline(always)]
-fn luma_row<S: Simd>(_simd: S, row: &[u8], out: &mut [f64]) {
-    for (out, &[r, g, b, a]) in out.iter_mut().zip(row.as_chunks::<4>().0) {
+fn luma_rows<S: Simd>(_simd: S, rows: &[u8], out: &mut [f64]) {
+    for (out, &[r, g, b, a]) in out.iter_mut().zip(rows.as_chunks::<4>().0) {
         // `255 * c'` for each channel `c'` over white, and the luma times
         // 255000, in integers. Pixels that look the same over white get
         // exactly the same luma, and an opaque gray pixel gets its exact

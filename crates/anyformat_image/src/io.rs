@@ -3,6 +3,7 @@
 
 use crate::codec::{DecodeOptions, EncodeOptions, decode, encode};
 use crate::error::{CompareInput, ImageError};
+use crate::parallel::join;
 use crate::raw::{RawImage, RawImageRef};
 
 /// An input image: a raw image or an encoded file.
@@ -32,7 +33,7 @@ impl<'a> ImageInput<'a> {
         b: Self,
         options: &DecodeOptions,
     ) -> Result<(LoadedImage<'a>, LoadedImage<'a>), ImageError> {
-        let (a, b) = rayon::join(|| a.load(options), || b.load(options));
+        let (a, b) = join(|| a.load(options), || b.load(options));
         let a = a.map_err(|error| error.in_input(CompareInput::A))?;
         let b = b.map_err(|error| error.in_input(CompareInput::B))?;
         Ok((a, b))
