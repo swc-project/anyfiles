@@ -350,29 +350,129 @@ pub fn crop(image: RawImageRef<'_>, rect: Rect) -> Result<RawImage, ImageError> 
 /// With `min_alpha` 0, the result is the full image.
 pub fn alpha_bounds(image: RawImageRef<'_>, min_alpha: u8) -> Option<Rect> {
     let PixelFormat::Rgba8 = image.pixel_format();
+    if min_alpha == 0 {
+        return Some(Rect {
+            x: 0,
+            y: 0,
+            width: image.width(),
+            height: image.height(),
+        });
+    }
     let width = image.width() as usize;
-    let rows: Vec<&[[u8; 4]]> = image
-        .data()
-        .as_chunks::<4>()
-        .0
-        .chunks_exact(width)
-        .collect();
-    let matches = |pixel: &[u8; 4]| pixel[3] >= min_alpha;
+    let height = image.height() as usize;
+    let pixels = image.data().as_chunks::<4>().0;
+    dispatch!(Level::new(), simd => alpha_bounds_with(simd, pixels, width, height, min_alpha))
+}
 
-    let top = rows.iter().position(|row| row.iter().any(matches))?;
-    let bottom = rows.iter().rposition(|row| row.iter().any(matches))?;
-    let mut left = rows[top].iter().position(matches)?;
-    let mut right = rows[top].iter().rposition(matches)?;
-    // The other rows can only move the edges outward, so check only the
+/// The number of RGBA pixels scanned in one SIMD block of [`alpha_bounds`].
+const ALPHA_BLOCK: usize = 32;
+
+/// The largest alpha byte in a block of [`ALPHA_BLOCK`] RGBA pixels. A block
+/// has a matching pixel if and only if this maximum is at least `min_alpha`.
+#[inline(always)]
+fn block_max_alpha(block: &[[u8; 4]; ALPHA_BLOCK]) -> u8 {
+    let mut max = 0u8;
+    for pixel in block {
+        max = max.max(pixel[3]);
+    }
+    max
+}
+
+/// Returns the index of the first pixel in `row` with `alpha >= min_alpha`.
+#[inline(always)]
+fn first_alpha(row: &[[u8; 4]], min_alpha: u8) -> Option<usize> {
+    let (blocks, rest) = row.as_chunks::<ALPHA_BLOCK>();
+    for (index, block) in blocks.iter().enumerate() {
+        if block_max_alpha(block) >= min_alpha {
+            let offset = block
+                .iter()
+                .position(|pixel| pixel[3] >= min_alpha)
+                .expect("block maximum is at least min_alpha");
+            return Some(index * ALPHA_BLOCK + offset);
+        }
+    }
+    let offset = rest.iter().position(|pixel| pixel[3] >= min_alpha)?;
+    Some(blocks.len() * ALPHA_BLOCK + offset)
+}
+
+/// Returns the index of the last pixel in `row` with `alpha >= min_alpha`.
+#[inline(always)]
+fn last_alpha(row: &[[u8; 4]], min_alpha: u8) -> Option<usize> {
+    let (rest, blocks) = row.as_rchunks::<ALPHA_BLOCK>();
+    for (rev_index, block) in blocks.iter().enumerate().rev() {
+        if block_max_alpha(block) >= min_alpha {
+            let offset = block
+                .iter()
+                .rposition(|pixel| pixel[3] >= min_alpha)
+                .expect("block maximum is at least min_alpha");
+            return Some(rest.len() + rev_index * ALPHA_BLOCK + offset);
+        }
+    }
+    rest.iter().rposition(|pixel| pixel[3] >= min_alpha)
+}
+
+/// The body of [`alpha_bounds`]. `dispatch!` compiles the block maximum loop
+/// for each SIMD level of the CPU.
+#[inline(always)]
+fn alpha_bounds_with<S: Simd>(
+    _simd: S,
+    pixels: &[[u8; 4]],
+    width: usize,
+    height: usize,
+    min_alpha: u8,
+) -> Option<Rect> {
+    let row_at = |y: usize| &pixels[y * width..(y + 1) * width];
+
+    let mut top = None;
+    let mut left = 0;
+    for y in 0..height {
+        if let Some(x) = first_alpha(row_at(y), min_alpha) {
+            top = Some(y);
+            left = x;
+            break;
+        }
+    }
+    let top = top?;
+    let mut right = left
+        + last_alpha(&row_at(top)[left..], min_alpha)
+            .expect("the top row already has a matching pixel at left");
+
+    let mut bottom = top;
+    for y in (top + 1..height).rev() {
+        let row = row_at(y);
+        if let Some(x) = last_alpha(row, min_alpha) {
+            bottom = y;
+            if x > right {
+                right = x;
+            }
+            if left > 0
+                && let Some(x) = first_alpha(&row[..left], min_alpha)
+            {
+                left = x;
+            }
+            break;
+        }
+    }
+
+    // The remaining rows can only move the edges outward, so check only the
     // pixels outside the current edges.
-    for row in &rows[top + 1..=bottom] {
-        if let Some(x) = row[..left].iter().position(matches) {
+    for y in top + 1..bottom {
+        if left == 0 && right + 1 == width {
+            break;
+        }
+        let row = row_at(y);
+        if left > 0
+            && let Some(x) = first_alpha(&row[..left], min_alpha)
+        {
             left = x;
         }
-        if let Some(x) = row[right + 1..].iter().rposition(matches) {
+        if right + 1 < width
+            && let Some(x) = last_alpha(&row[right + 1..], min_alpha)
+        {
             right += 1 + x;
         }
     }
+
     Some(Rect {
         x: left as u32,
         y: top as u32,
@@ -716,6 +816,22 @@ mod tests {
                 if rng.next() % 64 >= density {
                     pixel[3] = (rng.next() % 200) as u8;
                 }
+            }
+            for min_alpha in [0, 1, 128, 200, 255] {
+                assert_eq!(
+                    alpha_bounds(image.as_ref(), min_alpha),
+                    reference_alpha_bounds(image.as_ref(), min_alpha),
+                    "{width}x{height} {min_alpha}"
+                );
+            }
+        }
+        // Also test widths around and above the 32-pixel SIMD block size.
+        for (width, height) in [(31, 5), (32, 5), (33, 5), (64, 8), (97, 11), (130, 9)] {
+            let mut image = RawImage::zeroed(width, height, PixelFormat::Rgba8).unwrap();
+            for _ in 0..8 {
+                let x = (rng.next() % width) as usize;
+                let y = (rng.next() % height) as usize;
+                image.data_mut()[(y * width as usize + x) * 4 + 3] = (rng.next() % 256) as u8;
             }
             for min_alpha in [0, 1, 128, 200, 255] {
                 assert_eq!(
