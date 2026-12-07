@@ -10,27 +10,19 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 /** Returns the bounds of the pixels with a minimum alpha on the thread pool. */
-export declare function alphaBounds(image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null): Promise<Rect | null>
-
-/** Options of `alphaBounds`. */
-export interface AlphaBoundsOptions {
-  /** From 0 to 255. */
-  minAlpha?: number
-  /** The decode options for an input that is an encoded file. */
-  decode?: DecodeOptions
-}
+export declare function alphaBounds(image: ImageInput, minAlpha?: number | undefined | null, decode?: DecodeOptions | undefined | null): Promise<Rect | null>
 
 /**
  * Returns the smallest rectangle that contains every pixel whose alpha is
  * `minAlpha` or more. Returns `null` when there is no such pixel.
  */
-export declare function alphaBoundsSync(image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null): Rect | null
+export declare function alphaBoundsSync(image: ImageInput, minAlpha?: number | undefined | null, decode?: DecodeOptions | undefined | null): Rect | null
 
 /** Compares two images on the thread pool. */
-export declare function compareImages(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: CompareOptions | undefined | null): Promise<CompareResult>
+export declare function compareImages(a: ImageInput, b: ImageInput, options?: CompareOptions | undefined | null): Promise<CompareResult>
 
 /** Compares two images that are raw images or encoded files. */
-export declare function compareImagesSync(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: CompareOptions | undefined | null): CompareResult
+export declare function compareImagesSync(a: ImageInput, b: ImageInput, options?: CompareOptions | undefined | null): CompareResult
 
 /** Options of `compareImages`. */
 export interface CompareOptions {
@@ -55,11 +47,13 @@ export interface CompareOptions {
   /** Also calculate the largest diff count in any N x N window. */
   windowSize?: number | null
   /** One byte for each pixel. The comparison skips pixels with a non-zero value. */
-  ignoreMask?: Uint8Array | Uint8ClampedArray | null
+  ignoreMask?: Uint8Array
   /** The decode options for inputs that are encoded files. */
   decode?: DecodeOptions
-  /** 'raw' or encode options. */
-  diff?: 'raw' | EncodeOptions | null
+  /** Encode options for the diff image. */
+  diff?: EncodeOptions
+  /** Return the diff image as raw pixels. */
+  diffRaw?: boolean
   /** Return the decoded pixels of the inputs that are encoded files. */
   decoded?: boolean
 }
@@ -89,18 +83,10 @@ export interface CompareResult {
 }
 
 /** Copies a rectangle of an image on the thread pool. */
-export declare function crop(image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null): Promise<RawImage | Buffer>
-
-/** Options of `crop`. */
-export interface CropOptions {
-  /** The decode options for an input that is an encoded file. */
-  decode?: DecodeOptions
-  /** 'raw' or encode options. */
-  output?: 'raw' | EncodeOptions | null
-}
+export declare function crop(image: ImageInput, rect: RectInput, decode?: DecodeOptions | undefined | null, output?: EncodeOptions | undefined | null): Promise<RawImage | Buffer>
 
 /** Copies a rectangle of an image that is a raw image or an encoded file. */
-export declare function cropSync(image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null): RawImage | Buffer
+export declare function cropSync(image: ImageInput, rect: RectInput, decode?: DecodeOptions | undefined | null, output?: EncodeOptions | undefined | null): RawImage | Buffer
 
 /** Decodes an encoded image on the thread pool. */
 export declare function decode(data: Uint8Array, options?: DecodeOptions | undefined | null): Promise<DecodedImage>
@@ -132,7 +118,7 @@ export declare function decodeFile(path: string, options?: DecodeOptions | undef
  */
 export declare function decodeFileSync(path: string, options?: DecodeOptions | undefined | null): DecodedImage
 
-/** Options of `decode`. */
+/** Options of `decode`, with `png.checkCrc` flattened by `index.js`. */
 export interface DecodeOptions {
   /** Accept only these formats. */
   formats?: Array<string>
@@ -142,8 +128,8 @@ export interface DecodeOptions {
   orientation?: string
   /** The pixel format of the output. */
   pixelFormat?: string
-  /** Options for PNG files. */
-  png?: PngDecodeOptionsInput
+  /** PNG: check CRC of critical and ancillary chunks. Default: true. */
+  pngCheckCrc?: boolean
 }
 
 /** Decodes an encoded image. */
@@ -222,47 +208,21 @@ export interface EncodeOptions {
 /** Encodes a raw image in the format that `options.format` selects. */
 export declare function encodeSync(image: RawImageInput, options: EncodeOptions): Buffer
 
-/** The operations that are available for a format. */
-export interface FormatSupport {
-  /** The format. */
-  format: string
-  /** The MIME type of the format. */
-  mimeType: string
-  /** `readImageInfo` can read files of the format. */
-  readInfo: boolean
-  /** `decode` can decode files of the format. */
-  decode: boolean
-  /** `encode` can encode files of the format. */
-  encode: boolean
-}
-
 /**
  * Returns the number of bits that differ between two hashes. Each hash is
  * an `ImageHash` or its hexadecimal form.
  */
-export declare function hashDistanceSync(a: string | ImageHashInput, b: string | ImageHashInput): number
+export declare function hashDistanceSync(a: ImageHashInput, b: ImageHashInput): number
 
 /** Computes perceptual hashes on the thread pool. */
-export declare function hashImage(image: Uint8Array | RawImageInput, options: HashImageOptions): Promise<ImageHash | Array<ImageHash>>
+export declare function hashImage(image: ImageInput, options: HashImageOptions): Promise<ImageHash | Array<ImageHash>>
 
-/** Options of `hashImage`: one algorithm and its options, or `hashes`. */
+/** Options of `hashImage`, normalized by `index.js`. */
 export interface HashImageOptions {
-  /** The name of the imagehash function, for example 'phash'. */
-  algorithm?: string
-  /** The number of rows and columns of the hash. Default: 8. */
-  hashSize?: number
-  /** The factor of the image size of 'phash' and 'phash_simple'. Default: 4. */
-  highFreqFactor?: number
-  /** The image size of 'whash'. */
-  imageScale?: number
-  /** The wavelet of 'whash': 'haar' or 'db4'. Default: 'haar'. */
-  wavelet?: string
-  /** Remove the lowest Haar frequency in 'whash'. Default: true. */
-  removeMaxHaarLL?: boolean
-  /** The bits of each bin of 'colorhash'. Default: 3. */
-  binBits?: number
-  /** Several hashes. The result is an array in the same order. */
-  hashes?: Array<HashSpec>
+  /** The hashes to compute. */
+  hashes: Array<HashSpec>
+  /** Return an array instead of a single hash. */
+  many: boolean
   /** The decode options for an input that is an encoded file. */
   decode?: DecodeOptions
 }
@@ -272,7 +232,7 @@ export interface HashImageOptions {
  * imagehash, or several hashes with `hashes`. The input is a raw image or
  * an encoded file.
  */
-export declare function hashImageSync(image: Uint8Array | RawImageInput, options: HashImageOptions): ImageHash | Array<ImageHash>
+export declare function hashImageSync(image: ImageInput, options: HashImageOptions): ImageHash | Array<ImageHash>
 
 /** The algorithm and the options of one hash of `hashImage`. */
 export interface HashSpec {
@@ -308,16 +268,17 @@ export interface ImageHash {
 }
 
 /**
- * A hash as `hashDistanceSync` takes it: an object with `hex`, `rows`, and
- * `columns`, and optionally `algorithm`.
+ * A hash as `hashDistanceSync` takes it: either a hex string (`rows` and
+ * `columns` omitted) or an object with `hex`, `rows`, `columns`, and optional
+ * `algorithm`.
  */
 export interface ImageHashInput {
   /** The hexadecimal form. */
   hex: string
-  /** The number of rows of the bit matrix. */
-  rows: number
-  /** The number of columns of the bit matrix. */
-  columns: number
+  /** The number of rows of the bit matrix, omitted for a hex string. */
+  rows?: number
+  /** The number of columns of the bit matrix, omitted for a hex string. */
+  columns?: number
   /** The algorithm that made the hash, when it is known. */
   algorithm?: string
 }
@@ -358,20 +319,11 @@ export interface ImageInfo {
 }
 
 /**
- * Returns the operations that are available for each format. The public
- * API exposes the result as the `formatSupport` constant.
+ * Returns the operations that are available for each format as tab-separated
+ * lines `format\tmimeType\tflags` (1 = readInfo, 2 = decode, 4 = encode).
+ * `index.js` parses this once at load time into the `formatSupport` constant.
  */
-export declare function listFormatSupport(): Array<FormatSupport>
-
-/** Decode options for PNG files. */
-export interface PngDecodeOptionsInput {
-  /**
-   * true: reject a bad CRC in IHDR, PLTE, or IDAT, and ignore an ancillary
-   * chunk with a bad CRC. false: use every chunk without a CRC check.
-   * Default: true.
-   */
-  checkCrc?: boolean
-}
+export declare function listFormatSupport(): string
 
 /** A raw image that a function returns. */
 export interface RawImage {
@@ -385,20 +337,23 @@ export interface RawImage {
   data: Buffer
 }
 
-/** A raw image from JavaScript: pixels in memory, not an encoded file. */
+/**
+ * An image input from JavaScript: either an encoded file (`width` and `height`
+ * omitted) or a raw image with `width`, `height`, and `data`.
+ */
 export interface RawImageInput {
-  /** The width in pixels. */
-  width: number
-  /** The height in pixels. */
-  height: number
+  /** The width in pixels, omitted for an encoded file. */
+  width?: number
+  /** The height in pixels, omitted for an encoded file. */
+  height?: number
   /** The pixel format. Default: 'rgba8'. */
   pixelFormat?: string
-  /** The pixel data. */
-  data: Uint8Array | Uint8ClampedArray
+  /** The pixel or encoded file data. */
+  data: Uint8Array
 }
 
 /** Reads the header and the metadata of an encoded image on the thread pool. */
-export declare function readImageInfo(data: Uint8Array, options?: ReadImageInfoOptions | undefined | null): Promise<ImageInfo>
+export declare function readImageInfo(data: Uint8Array, formats?: Array<string> | undefined | null): Promise<ImageInfo>
 
 /**
  * Reads the header and the metadata of the image in the file at `path` on
@@ -406,23 +361,17 @@ export declare function readImageInfo(data: Uint8Array, options?: ReadImageInfoO
  * stops at the first `IDAT` chunk. For JPEG, it stops at the end of the
  * first `SOS` header.
  */
-export declare function readImageInfoFile(path: string, options?: ReadImageInfoOptions | undefined | null): Promise<ImageInfo>
+export declare function readImageInfoFile(path: string, formats?: Array<string> | undefined | null): Promise<ImageInfo>
 
 /**
  * Reads the header and the metadata of the image in the file at `path`.
  * Reads only the byte ranges that it needs. For PNG, it stops at the first
  * `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
  */
-export declare function readImageInfoFileSync(path: string, options?: ReadImageInfoOptions | undefined | null): ImageInfo
-
-/** Options of `readImageInfo`. */
-export interface ReadImageInfoOptions {
-  /** Accept only these formats. */
-  formats?: Array<string>
-}
+export declare function readImageInfoFileSync(path: string, formats?: Array<string> | undefined | null): ImageInfo
 
 /** Reads the header and the metadata of an encoded image. */
-export declare function readImageInfoSync(data: Uint8Array, options?: ReadImageInfoOptions | undefined | null): ImageInfo
+export declare function readImageInfoSync(data: Uint8Array, formats?: Array<string> | undefined | null): ImageInfo
 
 /** A rectangle in pixels. */
 export interface Rect {
@@ -449,7 +398,7 @@ export interface RectInput {
 }
 
 /** Resizes an image on the thread pool. */
-export declare function resize(image: Uint8Array | RawImageInput, options: ResizeOptions): Promise<RawImage | Buffer>
+export declare function resize(image: ImageInput, options: ResizeOptions): Promise<RawImage | Buffer>
 
 /** Options of `resize`. */
 export interface ResizeOptions {
@@ -463,23 +412,15 @@ export interface ResizeOptions {
   filter?: string
   /** The decode options for an input that is an encoded file. */
   decode?: DecodeOptions
-  /** 'raw' or encode options. */
-  output?: 'raw' | EncodeOptions | null
+  /** Encode options, or omitted for raw output. */
+  output?: EncodeOptions
 }
 
 /** Resizes an image that is a raw image or an encoded file. */
-export declare function resizeSync(image: Uint8Array | RawImageInput, options: ResizeOptions): RawImage | Buffer
+export declare function resizeSync(image: ImageInput, options: ResizeOptions): RawImage | Buffer
 
 /** Calculates the SSIM of two images on the thread pool. */
-export declare function ssim(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null): Promise<SsimResult>
-
-/** Options of `ssim`. */
-export interface SsimOptions {
-  /** Return the SSIM map: a raw 'rgba8' image with gray pixels. */
-  map?: boolean
-  /** The decode options for inputs that are encoded files. */
-  decode?: DecodeOptions
-}
+export declare function ssim(a: ImageInput, b: ImageInput, map?: boolean | undefined | null, decode?: DecodeOptions | undefined | null): Promise<SsimResult>
 
 /** The result of `ssim`. */
 export interface SsimResult {
@@ -495,7 +436,7 @@ export interface SsimResult {
  * Each input is a raw image or an encoded file. The images must have the
  * same size, and each side must be 11 pixels or more.
  */
-export declare function ssimSync(a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null): SsimResult
+export declare function ssimSync(a: ImageInput, b: ImageInput, map?: boolean | undefined | null, decode?: DecodeOptions | undefined | null): SsimResult
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>
