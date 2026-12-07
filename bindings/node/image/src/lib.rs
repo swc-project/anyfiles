@@ -682,13 +682,20 @@ fn parse_formats(names: Option<Vec<String>>) -> BindingResult<Option<Vec<ImageFo
 /// Lists the names of the values for an error message, for example
 /// `'apply' or 'ignore'`.
 fn one_of(len: usize, name: &dyn Fn(usize) -> &'static str) -> String {
-    let names: Vec<String> = (0..len).map(|i| format!("'{}'", name(i))).collect();
-    match names.as_slice() {
-        [] => String::new(),
-        [one] => one.clone(),
-        [first, second] => format!("{first} or {second}"),
-        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    let mut list = String::new();
+    for i in 0..len {
+        if i > 0 {
+            list.push_str(match (i + 1 == len, len) {
+                (true, 2) => " or ",
+                (true, _) => ", or ",
+                (false, _) => ", ",
+            });
+        }
+        list.push('\'');
+        list.push_str(name(i));
+        list.push('\'');
     }
+    list
 }
 
 fn parse_name<T: Copy>(
