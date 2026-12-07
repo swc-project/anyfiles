@@ -121,6 +121,7 @@ fn lanczos(x: f64) -> f64 {
 struct LanczosCache {
     entries: Vec<(u64, f64)>,
     len: usize,
+    shift: u32,
 }
 
 impl LanczosCache {
@@ -130,22 +131,24 @@ impl LanczosCache {
         Self {
             entries: vec![(Self::EMPTY, 0.0); 64],
             len: 0,
+            shift: 64 - 6,
         }
     }
 
-    fn slot(key: u64, mask: usize) -> usize {
-        (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 48) as usize & mask
+    fn slot(key: u64, shift: u32) -> usize {
+        (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> shift) as usize
     }
 
     #[cold]
     #[inline(never)]
     fn grow(&mut self) {
         let new_len = self.entries.len() * 2;
+        let new_shift = self.shift - 1;
         let mask = new_len - 1;
         let mut next = vec![(Self::EMPTY, 0.0); new_len];
         for &(k, v) in &self.entries {
             if k != Self::EMPTY {
-                let mut i = Self::slot(k, mask);
+                let mut i = Self::slot(k, new_shift);
                 while next[i].0 != Self::EMPTY {
                     i = (i + 1) & mask;
                 }
@@ -153,6 +156,7 @@ impl LanczosCache {
             }
         }
         self.entries = next;
+        self.shift = new_shift;
     }
 
     fn get_or_insert(&mut self, argument: f64) -> f64 {
@@ -161,7 +165,7 @@ impl LanczosCache {
             self.grow();
         }
         let mask = self.entries.len() - 1;
-        let mut i = Self::slot(key, mask);
+        let mut i = Self::slot(key, self.shift);
         loop {
             let (k, v) = self.entries[i];
             if k == key {
@@ -444,5 +448,17 @@ mod tests {
             assert_eq!((out.width, out.height), (width, height));
             assert!(out.data.iter().all(|&value| value == 77));
         }
+    }
+
+    #[test]
+    fn lanczos_cache_distributes_past_65536_entries() {
+        let mut cache = LanczosCache::new();
+        for i in 0..70_000u32 {
+            let arg = f64::from(i) * (3.0 / 70_000.0);
+            let value = cache.get_or_insert(arg);
+            assert_eq!(value.to_bits(), lanczos(arg).to_bits());
+        }
+        assert!(cache.entries.len() > 65_536);
+        assert!(cache.entries[65_536..].iter().any(|&(k, _)| k != LanczosCache::EMPTY));
     }
 }
