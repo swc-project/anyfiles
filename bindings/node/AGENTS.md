@@ -48,9 +48,14 @@ the helpers that change a panic to a JavaScript error.
   `#[napi(catch_unwind, ts_return_type = "...")]`. napi-rs then throws a
   JavaScript error when the function panics.
 - Make each `AsyncTask` with `anyformat_napi::async_task`, not with
-  `AsyncTask::new`. The return type is `AsyncTask<PanicSafe<T>>`. napi-rs
+  `AsyncTask::new`. The return type is `AsyncTask<PanicSafe>`. napi-rs
   does not catch a panic of a task on the thread pool. `PanicSafe` catches
   it, and the promise rejects.
+- `PanicSafe` hides the type of the task, so that all the tasks of a package
+  share one copy of the napi-rs code that runs a task. This makes the native
+  module smaller. Because of this, napi-rs cannot find the type of the
+  promise. Give it with `ts_return_type` in the `#[napi]` attribute, for
+  example `#[napi(catch_unwind, ts_return_type = "Promise<number>")]`.
 - The WebAssembly module aborts on a panic. A panic cannot be caught there.
 
 ## Shared helpers and types

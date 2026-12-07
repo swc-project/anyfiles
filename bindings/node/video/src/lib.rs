@@ -59,7 +59,7 @@ impl Task for DetectTask {
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe<DetectTask>> {
+pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe> {
     let len = anyformat::video::detect_prefix_len(data).min(data.len());
     async_task(DetectTask {
         prefix: data[..len].to_vec(),
@@ -137,6 +137,6 @@ impl Task for DetectFileTask {
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect_file(path: String) -> AsyncTask<PanicSafe<DetectFileTask>> {
+pub fn detect_file(path: String) -> AsyncTask<PanicSafe> {
     async_task(DetectFileTask { path })
 }

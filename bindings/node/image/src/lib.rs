@@ -74,7 +74,7 @@ impl Task for DetectTask {
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe<DetectTask>> {
+pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe> {
     let len = anyformat::image::detect_prefix_len(data).min(data.len());
     async_task(DetectTask {
         prefix: data[..len].to_vec(),
@@ -134,7 +134,7 @@ impl Task for DetectFileTask {
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect_file(path: String) -> AsyncTask<PanicSafe<DetectFileTask>> {
+pub fn detect_file(path: String) -> AsyncTask<PanicSafe> {
     async_task(DetectFileTask { path })
 }
 
@@ -801,7 +801,7 @@ pub fn read_image_info(
     env: Env,
     data: Uint8Array,
     options: Option<ReadImageInfoOptions>,
-) -> Result<AsyncTask<PanicSafe<ReadImageInfoTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
     Ok(async_task(ReadImageInfoTask {
         data: data.to_vec(),
@@ -860,7 +860,7 @@ pub fn read_image_info_file(
     env: Env,
     path: String,
     options: Option<ReadImageInfoOptions>,
-) -> Result<AsyncTask<PanicSafe<ReadImageInfoFileTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
     Ok(async_task(ReadImageInfoFileTask { path, options }))
 }
@@ -898,7 +898,7 @@ pub fn decode(
     env: Env,
     data: Uint8Array,
     options: Option<DecodeOptions>,
-) -> Result<AsyncTask<PanicSafe<DecodeTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let options = sync_result(&env, DecodeOptions::to_core(options))?;
     Ok(async_task(DecodeTask {
         data: data.to_vec(),
@@ -955,7 +955,7 @@ pub fn decode_file(
     env: Env,
     path: String,
     options: Option<DecodeOptions>,
-) -> Result<AsyncTask<PanicSafe<DecodeFileTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let options = sync_result(&env, DecodeOptions::to_core(options))?;
     Ok(async_task(DecodeFileTask { path, options }))
 }
@@ -999,7 +999,7 @@ pub fn encode(
     env: Env,
     image: RawImageInput,
     options: EncodeOptions,
-) -> Result<AsyncTask<PanicSafe<EncodeTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let result = (|| {
         Ok(EncodeTask {
             image: RawImageHandle::new(image)?.into_owned(),
@@ -1334,7 +1334,7 @@ pub fn compare_images(
     a: ImageInput,
     b: ImageInput,
     options: Option<CompareOptions>,
-) -> Result<AsyncTask<PanicSafe<CompareTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let job = sync_result(&env, CompareJob::new(a, b, options))?.into_owned();
     Ok(async_task(CompareTask { job }))
 }
@@ -1460,7 +1460,7 @@ pub fn ssim(
     a: ImageInput,
     b: ImageInput,
     options: Option<SsimOptions>,
-) -> Result<AsyncTask<PanicSafe<SsimTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let job = sync_result(&env, SsimJob::new(a, b, options))?.into_owned();
     Ok(async_task(SsimTask { job }))
 }
@@ -1679,10 +1679,7 @@ fn run_transform_sync(env: &Env, job: BindingResult<TransformJob>) -> Result<Ima
     image_result(env, output)
 }
 
-fn start_transform(
-    env: &Env,
-    job: BindingResult<TransformJob>,
-) -> Result<AsyncTask<PanicSafe<TransformTask>>> {
+fn start_transform(env: &Env, job: BindingResult<TransformJob>) -> Result<AsyncTask<PanicSafe>> {
     let job = sync_result(env, job)?.into_owned();
     Ok(async_task(TransformTask { job }))
 }
@@ -1703,11 +1700,7 @@ pub fn resize_sync(env: Env, image: ImageInput, options: ResizeOptions) -> Resul
     ts_args_type = "image: Uint8Array | RawImageInput, options: ResizeOptions",
     ts_return_type = "Promise<RawImage | Buffer>"
 )]
-pub fn resize(
-    env: Env,
-    image: ImageInput,
-    options: ResizeOptions,
-) -> Result<AsyncTask<PanicSafe<TransformTask>>> {
+pub fn resize(env: Env, image: ImageInput, options: ResizeOptions) -> Result<AsyncTask<PanicSafe>> {
     start_transform(&env, TransformJob::resize(image, options))
 }
 
@@ -1737,7 +1730,7 @@ pub fn crop(
     image: ImageInput,
     rect: RectInput,
     options: Option<CropOptions>,
-) -> Result<AsyncTask<PanicSafe<TransformTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     start_transform(&env, TransformJob::crop(image, rect, options))
 }
 
@@ -1820,7 +1813,7 @@ pub fn alpha_bounds(
     env: Env,
     image: ImageInput,
     options: Option<AlphaBoundsOptions>,
-) -> Result<AsyncTask<PanicSafe<AlphaBoundsTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let job = sync_result(&env, AlphaBoundsJob::new(image, options))?;
     Ok(async_task(AlphaBoundsTask {
         job: AlphaBoundsJob {
@@ -2103,7 +2096,7 @@ pub fn hash_image(
     env: Env,
     image: ImageInput,
     options: HashImageOptions,
-) -> Result<AsyncTask<PanicSafe<HashTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let job = sync_result(&env, HashJob::new(image, options))?;
     Ok(async_task(HashTask {
         job: HashJob {

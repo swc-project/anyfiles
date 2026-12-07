@@ -50,7 +50,7 @@ impl Task for IsPdfTask {
 /// pool. Copies only the first 1031 bytes, so the caller can change `data`
 /// after the call.
 #[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
-pub fn is_pdf(data: &[u8]) -> AsyncTask<PanicSafe<IsPdfTask>> {
+pub fn is_pdf(data: &[u8]) -> AsyncTask<PanicSafe> {
     async_task(IsPdfTask {
         prefix: header_prefix(data),
     })
@@ -89,7 +89,7 @@ impl Task for DetectVersionTask {
 /// Returns `null` when the first 1024 bytes of `data` do not contain a PDF
 /// header.
 #[napi(catch_unwind, ts_return_type = "Promise<string | null>")]
-pub fn detect_version(data: &[u8]) -> AsyncTask<PanicSafe<DetectVersionTask>> {
+pub fn detect_version(data: &[u8]) -> AsyncTask<PanicSafe> {
     async_task(DetectVersionTask {
         prefix: header_prefix(data),
     })
@@ -152,7 +152,7 @@ impl Task for IsPdfFileTask {
 /// Returns `true` when the file at `path` starts with a PDF file header, on
 /// the thread pool. Reads only the first 1031 bytes.
 #[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
-pub fn is_pdf_file(path: String) -> AsyncTask<PanicSafe<IsPdfFileTask>> {
+pub fn is_pdf_file(path: String) -> AsyncTask<PanicSafe> {
     async_task(IsPdfFileTask { path })
 }
 
@@ -193,7 +193,7 @@ impl Task for DetectVersionFileTask {
 /// Returns `null` when the first 1024 bytes of the file do not contain a PDF
 /// header.
 #[napi(catch_unwind, ts_return_type = "Promise<string | null>")]
-pub fn detect_version_file(path: String) -> AsyncTask<PanicSafe<DetectVersionFileTask>> {
+pub fn detect_version_file(path: String) -> AsyncTask<PanicSafe> {
     async_task(DetectVersionFileTask { path })
 }
 
@@ -715,7 +715,7 @@ fn pdf_task<T: JsOutput>(
     sources: &[SourceArg],
     inputs: Vec<Option<usize>>,
     job: impl FnOnce(&[&[u8]]) -> pdf::Result<T> + Send + 'static,
-) -> AsyncTask<PanicSafe<PdfTask<T>>> {
+) -> AsyncTask<PanicSafe> {
     async_task(PdfTask {
         sources: sources.iter().map(OwnedSource::new).collect(),
         inputs,
@@ -828,7 +828,7 @@ pub fn read_pdf_info_sync(
 pub fn read_pdf_info(
     data: Either<Uint8Array, String>,
     options: Option<PageOptions>,
-) -> AsyncTask<PanicSafe<PdfTask<pdf::PdfInfo>>> {
+) -> AsyncTask<PanicSafe> {
     let password = options.unwrap_or_default().password();
     pdf_task(&[data], Vec::new(), move |sources| {
         pdf::read_pdf_info(sources[0], password.as_ref())
@@ -883,10 +883,10 @@ pub fn parse_page_ranges(env: Env, text: String, page_count: Option<f64>) -> Res
 // ---------------------------------------------------------------------------
 
 /// The task of a function that writes one PDF file.
-type WriteTask = AsyncTask<PanicSafe<PdfTask<Vec<u8>>>>;
+type WriteTask = AsyncTask<PanicSafe>;
 
 /// The task of `splitPdf`.
-type SplitTask = AsyncTask<PanicSafe<PdfTask<Vec<Vec<u8>>>>>;
+type SplitTask = AsyncTask<PanicSafe>;
 
 /// The parts and the options of `mergePdfs` for the crate.
 fn merge_args(

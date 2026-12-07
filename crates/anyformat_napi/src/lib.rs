@@ -7,9 +7,10 @@
 //!
 //! - Put `#[napi(catch_unwind)]` on each exported function. napi-rs then
 //!   catches a panic of the function and throws a JavaScript error.
-//! - Wrap each task of an `AsyncTask` in [`PanicSafe`] with [`async_task`].
-//!   napi-rs does not catch a panic of a task, because the task runs on the
-//!   thread pool. [`PanicSafe`] catches it, and the promise rejects.
+//! - Make each `AsyncTask` with [`async_task`], which wraps the task in
+//!   [`PanicSafe`]. napi-rs does not catch a panic of a task, because the
+//!   task runs on the thread pool. [`PanicSafe`] catches it, and the promise
+//!   rejects.
 //!
 //! A target that aborts on a panic, for example `wasm32-wasip1-threads`,
 //! cannot catch a panic. There, a panic still stops the process.
@@ -18,7 +19,10 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use napi::bindgen_prelude::{AsyncTask, Env, Error, Result, Task, panic_to_error};
+use napi::ScopedTask;
+use napi::bindgen_prelude::{
+    AsyncTask, Env, Error, Result, Task, ToNapiValue, Unknown, panic_to_error,
+};
 
 /// Runs `f` and changes a panic of `f` to an error. The message of the error
 /// is the message of the panic, as with `#[napi(catch_unwind)]`.
@@ -26,35 +30,92 @@ pub fn catch_panic<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| Err(panic_to_error(payload)))
 }
 
-/// A [`Task`] that changes a panic of the task to a rejected promise.
+/// A task for an [`AsyncTask`] that changes a panic of the task to a
+/// rejected promise. Make it with [`async_task`].
 ///
 /// The wrapper catches a panic in each method of the task: `compute`,
 /// `resolve`, `reject`, and `finally`.
-pub struct PanicSafe<T>(T);
+///
+/// The type of the task is hidden behind a trait object. napi-rs compiles
+/// its code that runs a task once for each task type, so all the tasks of a
+/// binding share one copy of that code. This makes the native modules
+/// smaller.
+pub struct PanicSafe(Box<dyn ErasedTask>);
 
-impl<T: Task> Task for PanicSafe<T> {
-    type Output = T::Output;
-    type JsValue = T::JsValue;
+/// The methods of [`Task`] without the associated types.
+trait ErasedTask: Send {
+    fn compute(&mut self) -> Result<()>;
+    fn resolve<'env>(&mut self, env: &'env Env) -> Result<Unknown<'env>>;
+    fn reject<'env>(&mut self, env: &'env Env, error: Error) -> Result<Unknown<'env>>;
+    fn finally(self: Box<Self>, env: Env) -> Result<()>;
+}
 
-    fn compute(&mut self) -> Result<Self::Output> {
-        catch_panic(|| self.0.compute())
+/// A [`Task`] and the output of its `compute`, which `resolve` takes.
+struct Erased<T: Task> {
+    task: T,
+    output: Option<T::Output>,
+}
+
+impl<T: Task> ErasedTask for Erased<T> {
+    fn compute(&mut self) -> Result<()> {
+        self.output = Some(catch_panic(|| self.task.compute())?);
+        Ok(())
     }
 
-    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
-        catch_panic(|| self.0.resolve(env, output))
+    fn resolve<'env>(&mut self, env: &'env Env) -> Result<Unknown<'env>> {
+        // napi-rs calls `resolve` only after `compute` returns `Ok`.
+        let output = self
+            .output
+            .take()
+            .ok_or_else(|| Error::from_reason("The task has no output"))?;
+        catch_panic(|| {
+            self.task
+                .resolve(Env::from_raw(env.raw()), output)?
+                .into_unknown(env)
+        })
     }
 
-    fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
-        catch_panic(|| self.0.reject(env, error))
+    fn reject<'env>(&mut self, env: &'env Env, error: Error) -> Result<Unknown<'env>> {
+        catch_panic(|| {
+            self.task
+                .reject(Env::from_raw(env.raw()), error)?
+                .into_unknown(env)
+        })
+    }
+
+    fn finally(self: Box<Self>, env: Env) -> Result<()> {
+        catch_panic(|| self.task.finally(env))
+    }
+}
+
+impl<'env> ScopedTask<'env> for PanicSafe {
+    type Output = ();
+    type JsValue = Unknown<'env>;
+
+    fn compute(&mut self) -> Result<()> {
+        self.0.compute()
+    }
+
+    fn resolve(&mut self, env: &'env Env, (): ()) -> Result<Unknown<'env>> {
+        self.0.resolve(env)
+    }
+
+    fn reject(&mut self, env: &'env Env, error: Error) -> Result<Unknown<'env>> {
+        self.0.reject(env, error)
     }
 
     fn finally(self, env: Env) -> Result<()> {
-        catch_panic(|| self.0.finally(env))
+        self.0.finally(env)
     }
 }
 
 /// Makes an [`AsyncTask`] that runs `task` on the thread pool and rejects
 /// its promise when `task` panics.
-pub fn async_task<T: Task>(task: T) -> AsyncTask<PanicSafe<T>> {
-    AsyncTask::new(PanicSafe(task))
+///
+/// Give the TypeScript type of the promise in the `#[napi]` attribute of the
+/// function, for example
+/// `#[napi(catch_unwind, ts_return_type = "Promise<number>")]`. Without it,
+/// the generated type is not the type of the `JsValue` of `task`.
+pub fn async_task<T: Task + 'static>(task: T) -> AsyncTask<PanicSafe> {
+    AsyncTask::new(PanicSafe(Box::new(Erased { task, output: None })))
 }

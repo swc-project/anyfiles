@@ -89,10 +89,7 @@ impl Task for DetectTask {
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFile | null>")]
-pub fn detect(
-    data: &[u8],
-    families: Option<Vec<String>>,
-) -> Result<AsyncTask<PanicSafe<DetectTask>>> {
+pub fn detect(data: &[u8], families: Option<Vec<String>>) -> Result<AsyncTask<PanicSafe>> {
     let families = parse_families(families)?;
     let len = families
         .iter()
@@ -180,10 +177,7 @@ impl Task for DetectFileTask {
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFile | null>")]
-pub fn detect_file(
-    path: String,
-    families: Option<Vec<String>>,
-) -> Result<AsyncTask<PanicSafe<DetectFileTask>>> {
+pub fn detect_file(path: String, families: Option<Vec<String>>) -> Result<AsyncTask<PanicSafe>> {
     let families = parse_families(families)?;
     Ok(async_task(DetectFileTask { path, families }))
 }

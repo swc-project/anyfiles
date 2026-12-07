@@ -61,7 +61,7 @@ impl Task for DetectTask {
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe<DetectTask>> {
+pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe> {
     let len = anyformat::audio::detect_prefix_len(data).min(data.len());
     async_task(DetectTask {
         prefix: data[..len].to_vec(),
@@ -139,7 +139,7 @@ impl Task for DetectFileTask {
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
-pub fn detect_file(path: String) -> AsyncTask<PanicSafe<DetectFileTask>> {
+pub fn detect_file(path: String) -> AsyncTask<PanicSafe> {
     async_task(DetectFileTask { path })
 }
 
@@ -577,7 +577,7 @@ pub fn read_audio_info(
     env: Env,
     data: Uint8Array,
     options: Option<ReadAudioInfoOptions>,
-) -> Result<AsyncTask<PanicSafe<ReadAudioInfoTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let options = sync_result(&env, ReadAudioInfoOptions::to_core(options))?;
     Ok(async_task(ReadAudioInfoTask {
         data: data.to_vec(),
@@ -636,7 +636,7 @@ pub fn read_audio_info_file(
     env: Env,
     path: String,
     options: Option<ReadAudioInfoOptions>,
-) -> Result<AsyncTask<PanicSafe<ReadAudioInfoFileTask>>> {
+) -> Result<AsyncTask<PanicSafe>> {
     let options = sync_result(&env, ReadAudioInfoOptions::to_core(options))?;
     Ok(async_task(ReadAudioInfoFileTask { path, options }))
 }
