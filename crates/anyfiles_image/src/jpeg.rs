@@ -515,6 +515,7 @@ impl ImageBuffer for Samples<'_> {
 }
 
 /// Adds `len` zeros to `buffer` and returns them.
+#[inline(never)]
 fn extend(buffer: &mut Vec<u8>, len: usize) -> &mut [u8] {
     let start = buffer.len();
     buffer.resize(start + len, 0);
