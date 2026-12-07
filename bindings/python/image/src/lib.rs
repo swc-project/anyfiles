@@ -299,6 +299,14 @@ fn parse_format(name: &str) -> PyResult<ImageFormat> {
         .ok_or_else(|| value_error(format!("unknown image format '{name}'")))
 }
 
+/// Returns the items of a sequence, for example a list or a tuple. The
+/// function is not generic, so that the module has one copy of the sequence
+/// extraction of PyO3 for all callers.
+#[inline(never)]
+fn sequence_items<'py>(value: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    value.extract()
+}
+
 /// Extracts `formats`: a sequence of format names, or None.
 fn parse_formats(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<ImageFormat>>> {
     let Some(names) = names else {
@@ -308,14 +316,21 @@ fn parse_formats(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<ImageF
     if names.is_instance_of::<PyString>() {
         return Err(type_error(format!("{message}, not a string")));
     }
-    let names: Vec<String> = names
-        .extract()
-        .map_err(|_| type_error(message.to_owned()))?;
-    names
-        .iter()
-        .map(|name| parse_format(name))
-        .collect::<PyResult<_>>()
-        .map(Some)
+    let items = sequence_items(names).map_err(|_| type_error(message.to_owned()))?;
+    // Check the type of every item before the first name.
+    let mut names = Vec::with_capacity(items.len());
+    for item in &items {
+        let name = item
+            .cast::<PyString>()
+            .ok()
+            .and_then(|name| name.to_str().ok());
+        names.push(name.ok_or_else(|| type_error(message.to_owned()))?);
+    }
+    let mut formats = Vec::with_capacity(names.len());
+    for name in names {
+        formats.push(parse_format(name)?);
+    }
+    Ok(Some(formats))
 }
 
 /// Lists the names of the values for an error message, for example
@@ -372,19 +387,26 @@ fn positive_int(option: &str, value: &Bound<'_, PyAny>, max: u64) -> PyResult<u6
     }
 }
 
+/// Extracts an integer as `i64`. Returns `None` for an integer that does
+/// not fit, which raises `OverflowError` in PyO3. The callers share this one
+/// function, so that the module is smaller.
+#[inline(never)]
+fn extract_i64(value: &Bound<'_, PyAny>) -> PyResult<Option<i64>> {
+    match value.extract::<i64>() {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Extracts an integer from `min` to `max`. A value of the wrong type raises
 /// `TypeError`, and a value out of the range raises `ValueError`.
 fn int_in_range(option: &str, value: &Bound<'_, PyAny>, min: u32, max: u32) -> PyResult<u32> {
     reject_bool(option, value)?;
-    let range_error = || value_error(format!("{option} must be an integer from {min} to {max}"));
-    match value.extract::<i64>() {
-        Ok(value) => u32::try_from(value)
-            .ok()
-            .filter(|value| (min..=max).contains(value))
-            .ok_or_else(range_error),
-        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => Err(range_error()),
-        Err(error) => Err(error),
-    }
+    extract_i64(value)?
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| (min..=max).contains(value))
+        .ok_or_else(|| value_error(format!("{option} must be an integer from {min} to {max}")))
 }
 
 /// Extracts a number from 0 to 1. An integer too large for a float raises
@@ -409,17 +431,16 @@ fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Optio
     if value.is_instance_of::<PyString>() {
         return Err(type_error(message()));
     }
-    let items: Vec<Bound<'_, PyAny>> = value.extract().map_err(|_| type_error(message()))?;
+    let items = sequence_items(value).map_err(|_| type_error(message()))?;
     let mut color = [0u8; 3];
     if items.len() != 3 {
         return Err(value_error(message()));
     }
     for (channel, item) in color.iter_mut().zip(&items) {
-        *channel = match item.extract::<i64>() {
-            Ok(value) => u8::try_from(value).map_err(|_| value_error(message()))?,
-            Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
-                return Err(value_error(message()));
-            }
+        *channel = match extract_i64(item) {
+            Ok(value) => value
+                .and_then(|value| u8::try_from(value).ok())
+                .ok_or_else(|| value_error(message()))?,
             Err(_) => return Err(type_error(message())),
         };
     }
@@ -432,11 +453,7 @@ fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Optio
 fn dimension(name: &str, value: &Bound<'_, PyAny>) -> PyResult<u32> {
     let py = value.py();
     reject_bool(name, value)?;
-    let value = match value.extract::<i64>() {
-        Ok(value) => value,
-        Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => i64::MAX,
-        Err(error) => return Err(error),
-    };
+    let value = extract_i64(value)?.unwrap_or(i64::MAX);
     u32::try_from(value)
         .ok()
         .filter(|value| (1..=anyformat_image::MAX_DIMENSION).contains(value))
