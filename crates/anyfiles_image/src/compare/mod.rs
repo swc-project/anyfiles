@@ -666,6 +666,7 @@ fn run(
     Ok(result)
 }
 
+#[inline(never)]
 fn run_band(
     shared: &Shared<'_>,
     metric: &mut ActiveMetric,
