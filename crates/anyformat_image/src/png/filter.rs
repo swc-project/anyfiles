@@ -33,13 +33,7 @@ pub(super) fn filter_image(data: &[u8], stride: usize, bpp: usize, mode: FilterM
             .checked_sub(1)
             .map(|y| &data[y * stride..(y + 1) * stride]);
         let current = &data[y * stride..(y + 1) * stride];
-        match bpp {
-            1 => rows.filter::<1>(previous, current, mode, out),
-            2 => rows.filter::<2>(previous, current, mode, out),
-            3 => rows.filter::<3>(previous, current, mode, out),
-            4 => rows.filter::<4>(previous, current, mode, out),
-            _ => unreachable!("8-bit samples have 1 to 4 bytes in a pixel"),
-        }
+        rows.filter(bpp, previous, current, mode, out);
     }
     out
 }
@@ -60,8 +54,9 @@ impl Rows {
         }
     }
 
-    fn filter<const BPP: usize>(
+    fn filter(
         &mut self,
+        bpp: usize,
         previous: Option<&[u8]>,
         current: &[u8],
         mode: FilterMode,
@@ -71,7 +66,7 @@ impl Rows {
         let (kind, out) = out.split_first_mut().expect("a row has a filter type byte");
         match mode {
             FilterMode::Fixed(filter) => {
-                apply::<BPP>(filter, previous, current, out);
+                apply(filter, bpp, previous, current, out);
                 *kind = filter as u8;
             }
             FilterMode::Adaptive => {
@@ -83,7 +78,7 @@ impl Rows {
                     RowFilter::Average,
                     RowFilter::Paeth,
                 ] {
-                    apply::<BPP>(filter, previous, current, &mut self.candidate);
+                    apply(filter, bpp, previous, current, &mut self.candidate);
                     let cost = cost(&self.candidate);
                     if cost < best.1 {
                         best = (filter, cost);
@@ -113,12 +108,17 @@ fn cost(row: &[u8]) -> u64 {
         .sum()
 }
 
-/// Writes the filtered bytes of `current` into `out`.
-fn apply<const BPP: usize>(filter: RowFilter, previous: &[u8], current: &[u8], out: &mut [u8]) {
+/// Writes the filtered bytes of `current` into `out`. `bpp` is the number of
+/// bytes of one pixel.
+///
+/// Each filtered byte depends only on the bytes of `current` and
+/// `previous`, so the compiler vectorizes the loops for each value of
+/// `bpp`, and one copy of the function serves every pixel size.
+fn apply(filter: RowFilter, bpp: usize, previous: &[u8], current: &[u8], out: &mut [u8]) {
     let len = current.len();
     // `left` is the row shifted by one pixel: the byte of the pixel to the
     // left of each byte after the first pixel.
-    let (first, rest) = out.split_at_mut(BPP.min(len));
+    let (first, rest) = out.split_at_mut(bpp.min(len));
     let left = &current[..len - first.len()];
     let up_left = &previous[..len - first.len()];
     let tail = &current[first.len()..];
