@@ -1,5 +1,6 @@
 //! Python binding for `anyformat_image`.
 
+use std::ffi::CStr;
 use std::io;
 use std::path::PathBuf;
 
@@ -23,60 +24,105 @@ use anyformat_image::{
     PixelFormat, ResizeFilter, ResizeFit,
 };
 use pyo3::basic::CompareOp;
-use pyo3::create_exception;
 use pyo3::exceptions::{PyBlockingIOError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple, PyType};
 
-create_exception!(
-    anyformat_image,
-    UnsupportedFormatError,
-    PyValueError,
-    "The format is unknown, has no implementation of the operation, or is not allowed."
-);
-create_exception!(
-    anyformat_image,
-    ImageDecodeError,
-    PyValueError,
-    "The data is not a valid file of its format."
-);
-create_exception!(
-    anyformat_image,
-    ImageEncodeError,
-    PyValueError,
-    "The encoder cannot encode the image with the options."
-);
-create_exception!(
-    anyformat_image,
-    ImageLimitError,
-    PyValueError,
-    "The image has more pixels than `max_pixels` allows."
-);
-create_exception!(
-    anyformat_image,
-    InvalidImageError,
-    PyValueError,
-    "The dimensions or the pixel data of a raw image are not valid."
-);
-create_exception!(
-    anyformat_image,
-    ImageSizeMismatchError,
-    PyValueError,
-    "The two images have different dimensions."
-);
+/// The exception classes of the module, in the order of `ErrorClass`: the
+/// name, the qualified name, and the docstring. Each class is a subclass of
+/// `ValueError`.
+const ERROR_CLASSES: [(&str, &CStr, &CStr); 6] = [
+    (
+        "UnsupportedFormatError",
+        c"anyformat_image.UnsupportedFormatError",
+        c"The format is unknown, has no implementation of the operation, or is not allowed.",
+    ),
+    (
+        "ImageDecodeError",
+        c"anyformat_image.ImageDecodeError",
+        c"The data is not a valid file of its format.",
+    ),
+    (
+        "ImageEncodeError",
+        c"anyformat_image.ImageEncodeError",
+        c"The encoder cannot encode the image with the options.",
+    ),
+    (
+        "ImageLimitError",
+        c"anyformat_image.ImageLimitError",
+        c"The image has more pixels than `max_pixels` allows.",
+    ),
+    (
+        "InvalidImageError",
+        c"anyformat_image.InvalidImageError",
+        c"The dimensions or the pixel data of a raw image are not valid.",
+    ),
+    (
+        "ImageSizeMismatchError",
+        c"anyformat_image.ImageSizeMismatchError",
+        c"The two images have different dimensions.",
+    ),
+];
+
+/// An index in `ERROR_CLASSES`.
+#[derive(Clone, Copy)]
+enum ErrorClass {
+    UnsupportedFormat,
+    Decode,
+    Encode,
+    Limit,
+    InvalidImage,
+    SizeMismatch,
+}
+
+/// The exception classes of `ERROR_CLASSES`. One cell for all classes
+/// instead of one `create_exception!` for each class makes the module
+/// smaller.
+static ERROR_TYPES: PyOnceLock<Vec<Py<PyType>>> = PyOnceLock::new();
+
+fn error_types(py: Python<'_>) -> PyResult<&[Py<PyType>]> {
+    let types = ERROR_TYPES.get_or_try_init(py, || {
+        let base = py.get_type::<PyValueError>();
+        let mut types = Vec::with_capacity(ERROR_CLASSES.len());
+        for (_, name, doc) in ERROR_CLASSES {
+            types.push(PyErr::new_type(py, name, Some(doc), Some(&base), None)?);
+        }
+        Ok::<_, PyErr>(types)
+    })?;
+    Ok(types)
+}
+
+/// Makes an exception of a class of `ERROR_CLASSES`, or of `ValueError` for
+/// `None`.
+#[cold]
+#[inline(never)]
+fn new_error(py: Python<'_>, class: Option<ErrorClass>, message: String) -> PyErr {
+    let class = match class {
+        Some(class) => match error_types(py) {
+            Ok(types) => types[class as usize].bind(py).clone(),
+            Err(error) => return error,
+        },
+        None => py.get_type::<PyValueError>(),
+    };
+    PyErr::from_type(class, message)
+}
 
 /// Converts an error of the family crate to a Python exception.
+#[cold]
+#[inline(never)]
 fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
     let message = error.to_string();
-    let err = match error.without_input() {
-        ImageError::UnsupportedFormat { .. } => UnsupportedFormatError::new_err(message),
-        ImageError::Decode { .. } => ImageDecodeError::new_err(message),
-        ImageError::Encode { .. } => ImageEncodeError::new_err(message),
-        ImageError::Limit { .. } => ImageLimitError::new_err(message),
-        ImageError::InvalidImage { .. } => InvalidImageError::new_err(message),
-        ImageError::SizeMismatch { .. } => ImageSizeMismatchError::new_err(message),
-        _ => PyValueError::new_err(message),
+    let class = match error.without_input() {
+        ImageError::UnsupportedFormat { .. } => Some(ErrorClass::UnsupportedFormat),
+        ImageError::Decode { .. } => Some(ErrorClass::Decode),
+        ImageError::Encode { .. } => Some(ErrorClass::Encode),
+        ImageError::Limit { .. } => Some(ErrorClass::Limit),
+        ImageError::InvalidImage { .. } => Some(ErrorClass::InvalidImage),
+        ImageError::SizeMismatch { .. } => Some(ErrorClass::SizeMismatch),
+        _ => None,
     };
+    let err = new_error(py, class, message);
     let value = err.value(py);
     let set = || -> PyResult<()> {
         if !matches!(
@@ -98,8 +144,14 @@ fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
     }
 }
 
-fn invalid_image(message: String) -> PyErr {
-    InvalidImageError::new_err(format!("invalid image: {message}"))
+#[cold]
+#[inline(never)]
+fn invalid_image(py: Python<'_>, message: String) -> PyErr {
+    new_error(
+        py,
+        Some(ErrorClass::InvalidImage),
+        format!("invalid image: {message}"),
+    )
 }
 
 /// A format identified by `detect`.
@@ -356,6 +408,7 @@ fn parse_color(option: &str, value: Option<&Bound<'_, PyAny>>) -> PyResult<Optio
 /// `TypeError`, and a value out of the range raises `InvalidImageError`, also
 /// when it does not fit a Rust integer.
 fn dimension(name: &str, value: &Bound<'_, PyAny>) -> PyResult<u32> {
+    let py = value.py();
     if value.is_instance_of::<PyBool>() {
         return Err(PyTypeError::new_err(format!(
             "{name} must be an integer, not bool"
@@ -370,10 +423,13 @@ fn dimension(name: &str, value: &Bound<'_, PyAny>) -> PyResult<u32> {
         .ok()
         .filter(|value| (1..=anyformat_image::MAX_DIMENSION).contains(value))
         .ok_or_else(|| {
-            invalid_image(format!(
-                "{name} must be an integer from 1 to {}, not {value}",
-                anyformat_image::MAX_DIMENSION
-            ))
+            invalid_image(
+                py,
+                format!(
+                    "{name} must be an integer from 1 to {}, not {value}",
+                    anyformat_image::MAX_DIMENSION
+                ),
+            )
         })
 }
 
@@ -2224,28 +2280,11 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<SsimResult>()?;
     m.add_class::<HashSpec>()?;
     m.add_class::<ImageHash>()?;
-    m.add(
-        "UnsupportedFormatError",
-        py.get_type::<UnsupportedFormatError>(),
-    )?;
-    m.add("ImageDecodeError", py.get_type::<ImageDecodeError>())?;
-    m.add("ImageEncodeError", py.get_type::<ImageEncodeError>())?;
-    m.add("ImageLimitError", py.get_type::<ImageLimitError>())?;
-    m.add("InvalidImageError", py.get_type::<InvalidImageError>())?;
-    m.add(
-        "ImageSizeMismatchError",
-        py.get_type::<ImageSizeMismatchError>(),
-    )?;
     // Class defaults, so that the attributes exist on an exception that
     // code creates itself, for example in a test.
-    for error_type in [
-        py.get_type::<UnsupportedFormatError>(),
-        py.get_type::<ImageDecodeError>(),
-        py.get_type::<ImageEncodeError>(),
-        py.get_type::<ImageLimitError>(),
-        py.get_type::<InvalidImageError>(),
-        py.get_type::<ImageSizeMismatchError>(),
-    ] {
+    for ((name, _, _), error_type) in ERROR_CLASSES.iter().zip(error_types(py)?) {
+        let error_type = error_type.bind(py);
+        m.add(*name, error_type)?;
         error_type.setattr("format", py.None())?;
         error_type.setattr("input", py.None())?;
     }
