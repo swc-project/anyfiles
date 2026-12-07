@@ -30,16 +30,16 @@ use napi_derive::napi;
 #[napi(object, object_from_js = false, object_to_js = false)]
 pub struct DetectedFormat {
     /// The stable lowercase identifier of the format, for example `"png"`.
-    pub format: String,
+    pub format: &'static str,
     /// The most common MIME type of the format.
-    pub mime_type: String,
+    pub mime_type: &'static str,
 }
 
 impl From<ImageFormat> for DetectedFormat {
     fn from(format: ImageFormat) -> Self {
         Self {
-            format: format.as_str().to_owned(),
-            mime_type: format.mime_type().to_owned(),
+            format: format.as_str(),
+            mime_type: format.mime_type(),
         }
     }
 }
@@ -1037,7 +1037,7 @@ pub struct RawImage {
     /// The height in pixels.
     pub height: u32,
     /// The pixel format.
-    pub pixel_format: String,
+    pub pixel_format: &'static str,
     /// The pixel data.
     pub data: Buffer,
 }
@@ -1055,7 +1055,7 @@ impl RawImage {
         Ok(Self {
             width: image.width(),
             height: image.height(),
-            pixel_format: image.pixel_format().as_str().to_owned(),
+            pixel_format: image.pixel_format().as_str(),
             data: js_buffer(env, image.data())?,
         })
     }
@@ -1081,9 +1081,9 @@ impl RawImage {
 #[napi(object, object_from_js = false, object_to_js = false)]
 pub struct ImageInfo {
     /// The format of the file.
-    pub format: String,
+    pub format: &'static str,
     /// The MIME type of the format.
-    pub mime_type: String,
+    pub mime_type: &'static str,
     /// The width that the file stores.
     pub width: u32,
     /// The height that the file stores.
@@ -1099,7 +1099,7 @@ pub struct ImageInfo {
     /// PNG: the bit depth of each sample.
     pub bit_depth: Option<u32>,
     /// PNG: the color type.
-    pub color_type: Option<String>,
+    pub color_type: Option<&'static str>,
     /// PNG: the file uses Adam7 interlacing.
     pub interlaced: Option<bool>,
     /// PNG: the value of the gAMA chunk, or null when there is none or its value is 0.
@@ -1107,14 +1107,14 @@ pub struct ImageInfo {
     /// JPEG: the file uses progressive coding.
     pub progressive: Option<bool>,
     /// JPEG: the color space of the samples.
-    pub color_space: Option<String>,
+    pub color_space: Option<&'static str>,
 }
 
 impl From<anyformat_image::ImageInfo> for ImageInfo {
     fn from(info: anyformat_image::ImageInfo) -> Self {
         let mut result = Self {
-            format: info.format.as_str().to_owned(),
-            mime_type: info.format.mime_type().to_owned(),
+            format: info.format.as_str(),
+            mime_type: info.format.mime_type(),
             width: info.width,
             height: info.height,
             has_alpha: info.has_alpha,
@@ -1131,13 +1131,13 @@ impl From<anyformat_image::ImageInfo> for ImageInfo {
         match info.details {
             FormatDetails::Png(png) => {
                 result.bit_depth = Some(u32::from(png.bit_depth));
-                result.color_type = Some(png.color_type.as_str().to_owned());
+                result.color_type = Some(png.color_type.as_str());
                 result.interlaced = Some(png.interlaced);
                 result.gamma = Some(png.gamma.map_or(Either::B(Null), Either::A));
             }
             FormatDetails::Jpeg(jpeg) => {
                 result.progressive = Some(jpeg.progressive);
-                result.color_space = Some(jpeg.color_space.as_str().to_owned());
+                result.color_space = Some(jpeg.color_space.as_str());
             }
             _ => {}
         }
@@ -1153,7 +1153,7 @@ pub struct DecodedImage {
     /// The height in pixels, after the orientation is applied.
     pub height: u32,
     /// The pixel format.
-    pub pixel_format: String,
+    pub pixel_format: &'static str,
     /// The pixel data.
     pub data: Buffer,
     /// The metadata of the file.
@@ -1177,9 +1177,9 @@ impl DecodedImage {
 #[napi(object, object_from_js = false, object_to_js = false)]
 pub struct FormatSupport {
     /// The format.
-    pub format: String,
+    pub format: &'static str,
     /// The MIME type of the format.
-    pub mime_type: String,
+    pub mime_type: &'static str,
     /// `readImageInfo` can read files of the format.
     pub read_info: bool,
     /// `decode` can decode files of the format.
@@ -1197,8 +1197,8 @@ pub fn list_format_support() -> Vec<FormatSupport> {
         .map(|&format| {
             let support = anyformat_image::format_support(format);
             FormatSupport {
-                format: format.as_str().to_owned(),
-                mime_type: format.mime_type().to_owned(),
+                format: format.as_str(),
+                mime_type: format.mime_type(),
                 read_info: support.read_info,
                 decode: support.decode,
                 encode: support.encode,
@@ -2349,7 +2349,7 @@ pub struct HashImageOptions {
 #[napi(object, object_from_js = false, object_to_js = false)]
 pub struct ImageHash {
     /// The algorithm that made the hash.
-    pub algorithm: String,
+    pub algorithm: &'static str,
     /// The number of rows of the bit matrix.
     pub rows: u32,
     /// The number of columns of the bit matrix.
@@ -2365,8 +2365,7 @@ impl From<CoreImageHash> for ImageHash {
             algorithm: hash
                 .algorithm()
                 .map(HashAlgorithm::as_str)
-                .unwrap_or_default()
-                .to_owned(),
+                .unwrap_or_default(),
             rows: hash.rows(),
             columns: hash.columns(),
             hex: hash.hex().to_owned(),
