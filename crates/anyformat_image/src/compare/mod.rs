@@ -36,6 +36,7 @@ use fearless_simd::{Level, Simd, dispatch};
 use rayon::prelude::*;
 
 use crate::codec::{DecodeOptions, EncodeOptions, encode, read_decode_header};
+use crate::color::byte_of_integer;
 use crate::error::{CompareInput, ImageError};
 use crate::io::LoadedImage;
 use crate::raw::{PixelFormat, RawImage, RawImageRef};
@@ -313,12 +314,18 @@ fn draw_gray_row_with<S: Simd, M: Metric>(_simd: S, output: &mut [u8], row: &[u8
         .iter_mut()
         .zip(row.as_chunks::<4>().0)
     {
-        // `alpha` is from 0 to 1, so the gray value is from 0 to a little
-        // more than 255, and the cast gives the same value as
-        // `js::to_uint8`.
-        let gray = M::gray(pixel, 0, alpha) as u8;
+        let gray = gray_byte(M::gray(pixel, 0, alpha));
         *out = [gray, gray, gray, 255];
     }
+}
+
+/// Converts a gray value of [`Metric::gray`] to a byte: `gray as u8`, with
+/// an operation that the compiler vectorizes. `alpha` is from 0 to 1, so the
+/// gray value is from 0 to a little more than 255, and the result is the
+/// same as `js::to_uint8`.
+#[inline(always)]
+fn gray_byte(gray: f64) -> u8 {
+    byte_of_integer(gray.trunc().clamp(0.0, 255.0))
 }
 
 /// The number of pixels in one band of rows. The comparison processes the
@@ -815,7 +822,8 @@ mod tests {
                     for b in [0, 1, 128, 254, 255] {
                         for a in [0, 1, 77, 254, 255] {
                             let gray = M::gray(&[r, g, b, a], 0, alpha);
-                            assert_eq!(gray as u8, js::to_uint8(gray), "{gray}");
+                            assert_eq!(gray_byte(gray), js::to_uint8(gray), "{gray}");
+                            assert_eq!(gray_byte(gray), gray as u8, "{gray}");
                         }
                     }
                 }

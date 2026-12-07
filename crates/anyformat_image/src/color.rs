@@ -9,9 +9,28 @@ pub(crate) const WHITE: [u8; 3] = [255, 255, 255];
 /// `round((1 - a) * background + a * color)` with `a = alpha / 255`.
 #[inline(always)]
 fn blend(color: u8, alpha: f64, background: u8) -> u8 {
-    ((1.0 - alpha) * f64::from(background) + alpha * f64::from(color))
-        .round()
-        .clamp(0.0, 255.0) as u8
+    byte_of_integer(
+        ((1.0 - alpha) * f64::from(background) + alpha * f64::from(color))
+            .round()
+            .clamp(0.0, 255.0),
+    )
+}
+
+/// Converts `value`, an integer from 0 to 255, to a byte.
+///
+/// On x86, `value as u8` gives the same result, but x86 has no saturating
+/// conversion instruction, and the compiler does not vectorize the
+/// saturation. The sum `value + 2^52` is exact, and the low bits of its
+/// mantissa hold `value`. Other targets, for example AArch64 and
+/// WebAssembly, have saturating conversion instructions, so `as` is
+/// smaller there.
+#[inline(always)]
+pub(crate) fn byte_of_integer(value: f64) -> u8 {
+    if cfg!(any(target_arch = "x86", target_arch = "x86_64")) {
+        (value + 4_503_599_627_370_496.0).to_bits() as u8
+    } else {
+        value as u8
+    }
 }
 
 /// The gray value of pngjs: `trunc((r + g + b) / 3)`.
@@ -72,6 +91,13 @@ fn flatten_gray<S: Simd>(_simd: S, rgba: &[u8], background: [u8; 3], out: &mut [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn converts_each_byte() {
+        for value in 0..=255u8 {
+            assert_eq!(byte_of_integer(f64::from(value)), value);
+        }
+    }
 
     #[test]
     fn flatten_matches_the_blend_of_each_pixel() {
