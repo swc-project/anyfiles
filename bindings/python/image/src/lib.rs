@@ -199,11 +199,6 @@ fn py_bool(py: Python<'_>, value: bool) -> Py<PyAny> {
 }
 
 #[inline(never)]
-fn py_u32(py: Python<'_>, value: u32) -> PyResult<Py<PyAny>> {
-    Ok(value.into_pyobject(py)?.into_any().unbind())
-}
-
-#[inline(never)]
 fn py_i32(py: Python<'_>, value: i32) -> PyResult<Py<PyAny>> {
     Ok(value.into_pyobject(py)?.into_any().unbind())
 }
@@ -211,6 +206,10 @@ fn py_i32(py: Python<'_>, value: i32) -> PyResult<Py<PyAny>> {
 #[inline(never)]
 fn py_u64(py: Python<'_>, value: u64) -> PyResult<Py<PyAny>> {
     Ok(value.into_pyobject(py)?.into_any().unbind())
+}
+
+fn py_u32(py: Python<'_>, value: u32) -> PyResult<Py<PyAny>> {
+    py_u64(py, u64::from(value))
 }
 
 #[inline(never)]
@@ -221,6 +220,13 @@ fn py_f64(py: Python<'_>, value: f64) -> PyResult<Py<PyAny>> {
 #[inline(never)]
 fn py_bytes(py: Python<'_>, data: &[u8]) -> Py<PyAny> {
     PyBytes::new(py, data).into_any().unbind()
+}
+
+fn format_index(format: ImageFormat) -> u32 {
+    ImageFormat::ALL
+        .iter()
+        .position(|&candidate| candidate == format)
+        .unwrap_or(0) as u32
 }
 
 #[inline(never)]
@@ -252,60 +258,39 @@ fn rect_to_py(py: Python<'_>, rect: anyfiles_image::Rect) -> PyResult<Py<PyAny>>
 #[inline(never)]
 fn detected_to_py(py: Python<'_>, format: Option<ImageFormat>) -> PyResult<Py<PyAny>> {
     match format {
-        Some(format) => py_tuple(
-            py,
-            &[
-                py_str(py, format.as_str())?,
-                py_str(py, format.mime_type())?,
-            ],
-        ),
+        Some(format) => py_u32(py, format_index(format)),
         None => Ok(py.None()),
     }
 }
 
 #[inline(never)]
 fn info_to_py(py: Python<'_>, info: anyfiles_image::ImageInfo) -> PyResult<Py<PyAny>> {
-    let details = match info.details {
+    let mut items = Vec::with_capacity(11);
+    items.push(py_u32(py, format_index(info.format))?);
+    items.push(py_u32(py, info.width)?);
+    items.push(py_u32(py, info.height)?);
+    items.push(py_bool(py, info.has_alpha));
+    items.push(py_u32(py, info.frame_count)?);
+    items.push(py_u32(py, u32::from(info.orientation))?);
+    items.push(py_bool(py, info.has_icc_profile));
+    match info.details {
         FormatDetails::Png(png) => {
             let gamma = match png.gamma {
                 Some(g) => py_f64(py, g)?,
                 None => py.None(),
             };
-            py_tuple(
-                py,
-                &[
-                    py_u32(py, 0)?,
-                    py_u32(py, u32::from(png.bit_depth))?,
-                    py_str(py, png.color_type.as_str())?,
-                    py_bool(py, png.interlaced),
-                    gamma,
-                ],
-            )?
+            items.push(py_u32(py, u32::from(png.bit_depth))?);
+            items.push(py_str(py, png.color_type.as_str())?);
+            items.push(py_bool(py, png.interlaced));
+            items.push(gamma);
         }
-        FormatDetails::Jpeg(jpeg) => py_tuple(
-            py,
-            &[
-                py_u32(py, 1)?,
-                py_bool(py, jpeg.progressive),
-                py_str(py, jpeg.color_space.as_str())?,
-            ],
-        )?,
-        _ => py.None(),
-    };
-    py_tuple(
-        py,
-        &[
-            py_str(py, info.format.as_str())?,
-            py_str(py, info.format.mime_type())?,
-            py_u32(py, info.width)?,
-            py_u32(py, info.height)?,
-            py_bool(py, info.has_alpha),
-            py_u32(py, info.frame_count)?,
-            py_u32(py, u32::from(info.orientation))?,
-            py_bool(py, info.has_icc_profile),
-            details,
-        ],
-    )
+        FormatDetails::Jpeg(jpeg) => {
+            items.push(py_bool(py, jpeg.progressive));
+            items.push(py_str(py, jpeg.color_space.as_str())?);
+        }
+        _ => {}
+    }
+    py_tuple(py, &items)
 }
 
 #[inline(never)]
@@ -336,13 +321,12 @@ fn arg<'py>(args: &Bound<'py, PyTuple>, index: usize) -> PyResult<Bound<'py, PyA
 }
 
 #[inline(never)]
-fn arg_u32(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<u32> {
+fn arg_u64(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<u64> {
     arg(args, index)?.extract()
 }
 
-#[inline(never)]
-fn arg_u64(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<u64> {
-    arg(args, index)?.extract()
+fn arg_u32(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<u32> {
+    Ok(arg_u64(args, index)? as u32)
 }
 
 #[inline(never)]
@@ -351,7 +335,7 @@ fn arg_opt_u32(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<Option<u32>>
     if val.is_none() {
         return Ok(None);
     }
-    Ok(Some(val.extract()?))
+    Ok(Some(val.extract::<u64>()? as u32))
 }
 
 #[inline(never)]
@@ -410,7 +394,7 @@ fn parse_formats(val: &Bound<'_, PyAny>) -> PyResult<Option<Vec<ImageFormat>>> {
     let list = val.cast::<PyTuple>()?;
     let mut out = Vec::with_capacity(list.len());
     for item in list.iter() {
-        out.push(enum_at(ImageFormat::ALL, item.extract::<u32>()?)?);
+        out.push(enum_at(ImageFormat::ALL, item.extract::<u64>()? as u32)?);
     }
     Ok(Some(out))
 }
@@ -763,21 +747,22 @@ fn invoke(py: Python<'_>, op: u32, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyA
             detected_to_py(py, format)
         }
         OP_FORMAT_SUPPORT => {
-            let mut items = Vec::with_capacity(ImageFormat::ALL.len());
-            for &format in ImageFormat::ALL {
+            let mut out = String::new();
+            for (index, &format) in ImageFormat::ALL.iter().enumerate() {
+                if index > 0 {
+                    out.push('\n');
+                }
                 let item = anyfiles_image::format_support(format);
-                items.push(py_tuple(
-                    py,
-                    &[
-                        py_str(py, format.as_str())?,
-                        py_str(py, format.mime_type())?,
-                        py_bool(py, item.read_info),
-                        py_bool(py, item.decode),
-                        py_bool(py, item.encode),
-                    ],
-                )?);
+                let flags = u8::from(item.read_info)
+                    | (u8::from(item.decode) << 1)
+                    | (u8::from(item.encode) << 2);
+                out.push_str(format.as_str());
+                out.push('\t');
+                out.push_str(format.mime_type());
+                out.push('\t');
+                out.push(char::from(b'0' + flags));
             }
-            py_tuple(py, &items)
+            py_str(py, &out)
         }
         OP_READ_IMAGE_INFO => {
             let data = arg_bytes(args, 0)?;

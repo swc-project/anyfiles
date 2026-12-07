@@ -45,6 +45,11 @@ _MAX_HASH_SIZE = 256
 _MAX_HASH_IMAGE_SIZE = 4096
 _MAX_BIN_BITS = 16
 
+_NEW = object.__new__
+_SETATTR = object.__setattr__
+_DEFAULT_AA_COLOR = (255, 255, 0)
+_DEFAULT_DIFF_COLOR = (255, 0, 0)
+
 # Enum tables matching `T::ALL` in `crates/anyfiles_image`.
 _PIXEL_FORMATS = ("rgba8",)
 _ORIENTATIONS = ("apply", "ignore")
@@ -197,8 +202,10 @@ def _fraction(option: str, value: Any) -> float:
 
 
 def _bytes_of(data: Any) -> bytes:
-    if isinstance(data, bytes):
+    if type(data) is bytes:
         return data
+    if isinstance(data, bytes):
+        return bytes(data)
     if isinstance(data, str):
         raise TypeError("expected a bytes-like object, not str")
     try:
@@ -279,9 +286,9 @@ def _check_decode_options(decode: Any) -> tuple[Any, ...] | None:
 
 
 def _encode_options_native(options: Any) -> tuple[Any, ...]:
-    if isinstance(options, PngEncodeOptions):
+    if type(options) is PngEncodeOptions or isinstance(options, PngEncodeOptions):
         return options._to_native()
-    if isinstance(options, JpegEncodeOptions):
+    if type(options) is JpegEncodeOptions or isinstance(options, JpegEncodeOptions):
         return options._to_native()
     raise TypeError(
         "options must be encode options, for example PngEncodeOptions() or JpegEncodeOptions()"
@@ -300,8 +307,8 @@ def _parse_output_option(option: str, value: Any) -> Any:
 
 def _input_native(value: Any) -> Any:
     if isinstance(value, RawImage):
-        return (value._width, value._height, value._data)
-    return _bytes_of(value)
+        return value._raw
+    return value if type(value) is bytes else _bytes_of(value)
 
 
 # ---------------------------------------------------------------------------
@@ -328,10 +335,10 @@ class DetectedFormat(_Frozen):
         raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
 
     @classmethod
-    def _from_native(cls, raw: tuple[str, str]) -> DetectedFormat:
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "_format", raw[0])
-        object.__setattr__(obj, "_mime_type", raw[1])
+    def _make(cls, fmt: str, mime_type: str) -> DetectedFormat:
+        obj = _NEW(cls)
+        _SETATTR(obj, "_format", fmt)
+        _SETATTR(obj, "_mime_type", mime_type)
         return obj
 
     @property
@@ -365,13 +372,13 @@ class FormatSupport(_Frozen):
         raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
 
     @classmethod
-    def _from_native(cls, raw: tuple[str, str, bool, bool, bool]) -> FormatSupport:
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "_format", raw[0])
-        object.__setattr__(obj, "_mime_type", raw[1])
-        object.__setattr__(obj, "_read_info", raw[2])
-        object.__setattr__(obj, "_decode", raw[3])
-        object.__setattr__(obj, "_encode", raw[4])
+    def _make(cls, fmt: str, mime_type: str, read_info: bool, decode: bool, encode: bool) -> FormatSupport:
+        obj = _NEW(cls)
+        _SETATTR(obj, "_format", fmt)
+        _SETATTR(obj, "_mime_type", mime_type)
+        _SETATTR(obj, "_read_info", read_info)
+        _SETATTR(obj, "_decode", decode)
+        _SETATTR(obj, "_encode", encode)
         return obj
 
     @property
@@ -425,7 +432,7 @@ class RawImage(_Frozen):
     checks that it has `width * height * 4` bytes.
     """
 
-    __slots__ = ("_width", "_height", "_pixel_format", "_data")
+    __slots__ = ("_raw",)
 
     def __init__(
         self,
@@ -436,65 +443,54 @@ class RawImage(_Frozen):
     ) -> None:
         w = _dimension("width", width)
         h = _dimension("height", height)
-        if pixel_format is not None:
+        if pixel_format is not None and pixel_format != "rgba8":
             _parse_name("pixel_format", pixel_format, _PIXEL_FORMATS, {"rgba8": 0})
-        raw = _bytes_of(data)
+        raw = data if type(data) is bytes else _bytes_of(data)
         expected = w * h * 4
         if len(raw) != expected:
             raise InvalidImageError(
                 f"invalid image: the data of a {w}x{h} rgba8 image must have {expected} bytes, not {len(raw)}"
             )
-        object.__setattr__(self, "_width", w)
-        object.__setattr__(self, "_height", h)
-        object.__setattr__(self, "_pixel_format", "rgba8")
-        object.__setattr__(self, "_data", raw)
-
-    @classmethod
-    def _from_native(cls, raw: tuple[int, int, bytes]) -> RawImage:
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "_width", raw[0])
-        object.__setattr__(obj, "_height", raw[1])
-        object.__setattr__(obj, "_pixel_format", "rgba8")
-        object.__setattr__(obj, "_data", raw[2])
-        return obj
+        _SET_RAW_IMAGE(self, (w, h, raw))
 
     @property
     def width(self) -> int:
         """The width in pixels."""
-        return self._width
+        return self._raw[0]
 
     @property
     def height(self) -> int:
         """The height in pixels."""
-        return self._height
+        return self._raw[1]
 
     @property
     def pixel_format(self) -> Literal["rgba8"]:
         """The pixel format."""
-        return self._pixel_format  # type: ignore[return-value]
+        return "rgba8"
 
     @property
     def data(self) -> bytes:
         """The pixel data."""
-        return self._data
+        return self._raw[2]
 
     def __repr__(self) -> str:
-        return f"RawImage(width={self._width}, height={self._height}, pixel_format='{self._pixel_format}')"
+        w, h, _ = self._raw
+        return f"RawImage(width={w}, height={h}, pixel_format='rgba8')"
+
+
+_SET_RAW_IMAGE = RawImage._raw.__set__
+
+
+def _raw_image_from_native(raw: tuple[int, int, bytes]) -> RawImage:
+    obj = _NEW(RawImage)
+    _SET_RAW_IMAGE(obj, raw)
+    return obj
 
 
 class ImageInfo(_Frozen):
     """The header and the metadata of an encoded image."""
 
-    __slots__ = (
-        "_format",
-        "_mime_type",
-        "_width",
-        "_height",
-        "_has_alpha",
-        "_frame_count",
-        "_orientation",
-        "_has_icc_profile",
-    )
+    __slots__ = ("_raw",)
 
     def __new__(cls, *args: Any, **kwargs: Any) -> ImageInfo:
         raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
@@ -502,123 +498,105 @@ class ImageInfo(_Frozen):
     @property
     def format(self) -> ImageFormat:
         """The format of the file."""
-        return self._format  # type: ignore[return-value]
+        return _FORMAT_NAMES[self._raw[0]]  # type: ignore[return-value]
 
     @property
     def mime_type(self) -> str:
         """The MIME type of the format."""
-        return self._mime_type
+        return _FORMAT_MIMES[self._raw[0]]
 
     @property
     def width(self) -> int:
         """The width that the file stores, before the orientation is applied."""
-        return self._width
+        return self._raw[1]
 
     @property
     def height(self) -> int:
         """The height that the file stores, before the orientation is applied."""
-        return self._height
+        return self._raw[2]
 
     @property
     def has_alpha(self) -> bool:
         """The image has an alpha channel or a tRNS chunk."""
-        return self._has_alpha
+        return self._raw[3]
 
     @property
     def frame_count(self) -> int:
         """The number of frames, pages, or sub-images. 1 for a still image."""
-        return self._frame_count
+        return self._raw[4]
 
     @property
     def orientation(self) -> int:
         """The EXIF orientation from 1 to 8. 1 when the file has no orientation."""
-        return self._orientation
+        return self._raw[5]
 
     @property
     def has_icc_profile(self) -> bool:
         """The file contains an ICC profile."""
-        return self._has_icc_profile
+        return self._raw[6]
 
     def __repr__(self) -> str:
-        return f"ImageInfo(format='{self._format}', width={self._width}, height={self._height})"
+        r = self._raw
+        return f"ImageInfo(format='{_FORMAT_NAMES[r[0]]}', width={r[1]}, height={r[2]})"
+
+
+_SET_INFO_RAW = ImageInfo._raw.__set__
 
 
 class PngInfo(ImageInfo):
     """The info of a PNG file."""
 
-    __slots__ = ("_bit_depth", "_color_type", "_interlaced", "_gamma")
+    __slots__ = ()
 
     @property
     def bit_depth(self) -> int:
         """The bit depth of each sample: 1, 2, 4, 8, or 16."""
-        return self._bit_depth
+        return self._raw[7]
 
     @property
     def color_type(self) -> Literal["gray", "gray-alpha", "rgb", "rgba", "indexed"]:
         """The color type of the file."""
-        return self._color_type  # type: ignore[return-value]
+        return self._raw[8]
 
     @property
     def interlaced(self) -> bool:
         """The file uses Adam7 interlacing."""
-        return self._interlaced
+        return self._raw[9]
 
     @property
     def gamma(self) -> float | None:
         """The value of the gAMA chunk, or None when there is none or its value is 0."""
-        return self._gamma
+        return self._raw[10]
 
     def __repr__(self) -> str:
-        return (
-            f"PngInfo(width={self._width}, height={self._height}, "
-            f"bit_depth={self._bit_depth}, color_type='{self._color_type}')"
-        )
+        r = self._raw
+        return f"PngInfo(width={r[1]}, height={r[2]}, bit_depth={r[7]}, color_type='{r[8]}')"
 
 
 class JpegInfo(ImageInfo):
     """The info of a JPEG file."""
 
-    __slots__ = ("_progressive", "_color_space")
+    __slots__ = ()
 
     @property
     def progressive(self) -> bool:
         """The file uses progressive coding."""
-        return self._progressive
+        return self._raw[7]
 
     @property
     def color_space(self) -> Literal["gray", "ycbcr", "rgb", "cmyk", "ycck"]:
         """The color space of the samples: "gray", "ycbcr", "rgb", "cmyk", or "ycck"."""
-        return self._color_space  # type: ignore[return-value]
+        return self._raw[8]
 
     def __repr__(self) -> str:
-        return (
-            f"JpegInfo(width={self._width}, height={self._height}, "
-            f"progressive={self._progressive}, color_space='{self._color_space}')"
-        )
+        r = self._raw
+        return f"JpegInfo(width={r[1]}, height={r[2]}, progressive={r[7]}, color_space='{r[8]}')"
 
 
 def _info_from_native(raw: tuple[Any, ...]) -> ImageInfo:
-    fmt, mime_type, width, height, has_alpha, frame_count, orientation, has_icc_profile, details = raw
-    if details is None:
-        obj: ImageInfo = object.__new__(ImageInfo)
-    elif details[0] == 0:
-        obj = object.__new__(PngInfo)
-        object.__setattr__(obj, "_bit_depth", details[1])
-        object.__setattr__(obj, "_color_type", details[2])
-        object.__setattr__(obj, "_interlaced", details[3])
-        object.__setattr__(obj, "_gamma", details[4])
-    else:
-        obj = object.__new__(JpegInfo)
-        object.__setattr__(obj, "_progressive", details[1])
-        object.__setattr__(obj, "_color_space", details[2])
-    object.__setattr__(obj, "_format", fmt)
-    object.__setattr__(obj, "_mime_type", mime_type)
-    object.__setattr__(obj, "_width", width)
-    object.__setattr__(obj, "_height", height)
-    object.__setattr__(obj, "_has_alpha", has_alpha)
-    object.__setattr__(obj, "_frame_count", frame_count)
-    object.__setattr__(obj, "_orientation", orientation)
-    object.__setattr__(obj, "_has_icc_profile", has_icc_profile)
+    n = len(raw)
+    obj = _NEW(PngInfo if n == 11 else JpegInfo if n == 9 else ImageInfo)
+    _SET_INFO_RAW(obj, raw)
     return obj
 
 
@@ -630,23 +608,24 @@ class DecodedImage(RawImage):
     def __new__(cls, *args: Any, **kwargs: Any) -> DecodedImage:
         raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
 
-    @classmethod
-    def _from_decoded_native(cls, raw: tuple[int, int, bytes, tuple[Any, ...]]) -> DecodedImage:
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "_width", raw[0])
-        object.__setattr__(obj, "_height", raw[1])
-        object.__setattr__(obj, "_pixel_format", "rgba8")
-        object.__setattr__(obj, "_data", raw[2])
-        object.__setattr__(obj, "_info", _info_from_native(raw[3]))
-        return obj
-
     @property
     def info(self) -> ImageInfo:
         """The metadata of the file."""
         return self._info
 
     def __repr__(self) -> str:
-        return f"DecodedImage(width={self._width}, height={self._height}, pixel_format='{self._pixel_format}')"
+        w, h, _ = self._raw
+        return f"DecodedImage(width={w}, height={h}, pixel_format='rgba8')"
+
+
+_SET_DECODED_INFO = DecodedImage._info.__set__
+
+
+def _decoded_from_native(raw: tuple[int, int, bytes, tuple[Any, ...]]) -> DecodedImage:
+    obj = _NEW(DecodedImage)
+    _SET_RAW_IMAGE(obj, (raw[0], raw[1], raw[2]))
+    _SET_DECODED_INFO(obj, _info_from_native(raw[3]))
+    return obj
 
 
 class PngDecodeOptions(_Frozen):
@@ -656,7 +635,7 @@ class PngDecodeOptions(_Frozen):
 
     def __init__(self, *, check_crc: bool | None = True) -> None:
         value = True if check_crc is None else _parse_bool("check_crc", check_crc)
-        object.__setattr__(self, "_check_crc", value)
+        _SET_PNG_DECODE_CRC(self, value)
 
     @property
     def check_crc(self) -> bool:
@@ -666,6 +645,9 @@ class PngDecodeOptions(_Frozen):
 
     def __repr__(self) -> str:
         return f"PngDecodeOptions(check_crc={self._check_crc})"
+
+
+_SET_PNG_DECODE_CRC = PngDecodeOptions._check_crc.__set__
 
 
 def _build_decode_options(
@@ -679,10 +661,10 @@ def _build_decode_options(
     mp = DEFAULT_MAX_PIXELS if max_pixels is None else _positive_int("max_pixels", max_pixels, _MAX_U64)
     orient = (
         0
-        if orientation is None
+        if orientation is None or orientation == "apply"
         else _parse_name("orientation", orientation, _ORIENTATIONS, _ORIENTATION_INDEX)
     )
-    if pixel_format is not None:
+    if pixel_format is not None and pixel_format != "rgba8":
         _parse_name("pixel_format", pixel_format, _PIXEL_FORMATS, {"rgba8": 0})
     if png is None:
         check_crc = True
@@ -696,7 +678,7 @@ def _build_decode_options(
 class DecodeOptions(_Frozen):
     """The options of `decode`, for the `decode` argument of `compare_images`."""
 
-    __slots__ = ("_formats", "_max_pixels", "_orientation", "_check_crc")
+    __slots__ = ("_native",)
 
     def __init__(
         self,
@@ -707,33 +689,30 @@ class DecodeOptions(_Frozen):
         pixel_format: Literal["rgba8"] | None = "rgba8",
         png: PngDecodeOptions | None = None,
     ) -> None:
-        fmt_codes, mp, orient, check_crc = _build_decode_options(
-            formats, max_pixels, orientation, pixel_format, png
+        _SET_DECODE_OPTS(
+            self, _build_decode_options(formats, max_pixels, orientation, pixel_format, png)
         )
-        object.__setattr__(self, "_formats", fmt_codes)
-        object.__setattr__(self, "_max_pixels", mp)
-        object.__setattr__(self, "_orientation", orient)
-        object.__setattr__(self, "_check_crc", check_crc)
 
     def _to_native(self) -> tuple[tuple[int, ...] | None, int, int, bool]:
-        return (self._formats, self._max_pixels, self._orientation, self._check_crc)
+        return self._native
 
     @property
     def formats(self) -> list[ImageFormat] | None:
         """The formats to accept, or None for every format that has a decoder."""
-        if self._formats is None:
+        fmts = self._native[0]
+        if fmts is None:
             return None
-        return [_FORMAT_NAMES[code] for code in self._formats]  # type: ignore[misc]
+        return [_FORMAT_NAMES[code] for code in fmts]  # type: ignore[misc]
 
     @property
     def max_pixels(self) -> int:
         """The maximum value of `width * height`."""
-        return self._max_pixels
+        return self._native[1]
 
     @property
     def orientation(self) -> Literal["apply", "ignore"]:
         """"apply" or "ignore"."""
-        return _ORIENTATIONS[self._orientation]  # type: ignore[return-value]
+        return _ORIENTATIONS[self._native[2]]  # type: ignore[return-value]
 
     @property
     def pixel_format(self) -> Literal["rgba8"]:
@@ -743,21 +722,24 @@ class DecodeOptions(_Frozen):
     @property
     def png(self) -> PngDecodeOptions:
         """The options for PNG files."""
-        return PngDecodeOptions(check_crc=self._check_crc)
+        return PngDecodeOptions(check_crc=self._native[3])
 
     def __repr__(self) -> str:
-        formats = self.formats
+        _, mp, orient, check_crc = self._native
         return (
-            f"DecodeOptions(formats={formats!r}, max_pixels={self._max_pixels}, "
-            f"orientation='{_ORIENTATIONS[self._orientation]}', pixel_format='rgba8', "
-            f"png=PngDecodeOptions(check_crc={self._check_crc}))"
+            f"DecodeOptions(formats={self.formats!r}, max_pixels={mp}, "
+            f"orientation='{_ORIENTATIONS[orient]}', pixel_format='rgba8', "
+            f"png=PngDecodeOptions(check_crc={check_crc}))"
         )
+
+
+_SET_DECODE_OPTS = DecodeOptions._native.__set__
 
 
 class PngEncodeOptions(_Frozen):
     """Encode options for PNG files."""
 
-    __slots__ = ("_color_type", "_compression", "_filter", "_background")
+    __slots__ = ("_native",)
 
     def __init__(
         self,
@@ -769,12 +751,12 @@ class PngEncodeOptions(_Frozen):
     ) -> None:
         ct = (
             0
-            if color_type is None
+            if color_type is None or color_type == "rgba"
             else _parse_name("color_type", color_type, _PNG_COLOR_TYPES, _PNG_COLOR_TYPE_INDEX)
         )
         comp = (
             3
-            if compression is None
+            if compression is None or compression == "balanced"
             else _parse_name("compression", compression, _PNG_COMPRESSIONS, _PNG_COMPRESSION_INDEX)
         )
         flt = (
@@ -782,14 +764,11 @@ class PngEncodeOptions(_Frozen):
             if filter is None
             else _parse_name("filter", filter, _PNG_FILTERS, _PNG_FILTER_INDEX)
         )
-        bg = _parse_color("background", background)
-        object.__setattr__(self, "_color_type", ct)
-        object.__setattr__(self, "_compression", comp)
-        object.__setattr__(self, "_filter", flt)
-        object.__setattr__(self, "_background", bg)
+        bg = None if background is None else _parse_color("background", background)
+        _SET_PNG_ENCODE_OPTS(self, (0, ct, comp, flt, bg))
 
     def _to_native(self) -> tuple[Any, ...]:
-        return (0, self._color_type, self._compression, self._filter, self._background)
+        return self._native
 
     @property
     def format(self) -> Literal["png"]:
@@ -799,36 +778,41 @@ class PngEncodeOptions(_Frozen):
     @property
     def color_type(self) -> Literal["rgba", "rgb", "gray", "gray-alpha", "auto"]:
         """The color type of the file."""
-        return _PNG_COLOR_TYPES[self._color_type]  # type: ignore[return-value]
+        return _PNG_COLOR_TYPES[self._native[1]]  # type: ignore[return-value]
 
     @property
     def compression(self) -> Literal["none", "fastest", "fast", "balanced", "high"]:
         """The compression level."""
-        return _PNG_COMPRESSIONS[self._compression]  # type: ignore[return-value]
+        return _PNG_COMPRESSIONS[self._native[2]]  # type: ignore[return-value]
 
     @property
     def filter(self) -> Literal["adaptive", "none", "sub", "up", "average", "paeth"] | None:
         """The scanline filter, or None for the filter that suits the compression level."""
-        return None if self._filter is None else _PNG_FILTERS[self._filter]  # type: ignore[return-value]
+        flt = self._native[3]
+        return None if flt is None else _PNG_FILTERS[flt]  # type: ignore[return-value]
 
     @property
     def background(self) -> tuple[int, int, int] | None:
         """The background color for an output without alpha, or None for white."""
-        return self._background
+        return self._native[4]
 
     def __repr__(self) -> str:
-        flt = "None" if self._filter is None else f"'{_PNG_FILTERS[self._filter]}'"
+        _, ct, comp, flt, bg = self._native
+        flt_s = "None" if flt is None else f"'{_PNG_FILTERS[flt]}'"
         return (
-            f"PngEncodeOptions(color_type='{_PNG_COLOR_TYPES[self._color_type]}', "
-            f"compression='{_PNG_COMPRESSIONS[self._compression]}', filter={flt}, "
-            f"background={self._background!r})"
+            f"PngEncodeOptions(color_type='{_PNG_COLOR_TYPES[ct]}', "
+            f"compression='{_PNG_COMPRESSIONS[comp]}', filter={flt_s}, "
+            f"background={bg!r})"
         )
+
+
+_SET_PNG_ENCODE_OPTS = PngEncodeOptions._native.__set__
 
 
 class JpegEncodeOptions(_Frozen):
     """Encode options for JPEG files."""
 
-    __slots__ = ("_quality", "_progressive", "_chroma_subsampling", "_color_type", "_background")
+    __slots__ = ("_native",)
 
     def __init__(
         self,
@@ -843,32 +827,21 @@ class JpegEncodeOptions(_Frozen):
         prog = False if progressive is None else _parse_bool("progressive", progressive)
         sub = (
             2
-            if chroma_subsampling is None
+            if chroma_subsampling is None or chroma_subsampling == "4:2:0"
             else _parse_name(
                 "chroma_subsampling", chroma_subsampling, _JPEG_SUBSAMPLINGS, _JPEG_SUBSAMPLING_INDEX
             )
         )
         ct = (
             0
-            if color_type is None
+            if color_type is None or color_type == "rgb"
             else _parse_name("color_type", color_type, _JPEG_COLOR_TYPES, _JPEG_COLOR_TYPE_INDEX)
         )
-        bg = _parse_color("background", background)
-        object.__setattr__(self, "_quality", q)
-        object.__setattr__(self, "_progressive", prog)
-        object.__setattr__(self, "_chroma_subsampling", sub)
-        object.__setattr__(self, "_color_type", ct)
-        object.__setattr__(self, "_background", bg)
+        bg = None if background is None else _parse_color("background", background)
+        _SET_JPEG_ENCODE_OPTS(self, (1, q, prog, sub, ct, bg))
 
     def _to_native(self) -> tuple[Any, ...]:
-        return (
-            1,
-            self._quality,
-            self._progressive,
-            self._chroma_subsampling,
-            self._color_type,
-            self._background,
-        )
+        return self._native
 
     @property
     def format(self) -> Literal["jpeg"]:
@@ -878,207 +851,200 @@ class JpegEncodeOptions(_Frozen):
     @property
     def quality(self) -> int:
         """The quality from 1 to 100."""
-        return self._quality
+        return self._native[1]
 
     @property
     def progressive(self) -> bool:
         """The file uses progressive coding."""
-        return self._progressive
+        return self._native[2]
 
     @property
     def chroma_subsampling(self) -> Literal["4:4:4", "4:2:2", "4:2:0"]:
         """The chroma subsampling."""
-        return _JPEG_SUBSAMPLINGS[self._chroma_subsampling]  # type: ignore[return-value]
+        return _JPEG_SUBSAMPLINGS[self._native[3]]  # type: ignore[return-value]
 
     @property
     def color_type(self) -> Literal["rgb", "gray"]:
         """The color type of the file."""
-        return _JPEG_COLOR_TYPES[self._color_type]  # type: ignore[return-value]
+        return _JPEG_COLOR_TYPES[self._native[4]]  # type: ignore[return-value]
 
     @property
     def background(self) -> tuple[int, int, int] | None:
         """The background color that replaces the alpha channel, or None for white."""
-        return self._background
+        return self._native[5]
 
     def __repr__(self) -> str:
+        _, q, prog, sub, ct, bg = self._native
         return (
-            f"JpegEncodeOptions(quality={self._quality}, progressive={self._progressive}, "
-            f"chroma_subsampling='{_JPEG_SUBSAMPLINGS[self._chroma_subsampling]}', "
-            f"color_type='{_JPEG_COLOR_TYPES[self._color_type]}', background={self._background!r})"
+            f"JpegEncodeOptions(quality={q}, progressive={prog}, "
+            f"chroma_subsampling='{_JPEG_SUBSAMPLINGS[sub]}', "
+            f"color_type='{_JPEG_COLOR_TYPES[ct]}', background={bg!r})"
         )
+
+
+_SET_JPEG_ENCODE_OPTS = JpegEncodeOptions._native.__set__
 
 
 class Rect(_Frozen):
     """A rectangle in pixels."""
 
-    __slots__ = ("_x", "_y", "_width", "_height")
+    __slots__ = ("_raw",)
 
     def __init__(self, x: int, y: int, width: int, height: int) -> None:
-        object.__setattr__(self, "_x", _int_in_range("x", x, 0, _MAX_DIMENSION))
-        object.__setattr__(self, "_y", _int_in_range("y", y, 0, _MAX_DIMENSION))
-        object.__setattr__(self, "_width", _int_in_range("width", width, 0, _MAX_DIMENSION))
-        object.__setattr__(self, "_height", _int_in_range("height", height, 0, _MAX_DIMENSION))
-
-    @classmethod
-    def _from_native(cls, raw: tuple[int, int, int, int]) -> Rect:
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "_x", raw[0])
-        object.__setattr__(obj, "_y", raw[1])
-        object.__setattr__(obj, "_width", raw[2])
-        object.__setattr__(obj, "_height", raw[3])
-        return obj
+        _SET_RECT_RAW(
+            self,
+            (
+                _int_in_range("x", x, 0, _MAX_DIMENSION),
+                _int_in_range("y", y, 0, _MAX_DIMENSION),
+                _int_in_range("width", width, 0, _MAX_DIMENSION),
+                _int_in_range("height", height, 0, _MAX_DIMENSION),
+            ),
+        )
 
     @property
     def x(self) -> int:
-        return self._x
+        return self._raw[0]
 
     @property
     def y(self) -> int:
-        return self._y
+        return self._raw[1]
 
     @property
     def width(self) -> int:
-        return self._width
+        return self._raw[2]
 
     @property
     def height(self) -> int:
-        return self._height
+        return self._raw[3]
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Rect):
             return NotImplemented
-        return (
-            self._x == other._x
-            and self._y == other._y
-            and self._width == other._width
-            and self._height == other._height
-        )
+        return self._raw == other._raw
 
     def __hash__(self) -> int:
-        return hash((self._x, self._y, self._width, self._height))
+        return hash(self._raw)
 
     def __repr__(self) -> str:
-        return f"Rect(x={self._x}, y={self._y}, width={self._width}, height={self._height})"
+        x, y, w, h = self._raw
+        return f"Rect(x={x}, y={y}, width={w}, height={h})"
+
+
+_SET_RECT_RAW = Rect._raw.__set__
+
+
+def _rect_from_native(raw: tuple[int, int, int, int]) -> Rect:
+    obj = _NEW(Rect)
+    _SET_RECT_RAW(obj, raw)
+    return obj
 
 
 class CompareResult(_Frozen):
     """The result of `compare_images`."""
 
-    __slots__ = (
-        "_width",
-        "_height",
-        "_diff_pixels",
-        "_antialiased_pixels",
-        "_window_diff_pixels",
-        "_diff_bounds",
-        "_diff_image",
-        "_diff_encoded",
-        "_decoded_a",
-        "_decoded_b",
-    )
+    __slots__ = ("_raw",)
 
     def __new__(cls, *args: Any, **kwargs: Any) -> CompareResult:
         raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
 
-    @classmethod
-    def _from_native(cls, raw: tuple[Any, ...]) -> CompareResult:
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "_width", raw[0])
-        object.__setattr__(obj, "_height", raw[1])
-        object.__setattr__(obj, "_diff_pixels", raw[2])
-        object.__setattr__(obj, "_antialiased_pixels", raw[3])
-        object.__setattr__(obj, "_window_diff_pixels", raw[4])
-        object.__setattr__(obj, "_diff_bounds", None if raw[5] is None else Rect._from_native(raw[5]))
-        object.__setattr__(obj, "_diff_image", None if raw[6] is None else RawImage._from_native(raw[6]))
-        object.__setattr__(obj, "_diff_encoded", raw[7])
-        object.__setattr__(obj, "_decoded_a", None if raw[8] is None else RawImage._from_native(raw[8]))
-        object.__setattr__(obj, "_decoded_b", None if raw[9] is None else RawImage._from_native(raw[9]))
-        return obj
-
     @property
     def width(self) -> int:
         """The width of the images."""
-        return self._width
+        return self._raw[0]
 
     @property
     def height(self) -> int:
         """The height of the images."""
-        return self._height
+        return self._raw[1]
 
     @property
     def diff_pixels(self) -> int:
         """The number of different pixels."""
-        return self._diff_pixels
+        return self._raw[2]
 
     @property
     def antialiased_pixels(self) -> int:
         """The number of different pixels that the comparison ignored as anti-aliasing."""
-        return self._antialiased_pixels
+        return self._raw[3]
 
     @property
     def window_diff_pixels(self) -> int | None:
         """The largest number of different pixels in any window, or None."""
-        return self._window_diff_pixels
+        return self._raw[4]
 
     @property
     def diff_bounds(self) -> Rect | None:
         """The smallest rectangle that contains all different pixels, or None."""
-        return self._diff_bounds
+        b = self._raw[5]
+        return None if b is None else _rect_from_native(b)
 
     @property
     def diff_image(self) -> RawImage | None:
         """The diff image when `diff` is "raw", otherwise None."""
-        return self._diff_image
+        img = self._raw[6]
+        return None if img is None else _raw_image_from_native(img)
 
     @property
     def diff_encoded(self) -> bytes | None:
         """The encoded diff image when `diff` is encode options, otherwise None."""
-        return self._diff_encoded
+        return self._raw[7]
 
     @property
     def decoded_a(self) -> RawImage | None:
         """The decoded pixels of input a when `decoded` is True and input a is an encoded file, otherwise None."""
-        return self._decoded_a
+        img = self._raw[8]
+        return None if img is None else _raw_image_from_native(img)
 
     @property
     def decoded_b(self) -> RawImage | None:
         """The decoded pixels of input b when `decoded` is True and input b is an encoded file, otherwise None."""
-        return self._decoded_b
+        img = self._raw[9]
+        return None if img is None else _raw_image_from_native(img)
 
     def __repr__(self) -> str:
-        return (
-            f"CompareResult(width={self._width}, height={self._height}, "
-            f"diff_pixels={self._diff_pixels})"
-        )
+        r = self._raw
+        return f"CompareResult(width={r[0]}, height={r[1]}, diff_pixels={r[2]})"
+
+
+_SET_COMPARE_RAW = CompareResult._raw.__set__
+
+
+def _compare_result_from_native(raw: tuple[Any, ...]) -> CompareResult:
+    obj = _NEW(CompareResult)
+    _SET_COMPARE_RAW(obj, raw)
+    return obj
 
 
 class SsimResult(_Frozen):
     """The result of `ssim`."""
 
-    __slots__ = ("_ssim", "_map")
+    __slots__ = ("_raw",)
 
     def __new__(cls, *args: Any, **kwargs: Any) -> SsimResult:
         raise TypeError(f"cannot create '{cls.__module__}.{cls.__name__}' instances")
 
-    @classmethod
-    def _from_native(cls, raw: tuple[float, tuple[int, int, bytes] | None]) -> SsimResult:
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "_ssim", raw[0])
-        object.__setattr__(obj, "_map", None if raw[1] is None else RawImage._from_native(raw[1]))
-        return obj
-
     @property
     def ssim(self) -> float:
         """The mean SSIM, from -1 to 1. Images with identical luma give 1."""
-        return self._ssim
+        return self._raw[0]
 
     @property
     def map(self) -> RawImage | None:
         """The SSIM map when `map` is True, otherwise None."""
-        return self._map
+        m = self._raw[1]
+        return None if m is None else _raw_image_from_native(m)
 
     def __repr__(self) -> str:
-        return f"SsimResult(ssim={self._ssim!r})"
+        return f"SsimResult(ssim={self._raw[0]!r})"
+
+
+_SET_SSIM_RAW = SsimResult._raw.__set__
+
+
+def _ssim_result_from_native(raw: tuple[float, tuple[int, int, bytes] | None]) -> SsimResult:
+    obj = _NEW(SsimResult)
+    _SET_SSIM_RAW(obj, raw)
+    return obj
 
 
 def _build_hash_spec(
@@ -1119,15 +1085,7 @@ def _build_hash_spec(
 class HashSpec(_Frozen):
     """The algorithm and the options of one hash of `hash_image`."""
 
-    __slots__ = (
-        "_algorithm",
-        "_hash_size",
-        "_high_freq_factor",
-        "_image_scale",
-        "_wavelet",
-        "_remove_max_haar_ll",
-        "_bin_bits",
-    )
+    __slots__ = ("_native",)
 
     def __init__(
         self,
@@ -1140,111 +1098,106 @@ class HashSpec(_Frozen):
         remove_max_haar_ll: bool | None = None,
         bin_bits: int | None = None,
     ) -> None:
-        alg, hs, hff, scale, wav, rm, bb = _build_hash_spec(
-            algorithm, hash_size, high_freq_factor, image_scale, wavelet, remove_max_haar_ll, bin_bits
+        _SET_HASH_SPEC_NATIVE(
+            self,
+            _build_hash_spec(
+                algorithm, hash_size, high_freq_factor, image_scale, wavelet, remove_max_haar_ll, bin_bits
+            ),
         )
-        object.__setattr__(self, "_algorithm", alg)
-        object.__setattr__(self, "_hash_size", hs)
-        object.__setattr__(self, "_high_freq_factor", hff)
-        object.__setattr__(self, "_image_scale", scale)
-        object.__setattr__(self, "_wavelet", wav)
-        object.__setattr__(self, "_remove_max_haar_ll", rm)
-        object.__setattr__(self, "_bin_bits", bb)
 
     def _to_native(self) -> tuple[Any, ...]:
-        return (
-            self._algorithm,
-            self._hash_size,
-            self._high_freq_factor,
-            self._image_scale,
-            self._wavelet,
-            self._remove_max_haar_ll,
-            self._bin_bits,
-        )
+        return self._native
 
     @property
     def algorithm(self) -> HashAlgorithm:
         """The algorithm."""
-        return _HASH_ALGORITHMS[self._algorithm]  # type: ignore[return-value]
+        return _HASH_ALGORITHMS[self._native[0]]  # type: ignore[return-value]
 
     @property
     def hash_size(self) -> int | None:
         """The hash size, or `None` for the default."""
-        return self._hash_size
+        return self._native[1]
 
     @property
     def high_freq_factor(self) -> int | None:
         """The high-frequency factor, or `None` for the default."""
-        return self._high_freq_factor
+        return self._native[2]
 
     @property
     def image_scale(self) -> int | None:
         """The image scale, or `None` for the default."""
-        return self._image_scale
+        return self._native[3]
 
     @property
     def wavelet(self) -> HashWavelet | None:
         """The wavelet, or `None` for the default."""
-        return None if self._wavelet is None else _HASH_WAVELETS[self._wavelet]  # type: ignore[return-value]
+        w = self._native[4]
+        return None if w is None else _HASH_WAVELETS[w]  # type: ignore[return-value]
 
     @property
     def remove_max_haar_ll(self) -> bool | None:
         """Whether to remove the lowest Haar frequency, or `None` for the default."""
-        return self._remove_max_haar_ll
+        return self._native[5]
 
     @property
     def bin_bits(self) -> int | None:
         """The bits of each bin, or `None` for the default."""
-        return self._bin_bits
+        return self._native[6]
 
     def __getnewargs_ex__(self) -> tuple[tuple[str], dict[str, Any]]:
+        alg, hs, hff, scale, wav, rm, bb = self._native
         return (
-            (_HASH_ALGORITHMS[self._algorithm],),
+            (_HASH_ALGORITHMS[alg],),
             {
-                "hash_size": self._hash_size,
-                "high_freq_factor": self._high_freq_factor,
-                "image_scale": self._image_scale,
-                "wavelet": None if self._wavelet is None else _HASH_WAVELETS[self._wavelet],
-                "remove_max_haar_ll": self._remove_max_haar_ll,
-                "bin_bits": self._bin_bits,
+                "hash_size": hs,
+                "high_freq_factor": hff,
+                "image_scale": scale,
+                "wavelet": None if wav is None else _HASH_WAVELETS[wav],
+                "remove_max_haar_ll": rm,
+                "bin_bits": bb,
             },
         )
 
     def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
+        alg, hs, hff, scale, wav, rm, bb = self._native
         return (
             _rebuild_hash_spec,
             (
-                _HASH_ALGORITHMS[self._algorithm],
-                self._hash_size,
-                self._high_freq_factor,
-                self._image_scale,
-                None if self._wavelet is None else _HASH_WAVELETS[self._wavelet],
-                self._remove_max_haar_ll,
-                self._bin_bits,
+                _HASH_ALGORITHMS[alg],
+                hs,
+                hff,
+                scale,
+                None if wav is None else _HASH_WAVELETS[wav],
+                rm,
+                bb,
             ),
         )
 
     def __repr__(self) -> str:
-        parts = [f"'{_HASH_ALGORITHMS[self._algorithm]}'"]
-        if self._hash_size is not None:
-            parts.append(f"hash_size={self._hash_size}")
-        if self._high_freq_factor is not None:
-            parts.append(f"high_freq_factor={self._high_freq_factor}")
-        if self._image_scale is not None:
-            parts.append(f"image_scale={self._image_scale}")
-        if self._wavelet is not None:
-            parts.append(f"wavelet='{_HASH_WAVELETS[self._wavelet]}'")
-        if self._remove_max_haar_ll is not None:
-            parts.append(f"remove_max_haar_ll={self._remove_max_haar_ll}")
-        if self._bin_bits is not None:
-            parts.append(f"bin_bits={self._bin_bits}")
+        alg, hs, hff, scale, wav, rm, bb = self._native
+        parts = [f"'{_HASH_ALGORITHMS[alg]}'"]
+        if hs is not None:
+            parts.append(f"hash_size={hs}")
+        if hff is not None:
+            parts.append(f"high_freq_factor={hff}")
+        if scale is not None:
+            parts.append(f"image_scale={scale}")
+        if wav is not None:
+            parts.append(f"wavelet='{_HASH_WAVELETS[wav]}'")
+        if rm is not None:
+            parts.append(f"remove_max_haar_ll={rm}")
+        if bb is not None:
+            parts.append(f"bin_bits={bb}")
         return f"HashSpec({', '.join(parts)})"
+
+
+_SET_HASH_SPEC_NATIVE = HashSpec._native.__set__
 
 
 class ImageHash(_Frozen):
     """A perceptual hash: a matrix of bits."""
 
-    __slots__ = ("_algorithm", "_rows", "_columns", "_hex")
+    __slots__ = ("_raw",)
 
     def __init__(
         self,
@@ -1263,79 +1216,77 @@ class ImageHash(_Frozen):
             if algorithm is None
             else _parse_name("algorithm", algorithm, _HASH_ALGORITHMS, _HASH_ALGORITHM_INDEX)
         )
-        raw = _invoke(_OP_HASH_FROM_HEX, (hex, r, c, alg))
-        object.__setattr__(self, "_algorithm", raw[0])
-        object.__setattr__(self, "_rows", raw[1])
-        object.__setattr__(self, "_columns", raw[2])
-        object.__setattr__(self, "_hex", raw[3])
-
-    @classmethod
-    def _from_native(cls, raw: tuple[str | None, int, int, str]) -> ImageHash:
-        obj = object.__new__(cls)
-        object.__setattr__(obj, "_algorithm", raw[0])
-        object.__setattr__(obj, "_rows", raw[1])
-        object.__setattr__(obj, "_columns", raw[2])
-        object.__setattr__(obj, "_hex", raw[3])
-        return obj
+        _SET_HASH_RAW(self, _invoke(_OP_HASH_FROM_HEX, (hex, r, c, alg)))
 
     def _to_operand(self) -> tuple[int, int, str, int | None]:
-        alg = None if self._algorithm is None else _HASH_ALGORITHM_INDEX[self._algorithm]
-        return (self._rows, self._columns, self._hex, alg)
+        alg, rows, cols, hex_str = self._raw
+        return (rows, cols, hex_str, None if alg is None else _HASH_ALGORITHM_INDEX[alg])
 
     @property
     def algorithm(self) -> HashAlgorithm | None:
         """The algorithm that made the hash, or `None` when it is unknown."""
-        return self._algorithm  # type: ignore[return-value]
+        return self._raw[0]
 
     @property
     def rows(self) -> int:
         """The number of rows of the bit matrix."""
-        return self._rows
+        return self._raw[1]
 
     @property
     def columns(self) -> int:
         """The number of columns of the bit matrix."""
-        return self._columns
+        return self._raw[2]
 
     @property
     def hex(self) -> str:
         """The hexadecimal form, the same string as `str()` of an imagehash
         `ImageHash`.
         """
-        return self._hex
+        return self._raw[3]
 
     def distance(self, other: ImageHash | str) -> int:
         """Returns the number of bits that differ from `other`."""
-        return _invoke(_OP_HASH_DISTANCE, (self._to_operand(), _hash_operand("other", other)))
+        return hash_distance(self, other)
 
     def __sub__(self, other: ImageHash | str) -> int:
         if not isinstance(other, (ImageHash, str)):
             return NotImplemented
-        return self.distance(other)
+        return hash_distance(self, other)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ImageHash):
             return NotImplemented
-        return (self._rows, self._columns, self._hex) == (other._rows, other._columns, other._hex)
+        a, b = self._raw, other._raw
+        return a[1] == b[1] and a[2] == b[2] and a[3] == b[3]
 
     def __hash__(self) -> int:
-        return hash((self._rows, self._columns, self._hex))
+        _, rows, cols, hex_str = self._raw
+        return hash((rows, cols, hex_str))
 
     def __str__(self) -> str:
-        return self._hex
+        return self._raw[3]
 
     def __getnewargs_ex__(self) -> tuple[tuple[str], dict[str, Any]]:
-        return (
-            (self._hex,),
-            {"rows": self._rows, "columns": self._columns, "algorithm": self._algorithm},
-        )
+        alg, rows, cols, hex_str = self._raw
+        return ((hex_str,), {"rows": rows, "columns": cols, "algorithm": alg})
 
     def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
-        return (_rebuild_image_hash, (self._hex, self._rows, self._columns, self._algorithm))
+        alg, rows, cols, hex_str = self._raw
+        return (_rebuild_image_hash, (hex_str, rows, cols, alg))
 
     def __repr__(self) -> str:
-        alg = "None" if self._algorithm is None else f"'{self._algorithm}'"
-        return f"ImageHash('{self._hex}', rows={self._rows}, columns={self._columns}, algorithm={alg})"
+        alg, rows, cols, hex_str = self._raw
+        alg_s = "None" if alg is None else f"'{alg}'"
+        return f"ImageHash('{hex_str}', rows={rows}, columns={cols}, algorithm={alg_s})"
+
+
+_SET_HASH_RAW = ImageHash._raw.__set__
+
+
+def _hash_from_native(raw: tuple[str | None, int, int, str]) -> ImageHash:
+    obj = _NEW(ImageHash)
+    _SET_HASH_RAW(obj, raw)
+    return obj
 
 
 def _rebuild_hash_spec(
@@ -1376,12 +1327,32 @@ def _hash_operand(name: str, value: Any) -> Any:
 # Module constants derived from the native crate
 # ---------------------------------------------------------------------------
 
-_SUPPORT_RAW: tuple[tuple[str, str, bool, bool, bool], ...] = _invoke(_OP_FORMAT_SUPPORT, ())
-FORMAT_SUPPORT: tuple[FormatSupport, ...] = tuple(
-    FormatSupport._from_native(item) for item in _SUPPORT_RAW
-)
-_FORMAT_NAMES: tuple[str, ...] = tuple(item[0] for item in _SUPPORT_RAW)
-_FORMAT_INDEX: dict[str, int] = {name: i for i, name in enumerate(_FORMAT_NAMES)}
+def _load_support() -> tuple[
+    tuple[FormatSupport, ...],
+    tuple[DetectedFormat, ...],
+    tuple[str, ...],
+    tuple[str, ...],
+    dict[str, int],
+]:
+    support: list[FormatSupport] = []
+    detected: list[DetectedFormat] = []
+    names: list[str] = []
+    mimes: list[str] = []
+    index: dict[str, int] = {}
+    for i, line in enumerate(_invoke(_OP_FORMAT_SUPPORT, ()).split("\n")):
+        fmt, mime, flags_s = line.split("\t")
+        bits = int(flags_s)
+        support.append(
+            FormatSupport._make(fmt, mime, bool(bits & 1), bool(bits & 2), bool(bits & 4))
+        )
+        detected.append(DetectedFormat._make(fmt, mime))
+        names.append(fmt)
+        mimes.append(mime)
+        index[fmt] = i
+    return tuple(support), tuple(detected), tuple(names), tuple(mimes), index
+
+
+FORMAT_SUPPORT, _DETECTED_BY_INDEX, _FORMAT_NAMES, _FORMAT_MIMES, _FORMAT_INDEX = _load_support()
 
 
 # ---------------------------------------------------------------------------
@@ -1394,8 +1365,8 @@ def detect(data: Any) -> DetectedFormat | None:
 
     Returns `None` when the format is not recognized.
     """
-    raw = _invoke(_OP_DETECT, (_bytes_of(data),))
-    return None if raw is None else DetectedFormat._from_native(raw)
+    idx = _invoke(_OP_DETECT, (data if type(data) is bytes else _bytes_of(data),))
+    return None if idx is None else _DETECTED_BY_INDEX[idx]
 
 
 def detect_prefix_len(data: Any) -> int:
@@ -1403,7 +1374,7 @@ def detect_prefix_len(data: Any) -> int:
     for this input. The value can grow when more bytes are available. The
     maximum value is 16 MiB.
     """
-    return _invoke(_OP_DETECT_PREFIX_LEN, (_bytes_of(data),))
+    return _invoke(_OP_DETECT_PREFIX_LEN, (data if type(data) is bytes else _bytes_of(data),))
 
 
 def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None:
@@ -1412,8 +1383,8 @@ def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None:
 
     Returns `None` when the format is not recognized.
     """
-    raw = _invoke(_OP_DETECT_FILE, (path,))
-    return None if raw is None else DetectedFormat._from_native(raw)
+    idx = _invoke(_OP_DETECT_FILE, (path,))
+    return None if idx is None else _DETECTED_BY_INDEX[idx]
 
 
 def detect_stream(f: BinaryIO) -> DetectedFormat | None:
@@ -1431,7 +1402,7 @@ def detect_stream(f: BinaryIO) -> DetectedFormat | None:
     data = bytearray()
     try:
         while True:
-            needed = detect_prefix_len(bytes(data))
+            needed = _invoke(_OP_DETECT_PREFIX_LEN, (bytes(data),))
             if len(data) >= needed:
                 break
             while len(data) < needed:
@@ -1457,8 +1428,9 @@ def read_image_info(data: Any, *, formats: Sequence[ImageFormat] | None = None) 
     """Parses the header and the metadata of an encoded image. Does not
     decompress the pixel data.
     """
-    fmt_codes = _parse_formats(formats)
-    return _info_from_native(_invoke(_OP_READ_IMAGE_INFO, (_bytes_of(data), fmt_codes)))
+    raw = data if type(data) is bytes else _bytes_of(data)
+    fmt_codes = None if formats is None else _parse_formats(formats)
+    return _info_from_native(_invoke(_OP_READ_IMAGE_INFO, (raw, fmt_codes)))
 
 
 def read_image_info_file(
@@ -1468,7 +1440,7 @@ def read_image_info_file(
     Reads only the byte ranges that it needs. For PNG, it stops at the first
     `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
     """
-    fmt_codes = _parse_formats(formats)
+    fmt_codes = None if formats is None else _parse_formats(formats)
     return _info_from_native(_invoke(_OP_READ_IMAGE_INFO_FILE, (path, fmt_codes)))
 
 
@@ -1482,9 +1454,18 @@ def decode(
     png: PngDecodeOptions | None = None,
 ) -> DecodedImage:
     """Decodes an encoded image. Detects the format with `detect`."""
-    options = _build_decode_options(formats, max_pixels, orientation, pixel_format, png)
-    raw = _invoke(_OP_DECODE, (_bytes_of(data), options))
-    return DecodedImage._from_decoded_native(raw)
+    raw = data if type(data) is bytes else _bytes_of(data)
+    if (
+        formats is None
+        and max_pixels is DEFAULT_MAX_PIXELS
+        and orientation is _ORIENTATIONS[0]
+        and pixel_format is _PIXEL_FORMATS[0]
+        and png is None
+    ):
+        options = None
+    else:
+        options = _build_decode_options(formats, max_pixels, orientation, pixel_format, png)
+    return _decoded_from_native(_invoke(_OP_DECODE, (raw, options)))
 
 
 def decode_file(
@@ -1499,19 +1480,24 @@ def decode_file(
     """Decodes the image in the file at `path`. Reads the whole file only when
     the format has a decoder and is in `formats`.
     """
-    options = _build_decode_options(formats, max_pixels, orientation, pixel_format, png)
-    raw = _invoke(_OP_DECODE_FILE, (path, options))
-    return DecodedImage._from_decoded_native(raw)
+    if (
+        formats is None
+        and max_pixels is DEFAULT_MAX_PIXELS
+        and orientation is _ORIENTATIONS[0]
+        and pixel_format is _PIXEL_FORMATS[0]
+        and png is None
+    ):
+        options = None
+    else:
+        options = _build_decode_options(formats, max_pixels, orientation, pixel_format, png)
+    return _decoded_from_native(_invoke(_OP_DECODE_FILE, (path, options)))
 
 
 def encode(image: RawImage, options: EncodeOptions) -> bytes:
     """Encodes a raw image in the format that `options` selects."""
     if not isinstance(image, RawImage):
         raise TypeError(f"image must be a RawImage, not {type(image).__name__}")
-    return _invoke(
-        _OP_ENCODE,
-        ((image._width, image._height, image._data), _encode_options_native(options)),
-    )
+    return _invoke(_OP_ENCODE, (image._raw, _encode_options_native(options)))
 
 
 def compare_images(
@@ -1522,8 +1508,8 @@ def compare_images(
     threshold: float | None = 0.1,
     include_aa: bool | None = False,
     alpha: float | None = 0.1,
-    aa_color: Sequence[int] | None = (255, 255, 0),
-    diff_color: Sequence[int] | None = (255, 0, 0),
+    aa_color: Sequence[int] | None = _DEFAULT_AA_COLOR,
+    diff_color: Sequence[int] | None = _DEFAULT_DIFF_COLOR,
     diff_color_alt: Sequence[int] | None = None,
     diff_mask: bool | None = False,
     checkerboard: bool | None = True,
@@ -1538,24 +1524,24 @@ def compare_images(
     Each input is a `RawImage` or an encoded file.
     """
     ws = None if window_size is None else _positive_int("window_size", window_size, _MAX_U32)
-    mask = None if ignore_mask is None else _bytes_of(ignore_mask)
-    diff_opt = _parse_output_option("diff", diff)
+    mask = None if ignore_mask is None else (ignore_mask if type(ignore_mask) is bytes else _bytes_of(ignore_mask))
+    diff_opt = None if diff is None else (True if diff == "raw" else _parse_output_option("diff", diff))
     in_a = _input_native(a)
     in_b = _input_native(b)
     alg = (
         0
-        if algorithm is None
+        if algorithm is None or algorithm == "pixelmatch8"
         else _parse_name("algorithm", algorithm, _COMPARE_ALGORITHMS, _COMPARE_ALGORITHM_INDEX)
     )
-    thresh = 0.1 if threshold is None else _fraction("threshold", threshold)
+    thresh = 0.1 if threshold is None else (threshold if type(threshold) is float else _fraction("threshold", threshold))
     inc_aa = False if include_aa is None else _parse_bool("include_aa", include_aa)
-    alp = 0.1 if alpha is None else _fraction("alpha", alpha)
-    aa_c = (255, 255, 0) if aa_color is None else _parse_color("aa_color", aa_color)
-    diff_c = (255, 0, 0) if diff_color is None else _parse_color("diff_color", diff_color)
-    diff_c_alt = _parse_color("diff_color_alt", diff_color_alt)
+    alp = 0.1 if alpha is None else (alpha if type(alpha) is float else _fraction("alpha", alpha))
+    aa_c = _DEFAULT_AA_COLOR if aa_color is None or aa_color is _DEFAULT_AA_COLOR else _parse_color("aa_color", aa_color)
+    diff_c = _DEFAULT_DIFF_COLOR if diff_color is None or diff_color is _DEFAULT_DIFF_COLOR else _parse_color("diff_color", diff_color)
+    diff_c_alt = None if diff_color_alt is None else _parse_color("diff_color_alt", diff_color_alt)
     dm = False if diff_mask is None else _parse_bool("diff_mask", diff_mask)
     cb = True if checkerboard is None else _parse_bool("checkerboard", checkerboard)
-    dec_opts = _check_decode_options(decode)
+    dec_opts = None if decode is None else _check_decode_options(decode)
     want_decoded = False if decoded is None else _parse_bool("decoded", decoded)
     raw = _invoke(
         _OP_COMPARE_IMAGES,
@@ -1578,7 +1564,7 @@ def compare_images(
             want_decoded,
         ),
     )
-    return CompareResult._from_native(raw)
+    return _compare_result_from_native(raw)
 
 
 def ssim(
@@ -1596,8 +1582,8 @@ def ssim(
     in_a = _input_native(a)
     in_b = _input_native(b)
     want_map = False if map is None else _parse_bool("map", map)
-    dec_opts = _check_decode_options(decode)
-    return SsimResult._from_native(_invoke(_OP_SSIM, (in_a, in_b, want_map, dec_opts)))
+    dec_opts = None if decode is None else _check_decode_options(decode)
+    return _ssim_result_from_native(_invoke(_OP_SSIM, (in_a, in_b, want_map, dec_opts)))
 
 
 def resize(
@@ -1619,17 +1605,21 @@ def resize(
     """
     w = None if width is None else _int_in_range("width", width, 1, _MAX_DIMENSION)
     h = None if height is None else _int_in_range("height", height, 1, _MAX_DIMENSION)
-    fit_code = 0 if fit is None else _parse_name("fit", fit, _RESIZE_FITS, _RESIZE_FIT_INDEX)
-    filter_code = (
-        0 if filter is None else _parse_name("filter", filter, _RESIZE_FILTERS, _RESIZE_FILTER_INDEX)
+    fit_code = (
+        0
+        if fit is None or fit == "fill"
+        else _parse_name("fit", fit, _RESIZE_FITS, _RESIZE_FIT_INDEX)
     )
-    out_opt = _parse_output_option("output", output)
+    filter_code = (
+        0
+        if filter is None or filter == "box"
+        else _parse_name("filter", filter, _RESIZE_FILTERS, _RESIZE_FILTER_INDEX)
+    )
+    out_opt = None if output is None or output == "raw" else _parse_output_option("output", output)
     enc_opt = None if out_opt is None or out_opt is True else out_opt
-    dec_opts = _check_decode_options(decode)
+    dec_opts = None if decode is None else _check_decode_options(decode)
     result = _invoke(_OP_RESIZE, (_input_native(image), w, h, fit_code, filter_code, dec_opts, enc_opt))
-    if isinstance(result, bytes):
-        return result
-    return RawImage._from_native(result)
+    return result if type(result) is bytes else _raw_image_from_native(result)
 
 
 def crop(
@@ -1648,16 +1638,12 @@ def crop(
     """
     if not isinstance(rect, Rect):
         raise TypeError(f"rect must be a Rect, not {type(rect).__name__}")
-    out_opt = _parse_output_option("output", output)
+    out_opt = None if output is None or output == "raw" else _parse_output_option("output", output)
     enc_opt = None if out_opt is None or out_opt is True else out_opt
-    dec_opts = _check_decode_options(decode)
-    result = _invoke(
-        _OP_CROP,
-        (_input_native(image), rect._x, rect._y, rect._width, rect._height, dec_opts, enc_opt),
-    )
-    if isinstance(result, bytes):
-        return result
-    return RawImage._from_native(result)
+    dec_opts = None if decode is None else _check_decode_options(decode)
+    x, y, w, h = rect._raw
+    result = _invoke(_OP_CROP, (_input_native(image), x, y, w, h, dec_opts, enc_opt))
+    return result if type(result) is bytes else _raw_image_from_native(result)
 
 
 def alpha_bounds(
@@ -1672,9 +1658,9 @@ def alpha_bounds(
     The input is a `RawImage` or an encoded file.
     """
     alpha = 255 if min_alpha is None else _int_in_range("min_alpha", min_alpha, 0, 255)
-    dec_opts = _check_decode_options(decode)
+    dec_opts = None if decode is None else _check_decode_options(decode)
     raw = _invoke(_OP_ALPHA_BOUNDS, (_input_native(image), alpha, dec_opts))
-    return None if raw is None else Rect._from_native(raw)
+    return None if raw is None else _rect_from_native(raw)
 
 
 def hash_image(
@@ -1714,7 +1700,7 @@ def hash_image(
         for item in hashes:
             if not isinstance(item, HashSpec):
                 raise TypeError(f"each item of hashes must be a HashSpec, not {type(item).__name__}")
-            specs.append(item._to_native())
+            specs.append(item._native)
         specs_tuple = tuple(specs)
     elif algorithm is None:
         raise ValueError("give algorithm or hashes")
@@ -1730,17 +1716,21 @@ def hash_image(
                 bin_bits,
             ),
         )
-    dec_opts = _check_decode_options(decode)
+    dec_opts = None if decode is None else _check_decode_options(decode)
     results = _invoke(_OP_HASH_IMAGE, (_input_native(image), specs_tuple, dec_opts))
     if hashes is None:
-        return ImageHash._from_native(results[0])
-    return [ImageHash._from_native(item) for item in results]
+        return _hash_from_native(results[0])
+    return [_hash_from_native(item) for item in results]
 
 
 def hash_distance(a: ImageHash | str, b: ImageHash | str) -> int:
     """Returns the number of bits that differ between two hashes. Each hash is
     an `ImageHash` or its hexadecimal form.
     """
+    if type(a) is ImageHash and type(b) is ImageHash:
+        ar, br = a._raw, b._raw
+        if ar[1] == br[1] and ar[2] == br[2] and (ar[0] is None or br[0] is None or ar[0] == br[0]):
+            return (int(ar[3], 16) ^ int(br[3], 16)).bit_count()
     return _invoke(_OP_HASH_DISTANCE, (_hash_operand("a", a), _hash_operand("b", b)))
 
 
