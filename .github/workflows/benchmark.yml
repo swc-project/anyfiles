@@ -37,8 +37,16 @@ defaults:
 
 jobs:
   codspeed:
-    name: CodSpeed
+    name: CodSpeed (${{ matrix.crate }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate:
+          - anyfiles
+          - anyfiles_image
+          - anyfiles_audio
+          - anyfiles_pdf
     permissions:
       contents: read
       id-token: write
@@ -48,13 +56,13 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          key: codspeed
+          key: codspeed-${{ matrix.crate }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-codspeed
       - name: Build the benchmarks
-        run: cargo codspeed build --workspace --locked
+        run: cargo codspeed build -p ${{ matrix.crate }} --locked
       - uses: CodSpeedHQ/action@v5
         with:
           mode: simulation
-          run: cargo codspeed run
+          run: cargo codspeed run -p ${{ matrix.crate }}

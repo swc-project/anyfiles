@@ -71,14 +71,16 @@ Instructions for the crates in `crates/`. Also read the
 
 ## Benchmarks
 
-`anyfiles`, `anyfiles_image`, and `anyfiles_audio` have benchmarks in
-`benches/`. CodSpeed runs them in CI (`.github/workflows/benchmark.yml`).
+`anyfiles`, `anyfiles_image`, `anyfiles_audio`, and `anyfiles_pdf` have
+benchmarks in `benches/`. CodSpeed runs them in CI
+(`.github/workflows/benchmark.yml`).
 
 - Use the `divan` workspace dependency. It is the CodSpeed compatibility
   layer `codspeed-divan-compat`, so `#[divan::bench]` works on CodSpeed and
   with `cargo bench`. Do not add Criterion or another benchmark framework.
 - Declare each benchmark file in `[[bench]]` of the crate with
-  `harness = false`.
+  `harness = false`, and add a new benchmarked crate to `matrix.crate` in
+  `.github/workflows/benchmark.yml`.
 - Make the inputs in the benchmark, for example synthetic images or audio
   files. Do not read the Git LFS fixtures: the benchmark job does not fetch
   them.
