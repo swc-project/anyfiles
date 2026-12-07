@@ -78,6 +78,8 @@ apps/
 crates/
   anyfiles/          Format detection of every family
   anyfiles_<family>/ One crate per format family, for processing
+  anyfiles_malloc/   Global memory allocator (mimalloc) of the bindings and
+                      benchmarks
   anyfiles_napi/     Shared Rust helpers of the Node.js bindings
 bindings/
   node/<family>/      napi-rs binding, published as @swc/anyfiles-<family>

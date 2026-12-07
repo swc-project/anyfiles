@@ -29,6 +29,7 @@ version = "0.2.2"
 anyfiles = { path = "crates/anyfiles" }
 anyfiles_audio = { path = "crates/anyfiles_audio" }
 anyfiles_image = { path = "crates/anyfiles_image" }
+anyfiles_malloc = { path = "crates/anyfiles_malloc" }
 anyfiles_napi = { path = "crates/anyfiles_napi" }
 anyfiles_pdf = { path = "crates/anyfiles_pdf" }
 
@@ -46,6 +47,7 @@ fearless_simd = "1.3.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["runtime_detection", "zlib-rs"] }
 lopdf = { version = "0.48", default-features = false }
 md-5 = "0.11"
+mimalloc = "0.1.52"
 jpeg-encoder = { version = "0.7.1", features = ["simd"] }
 napi = { version = "3.16.3", default-features = false, features = ["napi4"] }
 napi-build = "2.7.0"

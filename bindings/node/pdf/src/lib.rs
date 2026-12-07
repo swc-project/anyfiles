@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::{self, Read};
 
 use anyfiles::source::errno_name;
+use anyfiles_malloc as _;
 use anyfiles_napi::{PanicSafe, async_task};
 use anyfiles_pdf as pdf;
 use napi::bindgen_prelude::*;

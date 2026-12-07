@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use anyfiles::office::OfficeFormat;
+use anyfiles_malloc as _;
 use pyo3::exceptions::PyBlockingIOError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;

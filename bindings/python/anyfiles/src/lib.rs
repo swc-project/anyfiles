@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use anyfiles::{Family, Format};
+use anyfiles_malloc as _;
 use pyo3::exceptions::{PyBlockingIOError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString, PyTuple};

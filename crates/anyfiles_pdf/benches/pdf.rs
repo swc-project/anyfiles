@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::sync::{Arc, LazyLock};
 
+use anyfiles_malloc as _;
 use anyfiles_pdf::{
     CopyOptions, FormFields, MergeOptions, PageAngles, PageRange, Part, Password, RotateMode,
     SelectionItem, SplitBy, SplitOptions, WriteOptions, merge_pdfs, parse_page_ranges,

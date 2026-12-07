@@ -1,0 +1,23 @@
+[package]
+name = "anyfiles_malloc"
+description = "Global memory allocator of the anyfiles bindings and benchmarks"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lib]
+doctest = false
+
+# The same allocator settings as swc-next: mimalloc v2 on every target except
+# WebAssembly, where the default allocator of Rust stays.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+mimalloc = { workspace = true, features = ["v2"] }
+
+# A Node.js addon or a Python extension module is a shared library that the
+# process loads at runtime. On musl, mimalloc must then use the dynamic TLS
+# model.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { workspace = true, features = ["v2", "local_dynamic_tls"] }

@@ -13,6 +13,7 @@ anyfiles = { workspace = true }
 flate2 = { workspace = true }
 
 [dev-dependencies]
+anyfiles_malloc = { workspace = true }
 divan = { workspace = true }
 
 [[bench]]

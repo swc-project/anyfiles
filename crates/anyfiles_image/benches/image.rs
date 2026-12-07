@@ -18,6 +18,7 @@ use anyfiles_image::{
     DecodeOptions, EncodeOptions, PixelFormat, RawImage, ReadInfoOptions, Rect, ResizeFilter,
     ResizeOptions, alpha_bounds, crop, decode, encode, read_info, read_info_source, resize,
 };
+use anyfiles_malloc as _;
 use divan::{Bencher, black_box};
 
 fn main() {
