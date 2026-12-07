@@ -1059,6 +1059,21 @@ impl RawImage {
             data: js_buffer(env, image.data())?,
         })
     }
+
+    /// Copies `image` when it is `Some`, and then drops it. After the first
+    /// error, it copies nothing and keeps the error in `error`, so that a
+    /// result with several images has one place that drops its fields.
+    #[inline(never)]
+    fn from_optional(
+        env: &Env,
+        image: Option<anyformat_image::RawImage>,
+        error: &mut Option<Error>,
+    ) -> Option<Self> {
+        let image = image.filter(|_| error.is_none())?;
+        Self::from_core(env, &image)
+            .map_err(|first| *error = Some(first))
+            .ok()
+    }
 }
 
 /// The header and the metadata of an encoded image. The object has only the
@@ -1733,32 +1748,29 @@ pub struct CompareResult {
 impl CompareResult {
     fn from_core(env: &Env, output: anyformat_image::compare::CompareImagesResult) -> Result<Self> {
         let result = output.result;
-        Ok(Self {
+        let mut error = None;
+        let value = Self {
             width: result.width,
             height: result.height,
             diff_pixels: result.diff_pixels as f64,
             antialiased_pixels: result.antialiased_pixels as f64,
             window_diff_pixels: result.window_diff_pixels.map(|count| count as f64),
             diff_bounds: result.diff_bounds.map(Rect::from),
-            diff_image: output
-                .diff_image
-                .map(|image| RawImage::from_core(env, &image))
-                .transpose()?,
+            diff_image: RawImage::from_optional(env, output.diff_image, &mut error),
             diff_encoded: output
                 .diff_encoded
-                .map(|data| js_buffer(env, &data))
-                .transpose()?,
+                .filter(|_| error.is_none())
+                .and_then(|data| {
+                    js_buffer(env, &data)
+                        .map_err(|first| error = Some(first))
+                        .ok()
+                }),
             // Each image is dropped after its copy, so that the peak memory
             // has only one more image.
-            decoded_a: output
-                .decoded_a
-                .map(|image| RawImage::from_core(env, &image))
-                .transpose()?,
-            decoded_b: output
-                .decoded_b
-                .map(|image| RawImage::from_core(env, &image))
-                .transpose()?,
-        })
+            decoded_a: RawImage::from_optional(env, output.decoded_a, &mut error),
+            decoded_b: RawImage::from_optional(env, output.decoded_b, &mut error),
+        };
+        error.map_or(Ok(value), Err)
     }
 }
 
@@ -1854,13 +1866,12 @@ pub struct SsimResult {
 
 impl SsimResult {
     fn from_core(env: &Env, result: anyformat_image::ssim::SsimResult) -> Result<Self> {
-        Ok(Self {
+        let mut error = None;
+        let value = Self {
             ssim: result.ssim,
-            map: result
-                .map
-                .map(|image| RawImage::from_core(env, &image))
-                .transpose()?,
-        })
+            map: RawImage::from_optional(env, result.map, &mut error),
+        };
+        error.map_or(Ok(value), Err)
     }
 }
 
