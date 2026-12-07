@@ -7,6 +7,10 @@ Fast image processing for Python, written in Rust. `anyfiles-image`:
   image. It replaces pixelmatch-py.
 - Calculates the structural similarity (SSIM) of two images.
 - Computes perceptual hashes with the same results as imagehash 4.3.2.
+- Extracts color palettes and named swatches, and reduces the colors of
+  images, with the same results as colorthief, colorgram.py, extcolors, and
+  Pillow `Image.quantize`. It replaces these packages for PNG and JPEG
+  files.
 - Resizes and crops images.
 - Identifies 11 image formats from the leading bytes of a file: PNG, JPEG,
   GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, and QOI.

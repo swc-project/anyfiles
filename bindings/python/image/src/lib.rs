@@ -1,5 +1,7 @@
 //! Python binding for `anyfiles_image`.
 
+mod palette;
+
 use std::io;
 use std::path::PathBuf;
 
@@ -40,6 +42,7 @@ const OP_ALPHA_BOUNDS: u32 = 13;
 const OP_HASH_IMAGE: u32 = 14;
 const OP_HASH_FROM_HEX: u32 = 15;
 const OP_HASH_DISTANCE: u32 = 16;
+// The palette operations, from 17, are in `palette.rs`.
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -51,18 +54,55 @@ fn value_error(message: &str) -> PyErr {
     PyValueError::new_err(message.to_owned())
 }
 
+/// The option names of the messages of the family crate, which uses the
+/// names of the Node.js binding, and their Python names.
+const PYTHON_NAMES: &[(&str, &str)] = &[
+    ("regionFraction", "region_fraction"),
+    ("maxDimension", "max_dimension"),
+    ("clearTransparent", "clear_transparent"),
+    ("minAlpha", "min_alpha"),
+    ("whiteThreshold", "white_threshold"),
+    ("blackThreshold", "black_threshold"),
+    ("minSaturation", "min_saturation"),
+    ("fixedColors", "fixed_colors"),
+    ("colorSpace", "color_space"),
+    ("oneBitAlpha", "one_bit_alpha"),
+    ("clearAlphaThreshold", "clear_alpha_threshold"),
+    ("clearAlphaColor", "clear_alpha_color"),
+    ("minDistance", "min_distance"),
+    ("queueSize", "queue_size"),
+    ("gimpError", "gimp_error"),
+    ("quality.min", "quality_min"),
+    ("quality.target", "quality_target"),
+    ("alpha: true", "alpha=True"),
+    ("alpha: false", "alpha=False"),
+];
+
+/// Replaces the Node.js option names in a message of the family crate with
+/// the Python names.
+fn python_message(mut message: String) -> String {
+    for (node, python) in PYTHON_NAMES {
+        if message.contains(node) {
+            message = message.replace(node, python);
+        }
+    }
+    message
+}
+
 /// Converts an error of the family crate to a Python exception.
 #[cold]
 #[inline(never)]
 fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
-    let message = error.to_string();
-    let class_name = match error.without_input() {
+    let message = python_message(error.to_string());
+    let inner = error.without_input();
+    let class_name = match inner {
         ImageError::UnsupportedFormat { .. } => Some("UnsupportedFormatError"),
         ImageError::Decode { .. } => Some("ImageDecodeError"),
         ImageError::Encode { .. } => Some("ImageEncodeError"),
-        ImageError::Limit { .. } => Some("ImageLimitError"),
+        ImageError::Limit { .. } | ImageError::MemoryLimit { .. } => Some("ImageLimitError"),
         ImageError::InvalidImage { .. } => Some("InvalidImageError"),
         ImageError::SizeMismatch { .. } => Some("ImageSizeMismatchError"),
+        ImageError::Quality { .. } => Some("ImageQualityError"),
         _ => None,
     };
     let class = match class_name {
@@ -80,13 +120,24 @@ fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
     let value = err.value(py);
     let set = || -> PyResult<()> {
         if !matches!(
-            error.without_input(),
+            inner,
             ImageError::InvalidImage { .. } | ImageError::InvalidArgument { .. }
         ) {
             value.setattr("format", error.format().map(ImageFormat::as_str))?;
             value.setattr("input", error.input().map(CompareInput::as_str))?;
         }
-        if let ImageError::SizeMismatch { expected, actual } = error.without_input() {
+        if !matches!(inner, ImageError::InvalidArgument { .. }) {
+            let index = match error.index() {
+                Some(index) => py_u64(py, index as u64)?,
+                None => py.None(),
+            };
+            value.setattr("index", index)?;
+        }
+        if let ImageError::Quality { quality, min } = inner {
+            value.setattr("quality", py_f64(py, *quality)?)?;
+            value.setattr("quality_min", py_f64(py, *min)?)?;
+        }
+        if let ImageError::SizeMismatch { expected, actual } = inner {
             let expected_obj = py_tuple(
                 py,
                 &[py_u32(py, expected.width)?, py_u32(py, expected.height)?],
@@ -374,6 +425,15 @@ fn arg_f64(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<f64> {
 }
 
 #[inline(never)]
+fn arg_opt_f64(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<Option<f64>> {
+    let val = arg(args, index)?;
+    if val.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(val.extract()?))
+}
+
+#[inline(never)]
 fn arg_bytes<'py>(args: &Bound<'py, PyTuple>, index: usize) -> PyResult<Bound<'py, PyBytes>> {
     Ok(arg(args, index)?.cast_into::<PyBytes>()?)
 }
@@ -424,7 +484,10 @@ fn decode_options_from(val: &Bound<'_, PyAny>) -> PyResult<anyfiles_image::Decod
     let tuple = val.cast::<PyTuple>()?;
     options.formats = parse_formats(&arg(tuple, 0)?)?;
     options.max_pixels = arg_u64(tuple, 1)?;
-    options.orientation = enum_at(Orientation::ALL, arg_u32(tuple, 2)?)?;
+    // None, which a palette preset can read as "ignore", is "apply" here.
+    if let Some(code) = arg_opt_u32(tuple, 2)? {
+        options.orientation = enum_at(Orientation::ALL, code)?;
+    }
     let mut png = CorePngDecodeOptions::default();
     png.check_crc = arg_bool(tuple, 3)?;
     options.png = png;
@@ -437,7 +500,9 @@ fn encode_options_from(val: &Bound<'_, PyAny>) -> PyResult<anyfiles_image::Encod
     match arg_u32(tuple, 0)? {
         0 => {
             let mut options = CorePngEncodeOptions::default();
-            options.color_type = Some(enum_at(PngEncodeColorType::ALL, arg_u32(tuple, 1)?)?);
+            options.color_type = arg_opt_u32(tuple, 1)?
+                .map(|code| enum_at(PngEncodeColorType::ALL, code))
+                .transpose()?;
             options.compression = enum_at(PngCompression::ALL, arg_u32(tuple, 2)?)?;
             options.filter = arg_opt_u32(tuple, 3)?
                 .map(|code| enum_at(PngFilter::ALL, code))
@@ -502,19 +567,20 @@ impl<'py> Input<'py> {
 
     fn core(&self) -> ImageInput<'_> {
         match self {
-            Self::Raw(width, height, data) => ImageInput::Raw(
-                match anyfiles_image::RawImageRef::new(
-                    *width,
-                    *height,
-                    PixelFormat::Rgba8,
-                    data.as_bytes(),
-                ) {
-                    Ok(image) => image,
-                    Err(_) => unreachable!("checked in RawImage constructor"),
-                },
-            ),
+            Self::Raw(width, height, data) => {
+                ImageInput::Raw(raw_ref(*width, *height, data.as_bytes()))
+            }
             Self::Encoded(data) => ImageInput::Encoded(data.as_bytes()),
         }
+    }
+}
+
+/// Returns the RGBA image of a `RawImage`, which checked the size of the data.
+#[inline(never)]
+fn raw_ref(width: u32, height: u32, data: &[u8]) -> anyfiles_image::RawImageRef<'_> {
+    match anyfiles_image::RawImageRef::new(width, height, PixelFormat::Rgba8, data) {
+        Ok(image) => image,
+        Err(_) => unreachable!("checked in RawImage constructor"),
     }
 }
 
@@ -826,15 +892,7 @@ fn invoke(py: Python<'_>, op: u32, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyA
             let height = arg_u32(raw_tuple, 1)?;
             let data = arg_bytes(raw_tuple, 2)?;
             let options = encode_options_from(&arg(args, 1)?)?;
-            let raw = match anyfiles_image::RawImageRef::new(
-                width,
-                height,
-                PixelFormat::Rgba8,
-                data.as_bytes(),
-            ) {
-                Ok(raw) => raw,
-                Err(_) => unreachable!("checked in RawImage constructor"),
-            };
+            let raw = raw_ref(width, height, data.as_bytes());
             let encoded = py
                 .detach(|| anyfiles_image::encode(raw, &options))
                 .map_err(|error| to_py_err(py, error))?;
@@ -918,7 +976,7 @@ fn invoke(py: Python<'_>, op: u32, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyA
             let dist = result.map_err(|error| to_py_err(py, error))?;
             py_u32(py, dist)
         }
-        _ => Err(value_error("unknown operation")),
+        _ => palette::invoke(py, op, args),
     }
 }
 
