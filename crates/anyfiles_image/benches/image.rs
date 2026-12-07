@@ -173,25 +173,25 @@ static JPEG: LazyLock<Vec<u8>> = LazyLock::new(|| encode(IMAGE.as_ref(), &jpeg_o
 
 static PNG_RGB: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut options = PngEncodeOptions::default();
-    options.color_type = PngEncodeColorType::Rgb;
+    options.color_type = Some(PngEncodeColorType::Rgb);
     encode(IMAGE.as_ref(), &EncodeOptions::Png(options)).unwrap()
 });
 
 static PNG_GRAY: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut options = PngEncodeOptions::default();
-    options.color_type = PngEncodeColorType::Gray;
+    options.color_type = Some(PngEncodeColorType::Gray);
     encode(IMAGE.as_ref(), &EncodeOptions::Png(options)).unwrap()
 });
 
 static PNG_GRAY_ALPHA: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut options = PngEncodeOptions::default();
-    options.color_type = PngEncodeColorType::GrayAlpha;
+    options.color_type = Some(PngEncodeColorType::GrayAlpha);
     encode(ALPHA_IMAGE.as_ref(), &EncodeOptions::Png(options)).unwrap()
 });
 
 static PNG_INDEXED: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut options = PngEncodeOptions::default();
-    options.color_type = PngEncodeColorType::Auto;
+    options.color_type = Some(PngEncodeColorType::Auto);
     let data = encode(PALETTE_IMAGE.as_ref(), &EncodeOptions::Png(options)).unwrap();
     let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
     assert!(matches!(
@@ -429,12 +429,12 @@ fn encode_png_filter(bencher: Bencher, filter: &PngFilter) {
 #[divan::bench(args = PngEncodeColorType::ALL)]
 fn encode_png_color_type(bencher: Bencher, color_type: &PngEncodeColorType) {
     let image = match color_type {
-        PngEncodeColorType::Auto => PALETTE_IMAGE.as_ref(),
+        PngEncodeColorType::Auto | PngEncodeColorType::Indexed => PALETTE_IMAGE.as_ref(),
         _ => ALPHA_IMAGE.as_ref(),
     };
     let mut options = PngEncodeOptions::default();
     options.compression = PngCompression::Fastest;
-    options.color_type = *color_type;
+    options.color_type = Some(*color_type);
     let options = EncodeOptions::Png(options);
     bencher.bench(|| encode(black_box(image), &options).unwrap());
 }

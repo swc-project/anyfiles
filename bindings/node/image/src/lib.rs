@@ -418,7 +418,7 @@ fn parse_encode_options(options: &Array<'_>) -> Result<anyfiles_image::EncodeOpt
     match arg_req_u32(options, 0)? {
         0 => {
             let mut png = PngEncodeOptions::default();
-            png.color_type = enum_at(PngEncodeColorType::ALL, arg_req_u32(options, 1)?)?;
+            png.color_type = Some(enum_at(PngEncodeColorType::ALL, arg_req_u32(options, 1)?)?);
             png.compression = enum_at(PngCompression::ALL, arg_req_u32(options, 2)?)?;
             png.filter = arg_opt_u32(options, 3)?
                 .map(|code| enum_at(PngFilter::ALL, code))

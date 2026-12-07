@@ -1,6 +1,8 @@
 //! Geometric operations on raw images: resize, crop, and the bounds of the
 //! pixels with a minimum alpha.
 
+pub(crate) mod jimp;
+
 use fearless_simd::{Level, Simd, dispatch};
 
 use crate::error::{Dimensions, ImageError};
@@ -24,17 +26,41 @@ pub enum ResizeFilter {
     /// Nearest neighbor. A target pixel takes the source pixel at
     /// `floor((t + 0.5) * source / target)`, calculated with `f64`.
     Nearest,
+    /// The default resizer of jimp 0.22 (`image.resize(w, h)` of
+    /// `@jimp/plugin-resize` 0.22.12), which node-vibrant 4 uses. The result
+    /// is bit-exact.
+    ///
+    /// The resizer runs two passes: first the width, then the height. A pass
+    /// whose side does not change copies its input. A pass that makes its
+    /// side smaller takes the area average: with `ratio = source / target`,
+    /// each target pixel adds the source pixels that it covers, each with the
+    /// covered fraction as its weight. r, g, and b are divided by the sum of
+    /// the weights of the pixels whose alpha is not 0, so a fully transparent
+    /// pixel adds no color (a target pixel with no such weight gets r, g, and
+    /// b 0); the alpha is the weighted sum divided by `ratio`. A pass that
+    /// makes its side larger interpolates linearly between two neighbors.
+    /// The source position of a target pixel is the sum of `ratio` over the
+    /// target pixels before it, minus 1/3. The pass copies the first source
+    /// pixel while that position is less than 0, and the last source pixel
+    /// when the position is at or after the last source pixel.
+    ///
+    /// As in jimp, the positions and the weights are `f64`, the sums and the
+    /// result of the width pass are rounded to `f32` after each step, and the
+    /// height pass rounds half up. When only the width changes, the result
+    /// of the width pass is truncated, not rounded.
+    Jimp,
 }
 
 impl ResizeFilter {
     /// Every filter.
-    pub const ALL: &'static [Self] = &[Self::Box, Self::Nearest];
+    pub const ALL: &'static [Self] = &[Self::Box, Self::Nearest, Self::Jimp];
 
     /// Returns the stable identifier of the filter, for example `"box"`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Box => "box",
             Self::Nearest => "nearest",
+            Self::Jimp => "jimp",
         }
     }
 
@@ -192,11 +218,28 @@ pub fn resize(image: RawImageRef<'_>, options: &ResizeOptions) -> Result<RawImag
     if target == image.dimensions() {
         return Ok(image.to_owned());
     }
-    let mut data = alloc_data(target.width, target.height, PixelFormat::Rgba8)?;
-    match options.filter {
-        ResizeFilter::Box => resize_box(image, target, &mut data),
-        ResizeFilter::Nearest => resize_nearest(image, target, &mut data),
-    }
+    let data = match options.filter {
+        ResizeFilter::Box | ResizeFilter::Nearest => {
+            let mut data = alloc_data(target.width, target.height, PixelFormat::Rgba8)?;
+            if options.filter == ResizeFilter::Box {
+                resize_box(image, target, &mut data);
+            } else {
+                resize_nearest(image, target, &mut data);
+            }
+            data
+        }
+        ResizeFilter::Jimp => {
+            // Check the size before the resizer allocates its buffers.
+            crate::raw::data_len(target.width, target.height, PixelFormat::Rgba8)?;
+            jimp::resize(
+                image.data(),
+                image.width(),
+                image.height(),
+                target.width,
+                target.height,
+            )?
+        }
+    };
     RawImage::new(target.width, target.height, PixelFormat::Rgba8, data)
 }
 
@@ -642,6 +685,23 @@ mod tests {
         let resized = resize(image.as_ref(), &options).unwrap();
         let firsts: Vec<u8> = resized.data().chunks(4).map(|p| p[0]).collect();
         assert_eq!(firsts, [0, 0, 4, 4, 8, 8, 12, 12]);
+    }
+
+    #[test]
+    fn jimp_filter_uses_the_jimp_resizer() {
+        let image = Lcg(7).image(23, 17);
+        for (width, height) in [(5, 4), (40, 30), (23, 3), (7, 17), (50, 2)] {
+            let options = ResizeOptions {
+                filter: ResizeFilter::Jimp,
+                ..sized(width, height)
+            };
+            let resized = resize(image.as_ref(), &options).unwrap();
+            assert_eq!(
+                resized.data(),
+                jimp::resize(image.data(), 23, 17, width, height).unwrap()
+            );
+        }
+        assert_eq!(ResizeFilter::from_name("jimp"), Some(ResizeFilter::Jimp));
     }
 
     #[test]

@@ -437,7 +437,7 @@ fn encode_options_from(val: &Bound<'_, PyAny>) -> PyResult<anyfiles_image::Encod
     match arg_u32(tuple, 0)? {
         0 => {
             let mut options = CorePngEncodeOptions::default();
-            options.color_type = enum_at(PngEncodeColorType::ALL, arg_u32(tuple, 1)?)?;
+            options.color_type = Some(enum_at(PngEncodeColorType::ALL, arg_u32(tuple, 1)?)?);
             options.compression = enum_at(PngCompression::ALL, arg_u32(tuple, 2)?)?;
             options.filter = arg_opt_u32(tuple, 3)?
                 .map(|code| enum_at(PngFilter::ALL, code))
