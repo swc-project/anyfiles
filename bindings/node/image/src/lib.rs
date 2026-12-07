@@ -318,7 +318,8 @@ impl DecodeOptions {
         if let Some(max_pixels) = options.max_pixels {
             if max_pixels.fract() != 0.0 || max_pixels < 1.0 {
                 return Err(argument(format!(
-                    "maxPixels must be a positive integer, not {max_pixels}"
+                    "maxPixels must be a positive integer, not {}",
+                    format_f64(max_pixels)
                 )));
             }
             core.max_pixels = max_pixels as u64;
@@ -1496,12 +1497,70 @@ fn integer_error(option: &str, value: f64, min: u32, max: u32) -> BindingError {
     argument(integer_message(option, value, min, max))
 }
 
+/// Formats a floating-point value for an error message without linking
+/// `core::fmt::float`.
+#[cold]
+#[inline(never)]
+fn format_f64(value: f64) -> String {
+    use std::fmt::Write;
+    if value.is_nan() {
+        return "NaN".to_owned();
+    }
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    if value.is_infinite() {
+        return format!("{sign}inf");
+    }
+    let abs = value.abs();
+    if abs == 0.0 {
+        return format!("{sign}0");
+    }
+    if abs.fract() == 0.0 && abs < ((1u64 << 53) as f64) {
+        return format!("{sign}{}", abs as u64);
+    }
+    let mut out = String::from(sign);
+    let (mantissa, exp) = if (1e-4..1e9).contains(&abs) {
+        (abs, None)
+    } else {
+        let mut m = abs;
+        let mut e = 0i32;
+        while m >= 10.0 {
+            m /= 10.0;
+            e += 1;
+        }
+        while m < 1.0 {
+            m *= 10.0;
+            e -= 1;
+        }
+        (m, Some(e))
+    };
+    const SCALE: u64 = 1_000_000_000;
+    let scaled = (mantissa * SCALE as f64).round() as u64;
+    let int_part = scaled / SCALE;
+    let mut frac = scaled % SCALE;
+    let _ = write!(out, "{int_part}");
+    if frac != 0 {
+        let mut digits = 9usize;
+        while frac.is_multiple_of(10) {
+            frac /= 10;
+            digits -= 1;
+        }
+        let _ = write!(out, ".{frac:0digits$}");
+    }
+    if let Some(e) = exp {
+        let _ = write!(out, "e{e}");
+    }
+    out
+}
+
 /// The message of an integer option that is not an integer from `min` to
 /// `max`. Only the error paths format the `f64` value.
 #[cold]
 #[inline(never)]
 fn integer_message(option: &str, value: f64, min: u32, max: u32) -> String {
-    format!("{option} must be an integer from {min} to {max}, not {value}")
+    format!(
+        "{option} must be an integer from {min} to {max}, not {}",
+        format_f64(value)
+    )
 }
 
 /// An image that `resize` or `crop` returns: a raw image, or an encoded file

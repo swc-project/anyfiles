@@ -270,17 +270,72 @@ fn check_ignore_mask(options: &CompareOptions<'_>, pixels: u64) -> Result<(), Im
     Ok(())
 }
 
+/// Formats a floating-point value for an invalid-argument error message
+/// without linking `core::fmt::float`.
+#[cold]
+#[inline(never)]
+fn format_f64(value: f64) -> String {
+    use std::fmt::Write;
+    if value.is_nan() {
+        return "NaN".to_owned();
+    }
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    if value.is_infinite() {
+        return format!("{sign}inf");
+    }
+    let abs = value.abs();
+    if abs == 0.0 {
+        return format!("{sign}0");
+    }
+    if abs.fract() == 0.0 && abs < ((1u64 << 53) as f64) {
+        return format!("{sign}{}", abs as u64);
+    }
+    let mut out = String::from(sign);
+    let (mantissa, exp) = if (1e-4..1e9).contains(&abs) {
+        (abs, None)
+    } else {
+        let mut m = abs;
+        let mut e = 0i32;
+        while m >= 10.0 {
+            m /= 10.0;
+            e += 1;
+        }
+        while m < 1.0 {
+            m *= 10.0;
+            e -= 1;
+        }
+        (m, Some(e))
+    };
+    const SCALE: u64 = 1_000_000_000;
+    let scaled = (mantissa * SCALE as f64).round() as u64;
+    let int_part = scaled / SCALE;
+    let mut frac = scaled % SCALE;
+    let _ = write!(out, "{int_part}");
+    if frac != 0 {
+        let mut digits = 9usize;
+        while frac.is_multiple_of(10) {
+            frac /= 10;
+            digits -= 1;
+        }
+        let _ = write!(out, ".{frac:0digits$}");
+    }
+    if let Some(e) = exp {
+        let _ = write!(out, "e{e}");
+    }
+    out
+}
+
 fn validate_options(options: &CompareOptions<'_>) -> Result<(), ImageError> {
     if !(0.0..=1.0).contains(&options.threshold) {
         return Err(ImageError::invalid_argument(format!(
             "threshold must be from 0 to 1, not {}",
-            options.threshold
+            format_f64(options.threshold)
         )));
     }
     if !(0.0..=1.0).contains(&options.alpha) {
         return Err(ImageError::invalid_argument(format!(
             "alpha must be from 0 to 1, not {}",
-            options.alpha
+            format_f64(options.alpha)
         )));
     }
     if options.window_size == Some(0) {
@@ -1013,6 +1068,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn formats_floats_for_errors() {
+        assert_eq!(format_f64(f64::NAN), "NaN");
+        assert_eq!(format_f64(f64::INFINITY), "inf");
+        assert_eq!(format_f64(f64::NEG_INFINITY), "-inf");
+        assert_eq!(format_f64(0.0), "0");
+        assert_eq!(format_f64(-0.0), "-0");
+        assert_eq!(format_f64(-1.0), "-1");
+        assert_eq!(format_f64(257.0), "257");
+        assert_eq!(format_f64(-0.1), "-0.1");
+        assert_eq!(format_f64(1.5), "1.5");
+        assert_eq!(format_f64(1.0001), "1.0001");
+        assert_eq!(format_f64(1e20), "1e20");
+        assert_eq!(format_f64(-2.5e-8), "-2.5e-8");
     }
 
     #[test]
