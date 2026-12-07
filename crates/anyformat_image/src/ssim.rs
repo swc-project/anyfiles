@@ -21,6 +21,7 @@ use fearless_simd::{Level, Simd, dispatch};
 use rayon::prelude::*;
 
 use crate::codec::DecodeOptions;
+use crate::color::byte_of_integer;
 use crate::error::ImageError;
 use crate::io::ImageInput;
 use crate::raw::{PixelFormat, RawImage, RawImageRef, alloc_data};
@@ -338,84 +339,33 @@ impl Filter<'_> {
             &mut cab[..width],
         );
         let (a0, b0) = row(0);
-        for x in 0..width {
-            let (pa, pb) = (a0[x], b0[x]);
-            ca[x] = pa * w[0];
-            cb[x] = pb * w[0];
-            caa[x] = pa * pa * w[0];
-            cbb[x] = pb * pb * w[0];
-            cab[x] = pa * pb * w[0];
-        }
+        filter_center_row(a0, b0, w[0], ca, cb, caa, cbb, cab);
         for j in (1..=RADIUS).rev() {
             let (a1, b1) = row(-(j as isize));
             let (a2, b2) = row(j as isize);
-            for x in 0..width {
-                let (pa1, pb1, pa2, pb2) = (a1[x], b1[x], a2[x], b2[x]);
-                ca[x] += (pa1 + pa2) * w[j];
-                cb[x] += (pb1 + pb2) * w[j];
-                caa[x] += (pa1 * pa1 + pa2 * pa2) * w[j];
-                cbb[x] += (pb1 * pb1 + pb2 * pb2) * w[j];
-                cab[x] += (pa1 * pb1 + pa2 * pb2) * w[j];
-            }
+            add_row_pair([a1, b1, a2, b2], w[j], ca, cb, caa, cbb, cab);
         }
 
-        // Filter the rows. The pixels that are more than `RADIUS` pixels
-        // from each edge do not reflect, so their loop has no branches.
+        // Filter the rows.
         for (values, filtered) in scratch.columns.iter().zip(&mut scratch.filtered) {
             let (values, filtered) = (&values[..width], &mut filtered[..width]);
-            let inner = RADIUS..width - RADIUS;
-            for (out, &value) in filtered[inner.clone()]
-                .iter_mut()
-                .zip(&values[inner.clone()])
-            {
-                *out = value * w[0];
-            }
-            for j in (1..=RADIUS).rev() {
-                let left = &values[RADIUS - j..width - RADIUS - j];
-                let right = &values[RADIUS + j..width - RADIUS + j];
-                for ((out, &left), &right) in
-                    filtered[inner.clone()].iter_mut().zip(left).zip(right)
-                {
-                    *out += (left + right) * w[j];
-                }
-            }
-            for x in (0..RADIUS).chain(width - RADIUS..width) {
-                let mut sum = values[x] * w[0];
-                for j in (1..=RADIUS).rev() {
-                    let left = values[reflect(x as isize - j as isize, width)];
-                    let right = values[reflect((x + j) as isize, width)];
-                    sum += (left + right) * w[j];
-                }
-                filtered[x] = sum;
-            }
+            filter_inner(values, filtered, &w);
+            filter_edges(values, filtered, &w);
         }
 
         // Calculate the SSIM of each pixel.
         let [ux, uy, xx, yy, xy] = &scratch.filtered;
-        let (ux, uy, xx, yy, xy) = (
+        let ssim = &mut scratch.ssim[..width];
+        ssim_of_means(
             &ux[..width],
             &uy[..width],
             &xx[..width],
             &yy[..width],
             &xy[..width],
+            ssim,
         );
-        let ssim = &mut scratch.ssim[..width];
-        for x in 0..width {
-            let (ux, uy) = (ux[x], uy[x]);
-            let vx = xx[x] - ux * ux;
-            let vy = yy[x] - uy * uy;
-            let vxy = xy[x] - ux * uy;
-            let a1 = 2.0 * ux * uy + C1;
-            let a2 = 2.0 * vxy + C2;
-            let b1 = ux * ux + uy * uy + C1;
-            let b2 = vx + vy + C2;
-            ssim[x] = (a1 * a2) / (b1 * b2);
-        }
         if let Some(out) = out {
-            for (out, &s) in out.as_chunks_mut::<4>().0.iter_mut().zip(&*ssim) {
-                let value = (s.clamp(0.0, 1.0) * 255.0).round() as u8;
-                *out = [value, value, value, 255];
-            }
+            write_map(ssim, out);
         }
 
         // Add the values in order, so that the sum is the same on each
@@ -429,6 +379,147 @@ impl Filter<'_> {
         } else {
             0.0
         }
+    }
+}
+
+// The helpers below take each array as a separate argument. The compiler
+// then knows that the arrays do not overlap, and it vectorizes the loops
+// without the checks for overlapping memory. The helpers that are
+// `#[inline(always)]` are compiled inside `dispatch!` with the target
+// features of the level.
+
+/// The first step of the column filter: the products of the center row,
+/// multiplied by the weight `w`.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn filter_center_row(
+    a: &[f64],
+    b: &[f64],
+    w: f64,
+    ca: &mut [f64],
+    cb: &mut [f64],
+    caa: &mut [f64],
+    cbb: &mut [f64],
+    cab: &mut [f64],
+) {
+    let width = ca.len();
+    let (a, b) = (&a[..width], &b[..width]);
+    let (cb, caa, cbb, cab) = (
+        &mut cb[..width],
+        &mut caa[..width],
+        &mut cbb[..width],
+        &mut cab[..width],
+    );
+    for x in 0..width {
+        let (pa, pb) = (a[x], b[x]);
+        ca[x] = pa * w;
+        cb[x] = pb * w;
+        caa[x] = pa * pa * w;
+        cbb[x] = pb * pb * w;
+        cab[x] = pa * pb * w;
+    }
+}
+
+/// One step of the column filter: adds the products of the two rows at the
+/// same distance from the center, multiplied by the weight `w`. The first
+/// array holds the rows of `a` and `b` above the center, then the rows
+/// below.
+#[inline(always)]
+fn add_row_pair(
+    [a1, b1, a2, b2]: [&[f64]; 4],
+    w: f64,
+    ca: &mut [f64],
+    cb: &mut [f64],
+    caa: &mut [f64],
+    cbb: &mut [f64],
+    cab: &mut [f64],
+) {
+    let width = ca.len();
+    let (a1, b1, a2, b2) = (&a1[..width], &b1[..width], &a2[..width], &b2[..width]);
+    let (cb, caa, cbb, cab) = (
+        &mut cb[..width],
+        &mut caa[..width],
+        &mut cbb[..width],
+        &mut cab[..width],
+    );
+    for x in 0..width {
+        let (pa1, pb1, pa2, pb2) = (a1[x], b1[x], a2[x], b2[x]);
+        ca[x] += (pa1 + pa2) * w;
+        cb[x] += (pb1 + pb2) * w;
+        caa[x] += (pa1 * pa1 + pa2 * pa2) * w;
+        cbb[x] += (pb1 * pb1 + pb2 * pb2) * w;
+        cab[x] += (pa1 * pb1 + pa2 * pb2) * w;
+    }
+}
+
+/// The row filter of the pixels that are more than [`RADIUS`] pixels from
+/// each edge. These pixels do not reflect, so the loop has no branches.
+#[inline(always)]
+fn filter_inner(values: &[f64], filtered: &mut [f64], w: &[f64; RADIUS + 1]) {
+    let width = values.len();
+    let inner = RADIUS..width - RADIUS;
+    for (out, &value) in filtered[inner.clone()]
+        .iter_mut()
+        .zip(&values[inner.clone()])
+    {
+        *out = value * w[0];
+    }
+    for j in (1..=RADIUS).rev() {
+        let left = &values[RADIUS - j..width - RADIUS - j];
+        let right = &values[RADIUS + j..width - RADIUS + j];
+        for ((out, &left), &right) in filtered[inner.clone()].iter_mut().zip(left).zip(right) {
+            *out += (left + right) * w[j];
+        }
+    }
+}
+
+/// The row filter of the [`RADIUS`] pixels at each edge, which reflect. The
+/// loop is short, so it is not compiled for each SIMD level.
+#[inline(never)]
+fn filter_edges(values: &[f64], filtered: &mut [f64], w: &[f64; RADIUS + 1]) {
+    let width = values.len();
+    for x in (0..RADIUS).chain(width - RADIUS..width) {
+        let mut sum = values[x] * w[0];
+        for j in (1..=RADIUS).rev() {
+            let left = values[reflect(x as isize - j as isize, width)];
+            let right = values[reflect((x + j) as isize, width)];
+            sum += (left + right) * w[j];
+        }
+        filtered[x] = sum;
+    }
+}
+
+/// The SSIM of each pixel from the filtered means.
+#[inline(always)]
+fn ssim_of_means(ux: &[f64], uy: &[f64], xx: &[f64], yy: &[f64], xy: &[f64], ssim: &mut [f64]) {
+    let width = ssim.len();
+    let (ux, uy, xx, yy, xy) = (
+        &ux[..width],
+        &uy[..width],
+        &xx[..width],
+        &yy[..width],
+        &xy[..width],
+    );
+    for x in 0..width {
+        let (ux, uy) = (ux[x], uy[x]);
+        let vx = xx[x] - ux * ux;
+        let vy = yy[x] - uy * uy;
+        let vxy = xy[x] - ux * uy;
+        let a1 = 2.0 * ux * uy + C1;
+        let a2 = 2.0 * vxy + C2;
+        let b1 = ux * ux + uy * uy + C1;
+        let b2 = vx + vy + C2;
+        ssim[x] = (a1 * a2) / (b1 * b2);
+    }
+}
+
+/// Writes the SSIM of each pixel to a row of the map. Each SSIM value is
+/// finite, so the conversion gives the same byte as `as u8`.
+#[inline(always)]
+fn write_map(ssim: &[f64], out: &mut [u8]) {
+    for (out, &s) in out.as_chunks_mut::<4>().0.iter_mut().zip(ssim) {
+        let value = byte_of_integer((s.clamp(0.0, 1.0) * 255.0).round());
+        *out = [value, value, value, 255];
     }
 }
 
