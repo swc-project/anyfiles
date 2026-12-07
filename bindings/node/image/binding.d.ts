@@ -13,108 +13,22 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
  * Returns the smallest rectangle that contains every pixel whose alpha is
  * `minAlpha` or more. Returns `null` when there is no such pixel.
  */
-export declare function alphaBounds(isAsync: boolean, image: ImageInput, minAlpha?: number | undefined | null, decode?: DecodeOptions | undefined | null): Promise<Rect | null> | Rect | null
+export declare function alphaBounds(isAsync: boolean, image: object, minAlpha?: number | undefined | null, decode?: object | undefined | null): unknown
 
 /** Compares two images that are raw images or encoded files. */
-export declare function compareImages(isAsync: boolean, a: ImageInput, b: ImageInput, options?: CompareOptions | undefined | null): Promise<CompareResult> | CompareResult
-
-/** Options of `compareImages`. */
-export interface CompareOptions {
-  /** 'pixelmatch8', 'pixelmatch7', or 'pixelmatch6'. */
-  algorithm?: string
-  /** From 0 to 1. */
-  threshold?: number
-  /** Count anti-aliased pixels as differences. */
-  includeAA?: boolean
-  /** The opacity of unchanged pixels in the diff image. */
-  alpha?: number
-  /** The color of anti-aliased pixels. */
-  aaColor?: Array<number>
-  /** The color of different pixels. */
-  diffColor?: Array<number>
-  /** The color of different pixels that are darker in the second image. */
-  diffColorAlt?: Array<number> | null
-  /** Draw the diff on a transparent background. */
-  diffMask?: boolean
-  /** Blend semi-transparent pixels with a checkerboard. */
-  checkerboard?: boolean
-  /** Also calculate the largest diff count in any N x N window. */
-  windowSize?: number | null
-  /** One byte for each pixel. The comparison skips pixels with a non-zero value. */
-  ignoreMask?: Uint8Array
-  /** The decode options for inputs that are encoded files. */
-  decode?: DecodeOptions
-  /** Encode options for the diff image. */
-  diff?: EncodeOptions
-  /** Return the diff image as raw pixels. */
-  diffRaw?: boolean
-  /** Return the decoded pixels of the inputs that are encoded files. */
-  decoded?: boolean
-}
-
-/** The result of `compareImages`. */
-export interface CompareResult {
-  /** The width of the images. */
-  width: number
-  /** The height of the images. */
-  height: number
-  /** The number of different pixels. */
-  diffPixels: number
-  /** The number of different pixels that the comparison ignored as anti-aliasing. */
-  antialiasedPixels: number
-  /** The largest number of different pixels in any window. */
-  windowDiffPixels: number | null
-  /** The smallest rectangle that contains all different pixels. */
-  diffBounds: Rect | null
-  /** The diff image when `diff` is 'raw'. */
-  diffImage: RawImage | null
-  /** The encoded diff image when `diff` is encode options. */
-  diffEncoded: Buffer | null
-  /** The decoded pixels of input a when `decoded` is true and input a is an encoded file. */
-  decodedA: RawImage | null
-  /** The decoded pixels of input b when `decoded` is true and input b is an encoded file. */
-  decodedB: RawImage | null
-}
+export declare function compareImages(isAsync: boolean, a: object, b: object, options?: object | undefined | null): unknown
 
 /** Copies a rectangle of an image that is a raw image or an encoded file. */
-export declare function crop(isAsync: boolean, image: ImageInput, rect: RectInput, decode?: DecodeOptions | undefined | null, output?: EncodeOptions | undefined | null): Promise<RawImage | Buffer> | RawImage | Buffer
+export declare function crop(isAsync: boolean, image: object, rect: object, decode?: object | undefined | null, output?: object | undefined | null): unknown
 
 /** Decodes an encoded image. */
-export declare function decode(isAsync: boolean, data: Uint8Array, options?: DecodeOptions | undefined | null): Promise<DecodedImage> | DecodedImage
-
-/** A decoded image and the metadata of its file. */
-export interface DecodedImage {
-  /** The width in pixels, after the orientation is applied. */
-  width: number
-  /** The height in pixels, after the orientation is applied. */
-  height: number
-  /** The pixel format. */
-  pixelFormat: string
-  /** The pixel data. */
-  data: Buffer
-  /** The metadata of the file. */
-  info: ImageInfo
-}
+export declare function decode(isAsync: boolean, data: Uint8Array, options?: object | undefined | null): unknown
 
 /**
  * Decodes the image in the file at `path`. Reads the whole file only when
  * the format has a decoder and is in `options.formats`.
  */
-export declare function decodeFile(isAsync: boolean, path: string, options?: DecodeOptions | undefined | null): Promise<DecodedImage> | DecodedImage
-
-/** Options of `decode`, with `png.checkCrc` flattened by `index.js`. */
-export interface DecodeOptions {
-  /** Accept only these formats. */
-  formats?: Array<string>
-  /** The maximum value of width * height. */
-  maxPixels?: number
-  /** 'apply' or 'ignore'. */
-  orientation?: string
-  /** The pixel format of the output. */
-  pixelFormat?: string
-  /** PNG: check CRC of critical and ancillary chunks. Default: true. */
-  pngCheckCrc?: boolean
-}
+export declare function decodeFile(isAsync: boolean, path: string, options?: object | undefined | null): unknown
 
 /**
  * Identifies the image format of `data` from its leading bytes.
@@ -123,15 +37,7 @@ export interface DecodeOptions {
  * leading bytes that `detectPrefixLenSync` asks for. Returns `null` when the
  * format is not recognized.
  */
-export declare function detect(isAsync: boolean, data: Uint8Array): Promise<DetectedFormat | null> | DetectedFormat | null
-
-/** A format identified by `detect`. */
-export interface DetectedFormat {
-  /** The stable lowercase identifier of the format, for example `"png"`. */
-  format: string
-  /** The most common MIME type of the format. */
-  mimeType: string
-}
+export declare function detect(isAsync: boolean, data: Uint8Array): unknown
 
 /**
  * Identifies the image format of the file at `path`. Reads only the leading
@@ -139,7 +45,7 @@ export interface DetectedFormat {
  *
  * Returns `null` when the format is not recognized.
  */
-export declare function detectFile(isAsync: boolean, path: string): Promise<DetectedFormat | null> | DetectedFormat | null
+export declare function detectFile(isAsync: boolean, path: string): unknown
 
 /**
  * The number of leading bytes that `detect` needs to give its final result
@@ -149,124 +55,20 @@ export declare function detectFile(isAsync: boolean, path: string): Promise<Dete
 export declare function detectPrefixLenSync(data: Uint8Array): number
 
 /** Encodes a raw image in the format that `options.format` selects. */
-export declare function encode(isAsync: boolean, image: RawImageInput, options: EncodeOptions): Promise<Buffer> | Buffer
-
-/** Options of `encode`. `format` selects the output format. */
-export interface EncodeOptions {
-  /** The output format. */
-  format: string
-  /** The background color for an output without alpha. */
-  background?: Array<number>
-  /** PNG and JPEG: the color type. */
-  colorType?: string
-  /** PNG: the compression level. */
-  compression?: string
-  /** PNG: the scanline filter. */
-  filter?: string
-  /** JPEG: the quality from 1 to 100. */
-  quality?: number
-  /** JPEG: use progressive coding. */
-  progressive?: boolean
-  /** JPEG: the chroma subsampling. */
-  chromaSubsampling?: string
-}
+export declare function encode(isAsync: boolean, image: object, options: object): unknown
 
 /**
  * Returns the number of bits that differ between two hashes. Each hash is
  * an `ImageHash` or its hexadecimal form.
  */
-export declare function hashDistanceSync(a: ImageHashInput, b: ImageHashInput): number
+export declare function hashDistanceSync(a: object, b: object): number
 
 /**
  * Computes the perceptual hash of an image with the algorithm of
  * imagehash, or several hashes with `hashes`. The input is a raw image or
  * an encoded file.
  */
-export declare function hashImage(isAsync: boolean, image: ImageInput, hashes: Array<HashSpec>, many: boolean, decode?: DecodeOptions | undefined | null): Promise<ImageHash | Array<ImageHash>> | ImageHash | Array<ImageHash>
-
-/** The algorithm and the options of one hash of `hashImage`. */
-export interface HashSpec {
-  /** The name of the imagehash function, for example 'phash'. */
-  algorithm: string
-  /** The number of rows and columns of the hash. Default: 8. */
-  hashSize?: number
-  /** The factor of the image size of 'phash' and 'phash_simple'. Default: 4. */
-  highFreqFactor?: number
-  /** The image size of 'whash'. */
-  imageScale?: number
-  /** The wavelet of 'whash': 'haar' or 'db4'. Default: 'haar'. */
-  wavelet?: string
-  /** Remove the lowest Haar frequency in 'whash'. Default: true. */
-  removeMaxHaarLL?: boolean
-  /** The bits of each bin of 'colorhash'. Default: 3. */
-  binBits?: number
-}
-
-/** A perceptual hash. */
-export interface ImageHash {
-  /** The algorithm that made the hash. */
-  algorithm: string
-  /** The number of rows of the bit matrix. */
-  rows: number
-  /** The number of columns of the bit matrix. */
-  columns: number
-  /**
-   * The hexadecimal form, the same string as `str()` of an imagehash
-   * `ImageHash`.
-   */
-  hex: string
-}
-
-/**
- * A hash as `hashDistanceSync` takes it: either a hex string (`rows` and
- * `columns` omitted) or an object with `hex`, `rows`, `columns`, and optional
- * `algorithm`.
- */
-export interface ImageHashInput {
-  /** The hexadecimal form. */
-  hex: string
-  /** The number of rows of the bit matrix, omitted for a hex string. */
-  rows?: number
-  /** The number of columns of the bit matrix, omitted for a hex string. */
-  columns?: number
-  /** The algorithm that made the hash, when it is known. */
-  algorithm?: string
-}
-
-/**
- * The header and the metadata of an encoded image. The object has only the
- * format-specific fields of its format.
- */
-export interface ImageInfo {
-  /** The format of the file. */
-  format: string
-  /** The MIME type of the format. */
-  mimeType: string
-  /** The width that the file stores. */
-  width: number
-  /** The height that the file stores. */
-  height: number
-  /** The image has an alpha channel or a tRNS chunk. */
-  hasAlpha: boolean
-  /** The number of frames, pages, or sub-images. */
-  frameCount: number
-  /** The EXIF orientation from 1 to 8. */
-  orientation: number
-  /** The file contains an ICC profile. */
-  hasIccProfile: boolean
-  /** PNG: the bit depth of each sample. */
-  bitDepth?: number
-  /** PNG: the color type. */
-  colorType?: string
-  /** PNG: the file uses Adam7 interlacing. */
-  interlaced?: boolean
-  /** PNG: the value of the gAMA chunk, or null when there is none or its value is 0. */
-  gamma?: number | null
-  /** JPEG: the file uses progressive coding. */
-  progressive?: boolean
-  /** JPEG: the color space of the samples. */
-  colorSpace?: string
-}
+export declare function hashImage(isAsync: boolean, image: object, hashes: unknown[], many: boolean, decode?: object | undefined | null): unknown
 
 /**
  * Returns the operations that are available for each format as tab-separated
@@ -275,85 +77,18 @@ export interface ImageInfo {
  */
 export declare function listFormatSupport(): string
 
-/** A raw image that a function returns. */
-export interface RawImage {
-  /** The width in pixels. */
-  width: number
-  /** The height in pixels. */
-  height: number
-  /** The pixel format. */
-  pixelFormat: string
-  /** The pixel data. */
-  data: Buffer
-}
-
-/**
- * An image input from JavaScript: either an encoded file (`width` and `height`
- * omitted) or a raw image with `width`, `height`, and `data`.
- */
-export interface RawImageInput {
-  /** The width in pixels, omitted for an encoded file. */
-  width?: number
-  /** The height in pixels, omitted for an encoded file. */
-  height?: number
-  /** The pixel format. Default: 'rgba8'. */
-  pixelFormat?: string
-  /** The pixel or encoded file data. */
-  data: Uint8Array
-}
-
 /** Reads the header and the metadata of an encoded image. */
-export declare function readImageInfo(isAsync: boolean, data: Uint8Array, formats?: Array<string> | undefined | null): Promise<ImageInfo> | ImageInfo
+export declare function readImageInfo(isAsync: boolean, data: Uint8Array, formats?: Array<string> | undefined | null): unknown
 
 /**
  * Reads the header and the metadata of the image in the file at `path`.
  * Reads only the byte ranges that it needs. For PNG, it stops at the first
  * `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
  */
-export declare function readImageInfoFile(isAsync: boolean, path: string, formats?: Array<string> | undefined | null): Promise<ImageInfo> | ImageInfo
-
-/** A rectangle in pixels. */
-export interface Rect {
-  /** The left edge. */
-  x: number
-  /** The top edge. */
-  y: number
-  /** The width. */
-  width: number
-  /** The height. */
-  height: number
-}
-
-/** A rectangle from JavaScript. */
-export interface RectInput {
-  /** The left edge. */
-  x: number
-  /** The top edge. */
-  y: number
-  /** The width. */
-  width: number
-  /** The height. */
-  height: number
-}
+export declare function readImageInfoFile(isAsync: boolean, path: string, formats?: Array<string> | undefined | null): unknown
 
 /** Resizes an image that is a raw image or an encoded file. */
-export declare function resize(isAsync: boolean, image: ImageInput, options: ResizeOptions): Promise<RawImage | Buffer> | RawImage | Buffer
-
-/** Options of `resize`. */
-export interface ResizeOptions {
-  /** The target width. */
-  width?: number
-  /** The target height. */
-  height?: number
-  /** 'fill', 'inside', or 'outside'. */
-  fit?: string
-  /** 'box' or 'nearest'. */
-  filter?: string
-  /** The decode options for an input that is an encoded file. */
-  decode?: DecodeOptions
-  /** Encode options, or omitted for raw output. */
-  output?: EncodeOptions
-}
+export declare function resize(isAsync: boolean, image: object, options: object): unknown
 
 /**
  * Calculates the structural similarity (SSIM) of two images.
@@ -361,15 +96,7 @@ export interface ResizeOptions {
  * Each input is a raw image or an encoded file. The images must have the
  * same size, and each side must be 11 pixels or more.
  */
-export declare function ssim(isAsync: boolean, a: ImageInput, b: ImageInput, map?: boolean | undefined | null, decode?: DecodeOptions | undefined | null): Promise<SsimResult> | SsimResult
-
-/** The result of `ssim`. */
-export interface SsimResult {
-  /** The mean SSIM, from -1 to 1. Images with identical luma give 1. */
-  ssim: number
-  /** The SSIM map when `map` is true. */
-  map: RawImage | null
-}
+export declare function ssim(isAsync: boolean, a: object, b: object, map?: boolean | undefined | null, decode?: object | undefined | null): unknown
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>
