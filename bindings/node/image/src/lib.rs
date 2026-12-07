@@ -2526,6 +2526,14 @@ pub fn hash_image(
 /// A hash or a hash in hexadecimal form.
 type HashOperand = Either<String, ImageHashInput>;
 
+/// Converts a hash object to a hash, and keeps a hexadecimal form.
+fn hash_operand(operand: HashOperand) -> BindingResult<Either<String, CoreImageHash>> {
+    Ok(match operand {
+        Either::A(hex) => Either::A(hex),
+        Either::B(hash) => Either::B(hash.into_core()?),
+    })
+}
+
 /// Returns the number of bits that differ between two hashes. Each hash is
 /// an `ImageHash` or its hexadecimal form.
 #[napi(
@@ -2534,11 +2542,14 @@ type HashOperand = Either<String, ImageHashInput>;
 )]
 pub fn hash_distance_sync(env: Env, a: HashOperand, b: HashOperand) -> Result<u32> {
     let run = || -> BindingResult<u32> {
+        // Converts a then b, as each branch did before.
+        let a = hash_operand(a)?;
+        let b = hash_operand(b)?;
         Ok(match (a, b) {
-            (Either::B(a), Either::B(b)) => a.into_core()?.distance(&b.into_core()?)?,
+            (Either::B(a), Either::B(b)) => a.distance(&b)?,
             (Either::A(a), Either::A(b)) => anyformat_image::hash::hex_distance(&a, &b)?,
-            (Either::A(a), Either::B(b)) => b.into_core()?.distance_to_hex(&a)?,
-            (Either::B(a), Either::A(b)) => a.into_core()?.distance_to_hex(&b)?,
+            (Either::A(a), Either::B(b)) => b.distance_to_hex(&a)?,
+            (Either::B(a), Either::A(b)) => a.distance_to_hex(&b)?,
         })
     };
     sync_result(&env, run())
