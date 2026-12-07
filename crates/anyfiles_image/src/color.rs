@@ -7,13 +7,17 @@ pub(crate) const WHITE: [u8; 3] = [255, 255, 255];
 
 /// Blends a color channel with the background as pngjs does:
 /// `round((1 - a) * background + a * color)` with `a = alpha / 255`.
+///
+/// Because 255 is odd, the exact quotient `((255 - alpha) * background +
+/// alpha * color) / 255` never has a fractional part of 0.5 (its distance to
+/// 0.5 is at least `0.5 / 255`), so integer rounding matches the `f64` formula
+/// for every `(color, alpha, background)` triple.
 #[inline(always)]
-fn blend(color: u8, alpha: f64, background: u8) -> u8 {
-    byte_of_integer(
-        ((1.0 - alpha) * f64::from(background) + alpha * f64::from(color))
-            .round()
-            .clamp(0.0, 255.0),
-    )
+fn blend(color: u8, alpha: u8, background: u8) -> u8 {
+    let a = u16::from(alpha);
+    let t = (255 - a) * u16::from(background) + a * u16::from(color) + 127;
+    // Exact `t / 255` for every `t <= 65152` without division.
+    ((t + 1 + (t >> 8)) >> 8) as u8
 }
 
 /// Converts `value`, an integer from 0 to 255, to a byte.
@@ -58,7 +62,7 @@ pub(crate) fn flatten(rgba: &[u8], background: [u8; 3], gray_output: bool) -> Ve
 /// Blends one RGBA pixel with `background`.
 #[inline(always)]
 fn blend_pixel(pixel: [u8; 4], background: [u8; 3]) -> [u8; 3] {
-    let alpha = f64::from(pixel[3]) / 255.0;
+    let alpha = pixel[3];
     [
         blend(pixel[0], alpha, background[0]),
         blend(pixel[1], alpha, background[1]),

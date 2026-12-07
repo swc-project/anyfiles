@@ -455,17 +455,18 @@ pub(crate) fn read_info(data: &[u8]) -> Result<ImageInfo, ImageError> {
 }
 
 /// Scales a 16-bit sample to 8 bits as pngjs does:
-/// `floor(v * 255 / 65535 + 0.5)`, which simplifies to `(2 * v + 257) / 514`.
+/// `floor(v * 255 / 65535 + 0.5)`, which equals `(v * 255 + 32895) >> 16`
+/// for every `u16` value.
 #[inline(always)]
 const fn scale_16(high: u8, low: u8) -> u8 {
-    let value = (high as u32) << 8 | low as u32;
-    ((2 * value + 257) / 514) as u8
+    let value = ((high as u32) << 8) | (low as u32);
+    ((value * 255 + 32895) >> 16) as u8
 }
 
 /// Converts the output of the `png` crate with the `EXPAND` transformation to
 /// RGBA8.
 fn to_rgba8(
-    data: Vec<u8>,
+    mut data: Vec<u8>,
     color_type: ColorType,
     bit_depth: BitDepth,
     pixels: usize,
@@ -491,68 +492,62 @@ fn to_rgba8(
             message: "the decoder returned a wrong number of pixels".to_owned(),
         });
     }
-    let src = &data[..pixels * pixel_bytes];
+    let level = Level::new();
+    if bit_depth == BitDepth::Sixteen {
+        let count = pixels * samples;
+        dispatch!(level, simd => scale_16_in_place(simd, &mut data[..count * 2]));
+        data.truncate(count);
+        if color_type == ColorType::Rgba {
+            return Ok(data);
+        }
+    }
+    let src = &data[..pixels * samples];
     let mut out = vec![0u8; pixels * 4];
-    dispatch!(Level::new(), simd => to_rgba8_with(simd, src, samples, bit_depth == BitDepth::Sixteen, &mut out));
+    dispatch!(level, simd => to_rgba8_with(simd, src, samples, &mut out));
     Ok(out)
 }
 
-/// The conversion loops of [`to_rgba8`]. `dispatch!` compiles them for each
-/// SIMD level of the CPU. All operations are on integers, so each level gives
-/// the same bytes.
+/// Scales big-endian 16-bit samples in `data` to 8-bit samples in the first
+/// half of `data`, using a stack buffer so the compiler vectorizes each chunk.
 #[inline(always)]
-fn to_rgba8_with<S: Simd>(_simd: S, src: &[u8], samples: usize, is_16_bit: bool, out: &mut [u8]) {
+fn scale_16_in_place<S: Simd>(_simd: S, data: &mut [u8]) {
+    const CHUNK: usize = 256;
+    let count = data.len() / 2;
+    let mut offset = 0;
+    while offset < count {
+        let len = (count - offset).min(CHUNK);
+        let mut buf = [0u8; CHUNK];
+        for (dst, &[hi, lo]) in buf[..len]
+            .iter_mut()
+            .zip(data[offset * 2..(offset + len) * 2].as_chunks::<2>().0)
+        {
+            *dst = scale_16(hi, lo);
+        }
+        data[offset..offset + len].copy_from_slice(&buf[..len]);
+        offset += len;
+    }
+}
+
+/// The 8-bit conversion loops of [`to_rgba8`]. `dispatch!` compiles them for
+/// each SIMD level of the CPU. All operations are on integers, so each level
+/// gives the same bytes.
+#[inline(always)]
+fn to_rgba8_with<S: Simd>(_simd: S, src: &[u8], samples: usize, out: &mut [u8]) {
     let out_pixels = out.as_chunks_mut::<4>().0;
-    if !is_16_bit {
-        match samples {
-            1 => {
-                for (dst, &g) in out_pixels.iter_mut().zip(src) {
-                    *dst = [g, g, g, 255];
-                }
-            }
-            2 => {
-                for (dst, &[g, a]) in out_pixels.iter_mut().zip(src.as_chunks::<2>().0) {
-                    *dst = [g, g, g, a];
-                }
-            }
-            _ => {
-                for (dst, &[r, g, b]) in out_pixels.iter_mut().zip(src.as_chunks::<3>().0) {
-                    *dst = [r, g, b, 255];
-                }
+    match samples {
+        1 => {
+            for (dst, &g) in out_pixels.iter_mut().zip(src) {
+                *dst = [g, g, g, 255];
             }
         }
-    } else {
-        match samples {
-            1 => {
-                for (dst, &[gh, gl]) in out_pixels.iter_mut().zip(src.as_chunks::<2>().0) {
-                    let g = scale_16(gh, gl);
-                    *dst = [g, g, g, 255];
-                }
+        2 => {
+            for (dst, &[g, a]) in out_pixels.iter_mut().zip(src.as_chunks::<2>().0) {
+                *dst = [g, g, g, a];
             }
-            2 => {
-                for (dst, &[gh, gl, ah, al]) in out_pixels.iter_mut().zip(src.as_chunks::<4>().0) {
-                    let g = scale_16(gh, gl);
-                    *dst = [g, g, g, scale_16(ah, al)];
-                }
-            }
-            3 => {
-                for (dst, &[rh, rl, gh, gl, bh, bl]) in
-                    out_pixels.iter_mut().zip(src.as_chunks::<6>().0)
-                {
-                    *dst = [scale_16(rh, rl), scale_16(gh, gl), scale_16(bh, bl), 255];
-                }
-            }
-            _ => {
-                for (dst, &[rh, rl, gh, gl, bh, bl, ah, al]) in
-                    out_pixels.iter_mut().zip(src.as_chunks::<8>().0)
-                {
-                    *dst = [
-                        scale_16(rh, rl),
-                        scale_16(gh, gl),
-                        scale_16(bh, bl),
-                        scale_16(ah, al),
-                    ];
-                }
+        }
+        _ => {
+            for (dst, &[r, g, b]) in out_pixels.iter_mut().zip(src.as_chunks::<3>().0) {
+                *dst = [r, g, b, 255];
             }
         }
     }
@@ -761,26 +756,37 @@ fn pack_auto(rgba: &[u8], width: usize) -> Packed<'_> {
         return Packed::simple(ColorType::Grayscale, pack_rgba(rgba, PackTarget::GrayCopy));
     }
 
-    // Try a palette of 256 colors or fewer.
+    // Try a palette of 256 colors or fewer, using a fixed 512-slot
+    // open-addressing table on the stack (at most 50% full).
+    const EMPTY: u16 = u16::MAX;
+    const SLOTS: usize = 512;
     let mut colors: Vec<u32> = Vec::new();
-    let mut lookup = std::collections::HashMap::new();
+    let mut slots = [EMPTY; SLOTS];
     let mut indices = Vec::with_capacity(rgba.len() / 4);
     let mut fits = true;
     for pixel in rgba.as_chunks::<4>().0.iter() {
         let key = u32::from_be_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
-        let index = match lookup.get(&key) {
-            Some(&index) => index,
-            None => {
+        let mut slot = (key.wrapping_mul(0x9e37_79b1) >> 23) as usize;
+        let index = loop {
+            let entry = slots[slot];
+            if entry == EMPTY {
                 if colors.len() == 256 {
                     fits = false;
-                    break;
+                    break 0;
                 }
                 let index = colors.len() as u8;
                 colors.push(key);
-                lookup.insert(key, index);
-                index
+                slots[slot] = u16::from(index);
+                break index;
             }
+            if colors[usize::from(entry)] == key {
+                break entry as u8;
+            }
+            slot = (slot + 1) & (SLOTS - 1);
         };
+        if !fits {
+            break;
+        }
         indices.push(index);
     }
     if fits {

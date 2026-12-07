@@ -36,50 +36,9 @@ pub(super) fn filter_image(data: &[u8], stride: usize, bpp: usize, mode: FilterM
         }
         return out;
     }
-    let mut rows = Rows::new(stride, mode == FilterMode::Adaptive);
-    dispatch!(Level::new(), simd => filter_rows(simd, data, stride, bpp, mode, &mut rows, &mut out));
-    out
-}
-
-/// The scratch buffers of [`filter_image`]. Allocated outside `dispatch!` so
-/// that the allocation code is not duplicated for each SIMD level.
-struct Rows {
-    zero: Vec<u8>,
-    best: Vec<u8>,
-    candidate: Vec<u8>,
-}
-
-impl Rows {
-    fn new(stride: usize, adaptive: bool) -> Self {
-        Self {
-            zero: vec![0; stride],
-            best: if adaptive {
-                vec![0; stride]
-            } else {
-                Vec::new()
-            },
-            candidate: if adaptive {
-                vec![0; stride]
-            } else {
-                Vec::new()
-            },
-        }
-    }
-}
-
-/// Filters all rows of `data` into `out`. `dispatch!` compiles the loops for
-/// each SIMD level of the CPU, and the compiler vectorizes them. All
-/// operations are on integers, so each level gives the same bytes.
-#[inline(always)]
-fn filter_rows<S: Simd>(
-    _simd: S,
-    data: &[u8],
-    stride: usize,
-    bpp: usize,
-    mode: FilterMode,
-    rows: &mut Rows,
-    out: &mut [u8],
-) {
+    let adaptive = mode == FilterMode::Adaptive;
+    let mut rows = Rows::new(stride, adaptive);
+    let level = Level::new();
     for (y, out_row) in out.chunks_exact_mut(stride + 1).enumerate() {
         let previous = y.checked_sub(1).map_or(rows.zero.as_slice(), |y| {
             &data[y * stride..(y + 1) * stride]
@@ -90,12 +49,12 @@ fn filter_rows<S: Simd>(
             .expect("a row has a filter type byte");
         match mode {
             FilterMode::Fixed(filter) => {
-                apply_row(filter, bpp, previous, current, dst);
+                apply_row(level, filter, bpp, previous, current, dst);
                 *kind = filter as u8;
             }
             FilterMode::Adaptive => {
                 let mut best_filter = RowFilter::None;
-                let mut best_cost = cost_slice(current);
+                let mut best_cost = cost_slice(level, current);
                 if best_cost > 0 {
                     for filter in [
                         RowFilter::Up,
@@ -104,6 +63,7 @@ fn filter_rows<S: Simd>(
                         RowFilter::Paeth,
                     ] {
                         if let Some(cost) = apply_row_within(
+                            level,
                             filter,
                             bpp,
                             previous,
@@ -129,6 +89,32 @@ fn filter_rows<S: Simd>(
             }
         }
     }
+    out
+}
+
+/// The scratch buffers of [`filter_image`].
+struct Rows {
+    zero: Vec<u8>,
+    best: Vec<u8>,
+    candidate: Vec<u8>,
+}
+
+impl Rows {
+    fn new(stride: usize, adaptive: bool) -> Self {
+        Self {
+            zero: vec![0; stride],
+            best: if adaptive {
+                vec![0; stride]
+            } else {
+                Vec::new()
+            },
+            candidate: if adaptive {
+                vec![0; stride]
+            } else {
+                Vec::new()
+            },
+        }
+    }
 }
 
 /// The chunk size for adaptive filtering. 256 bytes fit in L1 cache and
@@ -138,7 +124,7 @@ const CHUNK: usize = 256;
 /// The sum of the absolute values of the bytes as signed bytes, for a chunk
 /// of at most [`CHUNK`] bytes.
 #[inline(always)]
-fn cost_chunk(chunk: &[u8]) -> u64 {
+fn cost_chunk_with<S: Simd>(_simd: S, chunk: &[u8]) -> u64 {
     let mut sum = 0u16;
     for &byte in chunk {
         sum += u16::from((byte as i8).unsigned_abs());
@@ -146,19 +132,23 @@ fn cost_chunk(chunk: &[u8]) -> u64 {
     u64::from(sum)
 }
 
+#[inline(never)]
+fn cost_chunk(level: Level, chunk: &[u8]) -> u64 {
+    dispatch!(level, simd => cost_chunk_with(simd, chunk))
+}
+
 /// The sum of the absolute values of the bytes as signed bytes.
-#[inline(always)]
-fn cost_slice(row: &[u8]) -> u64 {
+fn cost_slice(level: Level, row: &[u8]) -> u64 {
     let mut total = 0u64;
     for chunk in row.chunks(CHUNK) {
-        total += cost_chunk(chunk);
+        total += cost_chunk(level, chunk);
     }
     total
 }
 
 /// Applies `filter` to the first `bpp` bytes of `current` (where the left
-/// pixel is zero).
-#[inline(always)]
+/// pixel is zero). Only 1 to 4 bytes per row, so kept scalar outside
+/// `dispatch!`.
 fn apply_first(filter: RowFilter, previous: &[u8], current: &[u8], first: &mut [u8]) {
     match filter {
         RowFilter::None | RowFilter::Sub => first.copy_from_slice(&current[..first.len()]),
@@ -180,7 +170,8 @@ fn apply_first(filter: RowFilter, previous: &[u8], current: &[u8], first: &mut [
 /// Each filtered byte depends only on the bytes of `tail`, `left`, `up`, and
 /// `up_left`, so the compiler vectorizes the loops for every value of `bpp`.
 #[inline(always)]
-fn apply_tail(
+fn apply_tail_with<S: Simd>(
+    _simd: S,
     filter: RowFilter,
     tail: &[u8],
     left: &[u8],
@@ -216,20 +207,34 @@ fn apply_tail(
     }
 }
 
+#[inline(never)]
+fn apply_tail(
+    level: Level,
+    filter: RowFilter,
+    tail: &[u8],
+    left: &[u8],
+    up: &[u8],
+    up_left: &[u8],
+    out: &mut [u8],
+) {
+    dispatch!(level, simd => apply_tail_with(simd, filter, tail, left, up, up_left, out));
+}
+
 /// Writes the filtered bytes of `current` into `out`.
-#[inline(always)]
-fn apply_row(filter: RowFilter, bpp: usize, previous: &[u8], current: &[u8], out: &mut [u8]) {
-    if filter == RowFilter::Up {
-        for ((out, &x), &b) in out.iter_mut().zip(current).zip(previous) {
-            *out = x.wrapping_sub(b);
-        }
-        return;
-    }
+fn apply_row(
+    level: Level,
+    filter: RowFilter,
+    bpp: usize,
+    previous: &[u8],
+    current: &[u8],
+    out: &mut [u8],
+) {
     let len = current.len();
     let prefix = bpp.min(len);
     let (first, rest) = out.split_at_mut(prefix);
     apply_first(filter, previous, current, first);
     apply_tail(
+        level,
         filter,
         &current[prefix..],
         &current[..len - prefix],
@@ -242,8 +247,8 @@ fn apply_row(filter: RowFilter, bpp: usize, previous: &[u8], current: &[u8], out
 /// Applies `filter` to `current` into `out` and returns its cost if it is
 /// strictly less than `limit`. Stops early once the running cost reaches
 /// `limit`.
-#[inline(always)]
 fn apply_row_within(
+    level: Level,
     filter: RowFilter,
     bpp: usize,
     previous: &[u8],
@@ -255,7 +260,10 @@ fn apply_row_within(
     let prefix = bpp.min(len);
     let (first, rest) = out.split_at_mut(prefix);
     apply_first(filter, previous, current, first);
-    let mut total = cost_slice(first);
+    let mut total: u64 = first
+        .iter()
+        .map(|&byte| u64::from((byte as i8).unsigned_abs()))
+        .sum();
     if total >= limit {
         return None;
     }
@@ -268,6 +276,7 @@ fn apply_row_within(
         let end = (offset + CHUNK).min(rest.len());
         let out_chunk = &mut rest[offset..end];
         apply_tail(
+            level,
             filter,
             &tail[offset..end],
             &left[offset..end],
@@ -275,7 +284,7 @@ fn apply_row_within(
             &up_left[offset..end],
             out_chunk,
         );
-        total += cost_chunk(out_chunk);
+        total += cost_chunk(level, out_chunk);
         if total >= limit {
             return None;
         }
