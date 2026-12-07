@@ -21,7 +21,7 @@ use anyfiles_image::{
     CompareInput, FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat,
     ResizeFilter, ResizeFit,
 };
-use anyfiles_napi::{PanicSafe, async_task};
+use anyfiles_napi::async_task;
 use napi::ScopedTask;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -128,38 +128,76 @@ fn set_opt_unknown<'env>(
     set_unknown(object, field, value)
 }
 
-// ---------------------------------------------------------------------------
-// Detection
-// ---------------------------------------------------------------------------
-
-/// Identifies the image format of `data` from its leading bytes.
-///
-/// When `is_async` is `true`, runs on the thread pool and copies only the
-/// leading bytes that `detectPrefixLenSync` asks for. Returns `null` when the
-/// format is not recognized.
-#[napi(catch_unwind)]
-pub fn detect<'env>(env: &'env Env, is_async: bool, data: &[u8]) -> Result<Unknown<'env>> {
-    if is_async {
-        let len = anyfiles::image::detect_prefix_len(data).min(data.len());
-        spawn(Job::Detect(data[..len].to_vec())).into_unknown(env)
-    } else {
-        resolve_job_output(
-            env,
-            Ok(Ok(JobOutput::Detect(anyfiles::image::detect(data)))),
-            "",
-        )
-    }
+#[inline(never)]
+fn arg_req_bytes(args: &Array<'_>, index: u32) -> Result<Uint8Array> {
+    args.get::<Option<Uint8Array>>(index)?
+        .flatten()
+        .ok_or_else(|| Error::from_status(Status::ObjectExpected))
 }
 
-/// Returns the identifiers of every format that `detect` can return.
-#[napi(catch_unwind)]
-pub fn supported_formats() -> Vec<&'static str> {
-    ImageFormat::ALL
-        .iter()
-        .copied()
-        .map(ImageFormat::as_str)
-        .collect()
+#[inline(never)]
+fn arg_req_str(args: &Array<'_>, index: u32) -> Result<String> {
+    args.get::<Option<String>>(index)?
+        .flatten()
+        .ok_or_else(|| Error::from_status(Status::StringExpected))
 }
+
+#[inline(never)]
+fn arg_opt_bool(args: &Array<'_>, index: u32) -> Result<Option<bool>> {
+    Ok(args.get::<Option<bool>>(index)?.flatten())
+}
+
+#[inline(never)]
+fn arg_req_bool(args: &Array<'_>, index: u32) -> Result<bool> {
+    arg_opt_bool(args, index)?.ok_or_else(|| Error::from_status(Status::BooleanExpected))
+}
+
+#[inline(never)]
+fn arg_opt_f64(args: &Array<'_>, index: u32) -> Result<Option<f64>> {
+    Ok(args.get::<Option<f64>>(index)?.flatten())
+}
+
+#[inline(never)]
+fn arg_opt_strings(args: &Array<'_>, index: u32) -> Result<Option<Vec<String>>> {
+    Ok(args.get::<Option<Vec<String>>>(index)?.flatten())
+}
+
+#[inline(never)]
+fn arg_opt_object<'env>(args: &Array<'env>, index: u32) -> Result<Option<Object<'env>>> {
+    Ok(args.get::<Option<Object<'env>>>(index)?.flatten())
+}
+
+#[inline(never)]
+fn arg_req_object<'env>(args: &Array<'env>, index: u32) -> Result<Object<'env>> {
+    arg_opt_object(args, index)?.ok_or_else(|| Error::from_status(Status::ObjectExpected))
+}
+
+#[inline(never)]
+fn arg_req_array<'env>(args: &Array<'env>, index: u32) -> Result<Array<'env>> {
+    args.get::<Option<Array<'env>>>(index)?
+        .flatten()
+        .ok_or_else(|| Error::from_status(Status::ArrayExpected))
+}
+
+// ---------------------------------------------------------------------------
+// Native entry points
+// ---------------------------------------------------------------------------
+
+const OP_DETECT: u32 = 0;
+const OP_DETECT_FILE: u32 = 1;
+const OP_READ_IMAGE_INFO: u32 = 2;
+const OP_READ_IMAGE_INFO_FILE: u32 = 3;
+const OP_DECODE: u32 = 4;
+const OP_DECODE_FILE: u32 = 5;
+const OP_ENCODE: u32 = 6;
+const OP_COMPARE_IMAGES: u32 = 7;
+const OP_SSIM: u32 = 8;
+const OP_RESIZE: u32 = 9;
+const OP_CROP: u32 = 10;
+const OP_ALPHA_BOUNDS: u32 = 11;
+const OP_HASH_IMAGE: u32 = 12;
+const OP_HASH_DISTANCE: u32 = 13;
+const OP_FORMAT_SUPPORT: u32 = 14;
 
 /// The number of leading bytes that `detect` needs to give its final result
 /// for this input. The value can grow when more bytes are available. The
@@ -169,13 +207,169 @@ pub fn detect_prefix_len_sync(data: &[u8]) -> u32 {
     u32::try_from(anyfiles::image::detect_prefix_len(data)).unwrap_or(u32::MAX)
 }
 
-/// Identifies the image format of the file at `path`. Reads only the leading
-/// bytes that `detectPrefixLenSync` asks for.
-///
-/// Returns `null` when the format is not recognized.
+/// Dispatches all image operations through a single native entry point so
+/// `catch_unwind` and napi callback boilerplate are compiled once.
 #[napi(catch_unwind)]
-pub fn detect_file<'env>(env: &'env Env, is_async: bool, path: String) -> Result<Unknown<'env>> {
-    dispatch_job(env, is_async, Ok(Job::DetectFile(path)))
+pub fn invoke<'env>(
+    env: &'env Env,
+    op: u32,
+    is_async: bool,
+    args: Array<'env>,
+) -> Result<Unknown<'env>> {
+    match op {
+        OP_DETECT => {
+            let data = arg_req_bytes(&args, 0)?;
+            if is_async {
+                let len = anyfiles::image::detect_prefix_len(&data).min(data.len());
+                spawn_unknown(env, Job::Detect(data[..len].to_vec()))
+            } else {
+                resolve_job_output(
+                    env,
+                    Ok(Ok(JobOutput::Detect(anyfiles::image::detect(&data)))),
+                    "",
+                )
+            }
+        }
+        OP_DETECT_FILE => {
+            let path = arg_req_str(&args, 0)?;
+            dispatch_job(env, is_async, Ok(Job::DetectFile(path)))
+        }
+        OP_READ_IMAGE_INFO => {
+            let data = arg_req_bytes(&args, 0)?;
+            let formats = arg_opt_strings(&args, 1)?;
+            let options = sync_result(env, read_info_options(formats))?;
+            if is_async {
+                spawn_unknown(
+                    env,
+                    Job::ReadInfo {
+                        data: data.to_vec(),
+                        options,
+                    },
+                )
+            } else {
+                let output = Ok(anyfiles_image::read_info(&data, &options)
+                    .map(JobOutput::ReadInfo)
+                    .map_err(BindingError::from));
+                resolve_job_output(env, output, "")
+            }
+        }
+        OP_READ_IMAGE_INFO_FILE => {
+            let path = arg_req_str(&args, 0)?;
+            let formats = arg_opt_strings(&args, 1)?;
+            dispatch_job(
+                env,
+                is_async,
+                read_info_options(formats).map(|options| Job::ReadInfoFile { path, options }),
+            )
+        }
+        OP_DECODE => {
+            let data = arg_req_bytes(&args, 0)?;
+            let options = arg_opt_object(&args, 1)?;
+            let options = sync_result(env, parse_decode_options(options))?;
+            if is_async {
+                spawn_unknown(
+                    env,
+                    Job::Decode {
+                        data: data.to_vec(),
+                        options,
+                    },
+                )
+            } else {
+                let output = Ok(anyfiles_image::decode(&data, &options)
+                    .map(JobOutput::Decode)
+                    .map_err(BindingError::from));
+                resolve_job_output(env, output, "")
+            }
+        }
+        OP_DECODE_FILE => {
+            let path = arg_req_str(&args, 0)?;
+            let options = arg_opt_object(&args, 1)?;
+            dispatch_job(
+                env,
+                is_async,
+                parse_decode_options(options).map(|options| Job::DecodeFile { path, options }),
+            )
+        }
+        OP_ENCODE => {
+            let image = arg_req_object(&args, 0)?;
+            let options = arg_req_object(&args, 1)?;
+            dispatch_job(
+                env,
+                is_async,
+                EncodeJob::new(image, options).map(Job::Encode),
+            )
+        }
+        OP_COMPARE_IMAGES => {
+            let a = arg_req_object(&args, 0)?;
+            let b = arg_req_object(&args, 1)?;
+            let options = arg_opt_object(&args, 2)?;
+            dispatch_job(
+                env,
+                is_async,
+                CompareJob::new(a, b, options).map(Job::Compare),
+            )
+        }
+        OP_SSIM => {
+            let a = arg_req_object(&args, 0)?;
+            let b = arg_req_object(&args, 1)?;
+            let map = arg_opt_bool(&args, 2)?;
+            let decode = arg_opt_object(&args, 3)?;
+            dispatch_job(
+                env,
+                is_async,
+                SsimJob::new(a, b, map, decode).map(Job::Ssim),
+            )
+        }
+        OP_RESIZE => {
+            let image = arg_req_object(&args, 0)?;
+            let options = arg_req_object(&args, 1)?;
+            dispatch_job(
+                env,
+                is_async,
+                TransformJob::resize(image, options).map(Job::Transform),
+            )
+        }
+        OP_CROP => {
+            let image = arg_req_object(&args, 0)?;
+            let rect = arg_req_object(&args, 1)?;
+            let decode = arg_opt_object(&args, 2)?;
+            let output = arg_opt_object(&args, 3)?;
+            dispatch_job(
+                env,
+                is_async,
+                TransformJob::crop(image, rect, decode, output).map(Job::Transform),
+            )
+        }
+        OP_ALPHA_BOUNDS => {
+            let image = arg_req_object(&args, 0)?;
+            let min_alpha = arg_opt_f64(&args, 1)?;
+            let decode = arg_opt_object(&args, 2)?;
+            dispatch_job(
+                env,
+                is_async,
+                AlphaBoundsJob::new(image, min_alpha, decode).map(Job::AlphaBounds),
+            )
+        }
+        OP_HASH_IMAGE => {
+            let image = arg_req_object(&args, 0)?;
+            let hashes = arg_req_array(&args, 1)?;
+            let many = arg_req_bool(&args, 2)?;
+            let decode = arg_opt_object(&args, 3)?;
+            dispatch_job(
+                env,
+                is_async,
+                HashJob::new(image, hashes, many, decode).map(Job::Hash),
+            )
+        }
+        OP_HASH_DISTANCE => {
+            let a = arg_req_object(&args, 0)?;
+            let b = arg_req_object(&args, 1)?;
+            let distance = sync_result(env, hash_distance(a, b))?;
+            distance.into_unknown(env)
+        }
+        OP_FORMAT_SUPPORT => list_format_support().into_unknown(env),
+        _ => Err(Error::from_status(Status::InvalidArg)),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -674,8 +868,8 @@ fn decoded_image_to_js<'env>(
 /// Returns the operations that are available for each format as tab-separated
 /// lines `format\tmimeType\tflags` (1 = readInfo, 2 = decode, 4 = encode).
 /// `index.js` parses this once at load time into the `formatSupport` constant.
-#[napi(catch_unwind)]
-pub fn list_format_support() -> String {
+#[inline(never)]
+fn list_format_support() -> String {
     use std::fmt::Write;
     let mut out = String::new();
     for (index, &format) in ImageFormat::ALL.iter().enumerate() {
@@ -704,85 +898,6 @@ fn read_info_options(
     Ok(core)
 }
 
-/// Reads the header and the metadata of an encoded image.
-#[napi(catch_unwind)]
-pub fn read_image_info<'env>(
-    env: &'env Env,
-    is_async: bool,
-    data: &[u8],
-    formats: Option<Vec<String>>,
-) -> Result<Unknown<'env>> {
-    let options = sync_result(env, read_info_options(formats))?;
-    if is_async {
-        spawn(Job::ReadInfo {
-            data: data.to_vec(),
-            options,
-        })
-        .into_unknown(env)
-    } else {
-        let output = Ok(anyfiles_image::read_info(data, &options)
-            .map(JobOutput::ReadInfo)
-            .map_err(BindingError::from));
-        resolve_job_output(env, output, "")
-    }
-}
-
-/// Reads the header and the metadata of the image in the file at `path`.
-/// Reads only the byte ranges that it needs. For PNG, it stops at the first
-/// `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
-#[napi(catch_unwind)]
-pub fn read_image_info_file<'env>(
-    env: &'env Env,
-    is_async: bool,
-    path: String,
-    formats: Option<Vec<String>>,
-) -> Result<Unknown<'env>> {
-    dispatch_job(
-        env,
-        is_async,
-        read_info_options(formats).map(|options| Job::ReadInfoFile { path, options }),
-    )
-}
-
-/// Decodes an encoded image.
-#[napi(catch_unwind)]
-pub fn decode<'env>(
-    env: &'env Env,
-    is_async: bool,
-    data: &[u8],
-    options: Option<Object<'_>>,
-) -> Result<Unknown<'env>> {
-    let options = sync_result(env, parse_decode_options(options))?;
-    if is_async {
-        spawn(Job::Decode {
-            data: data.to_vec(),
-            options,
-        })
-        .into_unknown(env)
-    } else {
-        let output = Ok(anyfiles_image::decode(data, &options)
-            .map(JobOutput::Decode)
-            .map_err(BindingError::from));
-        resolve_job_output(env, output, "")
-    }
-}
-
-/// Decodes the image in the file at `path`. Reads the whole file only when
-/// the format has a decoder and is in `options.formats`.
-#[napi(catch_unwind)]
-pub fn decode_file<'env>(
-    env: &'env Env,
-    is_async: bool,
-    path: String,
-    options: Option<Object<'_>>,
-) -> Result<Unknown<'env>> {
-    dispatch_job(
-        env,
-        is_async,
-        parse_decode_options(options).map(|options| Job::DecodeFile { path, options }),
-    )
-}
-
 /// A job of `encode`.
 struct EncodeJob {
     image: RawImageHandle,
@@ -802,21 +917,6 @@ impl EncodeJob {
     fn run(&self) -> BindingResult<Vec<u8>> {
         Ok(anyfiles_image::encode(self.image.image()?, &self.options)?)
     }
-}
-
-/// Encodes a raw image in the format that `options.format` selects.
-#[napi(catch_unwind)]
-pub fn encode<'env>(
-    env: &'env Env,
-    is_async: bool,
-    image: Object<'_>,
-    options: Object<'_>,
-) -> Result<Unknown<'env>> {
-    dispatch_job(
-        env,
-        is_async,
-        EncodeJob::new(image, options).map(Job::Encode),
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -987,10 +1087,10 @@ impl<'env> ScopedTask<'env> for JobTask {
     }
 }
 
-/// Runs `job` on the thread pool.
+/// Runs `job` on the thread pool and returns the promise as `Unknown`.
 #[inline(never)]
-fn spawn(job: Job) -> AsyncTask<PanicSafe> {
-    async_task(JobTask { job })
+fn spawn_unknown<'env>(env: &'env Env, job: Job) -> Result<Unknown<'env>> {
+    async_task(JobTask { job }).into_unknown(env)
 }
 
 /// Runs `job` synchronously or on the thread pool depending on `is_async`.
@@ -1002,7 +1102,7 @@ fn dispatch_job<'env>(
 ) -> Result<Unknown<'env>> {
     let job = sync_result(env, job)?;
     if is_async {
-        spawn(job.into_owned()).into_unknown(env)
+        spawn_unknown(env, job.into_owned())
     } else {
         let output = job.run();
         resolve_job_output(env, output, job.path())
@@ -1243,22 +1343,6 @@ impl CompareJob {
     }
 }
 
-/// Compares two images that are raw images or encoded files.
-#[napi(catch_unwind)]
-pub fn compare_images<'env>(
-    env: &'env Env,
-    is_async: bool,
-    a: Object<'_>,
-    b: Object<'_>,
-    options: Option<Object<'_>>,
-) -> Result<Unknown<'env>> {
-    dispatch_job(
-        env,
-        is_async,
-        CompareJob::new(a, b, options).map(Job::Compare),
-    )
-}
-
 // ---------------------------------------------------------------------------
 // SSIM
 // ---------------------------------------------------------------------------
@@ -1312,26 +1396,6 @@ impl SsimJob {
             &self.options,
         )?)
     }
-}
-
-/// Calculates the structural similarity (SSIM) of two images.
-///
-/// Each input is a raw image or an encoded file. The images must have the
-/// same size, and each side must be 11 pixels or more.
-#[napi(catch_unwind)]
-pub fn ssim<'env>(
-    env: &'env Env,
-    is_async: bool,
-    a: Object<'_>,
-    b: Object<'_>,
-    map: Option<bool>,
-    decode: Option<Object<'_>>,
-) -> Result<Unknown<'env>> {
-    dispatch_job(
-        env,
-        is_async,
-        SsimJob::new(a, b, map, decode).map(Job::Ssim),
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1524,38 +1588,6 @@ impl TransformJob {
     }
 }
 
-/// Resizes an image that is a raw image or an encoded file.
-#[napi(catch_unwind)]
-pub fn resize<'env>(
-    env: &'env Env,
-    is_async: bool,
-    image: Object<'_>,
-    options: Object<'_>,
-) -> Result<Unknown<'env>> {
-    dispatch_job(
-        env,
-        is_async,
-        TransformJob::resize(image, options).map(Job::Transform),
-    )
-}
-
-/// Copies a rectangle of an image that is a raw image or an encoded file.
-#[napi(catch_unwind)]
-pub fn crop<'env>(
-    env: &'env Env,
-    is_async: bool,
-    image: Object<'_>,
-    rect: Object<'_>,
-    decode: Option<Object<'_>>,
-    output: Option<Object<'_>>,
-) -> Result<Unknown<'env>> {
-    dispatch_job(
-        env,
-        is_async,
-        TransformJob::crop(image, rect, decode, output).map(Job::Transform),
-    )
-}
-
 /// A job of `alphaBounds`.
 struct AlphaBoundsJob {
     input: InputHandle,
@@ -1586,23 +1618,6 @@ impl AlphaBoundsJob {
         let loaded = self.input.core()?.load(&self.decode)?;
         Ok(anyfiles_image::alpha_bounds(loaded.image(), self.min_alpha))
     }
-}
-
-/// Returns the smallest rectangle that contains every pixel whose alpha is
-/// `minAlpha` or more. Returns `null` when there is no such pixel.
-#[napi(catch_unwind)]
-pub fn alpha_bounds<'env>(
-    env: &'env Env,
-    is_async: bool,
-    image: Object<'_>,
-    min_alpha: Option<f64>,
-    decode: Option<Object<'_>>,
-) -> Result<Unknown<'env>> {
-    dispatch_job(
-        env,
-        is_async,
-        AlphaBoundsJob::new(image, min_alpha, decode).map(Job::AlphaBounds),
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1746,38 +1761,14 @@ fn hash_result_to_js<'env>(
     Ok(array.coerce_to_object()?.to_unknown())
 }
 
-/// Computes the perceptual hash of an image with the algorithm of
-/// imagehash, or several hashes with `hashes`. The input is a raw image or
-/// an encoded file.
-#[napi(catch_unwind)]
-pub fn hash_image<'env>(
-    env: &'env Env,
-    is_async: bool,
-    image: Object<'_>,
-    hashes: Array<'_>,
-    many: bool,
-    decode: Option<Object<'_>>,
-) -> Result<Unknown<'env>> {
-    dispatch_job(
-        env,
-        is_async,
-        HashJob::new(image, hashes, many, decode).map(Job::Hash),
-    )
-}
-
-/// Returns the number of bits that differ between two hashes. Each hash is
-/// an `ImageHash` or its hexadecimal form.
-#[napi(catch_unwind)]
-pub fn hash_distance_sync(env: Env, a: Object<'_>, b: Object<'_>) -> Result<u32> {
-    let run = || -> BindingResult<u32> {
-        Ok(match (parse_hash_input(a)?, parse_hash_input(b)?) {
-            (ParsedHashInput::Hash(a), ParsedHashInput::Hash(b)) => a.distance(&b)?,
-            (ParsedHashInput::Hex(a), ParsedHashInput::Hex(b)) => {
-                anyfiles_image::hash::hex_distance(&a, &b)?
-            }
-            (ParsedHashInput::Hex(a), ParsedHashInput::Hash(b)) => b.distance_to_hex(&a)?,
-            (ParsedHashInput::Hash(a), ParsedHashInput::Hex(b)) => a.distance_to_hex(&b)?,
-        })
-    };
-    sync_result(&env, run())
+#[inline(never)]
+fn hash_distance(a: Object<'_>, b: Object<'_>) -> BindingResult<u32> {
+    Ok(match (parse_hash_input(a)?, parse_hash_input(b)?) {
+        (ParsedHashInput::Hash(a), ParsedHashInput::Hash(b)) => a.distance(&b)?,
+        (ParsedHashInput::Hex(a), ParsedHashInput::Hex(b)) => {
+            anyfiles_image::hash::hex_distance(&a, &b)?
+        }
+        (ParsedHashInput::Hex(a), ParsedHashInput::Hash(b)) => b.distance_to_hex(&a)?,
+        (ParsedHashInput::Hash(a), ParsedHashInput::Hex(b)) => a.distance_to_hex(&b)?,
+    })
 }

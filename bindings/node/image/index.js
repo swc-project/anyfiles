@@ -342,18 +342,27 @@ const checkHashes = (args) => {
   args[1] = normalizeHash('b', args[1])
 }
 
-const call = (fn, isAsync) => (...args) => fn(isAsync, ...args)
+const OP_DETECT = 0
+const OP_DETECT_FILE = 1
+const OP_READ_IMAGE_INFO = 2
+const OP_READ_IMAGE_INFO_FILE = 3
+const OP_DECODE = 4
+const OP_DECODE_FILE = 5
+const OP_ENCODE = 6
+const OP_COMPARE_IMAGES = 7
+const OP_SSIM = 8
+const OP_RESIZE = 9
+const OP_CROP = 10
+const OP_ALPHA_BOUNDS = 11
+const OP_HASH_IMAGE = 12
+const OP_HASH_DISTANCE = 13
+const OP_FORMAT_SUPPORT = 14
 
-module.exports.detect = wrap(call(binding.detect, true), true, checkData)
-module.exports.detectSync = wrap(call(binding.detect, false), false, checkData)
-module.exports.detectFile = wrap(call(binding.detectFile, true), true, checkPath)
-module.exports.detectFileSync = wrap(call(binding.detectFile, false), false, checkPath)
-module.exports.detectPrefixLenSync = wrap(binding.detectPrefixLenSync, false, checkData)
-module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, call(binding.detect, false))
-module.exports.supportedFormats = wrap(binding.supportedFormats, false)
-module.exports.formatSupport = Object.freeze(
+const call = (op, isAsync) => (...args) => binding.invoke(op, isAsync, args)
+
+const formatSupport = Object.freeze(
   binding
-    .listFormatSupport()
+    .invoke(OP_FORMAT_SUPPORT, false, [])
     .split('\n')
     .map((line) => {
       const [format, mimeType, flags] = line.split('\t')
@@ -368,26 +377,35 @@ module.exports.formatSupport = Object.freeze(
     }),
 )
 
-module.exports.readImageInfo = wrap(call(binding.readImageInfo, true), true, checkReadInfo)
-module.exports.readImageInfoSync = wrap(call(binding.readImageInfo, false), false, checkReadInfo)
-module.exports.readImageInfoFile = wrap(call(binding.readImageInfoFile, true), true, checkReadInfoFile)
-module.exports.readImageInfoFileSync = wrap(call(binding.readImageInfoFile, false), false, checkReadInfoFile)
-module.exports.decode = wrap(call(binding.decode, true), true, checkDecode)
-module.exports.decodeSync = wrap(call(binding.decode, false), false, checkDecode)
-module.exports.decodeFile = wrap(call(binding.decodeFile, true), true, checkDecodeFile)
-module.exports.decodeFileSync = wrap(call(binding.decodeFile, false), false, checkDecodeFile)
-module.exports.encode = wrap(call(binding.encode, true), true, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
-module.exports.encodeSync = wrap(call(binding.encode, false), false, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
-module.exports.compareImages = wrap(call(binding.compareImages, true), true, checkCompare)
-module.exports.compareImagesSync = wrap(call(binding.compareImages, false), false, checkCompare)
-module.exports.ssim = wrap(call(binding.ssim, true), true, checkSsim)
-module.exports.ssimSync = wrap(call(binding.ssim, false), false, checkSsim)
-module.exports.resize = wrap(call(binding.resize, true), true, checkResize)
-module.exports.resizeSync = wrap(call(binding.resize, false), false, checkResize)
-module.exports.crop = wrap(call(binding.crop, true), true, checkCrop)
-module.exports.cropSync = wrap(call(binding.crop, false), false, checkCrop)
-module.exports.alphaBounds = wrap(call(binding.alphaBounds, true), true, checkAlphaBounds)
-module.exports.alphaBoundsSync = wrap(call(binding.alphaBounds, false), false, checkAlphaBounds)
-module.exports.hashImage = wrap(call(binding.hashImage, true), true, checkHashImage)
-module.exports.hashImageSync = wrap(call(binding.hashImage, false), false, checkHashImage)
-module.exports.hashDistanceSync = wrap(binding.hashDistanceSync, false, checkHashes)
+module.exports.detect = wrap(call(OP_DETECT, true), true, checkData)
+module.exports.detectSync = wrap(call(OP_DETECT, false), false, checkData)
+module.exports.detectFile = wrap(call(OP_DETECT_FILE, true), true, checkPath)
+module.exports.detectFileSync = wrap(call(OP_DETECT_FILE, false), false, checkPath)
+module.exports.detectPrefixLenSync = wrap(binding.detectPrefixLenSync, false, checkData)
+module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, call(OP_DETECT, false))
+module.exports.supportedFormats = wrap(() => formatSupport.map((entry) => entry.format), false)
+module.exports.formatSupport = formatSupport
+
+module.exports.readImageInfo = wrap(call(OP_READ_IMAGE_INFO, true), true, checkReadInfo)
+module.exports.readImageInfoSync = wrap(call(OP_READ_IMAGE_INFO, false), false, checkReadInfo)
+module.exports.readImageInfoFile = wrap(call(OP_READ_IMAGE_INFO_FILE, true), true, checkReadInfoFile)
+module.exports.readImageInfoFileSync = wrap(call(OP_READ_IMAGE_INFO_FILE, false), false, checkReadInfoFile)
+module.exports.decode = wrap(call(OP_DECODE, true), true, checkDecode)
+module.exports.decodeSync = wrap(call(OP_DECODE, false), false, checkDecode)
+module.exports.decodeFile = wrap(call(OP_DECODE_FILE, true), true, checkDecodeFile)
+module.exports.decodeFileSync = wrap(call(OP_DECODE_FILE, false), false, checkDecodeFile)
+module.exports.encode = wrap(call(OP_ENCODE, true), true, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
+module.exports.encodeSync = wrap(call(OP_ENCODE, false), false, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
+module.exports.compareImages = wrap(call(OP_COMPARE_IMAGES, true), true, checkCompare)
+module.exports.compareImagesSync = wrap(call(OP_COMPARE_IMAGES, false), false, checkCompare)
+module.exports.ssim = wrap(call(OP_SSIM, true), true, checkSsim)
+module.exports.ssimSync = wrap(call(OP_SSIM, false), false, checkSsim)
+module.exports.resize = wrap(call(OP_RESIZE, true), true, checkResize)
+module.exports.resizeSync = wrap(call(OP_RESIZE, false), false, checkResize)
+module.exports.crop = wrap(call(OP_CROP, true), true, checkCrop)
+module.exports.cropSync = wrap(call(OP_CROP, false), false, checkCrop)
+module.exports.alphaBounds = wrap(call(OP_ALPHA_BOUNDS, true), true, checkAlphaBounds)
+module.exports.alphaBoundsSync = wrap(call(OP_ALPHA_BOUNDS, false), false, checkAlphaBounds)
+module.exports.hashImage = wrap(call(OP_HASH_IMAGE, true), true, checkHashImage)
+module.exports.hashImageSync = wrap(call(OP_HASH_IMAGE, false), false, checkHashImage)
+module.exports.hashDistanceSync = wrap(call(OP_HASH_DISTANCE, false), false, checkHashes)

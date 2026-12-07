@@ -10,93 +10,14 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 /**
- * Returns the smallest rectangle that contains every pixel whose alpha is
- * `minAlpha` or more. Returns `null` when there is no such pixel.
- */
-export declare function alphaBounds(isAsync: boolean, image: object, minAlpha?: number | undefined | null, decode?: object | undefined | null): unknown
-
-/** Compares two images that are raw images or encoded files. */
-export declare function compareImages(isAsync: boolean, a: object, b: object, options?: object | undefined | null): unknown
-
-/** Copies a rectangle of an image that is a raw image or an encoded file. */
-export declare function crop(isAsync: boolean, image: object, rect: object, decode?: object | undefined | null, output?: object | undefined | null): unknown
-
-/** Decodes an encoded image. */
-export declare function decode(isAsync: boolean, data: Uint8Array, options?: object | undefined | null): unknown
-
-/**
- * Decodes the image in the file at `path`. Reads the whole file only when
- * the format has a decoder and is in `options.formats`.
- */
-export declare function decodeFile(isAsync: boolean, path: string, options?: object | undefined | null): unknown
-
-/**
- * Identifies the image format of `data` from its leading bytes.
- *
- * When `is_async` is `true`, runs on the thread pool and copies only the
- * leading bytes that `detectPrefixLenSync` asks for. Returns `null` when the
- * format is not recognized.
- */
-export declare function detect(isAsync: boolean, data: Uint8Array): unknown
-
-/**
- * Identifies the image format of the file at `path`. Reads only the leading
- * bytes that `detectPrefixLenSync` asks for.
- *
- * Returns `null` when the format is not recognized.
- */
-export declare function detectFile(isAsync: boolean, path: string): unknown
-
-/**
  * The number of leading bytes that `detect` needs to give its final result
  * for this input. The value can grow when more bytes are available. The
  * maximum value is 16 MiB.
  */
 export declare function detectPrefixLenSync(data: Uint8Array): number
 
-/** Encodes a raw image in the format that `options.format` selects. */
-export declare function encode(isAsync: boolean, image: object, options: object): unknown
-
 /**
- * Returns the number of bits that differ between two hashes. Each hash is
- * an `ImageHash` or its hexadecimal form.
+ * Dispatches all image operations through a single native entry point so
+ * `catch_unwind` and napi callback boilerplate are compiled once.
  */
-export declare function hashDistanceSync(a: object, b: object): number
-
-/**
- * Computes the perceptual hash of an image with the algorithm of
- * imagehash, or several hashes with `hashes`. The input is a raw image or
- * an encoded file.
- */
-export declare function hashImage(isAsync: boolean, image: object, hashes: unknown[], many: boolean, decode?: object | undefined | null): unknown
-
-/**
- * Returns the operations that are available for each format as tab-separated
- * lines `format\tmimeType\tflags` (1 = readInfo, 2 = decode, 4 = encode).
- * `index.js` parses this once at load time into the `formatSupport` constant.
- */
-export declare function listFormatSupport(): string
-
-/** Reads the header and the metadata of an encoded image. */
-export declare function readImageInfo(isAsync: boolean, data: Uint8Array, formats?: Array<string> | undefined | null): unknown
-
-/**
- * Reads the header and the metadata of the image in the file at `path`.
- * Reads only the byte ranges that it needs. For PNG, it stops at the first
- * `IDAT` chunk. For JPEG, it stops at the end of the first `SOS` header.
- */
-export declare function readImageInfoFile(isAsync: boolean, path: string, formats?: Array<string> | undefined | null): unknown
-
-/** Resizes an image that is a raw image or an encoded file. */
-export declare function resize(isAsync: boolean, image: object, options: object): unknown
-
-/**
- * Calculates the structural similarity (SSIM) of two images.
- *
- * Each input is a raw image or an encoded file. The images must have the
- * same size, and each side must be 11 pixels or more.
- */
-export declare function ssim(isAsync: boolean, a: object, b: object, map?: boolean | undefined | null, decode?: object | undefined | null): unknown
-
-/** Returns the identifiers of every format that `detect` can return. */
-export declare function supportedFormats(): Array<string>
+export declare function invoke(op: number, isAsync: boolean, args: unknown[]): unknown
