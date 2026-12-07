@@ -638,23 +638,36 @@ fn pack_auto(rgba: &[u8], width: usize) -> Packed<'_> {
         );
     }
 
-    // Try a palette of 256 colors or fewer.
+    // Try a palette of 256 colors or fewer. `colors` has the colors in the
+    // order of their first pixel. `lookup` has the colors and their indices,
+    // sorted by color, for a binary search. A search takes at most 9 steps,
+    // and it needs much less code than a hash map. Most images have runs of
+    // pixels of the same color, so the color of the previous pixel is
+    // checked first.
     let mut colors: Vec<u32> = Vec::new();
-    let mut lookup = std::collections::HashMap::new();
+    let mut lookup: Vec<(u32, u8)> = Vec::new();
+    let mut previous: Option<(u32, u8)> = None;
     let mut indices = Vec::with_capacity(rgba.len() / 4);
     let mut fits = true;
     for pixel in rgba.as_chunks::<4>().0.iter() {
         let key = u32::from_be_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
-        let index = match lookup.get(&key) {
-            Some(&index) => index,
-            None => {
-                if colors.len() == 256 {
-                    fits = false;
-                    break;
-                }
-                let index = colors.len() as u8;
-                colors.push(key);
-                lookup.insert(key, index);
+        let index = match previous {
+            Some((color, index)) if color == key => index,
+            _ => {
+                let index = match lookup.binary_search_by_key(&key, |&(color, _)| color) {
+                    Ok(found) => lookup[found].1,
+                    Err(position) => {
+                        if colors.len() == 256 {
+                            fits = false;
+                            break;
+                        }
+                        let index = colors.len() as u8;
+                        colors.push(key);
+                        lookup.insert(position, (key, index));
+                        index
+                    }
+                };
+                previous = Some((key, index));
                 index
             }
         };
