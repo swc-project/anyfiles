@@ -418,6 +418,29 @@ object_from_js! {
 // Objects to JavaScript
 // ---------------------------------------------------------------------------
 
+/// A JavaScript value that the binding made in the current call. Its
+/// conversion returns the value. Unlike a napi-rs `Buffer`, it holds no
+/// reference to the value, so it needs no N-API calls to make, convert, or
+/// drop. The value is valid only until the current call returns, so return
+/// it from the same call.
+pub struct MadeValue(sys::napi_value);
+
+impl TypeName for MadeValue {
+    fn type_name() -> &'static str {
+        "unknown"
+    }
+
+    fn value_type() -> ValueType {
+        ValueType::Unknown
+    }
+}
+
+impl ToNapiValue for MadeValue {
+    unsafe fn to_napi_value(_env: sys::napi_env, value: Self) -> Result<sys::napi_value> {
+        Ok(value.0)
+    }
+}
+
 /// The largest number of properties that [`create_object`] sets.
 const MAX_PROPERTIES: usize = 16;
 
@@ -1046,15 +1069,16 @@ pub struct RawImage {
     /// The pixel format.
     pub pixel_format: &'static str,
     /// The pixel data.
-    pub data: Buffer,
+    #[napi(ts_type = "Buffer")]
+    pub data: MadeValue,
 }
 
 /// Copies bytes into a Buffer that JavaScript owns. A Buffer that wraps the
 /// Rust memory (an external buffer) cannot be transferred to a worker, and V8
 /// does not count its memory, so a loop of synchronous calls kept the memory
 /// until the event loop ran.
-fn js_buffer(env: &Env, data: &[u8]) -> Result<Buffer> {
-    BufferSlice::copy_from(env, data)?.into_buffer(env)
+fn js_buffer(env: &Env, data: &[u8]) -> Result<MadeValue> {
+    Ok(MadeValue(BufferSlice::copy_from(env, data)?.raw()))
 }
 
 impl RawImage {
@@ -1162,7 +1186,8 @@ pub struct DecodedImage {
     /// The pixel format.
     pub pixel_format: &'static str,
     /// The pixel data.
-    pub data: Buffer,
+    #[napi(ts_type = "Buffer")]
+    pub data: MadeValue,
     /// The metadata of the file.
     pub info: ImageInfo,
 }
@@ -1336,8 +1361,8 @@ pub fn decode_file(
 }
 
 /// Encodes a raw image in the format that `options.format` selects.
-#[napi(catch_unwind)]
-pub fn encode_sync(env: Env, image: RawImageInput, options: EncodeOptions) -> Result<Buffer> {
+#[napi(catch_unwind, ts_return_type = "Buffer")]
+pub fn encode_sync(env: Env, image: RawImageInput, options: EncodeOptions) -> Result<MadeValue> {
     let result = EncodeJob::new(image, options).and_then(|job| job.run());
     js_buffer(&env, &sync_result(&env, result)?)
 }
@@ -1485,36 +1510,17 @@ struct JobTask {
     job: Job,
 }
 
-/// A JavaScript value that [`JobTask::resolve`] made. Each kind of output
-/// is converted in its own branch, so the task needs no type with a variant
-/// for each kind of output, and the value is not moved and converted again.
-struct TaskValue(sys::napi_value);
-
-impl TypeName for TaskValue {
-    fn type_name() -> &'static str {
-        "unknown"
-    }
-
-    fn value_type() -> ValueType {
-        ValueType::Unknown
-    }
-}
-
-impl ToNapiValue for TaskValue {
-    unsafe fn to_napi_value(_env: sys::napi_env, value: Self) -> Result<sys::napi_value> {
-        Ok(value.0)
-    }
-}
-
-/// Converts `value` to a JavaScript value.
-fn js_value<T: ToNapiValue>(env: &Env, value: T) -> Result<TaskValue> {
+/// Converts `value` to a JavaScript value. [`JobTask::resolve`] converts
+/// each kind of output in its own branch, so the task needs no type with a
+/// variant for each kind of output.
+fn js_value<T: ToNapiValue>(env: &Env, value: T) -> Result<MadeValue> {
     // SAFETY: `env` is the environment of the current call.
-    unsafe { T::to_napi_value(env.raw(), value) }.map(TaskValue)
+    unsafe { T::to_napi_value(env.raw(), value) }.map(MadeValue)
 }
 
 impl Task for JobTask {
     type Output = io::Result<BindingResult<JobOutput>>;
-    type JsValue = TaskValue;
+    type JsValue = MadeValue;
 
     fn compute(&mut self) -> Result<Self::Output> {
         Ok(self.job.run())
@@ -1762,7 +1768,8 @@ pub struct CompareResult {
     /// The diff image when `diff` is 'raw'.
     pub diff_image: Option<RawImage>,
     /// The encoded diff image when `diff` is encode options.
-    pub diff_encoded: Option<Buffer>,
+    #[napi(ts_type = "Buffer")]
+    pub diff_encoded: Option<MadeValue>,
     /// The decoded pixels of input a when `decoded` is true and input a is an encoded file.
     pub decoded_a: Option<RawImage>,
     /// The decoded pixels of input b when `decoded` is true and input b is an encoded file.
@@ -2016,7 +2023,7 @@ fn integer_message(option: &str, value: f64, min: u32, max: u32) -> String {
 
 /// An image that `resize` or `crop` returns: a raw image, or an encoded file
 /// when `output` is encode options.
-type ImageResult = Either<RawImage, Buffer>;
+type ImageResult = Either<RawImage, MadeValue>;
 
 fn image_result(env: &Env, output: OutputImage) -> Result<ImageResult> {
     Ok(match output {
