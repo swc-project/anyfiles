@@ -1,4 +1,4 @@
-// The public type definitions of @swc/anyformat-office. See index.js.
+// The public type definitions of @swc/anyfiles-office. See index.js.
 
 import type { ReadableStream } from 'node:stream/web'
 

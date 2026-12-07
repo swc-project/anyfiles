@@ -1,11 +1,11 @@
-// @swc/anyformat-audio against music-metadata.
+// @swc/anyfiles-audio against music-metadata.
 //
 // The results go to apps/docs/docs/guide/node/migrate-from-music-metadata.mdx.
 
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { readAudioInfoFile } from '@swc/anyformat-audio'
+import { readAudioInfoFile } from '@swc/anyfiles-audio'
 import { parseFile } from 'music-metadata'
 
 import { inputPath, median, report, versions } from './measure.mjs'
@@ -57,7 +57,7 @@ async function measureAll(mode) {
   return Object.fromEntries(Object.entries(results).map(([name, values]) => [name, median(values)]))
 }
 
-versions('@swc/anyformat-audio', 'music-metadata')
+versions('@swc/anyfiles-audio', 'music-metadata')
 console.log(`${FILES.length} files`)
 report('Sequential', await measureAll(sequential), 'µs')
 report('Concurrent', await measureAll(concurrent), 'µs')

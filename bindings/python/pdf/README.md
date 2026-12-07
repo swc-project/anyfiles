@@ -1,6 +1,6 @@
-# anyformat-pdf
+# anyfiles-pdf
 
-PDF page operations for Python, written in Rust. `anyformat-pdf` merges,
+PDF page operations for Python, written in Rust. `anyfiles-pdf` merges,
 splits, selects, removes, reorders, duplicates, and rotates the pages of PDF
 files, and reads the page count, the page boxes, and the page rotations. It
 also checks if a file is a PDF file and reads the PDF version from the file
@@ -21,7 +21,7 @@ The package has no Python dependencies.
 ## Install
 
 ```sh
-pip install anyformat-pdf
+pip install anyfiles-pdf
 ```
 
 ## Merge files
@@ -29,18 +29,18 @@ pip install anyformat-pdf
 ```python
 from pathlib import Path
 
-import anyformat_pdf
+import anyfiles_pdf
 
-Path("merged.pdf").write_bytes(anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
+Path("merged.pdf").write_bytes(anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
 ```
 
 The inputs can be paths or bytes. To copy only some pages of an input, or
 to add a bookmark for it, pass a `PdfPart`:
 
 ```python
-from anyformat_pdf import PdfPart
+from anyfiles_pdf import PdfPart
 
-out = anyformat_pdf.merge_pdfs([
+out = anyfiles_pdf.merge_pdfs([
     PdfPart("a.pdf", pages=slice(0, 3), outline="Chapter 1"),
     PdfPart("b.pdf", outline="Chapter 2"),
 ])
@@ -51,31 +51,31 @@ out = anyformat_pdf.merge_pdfs([
 Page indices are 0-based, and a negative index counts from the end.
 
 ```python
-import anyformat_pdf
+import anyfiles_pdf
 
 # Pages 1 to 3 and the last page, with all document data.
-out = anyformat_pdf.select_pages("in.pdf", [slice(0, 3), -1])
+out = anyfiles_pdf.select_pages("in.pdf", [slice(0, 3), -1])
 
 # The same pages, from text that a person typed.
-n = anyformat_pdf.read_pdf_info("in.pdf").page_count
-out = anyformat_pdf.select_pages("in.pdf", anyformat_pdf.parse_page_ranges("1-3, z", page_count=n))
+n = anyfiles_pdf.read_pdf_info("in.pdf").page_count
+out = anyfiles_pdf.select_pages("in.pdf", anyfiles_pdf.parse_page_ranges("1-3, z", page_count=n))
 
 # Remove the last page.
-out = anyformat_pdf.remove_pages("in.pdf", -1)
+out = anyfiles_pdf.remove_pages("in.pdf", -1)
 
 # One file for each page.
-files = anyformat_pdf.split_pdf("in.pdf")
+files = anyfiles_pdf.split_pdf("in.pdf")
 
 # Rotate all pages by 90 degrees clockwise.
-out = anyformat_pdf.rotate_pages("in.pdf", 90)
+out = anyfiles_pdf.rotate_pages("in.pdf", 90)
 ```
 
 ## Read the pages
 
 ```python
-import anyformat_pdf
+import anyfiles_pdf
 
-info = anyformat_pdf.read_pdf_info("paper.pdf")
+info = anyfiles_pdf.read_pdf_info("paper.pdf")
 info.page_count  # => 12
 info.pages[0].width  # => 612.0
 info.pages[0].rotation  # => 0
@@ -84,12 +84,12 @@ info.pages[0].rotation  # => 0
 ## Check a file
 
 ```python
-import anyformat_pdf
+import anyfiles_pdf
 
-anyformat_pdf.is_pdf_file("paper.pdf")
+anyfiles_pdf.is_pdf_file("paper.pdf")
 # => True
 
-anyformat_pdf.detect_version_file("paper.pdf")
+anyfiles_pdf.detect_version_file("paper.pdf")
 # => '1.7'
 ```
 
@@ -113,15 +113,15 @@ PyPI has wheels for Linux (x86_64 and aarch64, glibc and musl), macOS (x86_64
 and arm64), and Windows (x64 and arm64). On other platforms, pip builds the
 package from the source distribution, which needs a Rust toolchain.
 
-## Other anyformat packages
+## Other anyfiles packages
 
-anyformat processes the file formats of the web. To identify a file of any
-family, use [`anyformat-core`](https://pypi.org/project/anyformat-core/). The
-other families are [`anyformat-image`](https://pypi.org/project/anyformat-image/),
-[`anyformat-audio`](https://pypi.org/project/anyformat-audio/),
-[`anyformat-video`](https://pypi.org/project/anyformat-video/),
-[`anyformat-font`](https://pypi.org/project/anyformat-font/), and
-[`anyformat-office`](https://pypi.org/project/anyformat-office/).
+anyfiles processes the file formats of the web. To identify a file of any
+family, use [`anyfiles-core`](https://pypi.org/project/anyfiles-core/). The
+other families are [`anyfiles-image`](https://pypi.org/project/anyfiles-image/),
+[`anyfiles-audio`](https://pypi.org/project/anyfiles-audio/),
+[`anyfiles-video`](https://pypi.org/project/anyfiles-video/),
+[`anyfiles-font`](https://pypi.org/project/anyfiles-font/), and
+[`anyfiles-office`](https://pypi.org/project/anyfiles-office/).
 
 ## License
 

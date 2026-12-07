@@ -1,14 +1,14 @@
-//! Node.js binding for the audio family of `anyformat`.
+//! Node.js binding for the audio family of `anyfiles`.
 
 #![deny(clippy::all)]
 
 use std::collections::BTreeMap;
 use std::io;
 
-use anyformat::audio::AudioFormat;
-use anyformat::source::errno_name;
-use anyformat_audio::{AudioError, DurationMode, FormatDetails, PictureMode, TagKey};
-use anyformat_napi::{PanicSafe, async_task};
+use anyfiles::audio::AudioFormat;
+use anyfiles::source::errno_name;
+use anyfiles_audio::{AudioError, DurationMode, FormatDetails, PictureMode, TagKey};
+use anyfiles_napi::{PanicSafe, async_task};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -35,7 +35,7 @@ impl From<AudioFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind)]
 pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat::audio::detect(data).map(DetectedFormat::from)
+    anyfiles::audio::detect(data).map(DetectedFormat::from)
 }
 
 pub struct DetectTask {
@@ -47,7 +47,7 @@ impl Task for DetectTask {
     type JsValue = Option<DetectedFormat>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat::audio::detect(&self.prefix))
+        Ok(anyfiles::audio::detect(&self.prefix))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -62,7 +62,7 @@ impl Task for DetectTask {
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
 pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe> {
-    let len = anyformat::audio::detect_prefix_len(data).min(data.len());
+    let len = anyfiles::audio::detect_prefix_len(data).min(data.len());
     async_task(DetectTask {
         prefix: data[..len].to_vec(),
     })
@@ -83,7 +83,7 @@ pub fn supported_formats() -> Vec<&'static str> {
 /// maximum value is 16 MiB.
 #[napi(catch_unwind)]
 pub fn detect_prefix_len_sync(data: &[u8]) -> u32 {
-    u32::try_from(anyformat::audio::detect_prefix_len(data)).unwrap_or(u32::MAX)
+    u32::try_from(anyfiles::audio::detect_prefix_len(data)).unwrap_or(u32::MAX)
 }
 
 /// Makes a JavaScript `Error` for an I/O error on the file at `path`. The
@@ -110,7 +110,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind)]
 pub fn detect_file_sync(env: Env, path: String) -> Result<Option<DetectedFormat>> {
-    anyformat::audio::detect_file(&path)
+    anyfiles::audio::detect_file(&path)
         .map(|format| format.map(DetectedFormat::from))
         .map_err(|error| io_error(&env, error, &path))
 }
@@ -124,7 +124,7 @@ impl Task for DetectFileTask {
     type JsValue = Option<DetectedFormat>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat::audio::detect_file(&self.path))
+        Ok(anyfiles::audio::detect_file(&self.path))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -243,8 +243,8 @@ pub struct ReadAudioInfoOptions {
 }
 
 impl ReadAudioInfoOptions {
-    fn to_core(options: Option<Self>) -> BindingResult<anyformat_audio::ReadInfoOptions> {
-        let mut core = anyformat_audio::ReadInfoOptions::default();
+    fn to_core(options: Option<Self>) -> BindingResult<anyfiles_audio::ReadInfoOptions> {
+        let mut core = anyfiles_audio::ReadInfoOptions::default();
         let Some(options) = options else {
             return Ok(core);
         };
@@ -322,8 +322,8 @@ pub struct CommonTags {
     pub encoder: Option<String>,
 }
 
-impl From<anyformat_audio::CommonTags> for CommonTags {
-    fn from(tags: anyformat_audio::CommonTags) -> Self {
+impl From<anyfiles_audio::CommonTags> for CommonTags {
+    fn from(tags: anyfiles_audio::CommonTags) -> Self {
         Self {
             title: tags.title,
             artist: tags.artist,
@@ -413,7 +413,7 @@ fn js_buffer(env: &Env, data: &[u8]) -> Result<Buffer> {
 }
 
 impl AudioInfo {
-    fn from_core(env: &Env, info: anyformat_audio::AudioInfo) -> Result<Self> {
+    fn from_core(env: &Env, info: anyfiles_audio::AudioInfo) -> Result<Self> {
         let common = info.common().into();
         let pictures = info
             .pictures
@@ -501,7 +501,7 @@ pub fn list_format_support() -> Vec<FormatSupport> {
     AudioFormat::ALL
         .iter()
         .map(|&format| {
-            let support = anyformat_audio::format_support(format);
+            let support = anyfiles_audio::format_support(format);
             FormatSupport {
                 format: format.as_str().to_owned(),
                 mime_type: format.mime_type().to_owned(),
@@ -514,7 +514,7 @@ pub fn list_format_support() -> Vec<FormatSupport> {
 
 /// The default value of `maxTagBytes`: 64 MiB.
 #[napi]
-pub const DEFAULT_MAX_TAG_BYTES: u32 = anyformat_audio::DEFAULT_MAX_TAG_BYTES as u32;
+pub const DEFAULT_MAX_TAG_BYTES: u32 = anyfiles_audio::DEFAULT_MAX_TAG_BYTES as u32;
 
 // ---------------------------------------------------------------------------
 // Read info
@@ -538,22 +538,22 @@ pub fn read_audio_info_sync(
     let options = sync_result(&env, ReadAudioInfoOptions::to_core(options))?;
     let info = sync_result(
         &env,
-        anyformat_audio::read_info(data, &options).map_err(BindingError::from),
+        anyfiles_audio::read_info(data, &options).map_err(BindingError::from),
     )?;
     AudioInfo::from_core(&env, info)
 }
 
 pub struct ReadAudioInfoTask {
     data: Vec<u8>,
-    options: anyformat_audio::ReadInfoOptions,
+    options: anyfiles_audio::ReadInfoOptions,
 }
 
 impl Task for ReadAudioInfoTask {
-    type Output = std::result::Result<anyformat_audio::AudioInfo, AudioError>;
+    type Output = std::result::Result<anyfiles_audio::AudioInfo, AudioError>;
     type JsValue = AudioInfo;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat_audio::read_info(&self.data, &self.options))
+        Ok(anyfiles_audio::read_info(&self.data, &self.options))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -595,7 +595,7 @@ pub fn read_audio_info_file_sync(
     options: Option<ReadAudioInfoOptions>,
 ) -> Result<AudioInfo> {
     let options = sync_result(&env, ReadAudioInfoOptions::to_core(options))?;
-    match anyformat_audio::read_info_file(&path, &options) {
+    match anyfiles_audio::read_info_file(&path, &options) {
         Ok(result) => {
             let info = sync_result(&env, result.map_err(BindingError::from))?;
             AudioInfo::from_core(&env, info)
@@ -606,15 +606,15 @@ pub fn read_audio_info_file_sync(
 
 pub struct ReadAudioInfoFileTask {
     path: String,
-    options: anyformat_audio::ReadInfoOptions,
+    options: anyfiles_audio::ReadInfoOptions,
 }
 
 impl Task for ReadAudioInfoFileTask {
-    type Output = io::Result<std::result::Result<anyformat_audio::AudioInfo, AudioError>>;
+    type Output = io::Result<std::result::Result<anyfiles_audio::AudioInfo, AudioError>>;
     type JsValue = AudioInfo;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat_audio::read_info_file(&self.path, &self.options))
+        Ok(anyfiles_audio::read_info_file(&self.path, &self.options))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {

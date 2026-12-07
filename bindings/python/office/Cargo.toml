@@ -1,6 +1,6 @@
 [package]
-name = "anyformat_office_python"
-description = "Python binding for the office family of anyformat"
+name = "anyfiles_office_python"
+description = "Python binding for the office family of anyfiles"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat = { workspace = true }
+anyfiles = { workspace = true }
 pyo3 = { workspace = true }
 
 [build-dependencies]

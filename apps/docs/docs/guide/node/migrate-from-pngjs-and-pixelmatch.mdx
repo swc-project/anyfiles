@@ -5,7 +5,7 @@ import { ScatterChart } from '../../../components/ScatterChart'
 
 Visual regression tools often use [pngjs](https://github.com/pngjs/pngjs) to
 read and write PNG files and [pixelmatch](https://github.com/mapbox/pixelmatch)
-to compare the pixels. `@swc/anyformat-image` replaces both packages:
+to compare the pixels. `@swc/anyfiles-image` replaces both packages:
 
 - The decoded pixels are the same as the pixels from pngjs 7.0.0, except for
   the differences in [Decoding](#decoding).
@@ -45,11 +45,11 @@ const diffPixels = pixelmatch(img1.data, img2.data, diff.data, width, height, {
 fs.writeFileSync('diff.png', PNG.sync.write(diff))
 ```
 
-With `@swc/anyformat-image`:
+With `@swc/anyfiles-image`:
 
 ```js
 import fs from 'node:fs/promises'
-import { compareImages } from '@swc/anyformat-image'
+import { compareImages } from '@swc/anyfiles-image'
 
 const result = await compareImages(
   await fs.readFile('expected.png'),
@@ -71,7 +71,7 @@ are already in memory, pass raw images. A pngjs `PNG` object is a valid raw
 image, so you can migrate one step at a time:
 
 ```js
-import { compareImagesSync } from '@swc/anyformat-image'
+import { compareImagesSync } from '@swc/anyfiles-image'
 
 const result = compareImagesSync(img1, img2, { threshold: 0.1, diff: 'raw' })
 result.diffPixels // the return value of pixelmatch
@@ -80,7 +80,7 @@ result.diffImage.data // the pixels that pixelmatch writes into the output
 
 ## API mapping
 
-| pngjs and pixelmatch                                      | `@swc/anyformat-image`                                                         |
+| pngjs and pixelmatch                                      | `@swc/anyfiles-image`                                                         |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `PNG.sync.read(buf)`                                      | `decodeSync(buf)` or `await decode(buf)`                                       |
 | `PNG.sync.read(buf, { checkCRC: false })`                 | `decodeSync(buf, { png: { checkCrc: false } })`                                |
@@ -187,7 +187,7 @@ finds only matches at distance 1, and the level has almost no effect: levels
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Node.js 24.22, `@swc/anyformat-image` 0.2.2, pngjs 7.0.0, and
+threads) with Node.js 24.22, `@swc/anyfiles-image` 0.2.2, pngjs 7.0.0, and
 pixelmatch 8.0.0. The inputs were one synthetic 1920 × 1080 screenshot and a
 changed copy with 4898 different pixels. pngjs wrote the PNG input files.
 The calls used the synchronous forms. pngjs and pixelmatch use one thread.
@@ -200,36 +200,36 @@ in the repository.
 
 <BenchmarkBars
   title="Time of each operation with one 1920 × 1080 screenshot"
-  legend={{ highlight: '@swc/anyformat-image', other: 'pngjs and pixelmatch 8' }}
+  legend={{ highlight: '@swc/anyfiles-image', other: 'pngjs and pixelmatch 8' }}
   groups={[
     {
       label: 'Decode PNG',
       bars: [
         { label: 'pngjs', value: 25.2 },
-        { label: '@swc/anyformat-image', value: 3.6, highlight: true },
+        { label: '@swc/anyfiles-image', value: 3.6, highlight: true },
       ],
     },
     {
       label: "Encode PNG ('balanced')",
       bars: [
         { label: 'pngjs', value: 81.2 },
-        { label: '@swc/anyformat-image', value: 10.0, highlight: true },
+        { label: '@swc/anyfiles-image', value: 10.0, highlight: true },
       ],
     },
     {
       label: 'Compare raw images with a diff image',
       bars: [
         { label: 'pixelmatch 8', value: 13.1 },
-        { label: '@swc/anyformat-image', value: 1.3, highlight: true },
-        { label: '@swc/anyformat-image, one thread', value: 4.8, highlight: true },
+        { label: '@swc/anyfiles-image', value: 1.3, highlight: true },
+        { label: '@swc/anyfiles-image, one thread', value: 4.8, highlight: true },
       ],
     },
     {
       label: 'Decode two files, compare, encode the diff',
       bars: [
         { label: 'pngjs and pixelmatch 8', value: 146.5 },
-        { label: '@swc/anyformat-image', value: 15.9, highlight: true },
-        { label: '@swc/anyformat-image, one thread', value: 25.9, highlight: true },
+        { label: '@swc/anyfiles-image', value: 15.9, highlight: true },
+        { label: '@swc/anyfiles-image, one thread', value: 25.9, highlight: true },
       ],
     },
   ]}
@@ -237,7 +237,7 @@ in the repository.
 
 The diff counts and the diff images were identical. pngjs writes with the
 RLE strategy, which gives many short matches and makes the inflate slower. A
-file from the encoder of `@swc/anyformat-image` (`'balanced'`) decodes in
+file from the encoder of `@swc/anyfiles-image` (`'balanced'`) decodes in
 2.9 ms, against 3.6 ms for the file of pngjs. pngjs decodes the same file in
 23 ms.
 
@@ -254,7 +254,7 @@ filters, which pngjs runs in JavaScript, so even the fastest setting takes
   y={{ label: 'Size', unit: 'KiB', min: 0, max: 400, ticks: [0, 100, 200, 300, 400] }}
   series={[
     {
-      name: '@swc/anyformat-image',
+      name: '@swc/anyfiles-image',
       points: [
         { label: "'fastest'", name: "compression: 'fastest'", x: 2.6, y: 231, labelPosition: 'right' },
         { label: "'fast'", name: "compression: 'fast'", x: 7.3, y: 145, labelPosition: 'top' },
@@ -275,7 +275,7 @@ filters, which pngjs runs in JavaScript, so even the fastest setting takes
   ]}
 />
 
-At the same zlib level and with the adaptive filter, `@swc/anyformat-image`
+At the same zlib level and with the adaptive filter, `@swc/anyfiles-image`
 was faster than pngjs: level 6 took 10.0 ms against 89.6 ms, and level 9
 took 63.9 ms against 172.8 ms. On this image, its files were also a little
 smaller (136 KiB against 140 KiB, and 134 KiB against 136 KiB). On other

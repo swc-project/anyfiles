@@ -202,13 +202,13 @@ importers:
 
   benchmarks/node:
     devDependencies:
-      '@swc/anyformat-audio':
+      '@swc/anyfiles-audio':
         specifier: workspace:*
         version: link:../../bindings/node/audio
-      '@swc/anyformat-image':
+      '@swc/anyfiles-image':
         specifier: workspace:*
         version: link:../../bindings/node/image
-      '@swc/anyformat-pdf':
+      '@swc/anyfiles-pdf':
         specifier: workspace:*
         version: link:../../bindings/node/pdf
       jpeg-js:
@@ -236,9 +236,9 @@ importers:
         specifier: npm:ssim.js@3.5.0
         version: ssim.js@3.5.0
 
-  bindings/node/anyformat:
+  bindings/node/anyfiles:
     dependencies:
-      '@swc/anyformat-utils':
+      '@swc/anyfiles-utils':
         specifier: workspace:*
         version: link:../../../packages/utils
     devDependencies:
@@ -260,7 +260,7 @@ importers:
 
   bindings/node/audio:
     dependencies:
-      '@swc/anyformat-utils':
+      '@swc/anyfiles-utils':
         specifier: workspace:*
         version: link:../../../packages/utils
     devDependencies:
@@ -282,7 +282,7 @@ importers:
 
   bindings/node/font:
     dependencies:
-      '@swc/anyformat-utils':
+      '@swc/anyfiles-utils':
         specifier: workspace:*
         version: link:../../../packages/utils
     devDependencies:
@@ -304,7 +304,7 @@ importers:
 
   bindings/node/image:
     dependencies:
-      '@swc/anyformat-utils':
+      '@swc/anyfiles-utils':
         specifier: workspace:*
         version: link:../../../packages/utils
     devDependencies:
@@ -341,7 +341,7 @@ importers:
 
   bindings/node/office:
     dependencies:
-      '@swc/anyformat-utils':
+      '@swc/anyfiles-utils':
         specifier: workspace:*
         version: link:../../../packages/utils
     devDependencies:
@@ -363,7 +363,7 @@ importers:
 
   bindings/node/pdf:
     dependencies:
-      '@swc/anyformat-utils':
+      '@swc/anyfiles-utils':
         specifier: workspace:*
         version: link:../../../packages/utils
     devDependencies:
@@ -385,7 +385,7 @@ importers:
 
   bindings/node/video:
     dependencies:
-      '@swc/anyformat-utils':
+      '@swc/anyfiles-utils':
         specifier: workspace:*
         version: link:../../../packages/utils
     devDependencies:
@@ -405,7 +405,7 @@ importers:
         specifier: 'catalog:'
         version: 2.0.0-beta.3
 
-  bindings/python/anyformat: {}
+  bindings/python/anyfiles: {}
 
   bindings/python/audio: {}
 

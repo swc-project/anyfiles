@@ -1,4 +1,4 @@
-//! Node.js binding for the pdf family of `anyformat`.
+//! Node.js binding for the pdf family of `anyfiles`.
 
 #![deny(clippy::all)]
 
@@ -6,27 +6,27 @@ use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, Read};
 
-use anyformat::source::errno_name;
-use anyformat_napi::{PanicSafe, async_task};
-use anyformat_pdf as pdf;
+use anyfiles::source::errno_name;
+use anyfiles_napi::{PanicSafe, async_task};
+use anyfiles_pdf as pdf;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 /// The number of leading bytes that `isPdf` and `detectVersion` read. The
 /// public API uses it for `isPdfStream` and does not export it.
 #[napi]
-pub const HEADER_PREFIX_LEN: u32 = anyformat::pdf::HEADER_PREFIX_LEN as u32;
+pub const HEADER_PREFIX_LEN: u32 = anyfiles::pdf::HEADER_PREFIX_LEN as u32;
 
 /// Copies the leading bytes of `data` that `isPdf` and `detectVersion` read.
 fn header_prefix(data: &[u8]) -> Vec<u8> {
-    let len = anyformat::pdf::detect_prefix_len(data).min(data.len());
+    let len = anyfiles::pdf::detect_prefix_len(data).min(data.len());
     data[..len].to_vec()
 }
 
 /// Returns `true` when `data` starts with a PDF file header.
 #[napi(catch_unwind)]
 pub fn is_pdf_sync(data: &[u8]) -> bool {
-    anyformat::pdf::detect(data).is_some()
+    anyfiles::pdf::detect(data).is_some()
 }
 
 pub struct IsPdfTask {
@@ -38,7 +38,7 @@ impl Task for IsPdfTask {
     type JsValue = bool;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat::pdf::detect(&self.prefix).is_some())
+        Ok(anyfiles::pdf::detect(&self.prefix).is_some())
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -62,7 +62,7 @@ pub fn is_pdf(data: &[u8]) -> AsyncTask<PanicSafe> {
 /// header.
 #[napi(catch_unwind)]
 pub fn detect_version_sync(data: &[u8]) -> Option<String> {
-    anyformat::pdf::detect_version(data).map(|version| version.to_string())
+    anyfiles::pdf::detect_version(data).map(|version| version.to_string())
 }
 
 pub struct DetectVersionTask {
@@ -70,11 +70,11 @@ pub struct DetectVersionTask {
 }
 
 impl Task for DetectVersionTask {
-    type Output = Option<anyformat::pdf::PdfVersion>;
+    type Output = Option<anyfiles::pdf::PdfVersion>;
     type JsValue = Option<String>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat::pdf::detect_version(&self.prefix))
+        Ok(anyfiles::pdf::detect_version(&self.prefix))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -127,7 +127,7 @@ fn file_error(env: &Env, error: io::Error, path: &str, input: Option<usize>) -> 
 /// Reads only the first 1031 bytes.
 #[napi(catch_unwind)]
 pub fn is_pdf_file_sync(env: Env, path: String) -> Result<bool> {
-    anyformat::pdf::detect_file(&path)
+    anyfiles::pdf::detect_file(&path)
         .map(|format| format.is_some())
         .map_err(|error| io_error(&env, error, &path))
 }
@@ -141,7 +141,7 @@ impl Task for IsPdfFileTask {
     type JsValue = bool;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat::pdf::detect_file(&self.path).map(|format| format.is_some()))
+        Ok(anyfiles::pdf::detect_file(&self.path).map(|format| format.is_some()))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -163,7 +163,7 @@ pub fn is_pdf_file(path: String) -> AsyncTask<PanicSafe> {
 /// header.
 #[napi(catch_unwind)]
 pub fn detect_version_file_sync(env: Env, path: String) -> Result<Option<String>> {
-    anyformat::pdf::detect_version_file(&path)
+    anyfiles::pdf::detect_version_file(&path)
         .map(|version| version.map(|version| version.to_string()))
         .map_err(|error| io_error(&env, error, &path))
 }
@@ -173,11 +173,11 @@ pub struct DetectVersionFileTask {
 }
 
 impl Task for DetectVersionFileTask {
-    type Output = io::Result<Option<anyformat::pdf::PdfVersion>>;
+    type Output = io::Result<Option<anyfiles::pdf::PdfVersion>>;
     type JsValue = Option<String>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat::pdf::detect_version_file(&self.path))
+        Ok(anyfiles::pdf::detect_version_file(&self.path))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {

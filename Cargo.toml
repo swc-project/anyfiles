@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "bindings/node/anyformat",
+    "bindings/node/anyfiles",
     "bindings/node/audio",
     "bindings/node/font",
     "bindings/node/image",
     "bindings/node/office",
     "bindings/node/pdf",
     "bindings/node/video",
-    "bindings/python/anyformat",
+    "bindings/python/anyfiles",
     "bindings/python/audio",
     "bindings/python/font",
     "bindings/python/image",
@@ -26,11 +26,11 @@ rust-version = "1.101"
 version = "0.2.2"
 
 [workspace.dependencies]
-anyformat = { path = "crates/anyformat" }
-anyformat_audio = { path = "crates/anyformat_audio" }
-anyformat_image = { path = "crates/anyformat_image" }
-anyformat_napi = { path = "crates/anyformat_napi" }
-anyformat_pdf = { path = "crates/anyformat_pdf" }
+anyfiles = { path = "crates/anyfiles" }
+anyfiles_audio = { path = "crates/anyfiles_audio" }
+anyfiles_image = { path = "crates/anyfiles_image" }
+anyfiles_napi = { path = "crates/anyfiles_napi" }
+anyfiles_pdf = { path = "crates/anyfiles_pdf" }
 
 aes = "0.9.4"
 crc32fast = "1.5.6"

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 export const INPUTS = fileURLToPath(new URL('../inputs/', import.meta.url))
 
 // Set by `runOneThread` in the child process.
-export const ONE_THREAD = process.env.ANYFORMAT_BENCH_ONE_THREAD === '1'
+export const ONE_THREAD = process.env.ANYFILES_BENCH_ONE_THREAD === '1'
 
 /** Return the path of a file or a directory that prepare_inputs.py made. */
 export function inputPath(name) {
@@ -104,7 +104,7 @@ export async function measureAsync(cases, { runs = 5, minCalls = 5, minMs = 500,
  */
 export function runOneThread(scriptUrl) {
   const out = execFileSync(process.execPath, [fileURLToPath(scriptUrl)], {
-    env: { ...process.env, RAYON_NUM_THREADS: '1', ANYFORMAT_BENCH_ONE_THREAD: '1' },
+    env: { ...process.env, RAYON_NUM_THREADS: '1', ANYFILES_BENCH_ONE_THREAD: '1' },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
   })

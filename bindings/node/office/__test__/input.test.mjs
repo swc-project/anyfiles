@@ -43,7 +43,7 @@ const SAMPLES = [
   latin1('plain text'),
 ]
 
-const dir = mkdtempSync(join(tmpdir(), 'anyformat-office-'))
+const dir = mkdtempSync(join(tmpdir(), 'anyfiles-office-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 // Runs `fn` with `directory` as the working directory of the process.

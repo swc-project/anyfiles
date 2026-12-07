@@ -6,7 +6,7 @@ import { ReadableStream } from 'node:stream/web'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-import { wrap } from '@swc/anyformat-utils'
+import { wrap } from '@swc/anyfiles-utils'
 
 import { detect, detectSync, detectFile, detectFileSync, detectPrefixLenSync, detectStream } from '../index.js'
 
@@ -52,7 +52,7 @@ test('detectStream reads a whole ID3v2 tag in 1-byte chunks', async () => {
   assert.deepEqual(await collect(stream), Buffer.from(data))
 })
 
-const dir = mkdtempSync(join(tmpdir(), 'anyformat-audio-'))
+const dir = mkdtempSync(join(tmpdir(), 'anyfiles-audio-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 // Runs `fn` with `directory` as the working directory of the process.

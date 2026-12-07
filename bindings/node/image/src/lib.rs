@@ -1,27 +1,27 @@
-//! Node.js binding for `anyformat_image`.
+//! Node.js binding for `anyfiles_image`.
 
 #![deny(clippy::all)]
 
 use std::io;
 
-use anyformat::image::ImageFormat;
-use anyformat::source::errno_name;
-use anyformat_image::compare::{
+use anyfiles::image::ImageFormat;
+use anyfiles::source::errno_name;
+use anyfiles_image::compare::{
     Algorithm, CompareImagesOptions, DiffOutput, ImageInput as CoreImageInput,
 };
-use anyformat_image::hash::{
+use anyfiles_image::hash::{
     HashAlgorithm, HashOptions, ImageHash as CoreImageHash, MAX_BIN_BITS, MAX_HASH_IMAGE_SIZE,
     MAX_HASH_SIZE, Wavelet,
 };
-use anyformat_image::jpeg::{JpegChromaSubsampling, JpegEncodeColorType, JpegEncodeOptions};
-use anyformat_image::png::{
+use anyfiles_image::jpeg::{JpegChromaSubsampling, JpegEncodeColorType, JpegEncodeOptions};
+use anyfiles_image::png::{
     PngCompression, PngDecodeOptions, PngEncodeColorType, PngEncodeOptions, PngFilter,
 };
-use anyformat_image::{
+use anyfiles_image::{
     CompareInput, FormatDetails, ImageError, ImageOutput, Orientation, OutputImage, PixelFormat,
     ResizeFilter, ResizeFit,
 };
-use anyformat_napi::{PanicSafe, async_task};
+use anyfiles_napi::{PanicSafe, async_task};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -48,7 +48,7 @@ impl From<ImageFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind)]
 pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat::image::detect(data).map(DetectedFormat::from)
+    anyfiles::image::detect(data).map(DetectedFormat::from)
 }
 
 /// Identifies the image format of `data` from its leading bytes, on the
@@ -58,7 +58,7 @@ pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
 pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe> {
-    let len = anyformat::image::detect_prefix_len(data).min(data.len());
+    let len = anyfiles::image::detect_prefix_len(data).min(data.len());
     spawn(Job::Detect(data[..len].to_vec()))
 }
 
@@ -77,7 +77,7 @@ pub fn supported_formats() -> Vec<&'static str> {
 /// maximum value is 16 MiB.
 #[napi(catch_unwind)]
 pub fn detect_prefix_len_sync(data: &[u8]) -> u32 {
-    u32::try_from(anyformat::image::detect_prefix_len(data)).unwrap_or(u32::MAX)
+    u32::try_from(anyfiles::image::detect_prefix_len(data)).unwrap_or(u32::MAX)
 }
 
 /// Identifies the image format of the file at `path`. Reads only the leading
@@ -86,7 +86,7 @@ pub fn detect_prefix_len_sync(data: &[u8]) -> u32 {
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind)]
 pub fn detect_file_sync(env: Env, path: String) -> Result<Option<DetectedFormat>> {
-    anyformat::image::detect_file(&path)
+    anyfiles::image::detect_file(&path)
         .map(|format| format.map(DetectedFormat::from))
         .map_err(|error| io_error(&env, error, &path))
 }
@@ -123,7 +123,7 @@ fn argument(message: impl Into<String>) -> BindingError {
     BindingError::Argument(message.into())
 }
 
-fn dimensions_object(env: &Env, dimensions: anyformat_image::Dimensions) -> Result<Object<'_>> {
+fn dimensions_object(env: &Env, dimensions: anyfiles_image::Dimensions) -> Result<Object<'_>> {
     let mut object = Object::new(env)?;
     object.set_named_property("width", dimensions.width)?;
     object.set_named_property("height", dimensions.height)?;
@@ -258,7 +258,7 @@ fn parse_color(option: &str, value: Option<Vec<f64>>) -> BindingResult<Option<[u
 }
 
 fn parse_dimension(name: &str, value: f64) -> BindingResult<u32> {
-    let max = anyformat_image::MAX_DIMENSION;
+    let max = anyfiles_image::MAX_DIMENSION;
     if value.fract() != 0.0 || !(1.0..=f64::from(max)).contains(&value) {
         return Err(BindingError::Image(ImageError::InvalidImage {
             message: integer_message(name, value, 1, max),
@@ -275,8 +275,8 @@ pub struct ReadImageInfoOptions {
 }
 
 impl ReadImageInfoOptions {
-    fn to_core(options: Option<Self>) -> BindingResult<anyformat_image::ReadInfoOptions> {
-        let mut core = anyformat_image::ReadInfoOptions::default();
+    fn to_core(options: Option<Self>) -> BindingResult<anyfiles_image::ReadInfoOptions> {
+        let mut core = anyfiles_image::ReadInfoOptions::default();
         if let Some(options) = options {
             core.formats = parse_formats(options.formats)?;
         }
@@ -309,8 +309,8 @@ pub struct DecodeOptions {
 }
 
 impl DecodeOptions {
-    fn to_core(options: Option<Self>) -> BindingResult<anyformat_image::DecodeOptions> {
-        let mut core = anyformat_image::DecodeOptions::default();
+    fn to_core(options: Option<Self>) -> BindingResult<anyfiles_image::DecodeOptions> {
+        let mut core = anyfiles_image::DecodeOptions::default();
         let Some(options) = options else {
             return Ok(core);
         };
@@ -384,7 +384,7 @@ fn reject_options(format: ImageFormat, options: &[(&str, bool)]) -> BindingResul
 }
 
 impl EncodeOptions {
-    fn into_core(self) -> BindingResult<anyformat_image::EncodeOptions> {
+    fn into_core(self) -> BindingResult<anyfiles_image::EncodeOptions> {
         match parse_format(&self.format)? {
             ImageFormat::Png => {
                 reject_options(
@@ -414,7 +414,7 @@ impl EncodeOptions {
                     png.compression = compression;
                 }
                 png.filter = parse_name("filter", self.filter, PngFilter::ALL, PngFilter::as_str)?;
-                Ok(anyformat_image::EncodeOptions::Png(png))
+                Ok(anyfiles_image::EncodeOptions::Png(png))
             }
             ImageFormat::Jpeg => {
                 reject_options(
@@ -448,11 +448,11 @@ impl EncodeOptions {
                 )? {
                     jpeg.color_type = color_type;
                 }
-                Ok(anyformat_image::EncodeOptions::Jpeg(jpeg))
+                Ok(anyfiles_image::EncodeOptions::Jpeg(jpeg))
             }
             format => Err(BindingError::Image(ImageError::UnsupportedFormat {
                 format: Some(format),
-                operation: anyformat_image::Operation::Encode,
+                operation: anyfiles_image::Operation::Encode,
             })),
         }
     }
@@ -541,8 +541,8 @@ impl RawImageHandle {
         }
     }
 
-    fn image(&self) -> BindingResult<anyformat_image::RawImageRef<'_>> {
-        Ok(anyformat_image::RawImageRef::new(
+    fn image(&self) -> BindingResult<anyfiles_image::RawImageRef<'_>> {
+        Ok(anyfiles_image::RawImageRef::new(
             self.width,
             self.height,
             self.pixel_format,
@@ -573,7 +573,7 @@ fn js_buffer(env: &Env, data: &[u8]) -> Result<Buffer> {
 }
 
 impl RawImage {
-    fn from_core(env: &Env, image: &anyformat_image::RawImage) -> Result<Self> {
+    fn from_core(env: &Env, image: &anyfiles_image::RawImage) -> Result<Self> {
         Ok(Self {
             width: image.width(),
             height: image.height(),
@@ -617,8 +617,8 @@ pub struct ImageInfo {
     pub color_space: Option<String>,
 }
 
-impl From<anyformat_image::ImageInfo> for ImageInfo {
-    fn from(info: anyformat_image::ImageInfo) -> Self {
+impl From<anyfiles_image::ImageInfo> for ImageInfo {
+    fn from(info: anyfiles_image::ImageInfo) -> Self {
         let mut result = Self {
             format: info.format.as_str().to_owned(),
             mime_type: info.format.mime_type().to_owned(),
@@ -668,7 +668,7 @@ pub struct DecodedImage {
 }
 
 impl DecodedImage {
-    fn from_core(env: &Env, decoded: anyformat_image::DecodedImage) -> Result<Self> {
+    fn from_core(env: &Env, decoded: anyfiles_image::DecodedImage) -> Result<Self> {
         let image = RawImage::from_core(env, &decoded.image)?;
         Ok(Self {
             width: image.width,
@@ -702,7 +702,7 @@ pub fn list_format_support() -> Vec<FormatSupport> {
     ImageFormat::ALL
         .iter()
         .map(|&format| {
-            let support = anyformat_image::format_support(format);
+            let support = anyfiles_image::format_support(format);
             FormatSupport {
                 format: format.as_str().to_owned(),
                 mime_type: format.mime_type().to_owned(),
@@ -733,7 +733,7 @@ fn read_image_info_impl(
     options: Option<ReadImageInfoOptions>,
 ) -> BindingResult<ImageInfo> {
     let options = ReadImageInfoOptions::to_core(options)?;
-    Ok(anyformat_image::read_info(data, &options)?.into())
+    Ok(anyfiles_image::read_info(data, &options)?.into())
 }
 
 /// Reads the header and the metadata of an encoded image on the thread pool.
@@ -760,7 +760,7 @@ pub fn read_image_info_file_sync(
     options: Option<ReadImageInfoOptions>,
 ) -> Result<ImageInfo> {
     let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
-    match anyformat_image::read_info_file(&path, &options) {
+    match anyfiles_image::read_info_file(&path, &options) {
         Ok(result) => sync_result(
             &env,
             result.map(ImageInfo::from).map_err(BindingError::from),
@@ -787,7 +787,7 @@ pub fn read_image_info_file(
 #[napi(catch_unwind)]
 pub fn decode_sync(env: Env, data: &[u8], options: Option<DecodeOptions>) -> Result<DecodedImage> {
     let result = DecodeOptions::to_core(options)
-        .and_then(|options| Ok(anyformat_image::decode(data, &options)?));
+        .and_then(|options| Ok(anyfiles_image::decode(data, &options)?));
     DecodedImage::from_core(&env, sync_result(&env, result)?)
 }
 
@@ -814,7 +814,7 @@ pub fn decode_file_sync(
     options: Option<DecodeOptions>,
 ) -> Result<DecodedImage> {
     let options = sync_result(&env, DecodeOptions::to_core(options))?;
-    match anyformat_image::decode_file(&path, &options) {
+    match anyfiles_image::decode_file(&path, &options) {
         Ok(result) => {
             DecodedImage::from_core(&env, sync_result(&env, result.map_err(BindingError::from))?)
         }
@@ -845,7 +845,7 @@ pub fn encode_sync(env: Env, image: RawImageInput, options: EncodeOptions) -> Re
 /// A job of `encode`.
 struct EncodeJob {
     image: RawImageHandle,
-    options: anyformat_image::EncodeOptions,
+    options: anyfiles_image::EncodeOptions,
 }
 
 impl EncodeJob {
@@ -857,7 +857,7 @@ impl EncodeJob {
     }
 
     fn run(&self) -> BindingResult<Vec<u8>> {
-        Ok(anyformat_image::encode(self.image.image()?, &self.options)?)
+        Ok(anyfiles_image::encode(self.image.image()?, &self.options)?)
     }
 }
 
@@ -883,19 +883,19 @@ enum Job {
     DetectFile(String),
     ReadInfo {
         data: Vec<u8>,
-        options: anyformat_image::ReadInfoOptions,
+        options: anyfiles_image::ReadInfoOptions,
     },
     ReadInfoFile {
         path: String,
-        options: anyformat_image::ReadInfoOptions,
+        options: anyfiles_image::ReadInfoOptions,
     },
     Decode {
         data: Vec<u8>,
-        options: anyformat_image::DecodeOptions,
+        options: anyfiles_image::DecodeOptions,
     },
     DecodeFile {
         path: String,
-        options: anyformat_image::DecodeOptions,
+        options: anyfiles_image::DecodeOptions,
     },
     Encode(EncodeJob),
     Compare(CompareJob),
@@ -908,13 +908,13 @@ enum Job {
 /// The result of a [`Job`].
 enum JobOutput {
     Detect(Option<ImageFormat>),
-    ReadInfo(anyformat_image::ImageInfo),
-    Decode(anyformat_image::DecodedImage),
+    ReadInfo(anyfiles_image::ImageInfo),
+    Decode(anyfiles_image::DecodedImage),
     Encode(Vec<u8>),
-    Compare(anyformat_image::compare::CompareImagesResult),
-    Ssim(anyformat_image::ssim::SsimResult),
+    Compare(anyfiles_image::compare::CompareImagesResult),
+    Ssim(anyfiles_image::ssim::SsimResult),
     Transform(OutputImage),
-    AlphaBounds(Option<anyformat_image::Rect>),
+    AlphaBounds(Option<anyfiles_image::Rect>),
     Hash {
         many: bool,
         hashes: Vec<CoreImageHash>,
@@ -955,18 +955,18 @@ impl Job {
     /// that reads a file.
     fn run(&self) -> io::Result<BindingResult<JobOutput>> {
         Ok(match self {
-            Self::Detect(prefix) => Ok(JobOutput::Detect(anyformat::image::detect(prefix))),
-            Self::DetectFile(path) => Ok(JobOutput::Detect(anyformat::image::detect_file(path)?)),
-            Self::ReadInfo { data, options } => anyformat_image::read_info(data, options)
+            Self::Detect(prefix) => Ok(JobOutput::Detect(anyfiles::image::detect(prefix))),
+            Self::DetectFile(path) => Ok(JobOutput::Detect(anyfiles::image::detect_file(path)?)),
+            Self::ReadInfo { data, options } => anyfiles_image::read_info(data, options)
                 .map(JobOutput::ReadInfo)
                 .map_err(BindingError::from),
-            Self::ReadInfoFile { path, options } => anyformat_image::read_info_file(path, options)?
+            Self::ReadInfoFile { path, options } => anyfiles_image::read_info_file(path, options)?
                 .map(JobOutput::ReadInfo)
                 .map_err(BindingError::from),
-            Self::Decode { data, options } => anyformat_image::decode(data, options)
+            Self::Decode { data, options } => anyfiles_image::decode(data, options)
                 .map(JobOutput::Decode)
                 .map_err(BindingError::from),
-            Self::DecodeFile { path, options } => anyformat_image::decode_file(path, options)?
+            Self::DecodeFile { path, options } => anyfiles_image::decode_file(path, options)?
                 .map(JobOutput::Decode)
                 .map_err(BindingError::from),
             Self::Encode(job) => job.run().map(JobOutput::Encode),
@@ -1088,21 +1088,21 @@ pub struct CompareOptions {
 
 /// The compare options without the borrowed ignore mask.
 struct ParsedCompareOptions {
-    compare: anyformat_image::compare::CompareOptions<'static>,
+    compare: anyfiles_image::compare::CompareOptions<'static>,
     ignore_mask: Option<Bytes>,
-    decode: anyformat_image::DecodeOptions,
+    decode: anyfiles_image::DecodeOptions,
     diff: DiffOutput,
     decoded: bool,
 }
 
 impl ParsedCompareOptions {
     fn new(options: Option<CompareOptions>) -> BindingResult<Self> {
-        let mut compare = anyformat_image::compare::CompareOptions::default();
+        let mut compare = anyfiles_image::compare::CompareOptions::default();
         let Some(options) = options else {
             return Ok(Self {
                 compare,
                 ignore_mask: None,
-                decode: anyformat_image::DecodeOptions::default(),
+                decode: anyfiles_image::DecodeOptions::default(),
                 diff: DiffOutput::None,
                 decoded: false,
             });
@@ -1258,7 +1258,7 @@ pub struct CompareResult {
 }
 
 impl CompareResult {
-    fn from_core(env: &Env, output: anyformat_image::compare::CompareImagesResult) -> Result<Self> {
+    fn from_core(env: &Env, output: anyfiles_image::compare::CompareImagesResult) -> Result<Self> {
         let result = output.result;
         Ok(Self {
             width: result.width,
@@ -1316,8 +1316,8 @@ impl CompareJob {
         }
     }
 
-    fn run(&self) -> BindingResult<anyformat_image::compare::CompareImagesResult> {
-        Ok(anyformat_image::compare::compare_images(
+    fn run(&self) -> BindingResult<anyfiles_image::compare::CompareImagesResult> {
+        Ok(anyfiles_image::compare::compare_images(
             self.a.core()?,
             self.b.core()?,
             &self.options.core(),
@@ -1378,7 +1378,7 @@ pub struct SsimResult {
 }
 
 impl SsimResult {
-    fn from_core(env: &Env, result: anyformat_image::ssim::SsimResult) -> Result<Self> {
+    fn from_core(env: &Env, result: anyfiles_image::ssim::SsimResult) -> Result<Self> {
         Ok(Self {
             ssim: result.ssim,
             map: result
@@ -1392,14 +1392,14 @@ impl SsimResult {
 struct SsimJob {
     a: InputHandle,
     b: InputHandle,
-    options: anyformat_image::ssim::SsimOptions,
+    options: anyfiles_image::ssim::SsimOptions,
 }
 
 impl SsimJob {
     fn new(a: ImageInput, b: ImageInput, options: Option<SsimOptions>) -> BindingResult<Self> {
         let a = InputHandle::compared(a, CompareInput::A)?;
         let b = InputHandle::compared(b, CompareInput::B)?;
-        let mut core = anyformat_image::ssim::SsimOptions::default();
+        let mut core = anyfiles_image::ssim::SsimOptions::default();
         if let Some(options) = options {
             core.map = options.map.unwrap_or(false);
             core.decode = DecodeOptions::to_core(options.decode)?;
@@ -1411,8 +1411,8 @@ impl SsimJob {
         })
     }
 
-    fn run(&self) -> BindingResult<anyformat_image::ssim::SsimResult> {
-        Ok(anyformat_image::ssim::ssim_images(
+    fn run(&self) -> BindingResult<anyfiles_image::ssim::SsimResult> {
+        Ok(anyfiles_image::ssim::ssim_images(
             self.a.core()?,
             self.b.core()?,
             &self.options,
@@ -1457,8 +1457,8 @@ pub fn ssim(
 // Resize, crop, and alpha bounds
 // ---------------------------------------------------------------------------
 
-impl From<anyformat_image::Rect> for Rect {
-    fn from(rect: anyformat_image::Rect) -> Self {
+impl From<anyfiles_image::Rect> for Rect {
+    fn from(rect: anyfiles_image::Rect) -> Self {
         Self {
             x: rect.x,
             y: rect.y,
@@ -1557,9 +1557,9 @@ pub struct RectInput {
 }
 
 impl RectInput {
-    fn to_core(&self) -> BindingResult<anyformat_image::Rect> {
-        let max = anyformat_image::MAX_DIMENSION;
-        Ok(anyformat_image::Rect {
+    fn to_core(&self) -> BindingResult<anyfiles_image::Rect> {
+        let max = anyfiles_image::MAX_DIMENSION;
+        Ok(anyfiles_image::Rect {
             x: parse_integer("rect.x", self.x, 0, max)?,
             y: parse_integer("rect.y", self.y, 0, max)?,
             width: parse_integer("rect.width", self.width, 1, max)?,
@@ -1578,22 +1578,22 @@ pub struct AlphaBoundsOptions {
 }
 
 enum Transform {
-    Resize(anyformat_image::ResizeOptions),
-    Crop(anyformat_image::Rect),
+    Resize(anyfiles_image::ResizeOptions),
+    Crop(anyfiles_image::Rect),
 }
 
 /// A job of `resize` or `crop`: one input image and one output image.
 struct TransformJob {
     input: InputHandle,
-    decode: anyformat_image::DecodeOptions,
+    decode: anyfiles_image::DecodeOptions,
     output: ImageOutput,
     transform: Transform,
 }
 
 impl TransformJob {
     fn resize(image: ImageInput, options: ResizeOptions) -> BindingResult<Self> {
-        let max = anyformat_image::MAX_DIMENSION;
-        let mut resize = anyformat_image::ResizeOptions::new(
+        let max = anyfiles_image::MAX_DIMENSION;
+        let mut resize = anyfiles_image::ResizeOptions::new(
             options
                 .width
                 .map(|value| parse_integer("width", value, 1, max))
@@ -1643,8 +1643,8 @@ impl TransformJob {
     fn run(&self) -> BindingResult<OutputImage> {
         let loaded = self.input.core()?.load(&self.decode)?;
         let image = match &self.transform {
-            Transform::Resize(options) => anyformat_image::resize(loaded.image(), options)?,
-            Transform::Crop(rect) => anyformat_image::crop(loaded.image(), *rect)?,
+            Transform::Resize(options) => anyfiles_image::resize(loaded.image(), options)?,
+            Transform::Crop(rect) => anyfiles_image::crop(loaded.image(), *rect)?,
         };
         Ok(self.output.write(image)?)
     }
@@ -1714,7 +1714,7 @@ pub fn crop(
 /// A job of `alphaBounds`.
 struct AlphaBoundsJob {
     input: InputHandle,
-    decode: anyformat_image::DecodeOptions,
+    decode: anyfiles_image::DecodeOptions,
     min_alpha: u8,
 }
 
@@ -1735,12 +1735,9 @@ impl AlphaBoundsJob {
         })
     }
 
-    fn run(&self) -> BindingResult<Option<anyformat_image::Rect>> {
+    fn run(&self) -> BindingResult<Option<anyfiles_image::Rect>> {
         let loaded = self.input.core()?.load(&self.decode)?;
-        Ok(anyformat_image::alpha_bounds(
-            loaded.image(),
-            self.min_alpha,
-        ))
+        Ok(anyfiles_image::alpha_bounds(loaded.image(), self.min_alpha))
     }
 }
 
@@ -1924,7 +1921,7 @@ impl ImageHashInput {
 /// A job of `hashImage`.
 struct HashJob {
     input: InputHandle,
-    decode: anyformat_image::DecodeOptions,
+    decode: anyfiles_image::DecodeOptions,
     options: Vec<HashOptions>,
     many: bool,
 }
@@ -1987,7 +1984,7 @@ impl HashJob {
 
     fn run(&self) -> BindingResult<Vec<CoreImageHash>> {
         let loaded = self.input.core()?.load(&self.decode)?;
-        Ok(anyformat_image::hash::hash_image_many(
+        Ok(anyfiles_image::hash::hash_image_many(
             loaded.image(),
             &self.options,
         )?)
@@ -2051,7 +2048,7 @@ pub fn hash_distance_sync(env: Env, a: HashOperand, b: HashOperand) -> Result<u3
     let run = || -> BindingResult<u32> {
         Ok(match (a, b) {
             (Either::B(a), Either::B(b)) => a.into_core()?.distance(&b.into_core()?)?,
-            (Either::A(a), Either::A(b)) => anyformat_image::hash::hex_distance(&a, &b)?,
+            (Either::A(a), Either::A(b)) => anyfiles_image::hash::hex_distance(&a, &b)?,
             (Either::A(a), Either::B(b)) => b.into_core()?.distance_to_hex(&a)?,
             (Either::B(a), Either::A(b)) => a.into_core()?.distance_to_hex(&b)?,
         })

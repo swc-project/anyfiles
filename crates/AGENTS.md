@@ -5,8 +5,8 @@ Instructions for the crates in `crates/`. Also read the
 
 ## Crates
 
-- `anyformat` holds all format detection. Each family has a public module,
-  for example `anyformat::image`, with its format enum and its `detect`
+- `anyfiles` holds all format detection. Each family has a public module,
+  for example `anyfiles::image`, with its format enum and its `detect`
   function. The PDF module also has `detect_version`. Each family module
   also has `detect_prefix_len` and the file and source variants of its
   functions, for example `detect_file`. The crate-level `detect` tries every
@@ -15,12 +15,12 @@ Instructions for the crates in `crates/`. Also read the
   (`ByteSource`). Private modules hold the shared helpers: the
   `define_formats!` macro (`macros`), ISO BMFF (`isobmff`), RIFF (`riff`), and
   the checked byte readers in `lib.rs`.
-- `anyformat_<family>` holds the processing code of one family, for example
+- `anyfiles_<family>` holds the processing code of one family, for example
   decoding and encoding. It does not detect formats. Today
-  `anyformat_image` and `anyformat_audio` have code; the other family crates
+  `anyfiles_image` and `anyfiles_audio` have code; the other family crates
   are empty. A family crate that needs the format enum depends on
-  `anyformat`.
-- `anyformat_napi` holds the Rust helpers that every Node.js binding shares,
+  `anyfiles`.
+- `anyfiles_napi` holds the Rust helpers that every Node.js binding shares,
   for example the panic handling. It is not a format family. It depends on
   napi, so it sets `test = false` like the binding crates: a test binary
   cannot link without Node.js. Test it through the tests of the Node.js
@@ -43,7 +43,7 @@ Instructions for the crates in `crates/`. Also read the
   source with the settings in `.github/release-build.env`. When you change
   the toolchain, check the report of the `Binary size` workflow.
 - Parsing code must not panic on any input. Use the checked readers of
-  `anyformat` (`read_u32_be`, `read_u32_le`, `read_u16_le`, `read_fourcc`) or
+  `anyfiles` (`read_u32_be`, `read_u32_le`, `read_u16_le`, `read_fourcc`) or
   `slice::get`. Do not index a slice with an offset that
   comes from the input.
 - When code needs SIMD, use
@@ -56,12 +56,12 @@ Instructions for the crates in `crates/`. Also read the
   the build enables the `simd128` target feature. `.cargo/config.toml`
   enables `simd128` for all `wasm32` targets. Add `fearless_simd` to
   `[workspace.dependencies]` like other dependencies.
-- In `anyformat`, put a detection helper at the crate level only when more
+- In `anyfiles`, put a detection helper at the crate level only when more
   than one family needs it. Keep a family-specific helper in a private
-  submodule of the family module, for example `anyformat/src/office/zip.rs`.
+  submodule of the family module, for example `anyfiles/src/office/zip.rs`.
 - Write a doc comment for each public item.
 - Put unit tests in a `#[cfg(test)] mod tests` block at the end of the file.
-- Each family module of `anyformat` has a `#[cfg(test)]` function
+- Each family module of `anyfiles` has a `#[cfg(test)]` function
   `detect_cases` with a detection sample of each format. The `detects_formats`
   test of the module and the cross-family test in `lib.rs` use it. The
   cross-family test checks that the `detect` of only one family matches each
@@ -71,7 +71,7 @@ Instructions for the crates in `crates/`. Also read the
 
 ## Benchmarks
 
-`anyformat`, `anyformat_image`, and `anyformat_audio` have benchmarks in
+`anyfiles`, `anyfiles_image`, and `anyfiles_audio` have benchmarks in
 `benches/`. CodSpeed runs them in CI (`.github/workflows/benchmark.yml`).
 
 - Use the `divan` workspace dependency. It is the CodSpeed compatibility
@@ -92,7 +92,7 @@ Instructions for the crates in `crates/`. Also read the
 
 ## Format enums
 
-Each family module of `anyformat` defines its format enum with
+Each family module of `anyfiles` defines its format enum with
 `define_formats!`.
 Each variant has a stable lowercase identifier, a MIME type, and a list of
 the usual file extensions without a dot. Put the most common extension first.
@@ -105,7 +105,7 @@ the usual file extensions without a dot. Put the most common extension first.
 ## Add a format to a family
 
 1. Add a variant to the `define_formats!` block of the family module in
-   `crates/anyformat/src`, with its identifier, MIME type, and file
+   `crates/anyfiles/src`, with its identifier, MIME type, and file
    extensions.
 2. Add the detection logic to `detect`. The checks run in order, so put a
    specific signature before a general signature that can also match it. If

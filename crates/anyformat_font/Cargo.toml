@@ -1,9 +1,0 @@
-[package]
-name = "anyformat_font"
-description = "High-performance font format processing"
-publish = false
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
-rust-version.workspace = true
-version.workspace = true

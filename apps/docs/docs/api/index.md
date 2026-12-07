@@ -15,12 +15,12 @@ Python).
 | [PDF](./pdf)       | `isPdf`, `detectVersion`, `isPdfFile`, `detectVersionFile`, `isPdfStream`, `readPdfInfo`, `mergePdfs`, `selectPages`, `removePages`, `splitPdf`, `rotatePages`, `parsePageRanges`             | `is_pdf`, `detect_version`, `is_pdf_file`, `detect_version_file`, `is_pdf_stream`, `read_pdf_info`, `merge_pdfs`, `select_pages`, `remove_pages`, `split_pdf`, `rotate_pages`, `parse_page_ranges` |
 | [Office](./office) | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
 
-The `anyformat` package detects the format of a file of any family. It is one
+The `anyfiles` package detects the format of a file of any family. It is one
 package for Node.js and one package for Python, like a family.
 
-| Package                   | Node.js                                                                                      | Python                                                                             |
-| ------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [Any format](./anyformat) | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats` (constant) | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `SUPPORTED_FORMATS` |
+| Package                  | Node.js                                                                                      | Python                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [Any format](./anyfiles) | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats` (constant) | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `SUPPORTED_FORMATS` |
 
 ## Input
 

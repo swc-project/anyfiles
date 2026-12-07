@@ -1,6 +1,6 @@
 'use strict'
 
-// The public entry point of @swc/anyformat-audio.
+// The public entry point of @swc/anyfiles-audio.
 //
 // `napi build` generates `binding.js` and `binding.d.ts`. This file selects the
 // exports of the generated binding that are the public API. Optional feature
@@ -19,7 +19,7 @@ const {
   streamFunction,
   toPath,
   wrap,
-} = require('@swc/anyformat-utils')
+} = require('@swc/anyfiles-utils')
 
 const READ_INFO_OPTIONS = {
   formats: STRINGS,

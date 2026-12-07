@@ -1,13 +1,13 @@
 'use strict'
 
-// The public entry point of @swc/anyformat-font.
+// The public entry point of @swc/anyfiles-font.
 //
 // `napi build` generates `binding.js` and `binding.d.ts`. This file selects the
 // exports of the generated binding that are the public API. Optional feature
 // packages will connect to the public API here.
 
 const binding = require('./binding.js')
-const { fileFunction, fileFunctionSync, streamFunction } = require('@swc/anyformat-utils')
+const { fileFunction, fileFunctionSync, streamFunction } = require('@swc/anyfiles-utils')
 
 // The native function throws for an argument of a wrong type. An
 // asynchronous function always returns a promise, so reject in that case.

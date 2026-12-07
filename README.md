@@ -1,32 +1,36 @@
-# anyformat
+# anyfiles
 
 High-performance processing for the file formats of the web, written in Rust
 and published for Node.js and Python.
 
+anyfiles was named anyformat before. Earlier releases are on npm as
+`@swc/anyformat` and `@swc/anyformat-<family>`, and on PyPI as
+`anyformat-core` and `anyformat-<family>`.
+
 ## Format families
 
-| Family | npm package             | PyPI package       | Formats detected today                                         |
-| ------ | ----------------------- | ------------------ | -------------------------------------------------------------- |
-| Image  | `@swc/anyformat-image`  | `anyformat-image`  | PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, QOI |
-| Audio  | `@swc/anyformat-audio`  | `anyformat-audio`  | MP3, AAC (ADTS), M4A, FLAC, WAV, AIFF, Opus, Ogg, MIDI, AMR    |
-| Video  | `@swc/anyformat-video`  | `anyformat-video`  | MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, MPEG-PS      |
-| Font   | `@swc/anyformat-font`   | `anyformat-font`   | TTF, OTF, TTC, WOFF, WOFF2, EOT                                |
-| PDF    | `@swc/anyformat-pdf`    | `anyformat-pdf`    | PDF (header version)                                           |
-| Office | `@swc/anyformat-office` | `anyformat-office` | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
+| Family | npm package            | PyPI package      | Formats detected today                                         |
+| ------ | ---------------------- | ----------------- | -------------------------------------------------------------- |
+| Image  | `@swc/anyfiles-image`  | `anyfiles-image`  | PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, QOI |
+| Audio  | `@swc/anyfiles-audio`  | `anyfiles-audio`  | MP3, AAC (ADTS), M4A, FLAC, WAV, AIFF, Opus, Ogg, MIDI, AMR    |
+| Video  | `@swc/anyfiles-video`  | `anyfiles-video`  | MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, MPEG-PS      |
+| Font   | `@swc/anyfiles-font`   | `anyfiles-font`   | TTF, OTF, TTC, WOFF, WOFF2, EOT                                |
+| PDF    | `@swc/anyfiles-pdf`    | `anyfiles-pdf`    | PDF (header version)                                           |
+| Office | `@swc/anyfiles-office` | `anyfiles-office` | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
 
-To identify a file of any family, for example an upload, use the `anyformat`
+To identify a file of any family, for example an upload, use the `anyfiles`
 package. Its `detect` tries every family in the order image, video, audio,
 font, PDF, office, and returns the family, the format, the MIME type, and the
-usual file extensions. See the [API reference](https://anyformat.swc.rs/api/anyformat).
+usual file extensions. See the [API reference](https://anyformat.swc.rs/api/anyfiles).
 
-| Package    | npm package      | PyPI package     | Rust crate         |
-| ---------- | ---------------- | ---------------- | ------------------ |
-| Any format | `@swc/anyformat` | `anyformat-core` | `crates/anyformat` |
+| Package    | npm package     | PyPI package    | Rust crate        |
+| ---------- | --------------- | --------------- | ----------------- |
+| Any format | `@swc/anyfiles` | `anyfiles-core` | `crates/anyfiles` |
 
-The `anyformat` crate (`crates/anyformat`) detects the formats of every family
+The `anyfiles` crate (`crates/anyfiles`) detects the formats of every family
 from the leading bytes of a file. The packages of each family use it for
 `detect`. Decoding, encoding, and conversion are added per family, in the
-crate of the family (`crates/anyformat_<family>`).
+crate of the family (`crates/anyfiles_<family>`).
 
 The image family also decodes and encodes PNG and JPEG, compares images
 pixel by pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or
@@ -66,19 +70,19 @@ The Rust crates are not published to crates.io yet.
 
 ```text
 apps/
-  docs/               Documentation site (Rspress), @swc/anyformat-docs
+  docs/               Documentation site (Rspress), @swc/anyfiles-docs
 crates/
-  anyformat/          Format detection of every family
-  anyformat_<family>/ One crate per format family, for processing
-  anyformat_napi/     Shared Rust helpers of the Node.js bindings
+  anyfiles/          Format detection of every family
+  anyfiles_<family>/ One crate per format family, for processing
+  anyfiles_napi/     Shared Rust helpers of the Node.js bindings
 bindings/
-  node/<family>/      napi-rs binding, published as @swc/anyformat-<family>
-  node/anyformat/     napi-rs binding, published as @swc/anyformat
-  python/<family>/    PyO3 binding, published as anyformat-<family>
-  python/anyformat/   PyO3 binding, published as anyformat-core
+  node/<family>/      napi-rs binding, published as @swc/anyfiles-<family>
+  node/anyfiles/     napi-rs binding, published as @swc/anyfiles
+  python/<family>/    PyO3 binding, published as anyfiles-<family>
+  python/anyfiles/   PyO3 binding, published as anyfiles-core
 packages/
   utils/              Shared JavaScript helpers and types of the Node.js
-                      bindings, published as @swc/anyformat-utils
+                      bindings, published as @swc/anyfiles-utils
 ```
 
 ## Usage
@@ -86,7 +90,7 @@ packages/
 ### Node.js
 
 ```js
-import { detectFile } from '@swc/anyformat-image'
+import { detectFile } from '@swc/anyfiles-image'
 
 // Reads only the leading bytes of the file.
 await detectFile('photo.avif')
@@ -97,7 +101,7 @@ Detect a file of any family:
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyformat'
+import { detect } from '@swc/anyfiles'
 
 await detect(await readFile('upload.bin'))
 // => { family: 'video', format: 'mp4', mimeType: 'video/mp4', extensions: ['mp4', 'm4v'] }
@@ -107,7 +111,7 @@ Merge two PDF files, off the main thread:
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { mergePdfs } from '@swc/anyformat-pdf'
+import { mergePdfs } from '@swc/anyfiles-pdf'
 
 await writeFile('merged.pdf', await mergePdfs(['a.pdf', 'b.pdf']))
 ```
@@ -116,7 +120,7 @@ Compare two screenshots and write a diff image, off the main thread:
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises'
-import { compareImages } from '@swc/anyformat-image'
+import { compareImages } from '@swc/anyfiles-image'
 
 const result = await compareImages(
   await readFile('expected.png'),
@@ -131,27 +135,27 @@ if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
 ```python
 from pathlib import Path
 
-import anyformat_core
-import anyformat_image
-import anyformat_pdf
+import anyfiles_core
+import anyfiles_image
+import anyfiles_pdf
 
 # Reads only the leading bytes of the file.
-anyformat_image.detect_file("photo.avif")
+anyfiles_image.detect_file("photo.avif")
 # => DetectedFormat(format='avif', mime_type='image/avif')
 
-anyformat_core.detect(Path("upload.bin").read_bytes())
+anyfiles_core.detect(Path("upload.bin").read_bytes())
 # => DetectedFile(family='video', format='mp4', mime_type='video/mp4', extensions=('mp4', 'm4v'))
 
-result = anyformat_image.compare_images(
+result = anyfiles_image.compare_images(
     Path("expected.png").read_bytes(),
     Path("actual.png").read_bytes(),
     threshold=0.1,
-    diff=anyformat_image.PngEncodeOptions(),
+    diff=anyfiles_image.PngEncodeOptions(),
 )
 if result.diff_pixels > 0 and result.diff_encoded is not None:
     Path("diff.png").write_bytes(result.diff_encoded)
 
-Path("merged.pdf").write_bytes(anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
+Path("merged.pdf").write_bytes(anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
 ```
 
 ## Documentation
@@ -160,8 +164,8 @@ The documentation site is in `apps/docs`. It uses
 [Rspress](https://rspress.rs).
 
 ```sh
-pnpm --filter @swc/anyformat-docs dev     # start a development server
-pnpm --filter @swc/anyformat-docs build   # build the site into apps/docs/dist
+pnpm --filter @swc/anyfiles-docs dev     # start a development server
+pnpm --filter @swc/anyfiles-docs build   # build the site into apps/docs/dist
 ```
 
 Cloudflare Pages builds the site from `main` and serves it at
@@ -198,7 +202,7 @@ pnpm build:debug   # debug builds of the Node.js bindings
 Use `turbo` filters to work on a subset:
 
 ```sh
-pnpm turbo run test --filter=@swc/anyformat-image          # one Node.js package
+pnpm turbo run test --filter=@swc/anyfiles-image          # one Node.js package
 pnpm turbo run test --filter='./bindings/python/*'          # all Python packages
 ```
 
@@ -225,9 +229,9 @@ are the public API. When you add a binding function, also export it from
 `index.js` and `index.d.ts`.
 
 Each Python binding has the same two layers. The native extension module is
-the private `anyformat_<family>._native` module, and its hand-written type stub
-is `python/anyformat_<family>/_native.pyi`. The hand-written
-`python/anyformat_<family>/__init__.py` is the public API of the package. When
+the private `anyfiles_<family>._native` module, and its hand-written type stub
+is `python/anyfiles_<family>/_native.pyi`. The hand-written
+`python/anyfiles_<family>/__init__.py` is the public API of the package. When
 you add a binding function, update the type stub and export the function from
 `__init__.py`.
 
@@ -237,16 +241,16 @@ builds wheels.
 
 ### Benchmarks
 
-The Rust crates `anyformat`, `anyformat_image`, and `anyformat_audio` have
+The Rust crates `anyfiles`, `anyfiles_image`, and `anyfiles_audio` have
 benchmarks in their `benches` directory. They use
 [Divan](https://github.com/nvzqz/divan) through the CodSpeed compatibility
 layer `codspeed-divan-compat`. The inputs are synthetic files that the
 benchmarks make at startup, so they do not need the Git LFS samples.
 
 ```sh
-cargo bench -p anyformat_image                        # all benchmarks of one crate
-cargo bench -p anyformat_image -- --test              # run each benchmark once
-cargo bench -p anyformat_image --bench image -- hash  # only the hash benchmarks
+cargo bench -p anyfiles_image                        # all benchmarks of one crate
+cargo bench -p anyfiles_image -- --test              # run each benchmark once
+cargo bench -p anyfiles_image --bench image -- hash  # only the hash benchmarks
 ```
 
 The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the
@@ -267,12 +271,12 @@ packages. npm and PyPI trust this workflow (trusted publishing with OIDC), so
 the repository stores no registry token.
 
 - npm: each family has a main package and one package for each platform, for
-  example `@swc/anyformat-image-linux-x64-gnu`. The WebAssembly build is the
+  example `@swc/anyfiles-image-linux-x64-gnu`. The WebAssembly build is the
   platform package with the `-wasm32-wasi` suffix, for example
-  `@swc/anyformat-image-wasm32-wasi`. `napi create-npm-dirs` makes
+  `@swc/anyfiles-image-wasm32-wasi`. `napi create-npm-dirs` makes
   the platform packages in the workflow, and the main package lists them in
   `optionalDependencies`. The plain JavaScript packages in `packages/`, for
-  example `@swc/anyformat-utils`, are published before the bindings.
+  example `@swc/anyfiles-utils`, are published before the bindings.
 - PyPI: each family has an sdist and, for each platform, an abi3 wheel and a
   wheel for each free-threaded CPython (3.14t and 3.15t). abi3 does not
   support free-threaded builds.

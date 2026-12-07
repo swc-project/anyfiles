@@ -5,7 +5,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 [music-metadata](https://github.com/Borewit/music-metadata) reads the format
 properties and the tags of audio files in JavaScript.
 [`readAudioInfoFile`](../../api/audio#readaudioinfofile) and
-[`readAudioInfo`](../../api/audio#readaudioinfo) of `@swc/anyformat-audio`
+[`readAudioInfo`](../../api/audio#readaudioinfo) of `@swc/anyfiles-audio`
 read the same data in native code:
 
 - They read the codec, the duration, the sample rate, the channels, the bit
@@ -25,7 +25,7 @@ from tinytag or mutagen in Python, read
 
 ## Before you migrate
 
-`@swc/anyformat-audio` does not do all of the tasks of music-metadata. Keep
+`@swc/anyfiles-audio` does not do all of the tasks of music-metadata. Keep
 music-metadata for these tasks:
 
 - **Other formats.** `readAudioInfo` reads MP3, M4A, FLAC, WAV, AIFF, Ogg
@@ -35,22 +35,22 @@ music-metadata for these tasks:
   [`formatSupport`](../../api/audio#formatsupport) to find the formats that
   `readAudioInfo` can read.
 - **Writing tags.** music-metadata 13 writes tags with `updateFile` and
-  `updateBuffer`. `@swc/anyformat-audio` cannot write tags yet.
-- **Browsers.** music-metadata runs in browsers. `@swc/anyformat-audio` is a
+  `updateBuffer`. `@swc/anyfiles-audio` cannot write tags yet.
+- **Browsers.** music-metadata runs in browsers. `@swc/anyfiles-audio` is a
   package for Node.js.
-- **Chapters and track lists.** `@swc/anyformat-audio` does not read chapters
+- **Chapters and track lists.** `@swc/anyfiles-audio` does not read chapters
   (`includeChapters`) or `format.trackInfo`.
-- **Streams without a file.** `@swc/anyformat-audio` does not parse a stream
+- **Streams without a file.** `@swc/anyfiles-audio` does not parse a stream
   while it arrives. Read the stream into memory first. See
   [Read a buffer, a stream, or a Blob](#read-a-buffer-a-stream-or-a-blob).
 
 Install the package:
 
 ```sh
-npm install @swc/anyformat-audio
+npm install @swc/anyfiles-audio
 ```
 
-`@swc/anyformat-audio` requires Node.js 18 or later. music-metadata 13
+`@swc/anyfiles-audio` requires Node.js 18 or later. music-metadata 13
 requires Node.js 22 or later.
 
 ## Read a file
@@ -66,10 +66,10 @@ console.log(metadata.common.title, metadata.common.artist)
 console.log(metadata.common.trackNumber, metadata.common.trackTotal)
 ```
 
-With `@swc/anyformat-audio`:
+With `@swc/anyfiles-audio`:
 
 ```js
-import { readAudioInfoFile } from '@swc/anyformat-audio'
+import { readAudioInfoFile } from '@swc/anyfiles-audio'
 
 const info = await readAudioInfoFile('song.mp3')
 console.log(info.duration, info.sampleRate)
@@ -96,7 +96,7 @@ See [Tags](../../api/audio#tags) for the keys of each view.
 so it does not need the MIME type or the file name:
 
 ```js
-import { readAudioInfo } from '@swc/anyformat-audio'
+import { readAudioInfo } from '@swc/anyfiles-audio'
 
 // music-metadata: await parseBuffer(buffer, { mimeType: 'audio/mpeg' })
 const info = await readAudioInfo(buffer)
@@ -108,7 +108,7 @@ and an async iterable:
 
 ```js
 import { buffer } from 'node:stream/consumers'
-import { readAudioInfo } from '@swc/anyformat-audio'
+import { readAudioInfo } from '@swc/anyfiles-audio'
 
 // music-metadata: await parseStream(stream) or await parseWebStream(stream)
 const info = await readAudioInfo(await buffer(stream))
@@ -122,7 +122,7 @@ use `readAudioInfoFile`: it reads only the byte ranges that it needs.
 
 ## API mapping
 
-| music-metadata                              | `@swc/anyformat-audio`                                                           |
+| music-metadata                              | `@swc/anyfiles-audio`                                                           |
 | ------------------------------------------- | -------------------------------------------------------------------------------- |
 | `parseFile(path)`                           | `readAudioInfoFile(path)` or `readAudioInfoFileSync(path)`                       |
 | `parseBuffer(data)`                         | `readAudioInfo(data)` or `readAudioInfoSync(data)`                               |
@@ -152,7 +152,7 @@ error. See [Errors](../../api/audio#errors).
 
 ### `format`
 
-| music-metadata                       | `@swc/anyformat-audio`                                                                     |
+| music-metadata                       | `@swc/anyfiles-audio`                                                                     |
 | ------------------------------------ | ------------------------------------------------------------------------------------------ |
 | `format.container`                   | `info.format`, for example `'mp3'` or `'m4a'`, and `info.mimeType`                         |
 | `format.codec`                       | `info.codec`, for example `'mp3'`, `'aac'`, `'alac'`, or `'flac'`                          |
@@ -175,7 +175,7 @@ An MP3 result also has `mpegVersion`, `layer`, `channelMode`, `vbrHeader`, and
 
 ### `common`
 
-| music-metadata                                      | `@swc/anyformat-audio`                                                                   |
+| music-metadata                                      | `@swc/anyfiles-audio`                                                                   |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `common.title`, `common.album`                      | `info.common.title`, `info.common.album`                                                 |
 | `common.artist`                                     | `info.common.artist`                                                                     |
@@ -197,7 +197,7 @@ An MP3 result also has `mpegVersion`, `layer`, `channelMode`, `vbrHeader`, and
 | `common.picture`                                    | `info.pictures`. See [Pictures](#pictures)                                               |
 | Other fields, for example `mbRecordingId` or `artistSort` | The native entries in `info.tagBlocks`                                             |
 
-`@swc/anyformat-audio` normalizes fewer keys than music-metadata. For the
+`@swc/anyfiles-audio` normalizes fewer keys than music-metadata. For the
 other fields, read the native entries. For example, the MusicBrainz track ID
 is `TXXX:MusicBrainz Release Track Id` in ID3v2, `MUSICBRAINZ_RELEASETRACKID`
 in a Vorbis comment, and `----:com.apple.iTunes:MusicBrainz Release Track Id`
@@ -229,7 +229,7 @@ or `Title`. Compare them without case.
 list of blocks, each with `kind`, `version`, and `entries` of
 `{ key, values }`:
 
-| music-metadata                        | `@swc/anyformat-audio`                                                     |
+| music-metadata                        | `@swc/anyfiles-audio`                                                     |
 | ------------------------------------- | -------------------------------------------------------------------------- |
 | `native['ID3v2.3']`, `native['ID3v2.4']` | The block with `kind: 'id3v2'` and `version: '2.3'` or `'2.4'`          |
 | `native.ID3v1`                        | `kind: 'id3v1'`                                                            |
@@ -255,7 +255,7 @@ data, set `pictures: 'data'`:
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { readAudioInfoFile } from '@swc/anyformat-audio'
+import { readAudioInfoFile } from '@swc/anyfiles-audio'
 
 // music-metadata:
 //   const { common } = await parseFile('song.flac')
@@ -323,7 +323,7 @@ for every file.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Node.js 24.22, `@swc/anyformat-audio` 0.2.2, and
+threads) with Node.js 24.22, `@swc/anyfiles-audio` 0.2.2, and
 music-metadata 13.0.5. The inputs were 22 of the sample files of
 [Differences in the results](#differences-in-the-results), from 1 KB to
 600 KB, in the page cache. Each value is the median of five runs of the mean
@@ -335,7 +335,7 @@ in the repository.
 
 <BenchmarkBars
   title="Mean time to read the info of one audio file"
-  legend={{ highlight: '@swc/anyformat-audio', other: 'music-metadata' }}
+  legend={{ highlight: '@swc/anyfiles-audio', other: 'music-metadata' }}
   unit="µs"
   digits={0}
   groups={[

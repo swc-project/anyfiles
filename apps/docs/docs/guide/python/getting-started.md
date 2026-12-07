@@ -12,7 +12,7 @@ Install the package of each format family that you use. The examples on this
 page use the image family.
 
 ```sh
-pip install anyformat-image
+pip install anyfiles-image
 ```
 
 ## Detect the format of a file
@@ -23,9 +23,9 @@ the file. 64 bytes are enough for most image files.
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-anyformat_image.detect(Path("photo.avif").read_bytes())
+anyfiles_image.detect(Path("photo.avif").read_bytes())
 # => DetectedFormat(format='avif', mime_type='image/avif')
 ```
 
@@ -37,9 +37,9 @@ When the format is not recognized, `detect` returns `None`.
 return.
 
 ```python
-import anyformat_image
+import anyfiles_image
 
-anyformat_image.supported_formats()
+anyfiles_image.supported_formats()
 # => ['png', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'jxl', 'tiff', 'bmp', 'ico', 'qoi']
 ```
 
@@ -51,13 +51,13 @@ pixelmatch, and encodes the diff image.
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-result = anyformat_image.compare_images(
+result = anyfiles_image.compare_images(
     Path("expected.png").read_bytes(),
     Path("actual.png").read_bytes(),
     threshold=0.1,
-    diff=anyformat_image.PngEncodeOptions(),
+    diff=anyfiles_image.PngEncodeOptions(),
 )
 if result.diff_pixels > 0 and result.diff_encoded is not None:
     Path("diff.png").write_bytes(result.diff_encoded)
@@ -75,4 +75,4 @@ if result.diff_pixels > 0 and result.diff_encoded is not None:
 - If you merge, split, or rotate PDF pages with pypdf or PyMuPDF, read
   [Migrate from pypdf](./migrate-from-pypdf) or
   [Migrate from PyMuPDF](./migrate-from-pymupdf).
-- Read [Development](../development) to build anyformat from source.
+- Read [Development](../development) to build anyfiles from source.

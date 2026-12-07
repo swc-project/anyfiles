@@ -1,15 +1,15 @@
-//! Python binding for the office family of `anyformat`.
+//! Python binding for the office family of `anyfiles`.
 
 use std::io;
 use std::path::PathBuf;
 
-use anyformat::office::OfficeFormat;
+use anyfiles::office::OfficeFormat;
 use pyo3::exceptions::PyBlockingIOError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 /// A format identified by `detect`.
-#[pyclass(frozen, eq, hash, get_all, module = "anyformat_office")]
+#[pyclass(frozen, eq, hash, get_all, module = "anyfiles_office")]
 #[derive(PartialEq, Eq, Hash)]
 struct DetectedFormat {
     /// The stable lowercase identifier of the format, for example `"docx"`.
@@ -42,7 +42,7 @@ impl DetectedFormat {
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat::office::detect(data).map(DetectedFormat::from)
+    anyfiles::office::detect(data).map(DetectedFormat::from)
 }
 
 /// The number of leading bytes that `detect` needs to give its final result
@@ -50,7 +50,7 @@ fn detect(data: &[u8]) -> Option<DetectedFormat> {
 /// maximum value is 16 MiB.
 #[pyfunction]
 fn detect_prefix_len(data: &[u8]) -> usize {
-    anyformat::office::detect_prefix_len(data)
+    anyfiles::office::detect_prefix_len(data)
 }
 
 /// Identifies the office document format of the file at `path`. Reads only the leading
@@ -62,7 +62,7 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let file: PathBuf = path.extract()?;
     let format = path
         .py()
-        .detach(|| anyformat::office::detect_file(&file))
+        .detach(|| anyfiles::office::detect_file(&file))
         .map_err(|error| io_error(error, path))?;
     Ok(format.map(DetectedFormat::from))
 }
@@ -76,10 +76,10 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = read_stream_prefix(
         f,
-        anyformat::office::detect_prefix_len,
+        anyfiles::office::detect_prefix_len,
         "read a prefix of detect_prefix_len(data) bytes and call detect",
     )?;
-    Ok(anyformat::office::detect(&data).map(DetectedFormat::from))
+    Ok(anyfiles::office::detect(&data).map(DetectedFormat::from))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -166,7 +166,7 @@ fn read_prefix(f: &Bound<'_, PyAny>, prefix_len: impl Fn(&[u8]) -> usize) -> PyR
 }
 
 #[pymodule(name = "_native")]
-fn anyformat_office_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn anyfiles_office_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DetectedFormat>()?;
     m.add_function(wrap_pyfunction!(detect, m)?)?;
     m.add_function(wrap_pyfunction!(detect_file, m)?)?;

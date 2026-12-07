@@ -1,4 +1,4 @@
-"""anyformat-audio against tinytag and mutagen.
+"""anyfiles-audio against tinytag and mutagen.
 
 The results go to apps/docs/docs/guide/python/migrate-from-tinytag.mdx,
 apps/docs/docs/guide/python/migrate-from-mutagen.mdx, and
@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import mutagen
 from tinytag import TinyTag
 
-import anyformat_audio
+import anyfiles_audio
 from measure import INPUTS, input_path, report, versions
 
 input_path("audio")
@@ -28,9 +28,9 @@ CASES: dict[str, Callable[[str], object]] = {
     "TinyTag.get": lambda p: TinyTag.get(p),
     "TinyTag.get, image=True": lambda p: TinyTag.get(p, image=True),
     "mutagen.File": lambda p: mutagen.File(p),
-    'read_audio_info_file, pictures="none"': lambda p: anyformat_audio.read_audio_info_file(p, pictures="none"),
-    'read_audio_info_file, pictures="info"': lambda p: anyformat_audio.read_audio_info_file(p),
-    'read_audio_info_file, pictures="data"': lambda p: anyformat_audio.read_audio_info_file(p, pictures="data"),
+    'read_audio_info_file, pictures="none"': lambda p: anyfiles_audio.read_audio_info_file(p, pictures="none"),
+    'read_audio_info_file, pictures="info"': lambda p: anyfiles_audio.read_audio_info_file(p),
+    'read_audio_info_file, pictures="data"': lambda p: anyfiles_audio.read_audio_info_file(p, pictures="data"),
 }
 
 
@@ -60,7 +60,7 @@ def measure_all(pool: ThreadPoolExecutor | None) -> dict[str, float]:
 
 
 def main() -> None:
-    versions("anyformat-audio", "tinytag", "mutagen")
+    versions("anyfiles-audio", "tinytag", "mutagen")
     for fn in CASES.values():
         for path in FILES:
             assert fn(path) is not None, path

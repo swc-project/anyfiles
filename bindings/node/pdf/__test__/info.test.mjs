@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { parsePageRanges, readPdfInfo, readPdfInfoSync } from '../index.js'
 import { makeEncryptedPdf, makePdf, pageNumbers } from './build-pdf.mjs'
 
-const dir = mkdtempSync(join(tmpdir(), 'anyformat-pdf-info-'))
+const dir = mkdtempSync(join(tmpdir(), 'anyfiles-pdf-info-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 // Runs `fn` with `directory` as the working directory of the process.

@@ -1,10 +1,10 @@
-// @swc/anyformat-image against ssim.js 5 and 3.
+// @swc/anyfiles-image against ssim.js 5 and 3.
 //
 // The results go to apps/docs/docs/guide/node/migrate-from-ssim-js.mdx.
 
 import { createRequire } from 'node:module'
 
-import { decodeSync, resizeSync, ssimSync } from '@swc/anyformat-image'
+import { decodeSync, resizeSync, ssimSync } from '@swc/anyfiles-image'
 import { PNG } from 'pngjs'
 import { ssim as ssim5 } from 'ssim.js'
 
@@ -29,17 +29,17 @@ function downsample(file) {
   })
 }
 
-const ANYFORMAT = {
+const ANYFILES = {
   raw: () => ssimSync(A, B),
   files: () => ssimSync(FILE_A, FILE_B),
 }
 
 if (ONE_THREAD) {
-  console.log(JSON.stringify(measure(ANYFORMAT)))
+  console.log(JSON.stringify(measure(ANYFILES)))
   process.exit(0)
 }
 
-versions('@swc/anyformat-image', 'ssim.js', 'ssim.js-3', 'pngjs')
+versions('@swc/anyfiles-image', 'ssim.js', 'ssim.js-3', 'pngjs')
 const ours = ssimSync(FILE_A, FILE_B).ssim
 const theirs = ssim5(A, B, { downsample: false }).mssim
 console.log(`ssim ${ours.toFixed(4)}, ssim.js 5 with downsample: false ${theirs.toFixed(4)}`)
@@ -48,21 +48,21 @@ const single = runOneThread(import.meta.url)
 const raw = measure({
   "ssim.js 3, ssim: 'fast', downsample: false": () => ssim3(A, B, { ssim: 'fast', downsample: false }),
   'ssim.js 5, downsample: false': () => ssim5(A, B, { downsample: false }),
-  '@swc/anyformat-image': ANYFORMAT.raw,
+  '@swc/anyfiles-image': ANYFILES.raw,
 })
 report('Raw images, full resolution', {
   ...raw,
-  '@swc/anyformat-image, one thread': single.raw,
+  '@swc/anyfiles-image, one thread': single.raw,
 })
 
 const files = measure({
   'pngjs and ssim.js 5, downsample: false': () =>
     ssim5(PNG.sync.read(FILE_A), PNG.sync.read(FILE_B), { downsample: false }),
-  '@swc/anyformat-image': ANYFORMAT.files,
+  '@swc/anyfiles-image': ANYFILES.files,
 })
 report('Decode two PNG files, full resolution', {
   ...files,
-  '@swc/anyformat-image, one thread': single.files,
+  '@swc/anyfiles-image, one thread': single.files,
 })
 
 report(
@@ -70,6 +70,6 @@ report(
   measure({
     'pngjs and ssim.js 3, defaults': () => ssim3(PNG.sync.read(FILE_A), PNG.sync.read(FILE_B)),
     'pngjs and ssim.js 5, defaults': () => ssim5(PNG.sync.read(FILE_A), PNG.sync.read(FILE_B)),
-    '@swc/anyformat-image, decode, resize, ssim': () => ssimSync(downsample(FILE_A), downsample(FILE_B)),
+    '@swc/anyfiles-image, decode, resize, ssim': () => ssimSync(downsample(FILE_A), downsample(FILE_B)),
   }),
 )

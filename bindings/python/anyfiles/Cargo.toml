@@ -1,0 +1,21 @@
+[package]
+name = "anyfiles_python"
+description = "Python binding for anyfiles"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+test = false
+
+[dependencies]
+anyfiles = { workspace = true }
+pyo3 = { workspace = true }
+
+[build-dependencies]
+pyo3-build-config = { workspace = true }

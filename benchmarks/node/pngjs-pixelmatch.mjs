@@ -1,9 +1,9 @@
-// @swc/anyformat-image against pngjs and pixelmatch.
+// @swc/anyfiles-image against pngjs and pixelmatch.
 //
 // The results go to
 // apps/docs/docs/guide/node/migrate-from-pngjs-and-pixelmatch.mdx.
 
-import { compareImagesSync, decodeSync, encodeSync } from '@swc/anyformat-image'
+import { compareImagesSync, decodeSync, encodeSync } from '@swc/anyfiles-image'
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
 
@@ -16,14 +16,14 @@ const A = PNG.sync.read(FILE_A)
 const B = PNG.sync.read(FILE_B)
 const { width, height } = A
 
-const ANYFORMAT = {
+const ANYFILES = {
   'compare raw': () => compareImagesSync(A, B, { threshold: 0.1, diff: 'raw' }),
   'decode two files, compare, encode': () =>
     compareImagesSync(FILE_A, FILE_B, { threshold: 0.1, diff: { format: 'png' } }),
 }
 
 if (ONE_THREAD) {
-  console.log(JSON.stringify(measure(ANYFORMAT)))
+  console.log(JSON.stringify(measure(ANYFILES)))
   process.exit(0)
 }
 
@@ -50,7 +50,7 @@ function check() {
   console.log(`${count} different pixels; the diff images are identical`)
 }
 
-versions('@swc/anyformat-image', 'pngjs', 'pixelmatch')
+versions('@swc/anyfiles-image', 'pngjs', 'pixelmatch')
 check()
 const single = runOneThread(import.meta.url)
 
@@ -58,7 +58,7 @@ report(
   'Decode PNG',
   measure({
     pngjs: () => PNG.sync.read(FILE_A),
-    '@swc/anyformat-image': () => decodeSync(FILE_A),
+    '@swc/anyfiles-image': () => decodeSync(FILE_A),
   }),
 )
 
@@ -66,33 +66,33 @@ report(
   "Encode PNG ('balanced')",
   measure({
     pngjs: () => PNG.sync.write(A),
-    '@swc/anyformat-image': () => encodeSync(A, { format: 'png', compression: 'balanced' }),
+    '@swc/anyfiles-image': () => encodeSync(A, { format: 'png', compression: 'balanced' }),
   }),
 )
 
 const r = measure({
   pixelmatch: compareWithPixelmatch,
   'pngjs and pixelmatch': compareFilesWithPixelmatch,
-  ...ANYFORMAT,
+  ...ANYFILES,
 })
 report('Compare raw images with a diff image', {
   pixelmatch: r.pixelmatch,
-  '@swc/anyformat-image': r['compare raw'],
-  '@swc/anyformat-image, one thread': single['compare raw'],
+  '@swc/anyfiles-image': r['compare raw'],
+  '@swc/anyfiles-image, one thread': single['compare raw'],
 })
 report('Decode two files, compare, encode the diff', {
   'pngjs and pixelmatch': r['pngjs and pixelmatch'],
-  '@swc/anyformat-image': r['decode two files, compare, encode'],
-  '@swc/anyformat-image, one thread': single['decode two files, compare, encode'],
+  '@swc/anyfiles-image': r['decode two files, compare, encode'],
+  '@swc/anyfiles-image, one thread': single['decode two files, compare, encode'],
 })
 
-// A file from the encoder of @swc/anyformat-image, decoded by both packages.
+// A file from the encoder of @swc/anyfiles-image, decoded by both packages.
 const balanced = encodeSync(A, { format: 'png', compression: 'balanced' })
 report(
   "Decode the file of compression: 'balanced'",
   measure({
     pngjs: () => PNG.sync.read(balanced),
-    '@swc/anyformat-image': () => decodeSync(balanced),
+    '@swc/anyfiles-image': () => decodeSync(balanced),
   }),
 )
 

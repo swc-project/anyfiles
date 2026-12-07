@@ -6,16 +6,16 @@ Also read [`../AGENTS.md`](../AGENTS.md) and the
 
 ## Files of a package
 
-| File                                     | Purpose                                                  |
-| ---------------------------------------- | -------------------------------------------------------- |
-| `src/lib.rs`                             | The private native module `anyformat_<family>._native`   |
-| `python/anyformat_<family>/__init__.py`  | Public API of the package                                |
-| `python/anyformat_<family>/_native.pyi`  | Type stub of the native module                           |
-| `python/anyformat_<family>/py.typed`     | Marks the package as typed                               |
-| `tests/test_<family>.py`                 | Tests with pytest                                        |
-| `pyproject.toml`                         | Package metadata and maturin settings                    |
-| `README.md`                              | Description of the package on PyPI                       |
-| `package.json`                           | Turborepo tasks only. Private, not published to npm      |
+| File                                   | Purpose                                               |
+| -------------------------------------- | ----------------------------------------------------- |
+| `src/lib.rs`                           | The private native module `anyfiles_<family>._native` |
+| `python/anyfiles_<family>/__init__.py` | Public API of the package                             |
+| `python/anyfiles_<family>/_native.pyi` | Type stub of the native module                        |
+| `python/anyfiles_<family>/py.typed`    | Marks the package as typed                            |
+| `tests/test_<family>.py`               | Tests with pytest                                     |
+| `pyproject.toml`                       | Package metadata and maturin settings                 |
+| `README.md`                            | Description of the package on PyPI                    |
+| `package.json`                         | Turborepo tasks only. Private, not published to npm   |
 
 All of these files are hand-written.
 
@@ -27,7 +27,7 @@ All of these files are hand-written.
   `__all__`.
 - Keep `_native.pyi` in sync with `src/lib.rs`, including the docstrings.
   maturin does not generate it.
-- Import the public package in tests, for example `import anyformat_image`.
+- Import the public package in tests, for example `import anyfiles_image`.
   Do not import `_native` directly.
 - The packages use the abi3 ABI (`abi3-py310`) and support Python 3.10 and
   later. Do not use newer Python syntax in `__init__.py` or the tests.
@@ -51,13 +51,13 @@ All of these files are hand-written.
 ## Commands
 
 - Test one package:
-  `pnpm turbo run test --filter=@swc/anyformat-<family>-python`. uv builds the
+  `pnpm turbo run test --filter=@swc/anyfiles-<family>-python`. uv builds the
   extension module before pytest runs. uv must be installed.
 - Test all packages: `pnpm turbo run test --filter='./bindings/python/*'`.
 - Test with another Python, for example a free-threaded build: set
   `UV_PYTHON`, for example `UV_PYTHON=3.14t`. uv downloads the Python if it
   is not installed.
-- Build a wheel: `pnpm turbo run build --filter=@swc/anyformat-<family>-python`.
+- Build a wheel: `pnpm turbo run build --filter=@swc/anyfiles-<family>-python`.
   The wheel goes to `dist/`.
 
 ## Add or change a function

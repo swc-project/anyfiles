@@ -8,12 +8,12 @@ export default defineConfig({
   root: 'docs',
   outDir: 'dist',
   siteOrigin: 'https://anyformat.swc.rs',
-  title: 'anyformat',
+  title: 'anyfiles',
   description:
     'High-performance processing for the file formats of the web, written in Rust and published for Node.js and Python.',
   icon: '/logo.svg',
   logo: '/logo.svg',
-  logoText: 'anyformat',
+  logoText: 'anyfiles',
   themeConfig: {
     nav: [
       { text: 'Guide', link: '/guide/introduction' },
@@ -100,7 +100,7 @@ export default defineConfig({
           text: 'API',
           items: [
             { text: 'Overview', link: '/api/' },
-            { text: 'Any format', link: '/api/anyformat' },
+            { text: 'Any format', link: '/api/anyfiles' },
             ...families.map((family) => ({
               text:
                 family === 'pdf'

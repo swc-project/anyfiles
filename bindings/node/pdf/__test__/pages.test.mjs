@@ -26,7 +26,7 @@ import { makeEncryptedPdf, makePdf, pageNumbers } from './build-pdf.mjs'
 // The real path: on macOS, `tmpdir()` is under the symbolic link `/var`, but
 // `process.cwd()` in the directory gives the target under `/private/var`, and
 // the tests compare paths after `path.resolve`.
-const dir = realpathSync(mkdtempSync(join(tmpdir(), 'anyformat-pdf-pages-')))
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'anyfiles-pdf-pages-')))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 const INVALID_TYPE = { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' }

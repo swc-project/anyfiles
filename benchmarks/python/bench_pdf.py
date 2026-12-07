@@ -1,4 +1,4 @@
-"""anyformat-pdf against pypdf and PyMuPDF.
+"""anyfiles-pdf against pypdf and PyMuPDF.
 
 The results go to apps/docs/docs/guide/python/migrate-from-pypdf.mdx and
 apps/docs/docs/guide/python/migrate-from-pymupdf.mdx.
@@ -17,7 +17,7 @@ from pathlib import Path
 import pymupdf
 from pypdf import PdfReader, PdfWriter
 
-import anyformat_pdf
+import anyfiles_pdf
 from measure import input_path, measure, report, versions
 
 # A book with 501 pages and an outline, and a paper with 14 pages.
@@ -44,8 +44,8 @@ def pymupdf_info(data: bytes) -> Info:
         return [(p.mediabox.width, p.mediabox.height, p.rotation) for p in doc]
 
 
-def anyformat_info(data: bytes) -> Info:
-    info = anyformat_pdf.read_pdf_info(data)
+def anyfiles_info(data: bytes) -> Info:
+    info = anyfiles_pdf.read_pdf_info(data)
     return [(p.media_box.width, p.media_box.height, p.rotation) for p in info.pages]
 
 
@@ -132,13 +132,13 @@ def pymupdf_drop_first_page(path: Path) -> bytes:
         return doc.tobytes()
 
 
-def anyformat_drop_first_page(path: Path) -> bytes:
-    return anyformat_pdf.remove_pages(path, 0)
+def anyfiles_drop_first_page(path: Path) -> bytes:
+    return anyfiles_pdf.remove_pages(path, 0)
 
 
 def check(name: str, data: bytes, page_count: int, rotation: int = 0) -> None:
     """Check the page count and the rotation of the first page of a file."""
-    info = anyformat_pdf.read_pdf_info(data)
+    info = anyfiles_pdf.read_pdf_info(data)
     if info.page_count != page_count or info.pages[0].rotation != rotation:
         raise SystemExit(f"{name}: {info.page_count} pages, rotation {info.pages[0].rotation}")
 
@@ -150,7 +150,7 @@ def rounded(info: Info) -> Info:
 
 def check_results() -> None:
     """Check that the packages give the same results before the measurement."""
-    expected = rounded(anyformat_info(BOOK))
+    expected = rounded(anyfiles_info(BOOK))
     for name, fn in [("pypdf", pypdf_info), ("PyMuPDF", pymupdf_info)]:
         if rounded(fn(BOOK)) != expected:
             raise SystemExit(f"{name}: the page sizes differ")
@@ -158,16 +158,16 @@ def check_results() -> None:
     merged_pages = BOOK_PAGES + PAPER_PAGES
     check("pypdf merge", pypdf_merge([BOOK, PAPER]), merged_pages)
     check("PyMuPDF merge", pymupdf_merge([BOOK, PAPER]), merged_pages)
-    check("merge_pdfs", anyformat_pdf.merge_pdfs([BOOK, PAPER]), merged_pages)
+    check("merge_pdfs", anyfiles_pdf.merge_pdfs([BOOK, PAPER]), merged_pages)
 
     check("pypdf select", pypdf_select(BOOK, range(SELECTED)), SELECTED)
     check("PyMuPDF select", pymupdf_select(BOOK, range(SELECTED)), SELECTED)
-    check("select_pages", anyformat_pdf.select_pages(BOOK, slice(0, SELECTED)), SELECTED)
+    check("select_pages", anyfiles_pdf.select_pages(BOOK, slice(0, SELECTED)), SELECTED)
 
     for name, files in [
         ("pypdf split", pypdf_split(PAPER)),
         ("PyMuPDF split", pymupdf_split(PAPER)),
-        ("split_pdf", anyformat_pdf.split_pdf(PAPER)),
+        ("split_pdf", anyfiles_pdf.split_pdf(PAPER)),
     ]:
         if len(files) != PAPER_PAGES:
             raise SystemExit(f"{name}: {len(files)} files")
@@ -176,18 +176,18 @@ def check_results() -> None:
 
     check("pypdf rotate", pypdf_rotate(BOOK), BOOK_PAGES, 90)
     check("PyMuPDF rotate", pymupdf_rotate(BOOK), BOOK_PAGES, 90)
-    check("rotate_pages", anyformat_pdf.rotate_pages(BOOK, 90), BOOK_PAGES, 90)
+    check("rotate_pages", anyfiles_pdf.rotate_pages(BOOK, 90), BOOK_PAGES, 90)
 
     for name, fn in [
         ("pypdf", pypdf_drop_first_page),
         ("PyMuPDF", pymupdf_drop_first_page),
-        ("remove_pages", anyformat_drop_first_page),
+        ("remove_pages", anyfiles_drop_first_page),
     ]:
         check(f"{name} remove", fn(PAPER_PATH), PAPER_PAGES - 1)
 
 
 def main() -> None:
-    versions("anyformat-pdf", "pypdf", "pymupdf")
+    versions("anyfiles-pdf", "pypdf", "pymupdf")
     check_results()
 
     report(
@@ -196,7 +196,7 @@ def main() -> None:
             {
                 "pypdf": lambda: pypdf_info(BOOK),
                 "PyMuPDF": lambda: pymupdf_info(BOOK),
-                "read_pdf_info": lambda: anyformat_info(BOOK),
+                "read_pdf_info": lambda: anyfiles_info(BOOK),
             }
         ),
     )
@@ -206,7 +206,7 @@ def main() -> None:
             {
                 "pypdf": lambda: pypdf_merge([BOOK, PAPER]),
                 "PyMuPDF": lambda: pymupdf_merge([BOOK, PAPER]),
-                "merge_pdfs": lambda: anyformat_pdf.merge_pdfs([BOOK, PAPER]),
+                "merge_pdfs": lambda: anyfiles_pdf.merge_pdfs([BOOK, PAPER]),
             }
         ),
     )
@@ -216,7 +216,7 @@ def main() -> None:
             {
                 "pypdf": lambda: pypdf_select(BOOK, range(SELECTED)),
                 "PyMuPDF": lambda: pymupdf_select(BOOK, range(SELECTED)),
-                "select_pages": lambda: anyformat_pdf.select_pages(BOOK, slice(0, SELECTED)),
+                "select_pages": lambda: anyfiles_pdf.select_pages(BOOK, slice(0, SELECTED)),
             }
         ),
     )
@@ -226,7 +226,7 @@ def main() -> None:
             {
                 "pypdf": lambda: pypdf_split(PAPER),
                 "PyMuPDF": lambda: pymupdf_split(PAPER),
-                "split_pdf": lambda: anyformat_pdf.split_pdf(PAPER),
+                "split_pdf": lambda: anyfiles_pdf.split_pdf(PAPER),
             }
         ),
     )
@@ -236,7 +236,7 @@ def main() -> None:
             {
                 "pypdf": lambda: pypdf_rotate(BOOK),
                 "PyMuPDF": lambda: pymupdf_rotate(BOOK),
-                "rotate_pages": lambda: anyformat_pdf.rotate_pages(BOOK, 90),
+                "rotate_pages": lambda: anyfiles_pdf.rotate_pages(BOOK, 90),
             }
         ),
     )
@@ -254,8 +254,8 @@ def main() -> None:
                 {
                     "pypdf, threads": lambda: list(threads.map(pypdf_drop_first_page, paths)),
                     "PyMuPDF, processes": lambda: list(processes.map(pymupdf_drop_first_page, paths)),
-                    "remove_pages, threads": lambda: list(threads.map(anyformat_drop_first_page, paths)),
-                    "remove_pages, one thread": lambda: [anyformat_drop_first_page(p) for p in paths],
+                    "remove_pages, threads": lambda: list(threads.map(anyfiles_drop_first_page, paths)),
+                    "remove_pages, one thread": lambda: [anyfiles_drop_first_page(p) for p in paths],
                 },
                 runs=3,
                 min_calls=3,

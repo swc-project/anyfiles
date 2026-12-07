@@ -2,12 +2,12 @@
 pageType: home
 
 hero:
-  name: anyformat
+  name: anyfiles
   text: The file formats of the web, in Rust
   tagline: High-performance format processing for Node.js and Python
   image:
     src: /logo.svg
-    alt: anyformat logo
+    alt: anyfiles logo
   actions:
     - theme: brand
       text: Node.js

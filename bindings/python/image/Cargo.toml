@@ -1,6 +1,6 @@
 [package]
-name = "anyformat_image_python"
-description = "Python binding for anyformat_image"
+name = "anyfiles_image_python"
+description = "Python binding for anyfiles_image"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,8 +14,8 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat = { workspace = true }
-anyformat_image = { workspace = true }
+anyfiles = { workspace = true }
+anyfiles_image = { workspace = true }
 pyo3 = { workspace = true }
 
 [build-dependencies]

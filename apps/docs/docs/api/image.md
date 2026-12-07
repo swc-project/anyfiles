@@ -9,10 +9,10 @@ these functions replace pngjs, jpeg-js, and pixelmatch. See
 [Migrate from pngjs and pixelmatch](../guide/node/migrate-from-pngjs-and-pixelmatch)
 and [Migrate from jpeg-js](../guide/node/migrate-from-jpeg-js).
 
-| Language | Package                | Module                 |
-| -------- | ---------------------- | ---------------------- |
-| Node.js  | `@swc/anyformat-image` | `@swc/anyformat-image` |
-| Python   | `anyformat-image`      | `anyformat_image`      |
+| Language | Package               | Module                |
+| -------- | --------------------- | --------------------- |
+| Node.js  | `@swc/anyfiles-image` | `@swc/anyfiles-image` |
+| Python   | `anyfiles-image`      | `anyfiles_image`      |
 
 ## Supported formats
 
@@ -111,12 +111,12 @@ and [Migrate from jpeg-js](../guide/node/migrate-from-jpeg-js).
 - The TypeScript declarations use the `Buffer` type, so a TypeScript project
   needs `@types/node`.
 - The type `ImageFormat` is the union of the format identifiers. In Python,
-  `anyformat_image.ImageFormat` is the same `Literal` type.
+  `anyfiles_image.ImageFormat` is the same `Literal` type.
 - In TypeScript, `ImageError` describes the errors and `ImageErrorCode` lists
   their codes. See [Errors](#errors).
 - The type `HashAlgorithm` is the union of the names of the hash
   algorithms, and `HashWavelet` is the union of the wavelets of `whash`. In
-  Python, `anyformat_image.HashAlgorithm` and `anyformat_image.HashWavelet`
+  Python, `anyfiles_image.HashAlgorithm` and `anyfiles_image.HashWavelet`
   are the same `Literal` types.
 
 ## `detect`
@@ -139,7 +139,7 @@ function detectSync(data: Uint8Array): DetectedFormat | null
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyformat-image'
+import { detect } from '@swc/anyfiles-image'
 
 await detect(await readFile('photo.avif'))
 // => { format: 'avif', mimeType: 'image/avif' }
@@ -158,9 +158,9 @@ def detect(data: Buffer) -> DetectedFormat | None
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-anyformat_image.detect(Path("photo.avif").read_bytes())
+anyfiles_image.detect(Path("photo.avif").read_bytes())
 # => DetectedFormat(format='avif', mime_type='image/avif')
 ```
 
@@ -180,7 +180,7 @@ function detectFileSync(path: string | URL): DetectedFormat | null
 ```
 
 ```js
-import { detectFile } from '@swc/anyformat-image'
+import { detectFile } from '@swc/anyfiles-image'
 
 await detectFile('photo.avif')
 // => { format: 'avif', mimeType: 'image/avif' }
@@ -203,9 +203,9 @@ def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_image
+import anyfiles_image
 
-anyformat_image.detect_file("photo.avif")
+anyfiles_image.detect_file("photo.avif")
 # => DetectedFormat(format='avif', mime_type='image/avif')
 ```
 
@@ -230,7 +230,7 @@ function detectStream(
 
 ```js
 import { createReadStream } from 'node:fs'
-import { detectStream } from '@swc/anyformat-image'
+import { detectStream } from '@swc/anyfiles-image'
 
 const { result, stream } = await detectStream(createReadStream('photo.avif'))
 // result => { format: 'avif', mimeType: 'image/avif' }
@@ -251,10 +251,10 @@ def detect_stream(f: BinaryIO) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_image
+import anyfiles_image
 
 with open("photo.avif", "rb") as f:
-    anyformat_image.detect_stream(f)
+    anyfiles_image.detect_stream(f)
     # => DetectedFormat(format='avif', mime_type='image/avif')
     # f.tell() is the same as before the call.
 ```
@@ -267,12 +267,12 @@ recorded position. When `f.seekable()` is false, the function raises
 
 ```python
 data = b""
-while len(data) < anyformat_image.detect_prefix_len(data):
-    chunk = f.read(anyformat_image.detect_prefix_len(data) - len(data))
+while len(data) < anyfiles_image.detect_prefix_len(data):
+    chunk = f.read(anyfiles_image.detect_prefix_len(data) - len(data))
     if not chunk:
         break
     data += chunk
-anyformat_image.detect(data)
+anyfiles_image.detect(data)
 ```
 
 ## `detectPrefixLenSync`
@@ -320,7 +320,7 @@ function supportedFormats(): ImageFormat[]
 ```
 
 ```js
-import { supportedFormats } from '@swc/anyformat-image'
+import { supportedFormats } from '@swc/anyfiles-image'
 
 supportedFormats()
 // => ['png', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'jxl', 'tiff', 'bmp', 'ico', 'qoi']
@@ -333,9 +333,9 @@ def supported_formats() -> list[ImageFormat]
 ```
 
 ```python
-import anyformat_image
+import anyfiles_image
 
-anyformat_image.supported_formats()
+anyfiles_image.supported_formats()
 # => ['png', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'jxl', 'tiff', 'bmp', 'ico', 'qoi']
 ```
 
@@ -354,16 +354,16 @@ constant `FORMAT_SUPPORT`.
 | `encode`   | `encode`    | `boolean`     | `encode` can encode files of the format.      |
 
 ```js
-import { formatSupport } from '@swc/anyformat-image'
+import { formatSupport } from '@swc/anyfiles-image'
 
 formatSupport.filter((entry) => entry.decode).map((entry) => entry.format)
 // => ['png', 'jpeg']
 ```
 
 ```python
-import anyformat_image
+import anyfiles_image
 
-[entry.format for entry in anyformat_image.FORMAT_SUPPORT if entry.decode]
+[entry.format for entry in anyfiles_image.FORMAT_SUPPORT if entry.decode]
 # => ['png', 'jpeg']
 ```
 
@@ -465,7 +465,7 @@ interface ReadImageInfoOptions {
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { readImageInfo } from '@swc/anyformat-image'
+import { readImageInfo } from '@swc/anyfiles-image'
 
 const info = await readImageInfo(await readFile('screenshot.png'))
 // => { format: 'png', width: 1920, height: 1080, colorType: 'rgba', ... }
@@ -480,9 +480,9 @@ def read_image_info(data: Buffer, *, formats: Sequence[ImageFormat] | None = Non
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-info = anyformat_image.read_image_info(Path("screenshot.png").read_bytes())
+info = anyfiles_image.read_image_info(Path("screenshot.png").read_bytes())
 info.width, info.height
 # => (1920, 1080)
 ```
@@ -512,7 +512,7 @@ function readImageInfoFileSync(
 ```
 
 ```js
-import { readImageInfoFile } from '@swc/anyformat-image'
+import { readImageInfoFile } from '@swc/anyfiles-image'
 
 const info = await readImageInfoFile('screenshot.png')
 // => { format: 'png', width: 1920, height: 1080, colorType: 'rgba', ... }
@@ -531,9 +531,9 @@ def read_image_info_file(
 ```
 
 ```python
-import anyformat_image
+import anyfiles_image
 
-info = anyformat_image.read_image_info_file("screenshot.png")
+info = anyfiles_image.read_image_info_file("screenshot.png")
 info.width, info.height
 # => (1920, 1080)
 ```
@@ -561,7 +561,7 @@ A PNG file also has these fields. In Node.js, the object has
 `format: 'png'`. In Python, the object is a `PngInfo`, a subclass of
 `ImageInfo`. Check the format before you read these fields: in TypeScript,
 `if (info.format === 'png')`, and in Python,
-`if isinstance(info, anyformat_image.PngInfo)`.
+`if isinstance(info, anyfiles_image.PngInfo)`.
 
 | Node.js      | Python       | Type             | Description                                                                    |
 | ------------ | ------------ | ---------------- | ------------------------------------------------------------------------------ |
@@ -612,7 +612,7 @@ interface DecodedImage {
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { decode } from '@swc/anyformat-image'
+import { decode } from '@swc/anyfiles-image'
 
 const image = await decode(await readFile('screenshot.png'))
 image.data.length === image.width * image.height * 4
@@ -638,9 +638,9 @@ def decode(
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-image = anyformat_image.decode(Path("screenshot.png").read_bytes())
+image = anyfiles_image.decode(Path("screenshot.png").read_bytes())
 len(image.data) == image.width * image.height * 4
 # => True
 ```
@@ -685,12 +685,12 @@ argument of `compare_images` takes a `DecodeOptions` object with the same
 keyword arguments:
 
 ```python
-anyformat_image.DecodeOptions(max_pixels=4096 * 4096, orientation="ignore")
+anyfiles_image.DecodeOptions(max_pixels=4096 * 4096, orientation="ignore")
 ```
 
 Use `formats` and `maxPixels` for untrusted input. `formats` limits the code
 that parses the input, and `maxPixels` stops a large image before the decoder
-allocates the pixel buffer. In Python, `anyformat_image.DEFAULT_MAX_PIXELS`
+allocates the pixel buffer. In Python, `anyfiles_image.DEFAULT_MAX_PIXELS`
 is the default value.
 
 ### Memory
@@ -780,7 +780,7 @@ function decodeFileSync(
 ```
 
 ```js
-import { decodeFile } from '@swc/anyformat-image'
+import { decodeFile } from '@swc/anyfiles-image'
 
 const image = await decodeFile('screenshot.png')
 image.data.length === image.width * image.height * 4
@@ -806,9 +806,9 @@ def decode_file(
 ```
 
 ```python
-import anyformat_image
+import anyfiles_image
 
-image = anyformat_image.decode_file("screenshot.png")
+image = anyfiles_image.decode_file("screenshot.png")
 len(image.data) == image.width * image.height * 4
 # => True
 ```
@@ -830,7 +830,7 @@ function encodeSync(image: RawImage, options: EncodeOptions): Buffer
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises'
-import { decode, encode } from '@swc/anyformat-image'
+import { decode, encode } from '@swc/anyfiles-image'
 
 const image = await decode(await readFile('screenshot.png'))
 await writeFile(
@@ -851,11 +851,11 @@ encodes PNG, and `JpegEncodeOptions` encodes JPEG.
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-image = anyformat_image.decode(Path("screenshot.png").read_bytes())
-options = anyformat_image.PngEncodeOptions(compression="fast")
-Path("copy.png").write_bytes(anyformat_image.encode(image, options))
+image = anyfiles_image.decode(Path("screenshot.png").read_bytes())
+options = anyfiles_image.PngEncodeOptions(compression="fast")
+Path("copy.png").write_bytes(anyfiles_image.encode(image, options))
 ```
 
 ### PNG options
@@ -927,7 +927,7 @@ await encode(image, { format: 'jpeg', quality: 90, progressive: true })
 ```
 
 ```python
-anyformat_image.encode(image, anyformat_image.JpegEncodeOptions(quality=90, progressive=True))
+anyfiles_image.encode(image, anyfiles_image.JpegEncodeOptions(quality=90, progressive=True))
 ```
 
 The encoder is [jpeg-encoder](https://crates.io/crates/jpeg-encoder). It
@@ -979,7 +979,7 @@ encode options in `diff`, the result is a `CompareResultWithEncoded`, where
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises'
-import { compareImages } from '@swc/anyformat-image'
+import { compareImages } from '@swc/anyfiles-image'
 
 const result = await compareImages(
   await readFile('expected.png'),
@@ -1020,13 +1020,13 @@ def compare_images(
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-result = anyformat_image.compare_images(
+result = anyfiles_image.compare_images(
     Path("expected.png").read_bytes(),
     Path("actual.png").read_bytes(),
     threshold=0.1,
-    diff=anyformat_image.PngEncodeOptions(),
+    diff=anyfiles_image.PngEncodeOptions(),
 )
 if result.diff_pixels > 0 and result.diff_encoded is not None:
     Path("diff.png").write_bytes(result.diff_encoded)
@@ -1129,7 +1129,7 @@ const { decodedA: expected, decodedB: actual, diffImage } = result
 ```
 
 ```python
-result = anyformat_image.compare_images(expected_png, actual_png, diff="raw", decoded=True)
+result = anyfiles_image.compare_images(expected_png, actual_png, diff="raw", decoded=True)
 expected, actual, diff_image = result.decoded_a, result.decoded_b, result.diff_image
 ```
 
@@ -1193,7 +1193,7 @@ In TypeScript, with `map: true`, the result is an `SsimResultWithMap`, where
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { ssim } from '@swc/anyformat-image'
+import { ssim } from '@swc/anyfiles-image'
 
 const result = await ssim(await readFile('expected.png'), await readFile('actual.png'))
 if (result.ssim < 0.98) throw new Error(`SSIM is ${result.ssim}`)
@@ -1214,9 +1214,9 @@ def ssim(
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-result = anyformat_image.ssim(
+result = anyfiles_image.ssim(
     Path("expected.png").read_bytes(),
     Path("actual.png").read_bytes(),
 )
@@ -1300,7 +1300,7 @@ a raw image otherwise.
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises'
-import { decode, resize } from '@swc/anyformat-image'
+import { decode, resize } from '@swc/anyfiles-image'
 
 // A capture at device scale 2 to CSS pixels.
 const capture = await decode(await readFile('capture.png'))
@@ -1336,14 +1336,14 @@ def resize(
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-small = anyformat_image.resize(
+small = anyfiles_image.resize(
     Path("screenshot.png").read_bytes(),
     width=768,
     height=768,
     fit="inside",
-    output=anyformat_image.PngEncodeOptions(),
+    output=anyfiles_image.PngEncodeOptions(),
 )
 Path("small.png").write_bytes(small)
 ```
@@ -1474,7 +1474,7 @@ Decode the file once, then find the bounds and crop to them:
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises'
-import { alphaBounds, crop, decode } from '@swc/anyformat-image'
+import { alphaBounds, crop, decode } from '@swc/anyfiles-image'
 
 const capture = await decode(await readFile('window.png'))
 const bounds = await alphaBounds(capture)
@@ -1495,12 +1495,12 @@ def alpha_bounds(
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-capture = anyformat_image.decode(Path("window.png").read_bytes())
-bounds = anyformat_image.alpha_bounds(capture)
+capture = anyfiles_image.decode(Path("window.png").read_bytes())
+bounds = anyfiles_image.alpha_bounds(capture)
 if bounds is not None:
-    window = anyformat_image.crop(capture, bounds, output=anyformat_image.PngEncodeOptions())
+    window = anyfiles_image.crop(capture, bounds, output=anyfiles_image.PngEncodeOptions())
     Path("window-only.png").write_bytes(window)
 ```
 
@@ -1545,7 +1545,7 @@ and the options of the algorithm. See [Hash algorithms](#hash-algorithms).
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { hashDistanceSync, hashImage } from '@swc/anyformat-image'
+import { hashDistanceSync, hashImage } from '@swc/anyfiles-image'
 
 const a = await hashImage(await readFile('a.png'), { algorithm: 'phash' })
 const b = await hashImage(await readFile('b.png'), { algorithm: 'phash' })
@@ -1594,16 +1594,16 @@ a `list[ImageHash]` in the same order.
 ```python
 from pathlib import Path
 
-import anyformat_image
-from anyformat_image import HashSpec
+import anyfiles_image
+from anyfiles_image import HashSpec
 
-a = anyformat_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
-b = anyformat_image.hash_image(Path("b.png").read_bytes(), algorithm="phash")
+a = anyfiles_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
+b = anyfiles_image.hash_image(Path("b.png").read_bytes(), algorithm="phash")
 if a - b <= 8:
     print("similar images")
 
 # Several hashes from one decode, in the order of `hashes`.
-phash, dhash = anyformat_image.hash_image(
+phash, dhash = anyfiles_image.hash_image(
     Path("a.png").read_bytes(),
     hashes=[HashSpec("phash"), HashSpec("dhash", hash_size=16)],
 )

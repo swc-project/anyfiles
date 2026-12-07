@@ -7,7 +7,7 @@ Python visual regression tests often use
 PyPI) to compare screenshots, and Pillow or pypng to read and write the PNG
 files. pixelmatch-py is written in pure Python, so a comparison of two
 1920 × 1080 screenshots takes more than a second. It also holds the GIL, so
-other threads cannot compare images at the same time. `anyformat-image`
+other threads cannot compare images at the same time. `anyfiles-image`
 replaces it:
 
 - The diff count and the diff image are the same as the results of
@@ -28,7 +28,7 @@ from pngjs and pixelmatch in Node.js, read
 Install the package:
 
 ```sh
-pip install anyformat-image
+pip install anyfiles-image
 ```
 
 ## Compare two PNG files
@@ -48,19 +48,19 @@ mismatch = pixelmatch(img_a, img_b, img_diff, threshold=0.1)
 img_diff.save("diff.png")
 ```
 
-With `anyformat-image`:
+With `anyfiles-image`:
 
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-result = anyformat_image.compare_images(
+result = anyfiles_image.compare_images(
     Path("expected.png").read_bytes(),
     Path("actual.png").read_bytes(),
     algorithm="pixelmatch6",
     threshold=0.1,
-    diff=anyformat_image.PngEncodeOptions(),
+    diff=anyfiles_image.PngEncodeOptions(),
 )
 mismatch = result.diff_pixels
 
@@ -82,14 +82,14 @@ bytes. The raw API of pixelmatch-py uses the same layout, so you can give
 the same bytes:
 
 ```python
-import anyformat_image
-from anyformat_image import RawImage
+import anyfiles_image
+from anyfiles_image import RawImage
 
 # pixelmatch-py:
 #   output = bytearray(len(img1))
 #   mismatch = pixelmatch(img1, img2, width, height, output, threshold=0.1)
 
-result = anyformat_image.compare_images(
+result = anyfiles_image.compare_images(
     RawImage(width, height, img1),
     RawImage(width, height, img2),
     algorithm="pixelmatch6",
@@ -111,15 +111,15 @@ from the diff image, use `Image.frombytes`:
 ```python
 from PIL import Image
 
-import anyformat_image
-from anyformat_image import RawImage
+import anyfiles_image
+from anyfiles_image import RawImage
 
 
 def to_raw(img: Image.Image) -> RawImage:
     return RawImage(img.width, img.height, img.convert("RGBA").tobytes())
 
 
-result = anyformat_image.compare_images(
+result = anyfiles_image.compare_images(
     to_raw(img_a), to_raw(img_b), algorithm="pixelmatch6", diff="raw"
 )
 diff = result.diff_image
@@ -141,7 +141,7 @@ when you can tune the thresholds again and make new baselines. See
 
 ## API mapping
 
-| pixelmatch-py                                          | `anyformat-image`                                                                    |
+| pixelmatch-py                                          | `anyfiles-image`                                                                    |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
 | `pixelmatch(img1, img2, width, height)`                | `compare_images(RawImage(width, height, img1), ...).diff_pixels`                     |
 | `pixelmatch(img1, img2, width, height, output)`        | `compare_images(..., diff="raw").diff_image.data`                                    |
@@ -214,7 +214,7 @@ as a `RawImage`.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, `anyformat-image` 0.2.2, pixelmatch-py 0.4.0,
+threads) with Python 3.12, `anyfiles-image` 0.2.2, pixelmatch-py 0.4.0,
 Pillow 13.0.0, and pypng 0.20220715.0. The inputs were one synthetic
 1920 × 1080 screenshot with text and rectangles, and a changed copy with
 4900 different pixels. Pillow wrote the PNG files. Each value is the median
@@ -225,7 +225,7 @@ in the repository.
 
 <BenchmarkBars
   title="Time of each operation with one 1920 × 1080 screenshot"
-  legend={{ highlight: 'anyformat-image', other: 'pixelmatch-py, Pillow, or pypng' }}
+  legend={{ highlight: 'anyfiles-image', other: 'pixelmatch-py, Pillow, or pypng' }}
   digits={1}
   groups={[
     {
@@ -233,7 +233,7 @@ in the repository.
       bars: [
         { label: 'pypng', value: 422, digits: 0 },
         { label: 'Pillow', value: 15.6 },
-        { label: 'anyformat-image', value: 5.5, highlight: true },
+        { label: 'anyfiles-image', value: 5.5, highlight: true },
       ],
     },
     {
@@ -241,23 +241,23 @@ in the repository.
       bars: [
         { label: 'pypng', value: 21.0 },
         { label: 'Pillow', value: 38.8 },
-        { label: 'anyformat-image', value: 10.0, highlight: true },
+        { label: 'anyfiles-image', value: 10.0, highlight: true },
       ],
     },
     {
       label: 'Compare raw images with a diff image',
       bars: [
         { label: 'pixelmatch-py', value: 1619, digits: 0 },
-        { label: 'anyformat-image', value: 3.0, highlight: true },
-        { label: 'anyformat-image, one thread', value: 4.4, highlight: true },
+        { label: 'anyfiles-image', value: 3.0, highlight: true },
+        { label: 'anyfiles-image, one thread', value: 4.4, highlight: true },
       ],
     },
     {
       label: 'Decode two files, compare, encode the diff',
       bars: [
         { label: 'pixelmatch-py (Pillow, contrib.PIL)', value: 1645, digits: 0 },
-        { label: 'anyformat-image', value: 16.9, highlight: true },
-        { label: 'anyformat-image, one thread', value: 27.9, highlight: true },
+        { label: 'anyfiles-image', value: 16.9, highlight: true },
+        { label: 'anyfiles-image, one thread', value: 27.9, highlight: true },
       ],
     },
   ]}
@@ -265,6 +265,6 @@ in the repository.
 
 The diff counts and the diff images were identical. "One thread" is the
 time with `RAYON_NUM_THREADS=1`. The encoded files had different sizes:
-129 KiB with pypng, 146 KiB with Pillow, and 136 KiB with `anyformat-image`
+129 KiB with pypng, 146 KiB with Pillow, and 136 KiB with `anyfiles-image`
 (`compression="balanced"`). Measure with your own images if the file size
 matters. See [PNG options](../../api/image#png-options).

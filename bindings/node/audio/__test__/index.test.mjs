@@ -228,7 +228,7 @@ test('readAudioInfo reports files that it cannot read', async () => {
 })
 
 test('readAudioInfoFile gives the result of readAudioInfo', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'anyformat-audio-'))
+  const dir = mkdtempSync(join(tmpdir(), 'anyfiles-audio-'))
   try {
     const path = join(dir, 'song.mp3')
     const data = mp3File()

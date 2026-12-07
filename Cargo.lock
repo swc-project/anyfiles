@@ -50,72 +50,72 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
-name = "anyformat"
+name = "anyfiles"
 version = "0.2.2"
 dependencies = [
  "codspeed-divan-compat",
 ]
 
 [[package]]
-name = "anyformat_audio"
+name = "anyfiles_audio"
 version = "0.2.2"
 dependencies = [
- "anyformat",
+ "anyfiles",
  "codspeed-divan-compat",
  "flate2",
 ]
 
 [[package]]
-name = "anyformat_audio_node"
+name = "anyfiles_audio_node"
 version = "0.2.2"
 dependencies = [
- "anyformat",
- "anyformat_audio",
- "anyformat_napi",
+ "anyfiles",
+ "anyfiles_audio",
+ "anyfiles_napi",
  "napi",
  "napi-build",
  "napi-derive",
 ]
 
 [[package]]
-name = "anyformat_audio_python"
+name = "anyfiles_audio_python"
 version = "0.2.2"
 dependencies = [
- "anyformat",
- "anyformat_audio",
+ "anyfiles",
+ "anyfiles_audio",
  "pyo3",
  "pyo3-build-config",
 ]
 
 [[package]]
-name = "anyformat_font"
+name = "anyfiles_font"
 version = "0.2.2"
 
 [[package]]
-name = "anyformat_font_node"
+name = "anyfiles_font_node"
 version = "0.2.2"
 dependencies = [
- "anyformat",
- "anyformat_napi",
+ "anyfiles",
+ "anyfiles_napi",
  "napi",
  "napi-build",
  "napi-derive",
 ]
 
 [[package]]
-name = "anyformat_font_python"
+name = "anyfiles_font_python"
 version = "0.2.2"
 dependencies = [
- "anyformat",
+ "anyfiles",
  "pyo3",
  "pyo3-build-config",
 ]
 
 [[package]]
-name = "anyformat_image"
+name = "anyfiles_image"
 version = "0.2.2"
 dependencies = [
- "anyformat",
+ "anyfiles",
  "codspeed-divan-compat",
  "crc32fast",
  "fearless_simd",
@@ -127,71 +127,71 @@ dependencies = [
 ]
 
 [[package]]
-name = "anyformat_image_node"
+name = "anyfiles_image_node"
 version = "0.2.2"
 dependencies = [
- "anyformat",
- "anyformat_image",
- "anyformat_napi",
+ "anyfiles",
+ "anyfiles_image",
+ "anyfiles_napi",
  "napi",
  "napi-build",
  "napi-derive",
 ]
 
 [[package]]
-name = "anyformat_image_python"
+name = "anyfiles_image_python"
 version = "0.2.2"
 dependencies = [
- "anyformat",
- "anyformat_image",
+ "anyfiles",
+ "anyfiles_image",
  "pyo3",
  "pyo3-build-config",
 ]
 
 [[package]]
-name = "anyformat_napi"
+name = "anyfiles_napi"
 version = "0.2.2"
 dependencies = [
  "napi",
 ]
 
 [[package]]
-name = "anyformat_node"
+name = "anyfiles_node"
 version = "0.2.2"
 dependencies = [
- "anyformat",
- "anyformat_napi",
- "napi",
- "napi-build",
- "napi-derive",
-]
-
-[[package]]
-name = "anyformat_office"
-version = "0.2.2"
-
-[[package]]
-name = "anyformat_office_node"
-version = "0.2.2"
-dependencies = [
- "anyformat",
- "anyformat_napi",
+ "anyfiles",
+ "anyfiles_napi",
  "napi",
  "napi-build",
  "napi-derive",
 ]
 
 [[package]]
-name = "anyformat_office_python"
+name = "anyfiles_office"
+version = "0.2.2"
+
+[[package]]
+name = "anyfiles_office_node"
 version = "0.2.2"
 dependencies = [
- "anyformat",
+ "anyfiles",
+ "anyfiles_napi",
+ "napi",
+ "napi-build",
+ "napi-derive",
+]
+
+[[package]]
+name = "anyfiles_office_python"
+version = "0.2.2"
+dependencies = [
+ "anyfiles",
  "pyo3",
  "pyo3-build-config",
 ]
 
 [[package]]
-name = "anyformat_pdf"
+name = "anyfiles_pdf"
 version = "0.2.2"
 dependencies = [
  "aes",
@@ -203,56 +203,56 @@ dependencies = [
 ]
 
 [[package]]
-name = "anyformat_pdf_node"
+name = "anyfiles_pdf_node"
 version = "0.2.2"
 dependencies = [
- "anyformat",
- "anyformat_napi",
- "anyformat_pdf",
+ "anyfiles",
+ "anyfiles_napi",
+ "anyfiles_pdf",
  "napi",
  "napi-build",
  "napi-derive",
 ]
 
 [[package]]
-name = "anyformat_pdf_python"
+name = "anyfiles_pdf_python"
 version = "0.2.2"
 dependencies = [
- "anyformat",
- "anyformat_pdf",
+ "anyfiles",
+ "anyfiles_pdf",
  "pyo3",
  "pyo3-build-config",
 ]
 
 [[package]]
-name = "anyformat_python"
+name = "anyfiles_python"
 version = "0.2.2"
 dependencies = [
- "anyformat",
+ "anyfiles",
  "pyo3",
  "pyo3-build-config",
 ]
 
 [[package]]
-name = "anyformat_video"
+name = "anyfiles_video"
 version = "0.2.2"
 
 [[package]]
-name = "anyformat_video_node"
+name = "anyfiles_video_node"
 version = "0.2.2"
 dependencies = [
- "anyformat",
- "anyformat_napi",
+ "anyfiles",
+ "anyfiles_napi",
  "napi",
  "napi-build",
  "napi-derive",
 ]
 
 [[package]]
-name = "anyformat_video_python"
+name = "anyfiles_video_python"
 version = "0.2.2"
 dependencies = [
- "anyformat",
+ "anyfiles",
  "pyo3",
  "pyo3-build-config",
 ]

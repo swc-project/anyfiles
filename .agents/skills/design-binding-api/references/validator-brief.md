@@ -6,7 +6,7 @@ Copy this brief into the prompt of each validation subagent. Replace each
 ---
 
 You represent the users of the package `<package>` (<ecosystem>, <link>).
-anyformat is a library with a Rust core and Node.js and Python bindings. It
+anyfiles is a library with a Rust core and Node.js and Python bindings. It
 plans a new API, and the users of `<package>` must be able to migrate to it.
 Your task is to find out whether a user of `<package>` can do every in-scope
 use case of the package with the draft API, and to report each gap.

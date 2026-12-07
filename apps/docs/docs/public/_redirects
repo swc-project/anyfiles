@@ -1,5 +1,6 @@
-# Cloudflare Pages redirects for the guide pages that moved to /guide/node/
-# and /guide/python/.
+# Cloudflare Pages redirects for the pages that moved: the guide pages that
+# moved to /guide/node/ and /guide/python/, and the API page of the package
+# that was renamed from anyformat to anyfiles.
 /guide/getting-started /guide/node/getting-started 301
 /guide/webassembly /guide/node/webassembly 301
 /guide/migrate-from-pngjs-and-pixelmatch /guide/node/migrate-from-pngjs-and-pixelmatch 301
@@ -8,3 +9,5 @@
 /guide/webassembly.html /guide/node/webassembly 301
 /guide/migrate-from-pngjs-and-pixelmatch.html /guide/node/migrate-from-pngjs-and-pixelmatch 301
 /guide/migrate-from-pixelmatch-py.html /guide/python/migrate-from-pixelmatch-py 301
+/api/anyformat /api/anyfiles 301
+/api/anyformat.html /api/anyfiles 301

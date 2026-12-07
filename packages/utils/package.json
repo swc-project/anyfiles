@@ -1,7 +1,7 @@
 {
-  "name": "@swc/anyformat-utils",
+  "name": "@swc/anyfiles-utils",
   "version": "0.2.1",
-  "description": "Shared helpers and types of the anyformat Node.js packages",
+  "description": "Shared helpers and types of the anyfiles Node.js packages",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

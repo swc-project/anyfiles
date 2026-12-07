@@ -5,7 +5,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 [pdf-lib](https://github.com/Hopding/pdf-lib) creates and changes PDF files
 in JavaScript. Its page operations copy, add, insert, remove, and rotate
 pages, and read the page count, the page boxes, and the rotation. The page
-functions of `@swc/anyformat-pdf` do the same work in native code:
+functions of `@swc/anyfiles-pdf` do the same work in native code:
 
 - Each function takes a PDF file and returns a new PDF file. There is no
   document object to load, change, and save.
@@ -27,28 +27,28 @@ pdf-merger-js, which is built on pdf-lib, read
 
 ## Before you migrate
 
-`@swc/anyformat-pdf` does not do all of the tasks of pdf-lib. Keep pdf-lib
+`@swc/anyfiles-pdf` does not do all of the tasks of pdf-lib. Keep pdf-lib
 for these tasks:
 
 - **Page content.** pdf-lib draws text, images, and shapes, and embeds pages
-  of other files (`embedPdf`, `drawPage`). `@swc/anyformat-pdf` does not
+  of other files (`embedPdf`, `drawPage`). `@swc/anyfiles-pdf` does not
   change the content of a page.
 - **Page size.** pdf-lib changes the size and the boxes of a page
-  (`setSize`, `setMediaBox`, `setCropBox`, `scale`). `@swc/anyformat-pdf`
+  (`setSize`, `setMediaBox`, `setCropBox`, `scale`). `@swc/anyfiles-pdf`
   only reads them.
 - **New documents and blank pages.** `PDFDocument.create()` and `addPage()`
-  without a page make content from nothing. `@swc/anyformat-pdf` only
+  without a page make content from nothing. `@swc/anyfiles-pdf` only
   copies the pages of existing files.
 - **Forms, metadata, and attachments.** pdf-lib fills and flattens forms,
   sets the title and the other metadata, and attaches files.
-  `@swc/anyformat-pdf` keeps these as the input has them.
+  `@swc/anyfiles-pdf` keeps these as the input has them.
 - **Encrypted output.** @cantoo/pdf-lib encrypts a file
-  (`encrypt`). The output of `@swc/anyformat-pdf` is never encrypted.
+  (`encrypt`). The output of `@swc/anyfiles-pdf` is never encrypted.
 - **The page count of a file without its password.** With
   `ignoreEncryption: true`, pdf-lib can count the pages of some files that
-  need a password. `@swc/anyformat-pdf` needs the password to read such a
+  need a password. `@swc/anyfiles-pdf` needs the password to read such a
   file. See [Encrypted files](#encrypted-files).
-- **Browsers.** pdf-lib runs in browsers. `@swc/anyformat-pdf` is a package
+- **Browsers.** pdf-lib runs in browsers. `@swc/anyfiles-pdf` is a package
   for Node.js. Its [WebAssembly build](./webassembly) also needs Node.js.
 
 You can use both packages. See [Use both packages](#use-both-packages).
@@ -56,15 +56,15 @@ You can use both packages. See [Use both packages](#use-both-packages).
 Install the package:
 
 ```sh
-npm install @swc/anyformat-pdf
+npm install @swc/anyfiles-pdf
 ```
 
-`@swc/anyformat-pdf` requires Node.js 18 or later.
+`@swc/anyfiles-pdf` requires Node.js 18 or later.
 
 ## From a document object to functions
 
 With pdf-lib, you load a file into a `PDFDocument`, change the document, and
-save it. With `@swc/anyformat-pdf`, one function call does all three steps:
+save it. With `@swc/anyfiles-pdf`, one function call does all three steps:
 
 | Task                                     | Function      |
 | ---------------------------------------- | ------------- |
@@ -117,11 +117,11 @@ for (const path of ['a.pdf', 'b.pdf']) {
 await fs.writeFile('merged.pdf', await merged.save())
 ```
 
-With `@swc/anyformat-pdf`:
+With `@swc/anyfiles-pdf`:
 
 ```js
 import fs from 'node:fs/promises'
-import { mergePdfs } from '@swc/anyformat-pdf'
+import { mergePdfs } from '@swc/anyfiles-pdf'
 
 await fs.writeFile('merged.pdf', await mergePdfs(['a.pdf', 'b.pdf']))
 ```
@@ -164,10 +164,10 @@ for (const page of await out.copyPages(src, [0, 1, 2, n - 1])) out.addPage(page)
 const bytes = await out.save()
 ```
 
-With `@swc/anyformat-pdf`:
+With `@swc/anyfiles-pdf`:
 
 ```js
-import { selectPages } from '@swc/anyformat-pdf'
+import { selectPages } from '@swc/anyfiles-pdf'
 
 const bytes = await selectPages(data, [{ start: 0, end: 3 }, -1])
 ```
@@ -180,7 +180,7 @@ For a page range that a person typed, with 1-based page numbers, use
 `parsePageRanges`:
 
 ```js
-import { parsePageRanges, selectPages } from '@swc/anyformat-pdf'
+import { parsePageRanges, selectPages } from '@swc/anyfiles-pdf'
 
 const bytes = await selectPages(data, parsePageRanges('1-3, 8, 10-'))
 ```
@@ -200,10 +200,10 @@ for (const i of src.getPageIndices()) {
 }
 ```
 
-With `@swc/anyformat-pdf`:
+With `@swc/anyfiles-pdf`:
 
 ```js
-import { splitPdf } from '@swc/anyformat-pdf'
+import { splitPdf } from '@swc/anyfiles-pdf'
 
 const files = await splitPdf(data)
 ```
@@ -232,10 +232,10 @@ for (const i of [5, 2, 0]) doc.removePage(i)
 const bytes = await doc.save()
 ```
 
-With `@swc/anyformat-pdf`:
+With `@swc/anyfiles-pdf`:
 
 ```js
-import { removePages } from '@swc/anyformat-pdf'
+import { removePages } from '@swc/anyfiles-pdf'
 
 const bytes = await removePages(data, [0, 2, 5])
 ```
@@ -260,10 +260,10 @@ pages.forEach((page, i) => doc.insertPage(2 + i, page))
 const bytes = await doc.save()
 ```
 
-With `@swc/anyformat-pdf`:
+With `@swc/anyfiles-pdf`:
 
 ```js
-import { mergePdfs } from '@swc/anyformat-pdf'
+import { mergePdfs } from '@swc/anyfiles-pdf'
 
 const bytes = await mergePdfs(
   [{ data: main, pages: { end: 2 } }, insert, { data: main, pages: { start: 2 } }],
@@ -305,11 +305,11 @@ doc.insertPage(i + 1, copy)
 const bytes = await doc.save()
 ```
 
-With `@swc/anyformat-pdf`, give the new order to `selectPages`. A page can
+With `@swc/anyfiles-pdf`, give the new order to `selectPages`. A page can
 occur more than once:
 
 ```js
-import { selectPages } from '@swc/anyformat-pdf'
+import { selectPages } from '@swc/anyfiles-pdf'
 
 const duplicated = await selectPages(data, [{ end: i + 1 }, i, { start: i + 1 }])
 const reordered = await selectPages(data, [2, 0, 1, { start: 3 }])
@@ -320,7 +320,7 @@ const odd = await selectPages(data, { step: 2 }) // pages 1, 3, 5, ...
 To move page `from` to the position `to`:
 
 ```js
-import { readPdfInfo, selectPages } from '@swc/anyformat-pdf'
+import { readPdfInfo, selectPages } from '@swc/anyfiles-pdf'
 
 const { pageCount } = await readPdfInfo(data)
 const order = [...Array(pageCount).keys()]
@@ -349,10 +349,10 @@ for (const i of [0, 2]) {
 const bytes = await doc.save()
 ```
 
-With `@swc/anyformat-pdf`:
+With `@swc/anyfiles-pdf`:
 
 ```js
-import { rotatePages } from '@swc/anyformat-pdf'
+import { rotatePages } from '@swc/anyfiles-pdf'
 
 const bytes = await rotatePages(data, 90, { pages: [0, 2] })
 ```
@@ -389,10 +389,10 @@ for (const page of doc.getPages()) {
 }
 ```
 
-With `@swc/anyformat-pdf`:
+With `@swc/anyfiles-pdf`:
 
 ```js
-import { readPdfInfo } from '@swc/anyformat-pdf'
+import { readPdfInfo } from '@swc/anyfiles-pdf'
 
 const info = await readPdfInfo(data)
 console.log(info.pageCount)
@@ -438,7 +438,7 @@ permissions. With `ignoreEncryption: true`, pdf-lib loads the file, but it
 does not decrypt the content, so the pages of the output can be blank or
 damaged.
 
-The functions of `@swc/anyformat-pdf` decrypt the file. Without a password,
+The functions of `@swc/anyfiles-pdf` decrypt the file. Without a password,
 they try the empty password, so a file that only restricts permissions opens
 without a password. The output is not encrypted:
 
@@ -456,7 +456,7 @@ if (encrypted) throw new Error('Encrypted files are not accepted')
 ```
 
 With @cantoo/pdf-lib, you give the password to `load`. With
-`@swc/anyformat-pdf`, give it in the `password` option, or in the
+`@swc/anyfiles-pdf`, give it in the `password` option, or in the
 `password` of a part of `mergePdfs`:
 
 ```js
@@ -471,7 +471,7 @@ with the message `Password incorrect`. To ask for a password only when the
 file needs one:
 
 ```js
-import { readPdfInfo, removePages } from '@swc/anyformat-pdf'
+import { readPdfInfo, removePages } from '@swc/anyfiles-pdf'
 
 let password
 try {
@@ -528,13 +528,13 @@ const bytes = await mergePdfs(
 
 ## Use both packages
 
-The output of `@swc/anyformat-pdf` is a normal PDF file. Load it with
-pdf-lib for the tasks that `@swc/anyformat-pdf` does not do, for example to
+The output of `@swc/anyfiles-pdf` is a normal PDF file. Load it with
+pdf-lib for the tasks that `@swc/anyfiles-pdf` does not do, for example to
 fill a form or to set the title:
 
 ```js
 import { PDFDocument } from 'pdf-lib'
-import { mergePdfs } from '@swc/anyformat-pdf'
+import { mergePdfs } from '@swc/anyfiles-pdf'
 
 const merged = await mergePdfs([coverForm, applicationForm], { base: 1 })
 const doc = await PDFDocument.load(merged)
@@ -549,7 +549,7 @@ with the same name gets a new name, for example `Name_2`.
 
 ## API mapping
 
-| pdf-lib                                                   | `@swc/anyformat-pdf`                                                           |
+| pdf-lib                                                   | `@swc/anyfiles-pdf`                                                           |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `PDFDocument.load(bytes)`                                 | No step. Give the bytes or the path to each function                           |
 | `PDFDocument.load(base64)`                                | `Buffer.from(base64, 'base64')`. A string is a path                            |
@@ -594,7 +594,7 @@ index of the input that caused the error.
   fields keep separate values.
 - **Metadata.** pdf-lib sets the producer, the creator, and the dates of
   each file that it saves, unless you set `updateMetadata: false`. The
-  functions of `@swc/anyformat-pdf` do not change the metadata. Without
+  functions of `@swc/anyfiles-pdf` do not change the metadata. Without
   `base`, the output of `mergePdfs` and `splitPdf` has no document
   information dictionary.
 - **Page size.** `page.width` and `page.height` are the size of the crop box
@@ -632,7 +632,7 @@ index of the input that caused the error.
   example from `mergePdfs` without `base`, has object streams. Set
   `objectStreams` to choose.
 - **Header version.** pdf-lib writes `%PDF-1.7`. The output of
-  `@swc/anyformat-pdf` has the highest version of the inputs, and at least
+  `@swc/anyfiles-pdf` has the highest version of the inputs, and at least
   1.5 when it has object streams. Set `version` to write another version.
 - **Same output for the same input.** pdf-lib writes the current date into
   each file. The functions write the same bytes for the same inputs and
@@ -645,10 +645,10 @@ index of the input that caused the error.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F) with
-Node.js 24.22, `@swc/anyformat-pdf` 0.2.2, and pdf-lib 1.17.1. The inputs
+Node.js 24.22, `@swc/anyfiles-pdf` 0.2.2, and pdf-lib 1.17.1. The inputs
 were the book *Pro Git* (501 pages, 18 MB, with 123 outline items) and a
 paper with 14 pages (1 MB), as buffers in memory. The pdf-lib code is the
-code of this guide. The calls of `@swc/anyformat-pdf` used the synchronous
+code of this guide. The calls of `@swc/anyfiles-pdf` used the synchronous
 forms. Each value is the median of five runs of the median time of the
 operation. The script is
 [`benchmarks/node/pdf-lib.mjs`](https://github.com/swc-project/anyformat/blob/main/benchmarks/node/pdf-lib.mjs)
@@ -656,7 +656,7 @@ in the repository.
 
 <BenchmarkBars
   title="Time of each page operation"
-  legend={{ highlight: '@swc/anyformat-pdf', other: 'pdf-lib 1.17.1' }}
+  legend={{ highlight: '@swc/anyfiles-pdf', other: 'pdf-lib 1.17.1' }}
   groups={[
     {
       label: 'Read the page count and the page sizes of the book',

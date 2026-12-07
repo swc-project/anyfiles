@@ -1,7 +1,7 @@
 interface:
   display_name: "Find Next Task"
-  short_description: "Find slow or hard-to-install packages that anyformat can replace"
-  default_prompt: "Use $find-next-task to survey npm and PyPI for file-format packages that are slow or hard to install, and rank them as the next features for anyformat."
+  short_description: "Find slow or hard-to-install packages that anyfiles can replace"
+  default_prompt: "Use $find-next-task to survey npm and PyPI for file-format packages that are slow or hard to install, and rank them as the next features for anyfiles."
 
 policy:
   allow_implicit_invocation: false

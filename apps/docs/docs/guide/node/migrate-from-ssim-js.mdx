@@ -4,7 +4,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 
 [ssim.js](https://github.com/obartra/ssim) calculates the structural
 similarity (SSIM) of two images in JavaScript. `ssim` of
-`@swc/anyformat-image` calculates the same metric in native code:
+`@swc/anyfiles-image` calculates the same metric in native code:
 
 - It uses the Gaussian window of ssim.js 5: 11 × 11 pixels with sigma 1.5,
   the same constants, and the mean over the same pixels. With
@@ -20,7 +20,7 @@ See [`ssim`](../../api/image#ssim) in the image API reference for the full
 API. To migrate from scikit-image in Python, read
 [Migrate SSIM from scikit-image](../python/migrate-from-scikit-image).
 
-ssim.js runs in browsers. `@swc/anyformat-image` is a package for Node.js.
+ssim.js runs in browsers. `@swc/anyfiles-image` is a package for Node.js.
 Keep ssim.js for code that runs in a browser.
 
 ## Compare two PNG files
@@ -39,11 +39,11 @@ const { mssim } = ssim(img1, img2)
 if (mssim < 0.98) throw new Error(`SSIM is ${mssim}`)
 ```
 
-With `@swc/anyformat-image`:
+With `@swc/anyfiles-image`:
 
 ```js
 import fs from 'node:fs/promises'
-import { ssim } from '@swc/anyformat-image'
+import { ssim } from '@swc/anyfiles-image'
 
 const result = await ssim(
   await fs.readFile('expected.png'),
@@ -61,7 +61,7 @@ object are valid raw images, so you can give the images that you give to
 ssim.js today:
 
 ```js
-import { ssimSync } from '@swc/anyformat-image'
+import { ssimSync } from '@swc/anyfiles-image'
 
 const result = ssimSync(img1, img2)
 result.ssim // compare with mssim of ssim.js
@@ -112,7 +112,7 @@ images above, the difference was 0.003 or less. There is no replacement for
 the `'weber'` algorithm, which is the default of ssim.js 3.
 
 ```js
-import { decode, resize, ssim } from '@swc/anyformat-image'
+import { decode, resize, ssim } from '@swc/anyfiles-image'
 
 // Downsample by the factor of ssim.js, with an area average.
 async function downsample(file) {
@@ -130,7 +130,7 @@ const result = await ssim(await downsample(fileA), await downsample(fileB))
 
 ## API mapping
 
-| ssim.js                                              | `@swc/anyformat-image`                                                   |
+| ssim.js                                              | `@swc/anyfiles-image`                                                   |
 | ---------------------------------------------------- | ------------------------------------------------------------------------ |
 | `ssim(img1, img2)`                                   | `await ssim(img1, img2)` or `ssimSync(img1, img2)`                       |
 | `ssim(img1, img2).mssim`                             | `result.ssim`                                                            |
@@ -148,7 +148,7 @@ const result = await ssim(await downsample(fileA), await downsample(fileB))
 | An error for images of different sizes               | An error with `code` `ERR_IMAGE_SIZE_MISMATCH`                           |
 | An error when the window is larger than the image    | An error with `code` `ERR_INVALID_ARG_VALUE` when a side is less than 11 |
 
-ssim.js 5 requires Node.js 22.14 or later. `@swc/anyformat-image` requires
+ssim.js 5 requires Node.js 22.14 or later. `@swc/anyfiles-image` requires
 Node.js 18 or later.
 
 ## Grayscale and alpha
@@ -195,7 +195,7 @@ The map is a valid input of `encode`, so you can write it to a PNG file:
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { encode } from '@swc/anyformat-image'
+import { encode } from '@swc/anyfiles-image'
 
 await writeFile('ssim-map.png', await encode(map, { format: 'png' }))
 ```
@@ -203,7 +203,7 @@ await writeFile('ssim-map.png', await encode(map, { format: 'png' }))
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Node.js 24.22, `@swc/anyformat-image` 0.2.2, ssim.js 5.0.1 and
+threads) with Node.js 24.22, `@swc/anyfiles-image` 0.2.2, ssim.js 5.0.1 and
 3.5.0, and pngjs 7.0.0. The inputs were the 1920 × 1080 photograph of
 [Scores](#scores) and its copy at JPEG quality 30. Each value is the median
 of five runs of the median time of one call. "One thread" is the time with
@@ -213,23 +213,23 @@ in the repository.
 
 <BenchmarkBars
   title="Time to calculate the SSIM of two 1920 × 1080 images"
-  legend={{ highlight: '@swc/anyformat-image', other: 'ssim.js and pngjs' }}
+  legend={{ highlight: '@swc/anyfiles-image', other: 'ssim.js and pngjs' }}
   groups={[
     {
       label: 'Raw images, full resolution',
       bars: [
         { label: "ssim.js 3, ssim: 'fast', downsample: false", value: 444 },
         { label: 'ssim.js 5, downsample: false', value: 94.8 },
-        { label: '@swc/anyformat-image', value: 4.5, highlight: true },
-        { label: '@swc/anyformat-image, one thread', value: 30.7, highlight: true },
+        { label: '@swc/anyfiles-image', value: 4.5, highlight: true },
+        { label: '@swc/anyfiles-image, one thread', value: 30.7, highlight: true },
       ],
     },
     {
       label: 'Decode two PNG files, full resolution',
       bars: [
         { label: 'pngjs and ssim.js 5, downsample: false', value: 211 },
-        { label: '@swc/anyformat-image', value: 19.7, highlight: true },
-        { label: '@swc/anyformat-image, one thread', value: 56.5, highlight: true },
+        { label: '@swc/anyfiles-image', value: 19.7, highlight: true },
+        { label: '@swc/anyfiles-image, one thread', value: 56.5, highlight: true },
       ],
     },
     {
@@ -237,7 +237,7 @@ in the repository.
       bars: [
         { label: 'pngjs and ssim.js 3, defaults', value: 345 },
         { label: 'pngjs and ssim.js 5, defaults', value: 146.4 },
-        { label: '@swc/anyformat-image, decode, resize, ssim', value: 30.8, highlight: true },
+        { label: '@swc/anyfiles-image, decode, resize, ssim', value: 30.8, highlight: true },
       ],
     },
   ]}

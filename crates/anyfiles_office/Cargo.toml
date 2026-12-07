@@ -1,0 +1,9 @@
+[package]
+name = "anyfiles_office"
+description = "High-performance office document processing"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true

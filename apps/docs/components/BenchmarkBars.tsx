@@ -8,7 +8,7 @@ export interface BenchmarkBar {
   value: number
   /** The highest value of a range. */
   max?: number
-  /** Draw the bar in the accent color. Use it for the anyformat package. */
+  /** Draw the bar in the accent color. Use it for the anyfiles package. */
   highlight?: boolean
   /** The number of decimal places. The default is the value of the chart. */
   digits?: number

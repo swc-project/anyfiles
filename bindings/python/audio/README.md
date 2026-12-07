@@ -1,6 +1,6 @@
-# anyformat-audio
+# anyfiles-audio
 
-Fast audio metadata for Python, written in Rust. `anyformat-audio` reads the
+Fast audio metadata for Python, written in Rust. `anyfiles-audio` reads the
 codec, the duration, the sample rate, the channels, the bitrate, the tags, and
 the pictures (cover art) of MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus, and
 Ogg FLAC files. It does not decode the audio.
@@ -15,15 +15,15 @@ The package has no Python dependencies.
 ## Install
 
 ```sh
-pip install anyformat-audio
+pip install anyfiles-audio
 ```
 
 ## Read the info of an audio file
 
 ```python
-import anyformat_audio
+import anyfiles_audio
 
-info = anyformat_audio.read_audio_info_file("song.mp3")
+info = anyfiles_audio.read_audio_info_file("song.mp3")
 info.duration  # => 215.04
 info.common.title  # => 'Song'
 info.tags["artist"]  # => ['Artist A', 'Artist B']
@@ -35,11 +35,11 @@ info.tags["artist"]  # => ['Artist A', 'Artist B']
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import anyformat_audio
+import anyfiles_audio
 
 paths = list(Path("music").rglob("*.flac"))
 with ThreadPoolExecutor() as pool:
-    infos = list(pool.map(anyformat_audio.read_audio_info_file, paths))
+    infos = list(pool.map(anyfiles_audio.read_audio_info_file, paths))
 ```
 
 ## Performance
@@ -50,12 +50,12 @@ Linux computer (Intel Core i7-13700F, 24 threads) with Python 3.12, tinytag
 600 KB. The [migration guide from tinytag](https://anyformat.swc.rs/guide/python/migrate-from-tinytag#performance)
 gives the full conditions.
 
-| Task                                   | tinytag  | mutagen  | anyformat-audio |
-| -------------------------------------- | -------- | -------- | --------------- |
-| One thread, without pictures           | 70.6 µs  |          | 17.0 µs         |
-| One thread, with the picture data      | 88.5 µs  | 287.0 µs | 36.8 µs         |
-| 4 threads, without pictures            | 109.6 µs |          | 11.3 µs         |
-| 4 threads, with the picture data       | 135.7 µs | 401.4 µs | 18.0 µs         |
+| Task                              | tinytag  | mutagen  | anyfiles-audio |
+| --------------------------------- | -------- | -------- | -------------- |
+| One thread, without pictures      | 70.6 µs  |          | 17.0 µs        |
+| One thread, with the picture data | 88.5 µs  | 287.0 µs | 36.8 µs        |
+| 4 threads, without pictures       | 109.6 µs |          | 11.3 µs        |
+| 4 threads, with the picture data  | 135.7 µs | 401.4 µs | 18.0 µs        |
 
 ## Documentation
 
@@ -74,15 +74,15 @@ PyPI has wheels for Linux (x86_64 and aarch64, glibc and musl), macOS (x86_64
 and arm64), and Windows (x64 and arm64). On other platforms, pip builds the
 package from the source distribution, which needs a Rust toolchain.
 
-## Other anyformat packages
+## Other anyfiles packages
 
-anyformat processes the file formats of the web. To identify a file of any
-family, use [`anyformat-core`](https://pypi.org/project/anyformat-core/). The
-other families are [`anyformat-image`](https://pypi.org/project/anyformat-image/),
-[`anyformat-video`](https://pypi.org/project/anyformat-video/),
-[`anyformat-font`](https://pypi.org/project/anyformat-font/),
-[`anyformat-pdf`](https://pypi.org/project/anyformat-pdf/), and
-[`anyformat-office`](https://pypi.org/project/anyformat-office/).
+anyfiles processes the file formats of the web. To identify a file of any
+family, use [`anyfiles-core`](https://pypi.org/project/anyfiles-core/). The
+other families are [`anyfiles-image`](https://pypi.org/project/anyfiles-image/),
+[`anyfiles-video`](https://pypi.org/project/anyfiles-video/),
+[`anyfiles-font`](https://pypi.org/project/anyfiles-font/),
+[`anyfiles-pdf`](https://pypi.org/project/anyfiles-pdf/), and
+[`anyfiles-office`](https://pypi.org/project/anyfiles-office/).
 
 ## License
 

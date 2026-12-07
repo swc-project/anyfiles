@@ -1,6 +1,6 @@
-# anyformat-image
+# anyfiles-image
 
-Fast image processing for Python, written in Rust. `anyformat-image`:
+Fast image processing for Python, written in Rust. `anyfiles-image`:
 
 - Decodes and encodes PNG and JPEG.
 - Compares two images with the same results as pixelmatch, and writes a diff
@@ -16,7 +16,7 @@ The package has no Python dependencies, and it does not need Pillow or NumPy.
 ## Install
 
 ```sh
-pip install anyformat-image
+pip install anyfiles-image
 ```
 
 ## Compare two screenshots
@@ -24,13 +24,13 @@ pip install anyformat-image
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-result = anyformat_image.compare_images(
+result = anyfiles_image.compare_images(
     Path("expected.png").read_bytes(),
     Path("actual.png").read_bytes(),
     threshold=0.1,
-    diff=anyformat_image.PngEncodeOptions(),
+    diff=anyfiles_image.PngEncodeOptions(),
 )
 if result.diff_pixels > 0 and result.diff_encoded is not None:
     Path("diff.png").write_bytes(result.diff_encoded)
@@ -41,9 +41,9 @@ if result.diff_pixels > 0 and result.diff_encoded is not None:
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-result = anyformat_image.ssim(
+result = anyfiles_image.ssim(
     Path("expected.png").read_bytes(),
     Path("actual.png").read_bytes(),
 )
@@ -55,10 +55,10 @@ assert result.ssim >= 0.98, result.ssim
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-a = anyformat_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
-b = anyformat_image.hash_image(Path("b.png").read_bytes(), algorithm="phash")
+a = anyfiles_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
+b = anyfiles_image.hash_image(Path("b.png").read_bytes(), algorithm="phash")
 if a - b <= 8:
     print("similar images")
 ```
@@ -69,13 +69,13 @@ These values are medians from one x86_64 Linux computer (Intel Core i7-13700F,
 24 threads) with Python 3.12 and 1920 × 1080 images. The migration guides
 give the full results and the conditions.
 
-| Task                                           | Other package                          | anyformat-image |
-| ---------------------------------------------- | -------------------------------------- | --------------- |
-| Compare two decoded images, with a diff image  | pixelmatch-py: 1619 ms                 | 3.0 ms          |
-| Decode two PNG files, compare, encode the diff | pixelmatch-py and Pillow: 1645 ms      | 16.9 ms         |
-| SSIM of two decoded RGBA images                | scikit-image (on the luma): 165 ms     | 4.7 ms          |
-| Decode a PNG file to RGBA                      | Pillow: 15.6 ms                        | 5.5 ms          |
-| phash of a PNG file, with the decode           | imagehash and Pillow: 46.9 ms          | 16.5 ms         |
+| Task                                           | Other package                      | anyfiles-image |
+| ---------------------------------------------- | ---------------------------------- | -------------- |
+| Compare two decoded images, with a diff image  | pixelmatch-py: 1619 ms             | 3.0 ms         |
+| Decode two PNG files, compare, encode the diff | pixelmatch-py and Pillow: 1645 ms  | 16.9 ms        |
+| SSIM of two decoded RGBA images                | scikit-image (on the luma): 165 ms | 4.7 ms         |
+| Decode a PNG file to RGBA                      | Pillow: 15.6 ms                    | 5.5 ms         |
+| phash of a PNG file, with the decode           | imagehash and Pillow: 46.9 ms      | 16.5 ms        |
 
 `compare_images` and `ssim` use all CPU cores. With one thread, the first
 comparison takes 4.4 ms and the SSIM takes 30.4 ms. With a JPEG file, `phash`
@@ -99,15 +99,15 @@ PyPI has wheels for Linux (x86_64 and aarch64, glibc and musl), macOS (x86_64
 and arm64), and Windows (x64 and arm64). On other platforms, pip builds the
 package from the source distribution, which needs a Rust toolchain.
 
-## Other anyformat packages
+## Other anyfiles packages
 
-anyformat processes the file formats of the web. To identify a file of any
-family, use [`anyformat-core`](https://pypi.org/project/anyformat-core/). The
-other families are [`anyformat-audio`](https://pypi.org/project/anyformat-audio/),
-[`anyformat-video`](https://pypi.org/project/anyformat-video/),
-[`anyformat-font`](https://pypi.org/project/anyformat-font/),
-[`anyformat-pdf`](https://pypi.org/project/anyformat-pdf/), and
-[`anyformat-office`](https://pypi.org/project/anyformat-office/).
+anyfiles processes the file formats of the web. To identify a file of any
+family, use [`anyfiles-core`](https://pypi.org/project/anyfiles-core/). The
+other families are [`anyfiles-audio`](https://pypi.org/project/anyfiles-audio/),
+[`anyfiles-video`](https://pypi.org/project/anyfiles-video/),
+[`anyfiles-font`](https://pypi.org/project/anyfiles-font/),
+[`anyfiles-pdf`](https://pypi.org/project/anyfiles-pdf/), and
+[`anyfiles-office`](https://pypi.org/project/anyfiles-office/).
 
 ## License
 

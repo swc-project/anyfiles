@@ -3,7 +3,7 @@ requires = ["maturin>=1.16,<2"]
 build-backend = "maturin"
 
 [project]
-name = "anyformat-audio"
+name = "anyfiles-audio"
 description = "Fast audio metadata for Python, written in Rust: duration, stream properties, tags, and cover art of MP3, M4A, FLAC, WAV, AIFF, Ogg, and Opus files"
 readme = "README.md"
 license = "Apache-2.0"
@@ -52,9 +52,9 @@ Issues = "https://github.com/swc-project/anyformat/issues"
 
 [tool.maturin]
 # The native extension module is private. The public API of the package is
-# `python/anyformat_audio/__init__.py`.
+# `python/anyfiles_audio/__init__.py`.
 python-source = "python"
-module-name = "anyformat_audio._native"
+module-name = "anyfiles_audio._native"
 # Keep the bytecode of local test runs out of the wheels and sdists.
 exclude = ["python/**/__pycache__/**"]
 

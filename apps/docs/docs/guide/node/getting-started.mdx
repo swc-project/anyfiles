@@ -12,7 +12,7 @@ Node.js 18 or later. The [WebAssembly build](./webassembly) needs Node.js
 Install the package of each format family that you use. The examples on this
 page use the image family.
 
-<PackageManagerTabs command="add @swc/anyformat-image" />
+<PackageManagerTabs command="add @swc/anyfiles-image" />
 
 ## Detect the format of a file
 
@@ -21,7 +21,7 @@ the file. 64 bytes are enough for most image files.
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyformat-image'
+import { detect } from '@swc/anyfiles-image'
 
 await detect(await readFile('photo.avif'))
 // => { format: 'avif', mimeType: 'image/avif' }
@@ -37,7 +37,7 @@ synchronous form.
 return.
 
 ```js
-import { supportedFormats } from '@swc/anyformat-image'
+import { supportedFormats } from '@swc/anyfiles-image'
 
 supportedFormats()
 // => ['png', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'jxl', 'tiff', 'bmp', 'ico', 'qoi']
@@ -50,7 +50,7 @@ pixelmatch, and encodes the diff image.
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises'
-import { compareImages } from '@swc/anyformat-image'
+import { compareImages } from '@swc/anyfiles-image'
 
 const result = await compareImages(
   await readFile('expected.png'),
@@ -71,4 +71,4 @@ if (result.diffPixels > 0) await writeFile('diff.png', result.diffEncoded)
 - If you merge, split, or rotate PDF pages with pdf-lib or pdf-merger-js,
   read [Migrate from pdf-lib](./migrate-from-pdf-lib) or
   [Migrate from pdf-merger-js](./migrate-from-pdf-merger-js).
-- Read [Development](../development) to build anyformat from source.
+- Read [Development](../development) to build anyfiles from source.

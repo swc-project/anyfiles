@@ -5,8 +5,8 @@ import { test } from 'node:test'
 import { decodeSync, hashDistanceSync, hashImage, hashImageSync } from '../index.js'
 
 // The expected hashes of imagehash 4.3.2. The fixtures and the script that
-// makes them are in crates/anyformat_image/tests/fixtures/imagehash.
-const fixtures = new URL('../../../../crates/anyformat_image/tests/fixtures/imagehash/', import.meta.url)
+// makes them are in crates/anyfiles_image/tests/fixtures/imagehash.
+const fixtures = new URL('../../../../crates/anyfiles_image/tests/fixtures/imagehash/', import.meta.url)
 
 const OPTION_NAMES = {
   hash_size: 'hashSize',
@@ -124,7 +124,7 @@ test('hashDistanceSync counts the bits that differ', () => {
 
 test('the package publishes the third-party notices of the hash code', () => {
   const copy = readFileSync(new URL('../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8')
-  const source = readFileSync(new URL('../../../../crates/anyformat_image/THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../../../../crates/anyfiles_image/THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8')
   assert.equal(copy, source)
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.ok(pkg.files.includes('THIRD_PARTY_NOTICES.md'))

@@ -30,7 +30,7 @@ const SAMPLES = [
   latin1('plain text'),
 ]
 
-const dir = mkdtempSync(join(tmpdir(), 'anyformat-video-'))
+const dir = mkdtempSync(join(tmpdir(), 'anyfiles-video-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 // Runs `fn` with `directory` as the working directory of the process.

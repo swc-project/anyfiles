@@ -9,13 +9,13 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "anyformat-audio",
-    "anyformat-core",
-    "anyformat-font",
-    "anyformat-image",
-    "anyformat-office",
-    "anyformat-pdf",
-    "anyformat-video",
+    "anyfiles-audio",
+    "anyfiles-core",
+    "anyfiles-font",
+    "anyfiles-image",
+    "anyfiles-office",
+    "anyfiles-pdf",
+    "anyfiles-video",
 ]
 
 [manifest.dependency-groups]
@@ -26,31 +26,31 @@ dev = [
 ]
 
 [[package]]
-name = "anyformat-audio"
+name = "anyfiles-audio"
 source = { editable = "bindings/python/audio" }
 
 [[package]]
-name = "anyformat-core"
-source = { editable = "bindings/python/anyformat" }
+name = "anyfiles-core"
+source = { editable = "bindings/python/anyfiles" }
 
 [[package]]
-name = "anyformat-font"
+name = "anyfiles-font"
 source = { editable = "bindings/python/font" }
 
 [[package]]
-name = "anyformat-image"
+name = "anyfiles-image"
 source = { editable = "bindings/python/image" }
 
 [[package]]
-name = "anyformat-office"
+name = "anyfiles-office"
 source = { editable = "bindings/python/office" }
 
 [[package]]
-name = "anyformat-pdf"
+name = "anyfiles-pdf"
 source = { editable = "bindings/python/pdf" }
 
 [[package]]
-name = "anyformat-video"
+name = "anyfiles-video"
 source = { editable = "bindings/python/video" }
 
 [[package]]

@@ -3,17 +3,17 @@ revision = 5
 requires-python = ">=3.12"
 
 [[package]]
-name = "anyformat-audio"
+name = "anyfiles-audio"
 source = { directory = "../../bindings/python/audio" }
 
 [[package]]
-name = "anyformat-benchmarks"
+name = "anyfiles-benchmarks"
 version = "0"
 source = { virtual = "." }
 dependencies = [
-    { name = "anyformat-audio" },
-    { name = "anyformat-image" },
-    { name = "anyformat-pdf" },
+    { name = "anyfiles-audio" },
+    { name = "anyfiles-image" },
+    { name = "anyfiles-pdf" },
     { name = "imagehash" },
     { name = "mutagen" },
     { name = "pillow" },
@@ -27,9 +27,9 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anyformat-audio", directory = "../../bindings/python/audio" },
-    { name = "anyformat-image", directory = "../../bindings/python/image" },
-    { name = "anyformat-pdf", directory = "../../bindings/python/pdf" },
+    { name = "anyfiles-audio", directory = "../../bindings/python/audio" },
+    { name = "anyfiles-image", directory = "../../bindings/python/image" },
+    { name = "anyfiles-pdf", directory = "../../bindings/python/pdf" },
     { name = "imagehash", specifier = "==4.3.2" },
     { name = "mutagen", specifier = "==1.48.1" },
     { name = "pillow", specifier = "==13.0.0" },
@@ -42,11 +42,11 @@ requires-dist = [
 ]
 
 [[package]]
-name = "anyformat-image"
+name = "anyfiles-image"
 source = { directory = "../../bindings/python/image" }
 
 [[package]]
-name = "anyformat-pdf"
+name = "anyfiles-pdf"
 source = { directory = "../../bindings/python/pdf" }
 
 [[package]]

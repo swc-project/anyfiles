@@ -1,9 +1,0 @@
-[package]
-name = "anyformat_video"
-description = "High-performance video format processing"
-publish = false
-edition.workspace = true
-license.workspace = true
-repository.workspace = true
-rust-version.workspace = true
-version.workspace = true

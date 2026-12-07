@@ -4,7 +4,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 
 [pdf-merger-js](https://github.com/nbesli/pdf-merger-js) merges PDF files,
 or some pages of them, with pdf-lib. [`mergePdfs`](../../api/pdf) of
-`@swc/anyformat-pdf` does the same work in native code:
+`@swc/anyfiles-pdf` does the same work in native code:
 
 - One call takes all of the inputs and returns the merged file. There is no
   merger object to fill and save.
@@ -28,11 +28,11 @@ other page operations of pdf-lib, for example rotation, read
 
 ## Before you migrate
 
-`@swc/anyformat-pdf` does not do all of the tasks of pdf-merger-js. Keep
+`@swc/anyfiles-pdf` does not do all of the tasks of pdf-merger-js. Keep
 pdf-merger-js for these tasks:
 
 - **Browsers.** pdf-merger-js has a browser build (`pdf-merger-js/browser`)
-  with `saveAsBlob` and a download with `save`. `@swc/anyformat-pdf` is a
+  with `saveAsBlob` and a download with `save`. `@swc/anyfiles-pdf` is a
   package for Node.js. Its [WebAssembly build](./webassembly) also needs
   Node.js. In a web application, you can merge the files on the server.
 - **Metadata.** `setMetadata` sets the producer, the author, the title, and
@@ -42,16 +42,16 @@ pdf-merger-js for these tasks:
   `mergePdfs` reads only files and bytes. Download the file first. See
   [Inputs](#inputs).
 - **The command line.** pdf-merger-js has the `pdf-merge` command.
-  `@swc/anyformat-pdf` has no command. See
+  `@swc/anyfiles-pdf` has no command. See
   [Replace the command](#replace-the-command) for a short script.
 
 Install the package:
 
 ```sh
-npm install @swc/anyformat-pdf
+npm install @swc/anyfiles-pdf
 ```
 
-`@swc/anyformat-pdf` requires Node.js 18 or later.
+`@swc/anyfiles-pdf` requires Node.js 18 or later.
 
 ## Merge files
 
@@ -66,11 +66,11 @@ await merger.add('b.pdf')
 await merger.save('merged.pdf')
 ```
 
-With `@swc/anyformat-pdf`:
+With `@swc/anyfiles-pdf`:
 
 ```js
 import fs from 'node:fs/promises'
-import { mergePdfs } from '@swc/anyformat-pdf'
+import { mergePdfs } from '@swc/anyfiles-pdf'
 
 await fs.writeFile('merged.pdf', await mergePdfs(['a.pdf', 'b.pdf']))
 ```
@@ -99,11 +99,11 @@ await merger.add('pdf3.pdf', '3-5') // pages 3 to 5
 await merger.save('merged.pdf')
 ```
 
-With `@swc/anyformat-pdf`:
+With `@swc/anyfiles-pdf`:
 
 ```js
 import fs from 'node:fs/promises'
-import { mergePdfs, parsePageRanges } from '@swc/anyformat-pdf'
+import { mergePdfs, parsePageRanges } from '@swc/anyfiles-pdf'
 
 const merged = await mergePdfs([
   'pdf1.pdf',
@@ -152,7 +152,7 @@ check the page numbers of a range too, give the page count to
 `parsePageRanges`:
 
 ```js
-import { mergePdfs, parsePageRanges, readPdfInfo } from '@swc/anyformat-pdf'
+import { mergePdfs, parsePageRanges, readPdfInfo } from '@swc/anyfiles-pdf'
 
 const { pageCount } = await readPdfInfo('input.pdf')
 const pages = parsePageRanges(text, { pageCount }) // throws for "2-9" on 3 pages
@@ -161,7 +161,7 @@ const merged = await mergePdfs([{ data: 'input.pdf', pages }])
 
 ## Save the output
 
-| pdf-merger-js                         | `@swc/anyformat-pdf`                                                            |
+| pdf-merger-js                         | `@swc/anyfiles-pdf`                                                            |
 | ------------------------------------- | ------------------------------------------------------------------------------- |
 | `await merger.save('merged.pdf')`     | `await fs.writeFile('merged.pdf', await mergePdfs(inputs))`                     |
 | `await merger.saveAsBuffer()`         | `await mergePdfs(inputs)`                                                       |
@@ -183,7 +183,7 @@ uses:
 ```js
 import fs from 'node:fs/promises'
 import { PDFDocument } from 'pdf-lib'
-import { mergePdfs } from '@swc/anyformat-pdf'
+import { mergePdfs } from '@swc/anyfiles-pdf'
 
 const doc = await PDFDocument.load(await mergePdfs(['a.pdf', 'b.pdf']), { updateMetadata: false })
 doc.setTitle('My life as John Doe')
@@ -263,7 +263,7 @@ One bad input fails the merge. To skip the inputs that cannot be read, check
 each input with `readPdfInfo` first:
 
 ```js
-import { mergePdfs, readPdfInfo } from '@swc/anyformat-pdf'
+import { mergePdfs, readPdfInfo } from '@swc/anyfiles-pdf'
 
 const readable = []
 for (const path of paths) {
@@ -284,7 +284,7 @@ This script reads the same arguments:
 
 ```js
 import fs from 'node:fs/promises'
-import { mergePdfs, parsePageRanges } from '@swc/anyformat-pdf'
+import { mergePdfs, parsePageRanges } from '@swc/anyfiles-pdf'
 
 // node merge.mjs merged.pdf input1.pdf#1-2 input2.pdf#1,2,5-7
 const [output, ...args] = process.argv.slice(2)
@@ -303,14 +303,14 @@ its children:
 
 ```js
 import { basename } from 'node:path'
-import { mergePdfs } from '@swc/anyformat-pdf'
+import { mergePdfs } from '@swc/anyfiles-pdf'
 
 const merged = await mergePdfs(paths.map((path) => ({ data: path, outline: basename(path, '.pdf') })))
 ```
 
 ## API mapping
 
-| pdf-merger-js                        | `@swc/anyformat-pdf`                                               |
+| pdf-merger-js                        | `@swc/anyfiles-pdf`                                               |
 | ------------------------------------ | ------------------------------------------------------------------ |
 | `new PDFMerger()`                    | No object. Collect the inputs in an array                          |
 | `await merger.add(input)`            | An item `input` of the `inputs` array                              |
@@ -360,7 +360,7 @@ const merged = await mergePdfs(paths.map((path) => ({ data: path, outline: basen
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F) with
-Node.js 24.22, `@swc/anyformat-pdf` 0.2.2, and pdf-merger-js 5.1.2. The
+Node.js 24.22, `@swc/anyfiles-pdf` 0.2.2, and pdf-merger-js 5.1.2. The
 inputs were the book *Pro Git* (501 pages, 18 MB, with 123 outline items)
 and a paper with 14 pages (1 MB), as buffers in memory. pdf-merger-js
 returned the output with `saveAsBuffer`. `mergePdfs` used the synchronous
@@ -371,7 +371,7 @@ in the repository.
 
 <BenchmarkBars
   title="Time of each merge"
-  legend={{ highlight: '@swc/anyformat-pdf', other: 'pdf-merger-js 5.1.2' }}
+  legend={{ highlight: '@swc/anyfiles-pdf', other: 'pdf-merger-js 5.1.2' }}
   groups={[
     {
       label: 'Merge the book and the paper',

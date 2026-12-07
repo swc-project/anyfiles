@@ -1,6 +1,6 @@
 [package]
-name = "anyformat_image_node"
-description = "Node.js binding for anyformat_image"
+name = "anyfiles_image_node"
+description = "Node.js binding for anyfiles_image"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,9 +14,9 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat = { workspace = true }
-anyformat_napi = { workspace = true }
-anyformat_image = { workspace = true }
+anyfiles = { workspace = true }
+anyfiles_napi = { workspace = true }
+anyfiles_image = { workspace = true }
 napi = { workspace = true }
 napi-derive = { workspace = true }
 

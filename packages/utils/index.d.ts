@@ -1,4 +1,4 @@
-// Types that every anyformat Node.js package shares. See index.js.
+// Types that every anyfiles Node.js package shares. See index.js.
 
 import type { ReadableStream } from 'node:stream/web'
 

@@ -16,7 +16,7 @@ import { compareImagesSync, decodeSync, encodeSync } from '../index.js'
 const require = createRequire(import.meta.url)
 const { PNG } = require('pngjs')
 
-const pngsuite = new URL('../../../../crates/anyformat_image/tests/fixtures/pngsuite/', import.meta.url)
+const pngsuite = new URL('../../../../crates/anyfiles_image/tests/fixtures/pngsuite/', import.meta.url)
 const pixelmatchFixtures = new URL('./fixtures/pixelmatch/', import.meta.url)
 
 // pngjs returns zero pixels for this file, which has no IDAT chunk. The

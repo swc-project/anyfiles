@@ -107,7 +107,7 @@ jobs:
           node-version: 24.23.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run build --filter=@swc/anyformat-docs
+      - run: pnpm turbo run build --filter=@swc/anyfiles-docs
 
   done:
     name: CI Done

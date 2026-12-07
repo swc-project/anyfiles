@@ -4,7 +4,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 
 [tinytag](https://github.com/tinytag/tinytag) reads the tags and the
 duration of audio files in pure Python. `read_audio_info_file` of
-`anyformat-audio` reads the same data in native code:
+`anyfiles-audio` reads the same data in native code:
 
 - It reads the codec, the duration, the sample rate, the channels, the bit
   depth, the bitrate, the tags, and the pictures. It does not decode the
@@ -30,7 +30,7 @@ find the formats that `read_audio_info_file` can read.
 Install the package:
 
 ```sh
-pip install anyformat-audio
+pip install anyfiles-audio
 ```
 
 ## Read a file
@@ -45,12 +45,12 @@ print(tag.title, tag.artist, tag.track, tag.track_total)
 print(tag.duration, tag.samplerate, tag.bitrate)
 ```
 
-With `anyformat-audio`:
+With `anyfiles-audio`:
 
 ```python
-import anyformat_audio
+import anyfiles_audio
 
-info = anyformat_audio.read_audio_info_file("song.mp3", pictures="none")
+info = anyfiles_audio.read_audio_info_file("song.mp3", pictures="none")
 print(info.common.title, info.common.artist)
 print(info.common.track_number, info.common.track_total)
 print(info.duration, info.sample_rate, info.bitrate / 1000)
@@ -68,12 +68,12 @@ To read a file object, read its bytes and call `read_audio_info`:
 
 ```python
 # tinytag: TinyTag.get(file_obj=f)
-info = anyformat_audio.read_audio_info(f.read())
+info = anyfiles_audio.read_audio_info(f.read())
 ```
 
 ## API mapping
 
-| tinytag                                | `anyformat-audio`                                                       |
+| tinytag                                | `anyfiles-audio`                                                       |
 | -------------------------------------- | ----------------------------------------------------------------------- |
 | `TinyTag.get(path)`                    | `read_audio_info_file(path, pictures="none")`                           |
 | `TinyTag.get(file_obj=f)`              | `read_audio_info(f.read())`                                             |
@@ -84,13 +84,13 @@ info = anyformat_audio.read_audio_info(f.read())
 | `TinyTag.get(path, encoding=...)`      | No option                                                               |
 | `TinyTag.is_supported(path)`           | `detect_file(path)`, and check that `read_info` is true for the format in `FORMAT_SUPPORT` |
 | `TinyTag.SUPPORTED_FILE_EXTENSIONS`    | No replacement. The format comes from the bytes, not from the extension |
-| `UnsupportedFormatError`               | `anyformat_audio.UnsupportedFormatError`                                |
+| `UnsupportedFormatError`               | `anyfiles_audio.UnsupportedFormatError`                                |
 | `ParseError`                           | `AudioDecodeError`                                                      |
 | `TinyTagException`                     | `ValueError`, the base class of the three exceptions                   |
 
 ## Attribute mapping
 
-| tinytag                         | `anyformat-audio`                                                    |
+| tinytag                         | `anyfiles-audio`                                                    |
 | ------------------------------- | -------------------------------------------------------------------- |
 | `tag.title`, `tag.artist`, ...  | `info.common.title`, `info.common.artist`, ...                       |
 | `tag.albumartist`               | `info.common.album_artist`                                           |
@@ -120,9 +120,9 @@ is `None` unless `pictures` is `"data"`:
 ```python
 from pathlib import Path
 
-import anyformat_audio
+import anyfiles_audio
 
-info = anyformat_audio.read_audio_info_file("song.flac", pictures="data")
+info = anyfiles_audio.read_audio_info_file("song.flac", pictures="data")
 cover = next(
     (p for p in info.pictures if p.picture_type == "front-cover"),
     info.pictures[0] if info.pictures else None,
@@ -166,7 +166,7 @@ every file, except the file with keyed MP4 metadata.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, `anyformat-audio` 0.2.2, tinytag 2.3.2, and
+threads) with Python 3.12, `anyfiles-audio` 0.2.2, tinytag 2.3.2, and
 mutagen 1.48.1. The inputs were the 22 sample files of
 [Differences in the results](#differences-in-the-results), from 1 KB to
 600 KB, in the page cache. Each value is the median of five runs of the mean
@@ -178,7 +178,7 @@ in the repository.
 
 <BenchmarkBars
   title="Mean time to read the info of one audio file"
-  legend={{ highlight: 'anyformat-audio', other: 'tinytag or mutagen' }}
+  legend={{ highlight: 'anyfiles-audio', other: 'tinytag or mutagen' }}
   unit="µs"
   digits={0}
   groups={[

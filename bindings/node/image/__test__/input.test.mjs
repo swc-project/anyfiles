@@ -48,7 +48,7 @@ test('detectPrefixLenSync reads a whole ftyp box', () => {
   assert.equal(detectSync(avif)?.format, 'avif')
 })
 
-const dir = mkdtempSync(join(tmpdir(), 'anyformat-image-'))
+const dir = mkdtempSync(join(tmpdir(), 'anyfiles-image-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 // Runs `fn` with `directory` as the working directory of the process.
@@ -183,7 +183,7 @@ test('detectStream rejects bad input', async () => {
   await assert.rejects(detectStream(strings()), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' })
 })
 
-const PNGSUITE = new URL('../../../../crates/anyformat_image/tests/fixtures/pngsuite/', import.meta.url)
+const PNGSUITE = new URL('../../../../crates/anyfiles_image/tests/fixtures/pngsuite/', import.meta.url)
 
 // Runs a function and returns its result or the code and message of its error.
 async function outcome(fn) {

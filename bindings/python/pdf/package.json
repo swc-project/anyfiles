@@ -1,9 +1,9 @@
 {
-  "name": "@swc/anyformat-pdf-python",
+  "name": "@swc/anyfiles-pdf-python",
   "private": true,
-  "description": "Turborepo tasks for the anyformat-pdf Python package. Not published to npm.",
+  "description": "Turborepo tasks for the anyfiles-pdf Python package. Not published to npm.",
   "scripts": {
     "build": "uv build --wheel --out-dir dist",
-    "test": "uv run --locked --package anyformat-pdf --group dev pytest tests"
+    "test": "uv run --locked --package anyfiles-pdf --group dev pytest tests"
   }
 }

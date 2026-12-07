@@ -9,21 +9,21 @@ platform that has no native package.
 The WebAssembly build of each package is a separate package with the
 `-wasm32-wasi` suffix. It is built for the `wasm32-wasip1-threads` target.
 
-| Package                 | WebAssembly package                 |
-| ----------------------- | ----------------------------------- |
-| `@swc/anyformat`        | `@swc/anyformat-wasm32-wasi`        |
-| `@swc/anyformat-image`  | `@swc/anyformat-image-wasm32-wasi`  |
-| `@swc/anyformat-audio`  | `@swc/anyformat-audio-wasm32-wasi`  |
-| `@swc/anyformat-video`  | `@swc/anyformat-video-wasm32-wasi`  |
-| `@swc/anyformat-font`   | `@swc/anyformat-font-wasm32-wasi`   |
-| `@swc/anyformat-pdf`    | `@swc/anyformat-pdf-wasm32-wasi`    |
-| `@swc/anyformat-office` | `@swc/anyformat-office-wasm32-wasi` |
+| Package                | WebAssembly package                |
+| ---------------------- | ---------------------------------- |
+| `@swc/anyfiles`        | `@swc/anyfiles-wasm32-wasi`        |
+| `@swc/anyfiles-image`  | `@swc/anyfiles-image-wasm32-wasi`  |
+| `@swc/anyfiles-audio`  | `@swc/anyfiles-audio-wasm32-wasi`  |
+| `@swc/anyfiles-video`  | `@swc/anyfiles-video-wasm32-wasi`  |
+| `@swc/anyfiles-font`   | `@swc/anyfiles-font-wasm32-wasi`   |
+| `@swc/anyfiles-pdf`    | `@swc/anyfiles-pdf-wasm32-wasi`    |
+| `@swc/anyfiles-office` | `@swc/anyfiles-office-wasm32-wasi` |
 
 The main package lists the WebAssembly package in `optionalDependencies`, with
 the CPU `wasm32`. A package manager installs it only when you ask for the
 `wasm32` CPU:
 
-- npm: `npm install @swc/anyformat-image --cpu=wasm32`
+- npm: `npm install @swc/anyfiles-image --cpu=wasm32`
 - pnpm: add `wasm32` to `supportedArchitectures` in `pnpm-workspace.yaml`:
 
   ```yaml

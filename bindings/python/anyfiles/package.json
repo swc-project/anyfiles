@@ -1,0 +1,9 @@
+{
+  "name": "@swc/anyfiles-python",
+  "private": true,
+  "description": "Turborepo tasks for the anyfiles Python package. Not published to npm.",
+  "scripts": {
+    "build": "uv build --wheel --out-dir dist",
+    "test": "uv run --locked --package anyfiles-core --group dev pytest tests"
+  }
+}

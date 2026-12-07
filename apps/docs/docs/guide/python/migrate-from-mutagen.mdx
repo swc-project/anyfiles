@@ -2,7 +2,7 @@
 
 [mutagen](https://github.com/quodlibet/mutagen) reads and writes the tags of
 audio files in pure Python. When your program only reads the stream
-properties and the tags, `read_audio_info_file` of `anyformat-audio` can
+properties and the tags, `read_audio_info_file` of `anyfiles-audio` can
 replace mutagen:
 
 - It reads the codec, the duration, the sample rate, the channels, the bit
@@ -22,11 +22,11 @@ from tinytag, read [Migrate from tinytag](./migrate-from-tinytag).
 
 ## Before you migrate
 
-`anyformat-audio` does not do all of the tasks of mutagen. Keep mutagen for
+`anyfiles-audio` does not do all of the tasks of mutagen. Keep mutagen for
 these tasks:
 
 - **Writing tags.** mutagen changes, adds, and deletes tags with `save`,
-  `delete`, and `add_tags`. `anyformat-audio` cannot write tags yet. Read
+  `delete`, and `add_tags`. `anyfiles-audio` cannot write tags yet. Read
   `write_tags` in [`FORMAT_SUPPORT`](../../api/audio#formatsupport): it is
   false for every format in this version.
 - **Other formats.** `read_audio_info_file` reads MP3, M4A, FLAC, WAV, AIFF,
@@ -41,7 +41,7 @@ these tasks:
 Install the package:
 
 ```sh
-pip install anyformat-audio
+pip install anyfiles-audio
 ```
 
 ## Read a file
@@ -58,12 +58,12 @@ print(f.info.length, f.info.sample_rate, f.info.channels)
 print(f.get("title"), f.get("artist"), f.get("tracknumber"))
 ```
 
-With `anyformat-audio`:
+With `anyfiles-audio`:
 
 ```python
-import anyformat_audio
+import anyfiles_audio
 
-info = anyformat_audio.read_audio_info_file("song.flac")
+info = anyfiles_audio.read_audio_info_file("song.flac")
 print(info.duration, info.sample_rate, info.channels)
 print(info.tags.get("title"), info.tags.get("artist"))
 print(info.common.track_number, info.common.track_total)
@@ -88,12 +88,12 @@ To read a file object, read its bytes and call `read_audio_info`:
 
 ```python
 # mutagen: mutagen.File(fileobj)
-info = anyformat_audio.read_audio_info(fileobj.read())
+info = anyfiles_audio.read_audio_info(fileobj.read())
 ```
 
 ## API mapping
 
-| mutagen                                              | `anyformat-audio`                                                      |
+| mutagen                                              | `anyfiles-audio`                                                      |
 | ---------------------------------------------------- | ---------------------------------------------------------------------- |
 | `mutagen.File(path)`                                 | `read_audio_info_file(path, pictures="data")`                          |
 | `mutagen.File(path, easy=True)`                      | `read_audio_info_file(path)` and `info.tags`                           |
@@ -109,7 +109,7 @@ info = anyformat_audio.read_audio_info(fileobj.read())
 type, the MIME type, the description, and the size by default. Set
 `pictures="data"` to get the data, or `pictures="none"` to skip the pictures.
 
-The three exceptions of `anyformat-audio` are subclasses of `ValueError`,
+The three exceptions of `anyfiles-audio` are subclasses of `ValueError`,
 not of `MutagenError`. An I/O error raises the `OSError` subclass of the
 error, for example `FileNotFoundError`.
 

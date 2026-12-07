@@ -9,33 +9,33 @@ from typing import Callable, TypeVar
 
 import pytest
 
-import anyformat_office
+import anyfiles_office
 
 SAMPLE = b"{\\rtf1\\ansi"
 
 
 def test_detects_rtf_header() -> None:
-    result = anyformat_office.detect(SAMPLE)
+    result = anyfiles_office.detect(SAMPLE)
     assert result is not None
     assert result.format == "rtf"
     assert result.mime_type == "application/rtf"
 
 
 def test_results_compare_by_value() -> None:
-    assert anyformat_office.detect(SAMPLE) == anyformat_office.detect(SAMPLE)
-    assert "format='rtf'" in repr(anyformat_office.detect(SAMPLE))
+    assert anyfiles_office.detect(SAMPLE) == anyfiles_office.detect(SAMPLE)
+    assert "format='rtf'" in repr(anyfiles_office.detect(SAMPLE))
 
 
 def test_returns_none_for_unknown_data() -> None:
-    assert anyformat_office.detect(b"plain text") is None
-    assert anyformat_office.detect(b"") is None
+    assert anyfiles_office.detect(b"plain text") is None
+    assert anyfiles_office.detect(b"") is None
 
 
 def test_lists_supported_formats() -> None:
-    assert "rtf" in anyformat_office.supported_formats()
+    assert "rtf" in anyfiles_office.supported_formats()
 
 
-MODULE = anyformat_office
+MODULE = anyfiles_office
 
 
 def _zip(entries: "list[tuple[bytes, bytes]]") -> bytes:
@@ -194,6 +194,6 @@ def test_import_keeps_the_gil_disabled() -> None:
 
 
 def test_detect_works_from_many_threads() -> None:
-    expected = anyformat_office.detect(SAMPLE)
+    expected = anyfiles_office.detect(SAMPLE)
     assert expected is not None
-    assert _call_in_threads(lambda: anyformat_office.detect(SAMPLE)) == [expected] * 8
+    assert _call_in_threads(lambda: anyfiles_office.detect(SAMPLE)) == [expected] * 8

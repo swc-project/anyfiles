@@ -1,8 +1,8 @@
 # Third-party notices
 
-The perceptual hashes of `anyformat_image` port parts of the following
+The perceptual hashes of `anyfiles_image` port parts of the following
 projects to Rust, so that the hashes are the same as the hashes of the
-Python package ImageHash. The paths are in `crates/anyformat_image`.
+Python package ImageHash. The paths are in `crates/anyfiles_image`.
 
 ## ducc0
 

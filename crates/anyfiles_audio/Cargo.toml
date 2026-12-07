@@ -1,0 +1,20 @@
+[package]
+name = "anyfiles_audio"
+description = "High-performance audio format processing"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+anyfiles = { workspace = true }
+flate2 = { workspace = true }
+
+[dev-dependencies]
+divan = { workspace = true }
+
+[[bench]]
+name = "audio"
+harness = false

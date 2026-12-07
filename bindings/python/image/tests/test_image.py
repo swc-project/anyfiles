@@ -11,8 +11,8 @@ from typing import Callable, TypeVar
 
 import pytest
 
-import anyformat_image
-from anyformat_image import (
+import anyfiles_image
+from anyfiles_image import (
     DecodeOptions,
     HashSpec,
     ImageHash,
@@ -44,8 +44,8 @@ else:
     structural_similarity = None  # type: ignore[assignment]
 
 SAMPLE = b"\x89PNG\r\n\x1a\n"
-PNGSUITE = Path(__file__).resolve().parents[4] / "crates/anyformat_image/tests/fixtures/pngsuite"
-IMAGEHASH = Path(__file__).resolve().parents[4] / "crates/anyformat_image/tests/fixtures/imagehash"
+PNGSUITE = Path(__file__).resolve().parents[4] / "crates/anyfiles_image/tests/fixtures/pngsuite"
+IMAGEHASH = Path(__file__).resolve().parents[4] / "crates/anyfiles_image/tests/fixtures/imagehash"
 
 
 def solid(width: int, height: int, color: tuple[int, int, int, int]) -> RawImage:
@@ -61,32 +61,32 @@ def checkered(width: int, height: int) -> RawImage:
 
 
 def test_detects_png_header() -> None:
-    result = anyformat_image.detect(SAMPLE)
+    result = anyfiles_image.detect(SAMPLE)
     assert result is not None
     assert result.format == "png"
     assert result.mime_type == "image/png"
 
 
 def test_results_compare_by_value() -> None:
-    assert anyformat_image.detect(SAMPLE) == anyformat_image.detect(SAMPLE)
-    assert "format='png'" in repr(anyformat_image.detect(SAMPLE))
+    assert anyfiles_image.detect(SAMPLE) == anyfiles_image.detect(SAMPLE)
+    assert "format='png'" in repr(anyfiles_image.detect(SAMPLE))
 
 
 def test_returns_none_for_unknown_data() -> None:
-    assert anyformat_image.detect(b"plain text") is None
-    assert anyformat_image.detect(b"") is None
+    assert anyfiles_image.detect(b"plain text") is None
+    assert anyfiles_image.detect(b"") is None
 
 
 def test_lists_supported_formats() -> None:
-    assert "png" in anyformat_image.supported_formats()
+    assert "png" in anyfiles_image.supported_formats()
 
 
 def test_reports_format_support() -> None:
-    support = {entry.format: entry for entry in anyformat_image.FORMAT_SUPPORT}
-    assert len(support) == len(anyformat_image.supported_formats())
+    support = {entry.format: entry for entry in anyfiles_image.FORMAT_SUPPORT}
+    assert len(support) == len(anyfiles_image.supported_formats())
     assert support["png"].decode and support["png"].encode and support["png"].read_info
     assert not support["gif"].decode
-    assert anyformat_image.DEFAULT_MAX_PIXELS == 16384 * 16384
+    assert anyfiles_image.DEFAULT_MAX_PIXELS == 16384 * 16384
 
 
 def test_encodes_and_decodes_png() -> None:
@@ -98,8 +98,8 @@ def test_encodes_and_decodes_png() -> None:
     assert (decoded.width, decoded.height, decoded.pixel_format) == (7, 5, "rgba8")
     assert decoded.data == image.data
     info = decoded.info
-    assert isinstance(info, anyformat_image.PngInfo)
-    assert isinstance(info, anyformat_image.ImageInfo)
+    assert isinstance(info, anyfiles_image.PngInfo)
+    assert isinstance(info, anyfiles_image.ImageInfo)
     assert (info.format, info.mime_type, info.width, info.height) == ("png", "image/png", 7, 5)
     assert (info.bit_depth, info.color_type, info.interlaced, info.gamma) == (8, "rgba", False, None)
     assert (info.has_alpha, info.frame_count, info.orientation, info.has_icc_profile) == (
@@ -133,28 +133,28 @@ def test_selects_png_color_types() -> None:
         options = PngEncodeOptions(color_type=color_type, compression="high", filter="paeth")
         png = encode(image, options)
         info = read_image_info(png)
-        assert isinstance(info, anyformat_image.PngInfo)
+        assert isinstance(info, anyfiles_image.PngInfo)
         assert info.color_type == expected
         assert decode(png).data == image.data
 
 
 def test_reports_errors() -> None:
     png = encode(checkered(8, 8), PngEncodeOptions())
-    with pytest.raises(anyformat_image.ImageDecodeError) as decode_error:
+    with pytest.raises(anyfiles_image.ImageDecodeError) as decode_error:
         decode(png[:-20])
     assert decode_error.value.format == "png"
-    with pytest.raises(anyformat_image.UnsupportedFormatError) as unsupported:
+    with pytest.raises(anyfiles_image.UnsupportedFormatError) as unsupported:
         decode(b"GIF89a\x01\x00\x01\x00")
     assert unsupported.value.format == "gif"
-    with pytest.raises(anyformat_image.UnsupportedFormatError):
+    with pytest.raises(anyfiles_image.UnsupportedFormatError):
         decode(png, formats=["jpeg"])
-    with pytest.raises(anyformat_image.ImageLimitError):
+    with pytest.raises(anyfiles_image.ImageLimitError):
         decode(png, max_pixels=63)
     with pytest.raises(ValueError):
         decode(png, orientation="sideways")  # type: ignore[arg-type]
-    with pytest.raises(anyformat_image.InvalidImageError):
+    with pytest.raises(anyfiles_image.InvalidImageError):
         RawImage(2, 2, bytes(15))
-    with pytest.raises(anyformat_image.InvalidImageError):
+    with pytest.raises(anyfiles_image.InvalidImageError):
         RawImage(0, 2, b"")
     with pytest.raises(ValueError):
         PngEncodeOptions(background=(0, 0, 256))
@@ -165,13 +165,13 @@ def test_reports_errors() -> None:
 def test_encodes_and_decodes_jpeg() -> None:
     image = solid(19, 7, (200, 100, 50, 255))
     jpeg = encode(image, JpegEncodeOptions(quality=95))
-    assert anyformat_image.detect(jpeg).format == "jpeg"  # type: ignore[union-attr]
+    assert anyfiles_image.detect(jpeg).format == "jpeg"  # type: ignore[union-attr]
     decoded = decode(jpeg)
     assert (decoded.width, decoded.height) == (19, 7)
     for index, value in enumerate(decoded.data):
         assert abs(value - image.data[index]) <= 3
     info = read_image_info(jpeg)
-    assert isinstance(info, anyformat_image.JpegInfo)
+    assert isinstance(info, anyfiles_image.JpegInfo)
     assert info.format == "jpeg"
     assert info.mime_type == "image/jpeg"
     assert not info.has_alpha
@@ -190,10 +190,10 @@ def test_applies_the_jpeg_encode_options() -> None:
     assert options.color_type == "rgb"
     assert options.background is None
     info = read_image_info(encode(image, options))
-    assert isinstance(info, anyformat_image.JpegInfo)
+    assert isinstance(info, anyfiles_image.JpegInfo)
     assert info.progressive
     gray = read_image_info(encode(image, JpegEncodeOptions(color_type="gray", background=(0, 0, 0))))
-    assert isinstance(gray, anyformat_image.JpegInfo)
+    assert isinstance(gray, anyfiles_image.JpegInfo)
     assert gray.color_space == "gray"
     low = encode(image, JpegEncodeOptions(quality=1))
     high = encode(image, JpegEncodeOptions(quality=100))
@@ -223,7 +223,7 @@ def test_can_skip_the_crc_check() -> None:
     png = bytearray(encode(image, PngEncodeOptions()))
     # The CRC of the IHDR chunk is at bytes 29 to 32.
     png[30] ^= 0xFF
-    with pytest.raises(anyformat_image.ImageDecodeError):
+    with pytest.raises(anyfiles_image.ImageDecodeError):
         decode(png)
     assert decode(png, png=PngDecodeOptions(check_crc=False)).data == image.data
 
@@ -318,17 +318,17 @@ def test_returns_a_raw_diff_image() -> None:
     expected[20:24] = bytes((255, 0, 0, 255))
     assert diff.data == expected
 
-    with pytest.raises(anyformat_image.ImageSizeMismatchError) as mismatch:
+    with pytest.raises(anyfiles_image.ImageSizeMismatchError) as mismatch:
         compare_images(solid(2, 3, (0, 0, 0, 255)), solid(3, 2, (0, 0, 0, 255)), diff="raw")
     assert (mismatch.value.expected, mismatch.value.actual) == ((2, 3), (3, 2))
     png = encode(a, PngEncodeOptions())
-    with pytest.raises(anyformat_image.ImageDecodeError) as error:
+    with pytest.raises(anyfiles_image.ImageDecodeError) as error:
         compare_images(png, png[:-20], diff="raw")
     assert error.value.input == "b"
 
 
 def test_reports_a_size_mismatch() -> None:
-    with pytest.raises(anyformat_image.ImageSizeMismatchError) as error:
+    with pytest.raises(anyfiles_image.ImageSizeMismatchError) as error:
         compare_images(solid(2, 3, (0, 0, 0, 255)), solid(3, 2, (0, 0, 0, 255)))
     assert error.value.expected == (2, 3)
     assert error.value.actual == (3, 2)
@@ -387,31 +387,31 @@ def test_accepts_colors_as_sequences() -> None:
 
 def test_checks_the_header_of_identical_encoded_inputs() -> None:
     png = encode(solid(4, 4, (0, 0, 0, 255)), PngEncodeOptions())
-    with pytest.raises(anyformat_image.ImageLimitError):
+    with pytest.raises(anyfiles_image.ImageLimitError):
         compare_images(png, bytes(png), decode=DecodeOptions(max_pixels=8))
 
 
 def test_detects_bytes_like_objects() -> None:
     for data in (bytearray(SAMPLE), memoryview(SAMPLE)):
-        result = anyformat_image.detect(data)
+        result = anyfiles_image.detect(data)
         assert result is not None and result.format == "png"
 
 
 def test_exports_the_image_format_type() -> None:
     from typing import get_args
 
-    assert set(get_args(anyformat_image.ImageFormat)) == set(anyformat_image.supported_formats())
+    assert set(get_args(anyfiles_image.ImageFormat)) == set(anyfiles_image.supported_formats())
 
 
 def test_names_the_input_of_a_comparison_that_failed() -> None:
     png = encode(solid(2, 2, (0, 0, 0, 255)), PngEncodeOptions())
-    with pytest.raises(anyformat_image.ImageDecodeError) as error:
+    with pytest.raises(anyfiles_image.ImageDecodeError) as error:
         compare_images(png, png[:-20])
     assert (error.value.input, error.value.format) == ("b", "png")
-    with pytest.raises(anyformat_image.UnsupportedFormatError) as unsupported:
+    with pytest.raises(anyfiles_image.UnsupportedFormatError) as unsupported:
         compare_images(b"<html>", png)
     assert unsupported.value.input == "a"
-    created = anyformat_image.ImageDecodeError("made in a test")
+    created = anyfiles_image.ImageDecodeError("made in a test")
     assert (created.format, created.input) == (None, None)
 
 
@@ -433,7 +433,7 @@ def test_reports_clear_argument_errors() -> None:
         decode(png, max_pixels=True)
     with pytest.raises(ValueError, match="compression must be 'none', 'fastest'"):
         PngEncodeOptions(compression="max")  # type: ignore[arg-type]
-    with pytest.raises(anyformat_image.InvalidImageError, match="^invalid image: ") as error:
+    with pytest.raises(anyfiles_image.InvalidImageError, match="^invalid image: ") as error:
         RawImage(0, 1, b"")
     assert (error.value.format, error.value.input) == (None, None)
 
@@ -471,7 +471,7 @@ def test_uses_the_default_for_none() -> None:
 
 
 def test_reports_huge_numbers_without_overflow_error() -> None:
-    with pytest.raises(anyformat_image.InvalidImageError):
+    with pytest.raises(anyfiles_image.InvalidImageError):
         RawImage(2**63, 1, b"")
     image = solid(1, 1, (0, 0, 0, 255))
     with pytest.raises(ValueError, match="threshold must be from 0 to 1"):
@@ -595,7 +595,7 @@ def test_validates_resize_options() -> None:
         resize(image, width=1.5)  # type: ignore[call-overload]
     with pytest.raises(TypeError):
         resize(image, width=True)  # type: ignore[call-overload]
-    with pytest.raises(anyformat_image.UnsupportedFormatError) as error:
+    with pytest.raises(anyfiles_image.UnsupportedFormatError) as error:
         resize(b"plain text", width=2)
     assert error.value.input is None
 
@@ -653,11 +653,11 @@ def test_finds_the_bounds_of_transparent_and_opaque_images() -> None:
 
     with pytest.raises(ValueError, match="min_alpha must be an integer from 0 to 255"):
         alpha_bounds(transparent, min_alpha=256)
-    with pytest.raises(anyformat_image.UnsupportedFormatError):
+    with pytest.raises(anyfiles_image.UnsupportedFormatError):
         alpha_bounds(b"plain text")
 
 
-MODULE = anyformat_image
+MODULE = anyfiles_image
 
 _AVIF = b"\0\0\0\x60ftypmif1\0\0\0\0" + b"mif1" * 19 + b"avif"
 
@@ -687,7 +687,7 @@ def test_detect_prefix_len_reads_a_whole_ftyp_box() -> None:
 
 def _fields(value: object) -> object:
     """Returns the public attributes of an object of this package as a dict."""
-    if type(value).__module__ != "anyformat_image":
+    if type(value).__module__ != "anyfiles_image":
         return value
     names = [name for name in dir(value) if not name.startswith("_")]
     return {name: _fields(getattr(value, name)) for name in names if not callable(getattr(value, name))}
@@ -1002,7 +1002,7 @@ def test_ssim_composites_transparent_pixels_over_white() -> None:
 
 
 def test_ssim_checks_the_sizes() -> None:
-    with pytest.raises(anyformat_image.ImageSizeMismatchError) as info:
+    with pytest.raises(anyfiles_image.ImageSizeMismatchError) as info:
         ssim(solid(100, 100, (0, 0, 0, 255)), solid(100, 101, (0, 0, 0, 255)))
     assert info.value.expected == (100, 100)
     assert info.value.actual == (100, 101)
@@ -1015,10 +1015,10 @@ def test_ssim_checks_the_sizes() -> None:
 
 def test_ssim_names_the_input_that_failed() -> None:
     image = solid(11, 11, (0, 0, 0, 255))
-    with pytest.raises(anyformat_image.UnsupportedFormatError) as info:
+    with pytest.raises(anyfiles_image.UnsupportedFormatError) as info:
         ssim(image, b"not an image")
     assert info.value.input == "b"
-    with pytest.raises(anyformat_image.ImageLimitError):
+    with pytest.raises(anyfiles_image.ImageLimitError):
         ssim(
             (PNGSUITE / "basn0g08.png").read_bytes(),
             image,
@@ -1143,7 +1143,7 @@ def test_image_hash_measures_the_distance() -> None:
 
 def test_the_package_publishes_the_third_party_notices_of_the_hash_code() -> None:
     package = Path(__file__).resolve().parents[1]
-    source = package.parents[2] / "crates/anyformat_image/THIRD_PARTY_NOTICES.md"
+    source = package.parents[2] / "crates/anyfiles_image/THIRD_PARTY_NOTICES.md"
     assert (package / "THIRD_PARTY_NOTICES.md").read_text() == source.read_text()
 
 

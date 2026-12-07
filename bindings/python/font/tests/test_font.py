@@ -9,33 +9,33 @@ from typing import Callable, TypeVar
 
 import pytest
 
-import anyformat_font
+import anyfiles_font
 
 SAMPLE = b"wOF2OTTO"
 
 
 def test_detects_woff2_header() -> None:
-    result = anyformat_font.detect(SAMPLE)
+    result = anyfiles_font.detect(SAMPLE)
     assert result is not None
     assert result.format == "woff2"
     assert result.mime_type == "font/woff2"
 
 
 def test_results_compare_by_value() -> None:
-    assert anyformat_font.detect(SAMPLE) == anyformat_font.detect(SAMPLE)
-    assert "format='woff2'" in repr(anyformat_font.detect(SAMPLE))
+    assert anyfiles_font.detect(SAMPLE) == anyfiles_font.detect(SAMPLE)
+    assert "format='woff2'" in repr(anyfiles_font.detect(SAMPLE))
 
 
 def test_returns_none_for_unknown_data() -> None:
-    assert anyformat_font.detect(b"plain text") is None
-    assert anyformat_font.detect(b"") is None
+    assert anyfiles_font.detect(b"plain text") is None
+    assert anyfiles_font.detect(b"") is None
 
 
 def test_lists_supported_formats() -> None:
-    assert "woff2" in anyformat_font.supported_formats()
+    assert "woff2" in anyfiles_font.supported_formats()
 
 
-MODULE = anyformat_font
+MODULE = anyfiles_font
 
 _EOT = bytearray(36)
 _EOT[8:12] = (0x00020001).to_bytes(4, "little")
@@ -179,6 +179,6 @@ def test_import_keeps_the_gil_disabled() -> None:
 
 
 def test_detect_works_from_many_threads() -> None:
-    expected = anyformat_font.detect(SAMPLE)
+    expected = anyfiles_font.detect(SAMPLE)
     assert expected is not None
-    assert _call_in_threads(lambda: anyformat_font.detect(SAMPLE)) == [expected] * 8
+    assert _call_in_threads(lambda: anyfiles_font.detect(SAMPLE)) == [expected] * 8

@@ -3,7 +3,7 @@ requires = ["maturin>=1.16,<2"]
 build-backend = "maturin"
 
 [project]
-name = "anyformat-video"
+name = "anyfiles-video"
 description = "Video format detection for Python, written in Rust: MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, and MPEG streams"
 readme = "README.md"
 license = "Apache-2.0"
@@ -46,9 +46,9 @@ Issues = "https://github.com/swc-project/anyformat/issues"
 
 [tool.maturin]
 # The native extension module is private. The public API of the package is
-# `python/anyformat_video/__init__.py`.
+# `python/anyfiles_video/__init__.py`.
 python-source = "python"
-module-name = "anyformat_video._native"
+module-name = "anyfiles_video._native"
 # Keep the bytecode of local test runs out of the wheels and sdists.
 exclude = ["python/**/__pycache__/**"]
 

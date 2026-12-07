@@ -6,10 +6,10 @@ FLAC, WAV, AIFF, Ogg Vorbis, Opus, and Ogg FLAC files, without decoding the
 audio. For this task, it replaces pure-Python libraries such as tinytag. See
 [`readAudioInfo`](#readaudioinfo).
 
-| Language | Package                | Module                 |
-| -------- | ---------------------- | ---------------------- |
-| Node.js  | `@swc/anyformat-audio` | `@swc/anyformat-audio` |
-| Python   | `anyformat-audio`      | `anyformat_audio`      |
+| Language | Package               | Module                |
+| -------- | --------------------- | --------------------- |
+| Node.js  | `@swc/anyfiles-audio` | `@swc/anyfiles-audio` |
+| Python   | `anyfiles-audio`      | `anyfiles_audio`      |
 
 ## Supported formats
 
@@ -50,7 +50,7 @@ function detectSync(data: Uint8Array): DetectedFormat | null
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyformat-audio'
+import { detect } from '@swc/anyfiles-audio'
 
 await detect(await readFile('song.flac'))
 // => { format: 'flac', mimeType: 'audio/flac' }
@@ -69,9 +69,9 @@ def detect(data: bytes) -> DetectedFormat | None
 ```python
 from pathlib import Path
 
-import anyformat_audio
+import anyfiles_audio
 
-anyformat_audio.detect(Path("song.flac").read_bytes())
+anyfiles_audio.detect(Path("song.flac").read_bytes())
 # => DetectedFormat(format='flac', mime_type='audio/flac')
 ```
 
@@ -91,7 +91,7 @@ function detectFileSync(path: string | URL): DetectedFormat | null
 ```
 
 ```js
-import { detectFile } from '@swc/anyformat-audio'
+import { detectFile } from '@swc/anyfiles-audio'
 
 await detectFile('song.flac')
 // => { format: 'flac', mimeType: 'audio/flac' }
@@ -114,9 +114,9 @@ def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_audio
+import anyfiles_audio
 
-anyformat_audio.detect_file("song.flac")
+anyfiles_audio.detect_file("song.flac")
 # => DetectedFormat(format='flac', mime_type='audio/flac')
 ```
 
@@ -141,7 +141,7 @@ function detectStream(
 
 ```js
 import { createReadStream } from 'node:fs'
-import { detectStream } from '@swc/anyformat-audio'
+import { detectStream } from '@swc/anyfiles-audio'
 
 const { result, stream } = await detectStream(createReadStream('song.flac'))
 // result => { format: 'flac', mimeType: 'audio/flac' }
@@ -162,10 +162,10 @@ def detect_stream(f: BinaryIO) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_audio
+import anyfiles_audio
 
 with open("song.flac", "rb") as f:
-    anyformat_audio.detect_stream(f)
+    anyfiles_audio.detect_stream(f)
     # => DetectedFormat(format='flac', mime_type='audio/flac')
     # f.tell() is the same as before the call.
 ```
@@ -178,12 +178,12 @@ recorded position. When `f.seekable()` is false, the function raises
 
 ```python
 data = b""
-while len(data) < anyformat_audio.detect_prefix_len(data):
-    chunk = f.read(anyformat_audio.detect_prefix_len(data) - len(data))
+while len(data) < anyfiles_audio.detect_prefix_len(data):
+    chunk = f.read(anyfiles_audio.detect_prefix_len(data) - len(data))
     if not chunk:
         break
     data += chunk
-anyformat_audio.detect(data)
+anyfiles_audio.detect(data)
 ```
 
 ## `detectPrefixLenSync`
@@ -232,7 +232,7 @@ function supportedFormats(): string[]
 ```
 
 ```js
-import { supportedFormats } from '@swc/anyformat-audio'
+import { supportedFormats } from '@swc/anyfiles-audio'
 
 supportedFormats()
 // => ['mp3', 'aac', 'm4a', 'flac', 'wav', 'aiff', 'opus', 'ogg', 'midi', 'amr']
@@ -245,9 +245,9 @@ def supported_formats() -> list[str]
 ```
 
 ```python
-import anyformat_audio
+import anyfiles_audio
 
-anyformat_audio.supported_formats()
+anyfiles_audio.supported_formats()
 # => ['mp3', 'aac', 'm4a', 'flac', 'wav', 'aiff', 'opus', 'ogg', 'midi', 'amr']
 ```
 
@@ -265,16 +265,16 @@ constant `FORMAT_SUPPORT`.
 | `writeTags` | `write_tags` | `boolean`     | The tags of files of the format can be written. False for every format in this version. |
 
 ```js
-import { formatSupport } from '@swc/anyformat-audio'
+import { formatSupport } from '@swc/anyfiles-audio'
 
 formatSupport.filter((entry) => entry.readInfo).map((entry) => entry.format)
 // => ['mp3', 'm4a', 'flac', 'wav', 'aiff', 'opus', 'ogg']
 ```
 
 ```python
-import anyformat_audio
+import anyfiles_audio
 
-[entry.format for entry in anyformat_audio.FORMAT_SUPPORT if entry.read_info]
+[entry.format for entry in anyfiles_audio.FORMAT_SUPPORT if entry.read_info]
 # => ['mp3', 'm4a', 'flac', 'wav', 'aiff', 'opus', 'ogg']
 ```
 
@@ -315,7 +315,7 @@ interface ReadAudioInfoOptions {
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { readAudioInfo } from '@swc/anyformat-audio'
+import { readAudioInfo } from '@swc/anyfiles-audio'
 
 const info = await readAudioInfo(await readFile('song.mp3'))
 info.duration // => 215.04
@@ -344,9 +344,9 @@ def read_audio_info(
 ```python
 from pathlib import Path
 
-import anyformat_audio
+import anyfiles_audio
 
-info = anyformat_audio.read_audio_info(Path("song.mp3").read_bytes())
+info = anyfiles_audio.read_audio_info(Path("song.mp3").read_bytes())
 info.duration  # => 215.04
 info.common.title  # => 'Song'
 info.tags["artist"]  # => ['Artist A', 'Artist B']
@@ -420,7 +420,7 @@ function readAudioInfoFileSync(
 ```
 
 ```js
-import { readAudioInfoFile } from '@swc/anyformat-audio'
+import { readAudioInfoFile } from '@swc/anyfiles-audio'
 
 const info = await readAudioInfoFile('song.flac', { pictures: 'none' })
 // => { format: 'flac', codec: 'flac', duration: 215.04, sampleRate: 44100, ... }
@@ -448,11 +448,11 @@ def read_audio_info_file(
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import anyformat_audio
+import anyfiles_audio
 
 paths = list(Path("music").rglob("*.flac"))
 with ThreadPoolExecutor() as pool:
-    infos = list(pool.map(anyformat_audio.read_audio_info_file, paths))
+    infos = list(pool.map(anyfiles_audio.read_audio_info_file, paths))
 ```
 
 A format error raises the same exception as `read_audio_info`. An I/O error
@@ -568,7 +568,7 @@ normalized keys.
 | Node.js       | Python         | Type                    | Description                                                                                           |
 | ------------- | -------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
 | `pictureType` | `picture_type` | `string`                | The type of ID3v2 and FLAC, for example `'front-cover'`, `'back-cover'`, `'artist'`, or `'other'`.   |
-| `mimeType`    | `mime_type`    | `string`                | The MIME type. When the tag does not give it, the MIME type that `anyformat` detects, or `''`.        |
+| `mimeType`    | `mime_type`    | `string`                | The MIME type. When the tag does not give it, the MIME type that `anyfiles` detects, or `''`.        |
 | `description` | `description`  | `string`                | The description of the picture. Often empty.                                                          |
 | `size`        | `size`         | `number`                | The size of the picture data in bytes.                                                                |
 | `data`        | `data`         | `Buffer \| null` / `bytes \| None` | The picture data when `pictures` is `'data'`.                                    |

@@ -1,6 +1,6 @@
 'use strict'
 
-// The public entry point of @swc/anyformat-pdf.
+// The public entry point of @swc/anyfiles-pdf.
 //
 // `napi build` generates `binding.js` and `binding.d.ts`. This file selects the
 // exports of the generated binding that are the public API. Optional feature
@@ -21,7 +21,7 @@ const {
   streamFunction,
   toPath,
   wrap,
-} = require('@swc/anyformat-utils')
+} = require('@swc/anyfiles-utils')
 
 const headerPrefixLen = () => binding.HEADER_PREFIX_LEN
 
@@ -113,7 +113,7 @@ function normalizeSource(value, name) {
 }
 
 // The value types of the options. See the schemas of `wrap` in
-// @swc/anyformat-utils.
+// @swc/anyfiles-utils.
 const PASSWORD = {
   name: 'a string or a Uint8Array',
   test: (value) => typeof value === 'string' || isUint8Array(value),

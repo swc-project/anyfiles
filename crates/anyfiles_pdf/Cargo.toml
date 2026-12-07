@@ -1,0 +1,19 @@
+[package]
+name = "anyfiles_pdf"
+description = "High-performance PDF processing"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+flate2 = { workspace = true }
+lopdf = { workspace = true }
+md-5 = { workspace = true }
+stringprep = { workspace = true }
+
+[dev-dependencies]
+aes = { workspace = true }
+sha2 = { workspace = true }

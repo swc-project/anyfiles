@@ -1,0 +1,144 @@
+//! Benchmarks of format detection.
+//!
+//! Run them with `cargo bench -p anyfiles`. CI runs them on CodSpeed.
+
+use std::fmt;
+use std::sync::LazyLock;
+
+use anyfiles::{Family, Format};
+use divan::black_box;
+
+fn main() {
+    divan::main();
+}
+
+/// A named input of the detection benchmarks.
+struct Sample {
+    name: &'static str,
+    data: Vec<u8>,
+    expected: Option<Format>,
+}
+
+impl fmt::Display for Sample {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+/// Returns `head` padded with zeros to 4 KiB, the size that a caller
+/// usually reads before it calls `detect`.
+fn padded(head: &[u8]) -> Vec<u8> {
+    let mut data = head.to_vec();
+    data.resize(data.len().max(4096), 0);
+    data
+}
+
+/// Makes a ZIP archive with stored entries, as an OOXML file starts.
+fn zip_archive(entries: &[(&[u8], &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, content) in entries {
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let size = u32::try_from(content.len()).unwrap().to_le_bytes();
+        out.extend_from_slice(&size);
+        out.extend_from_slice(&size);
+        out.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(name);
+        out.extend_from_slice(content);
+    }
+    out
+}
+
+static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
+    use anyfiles::{AudioFormat, FontFormat, ImageFormat, OfficeFormat, PdfFormat, VideoFormat};
+
+    let sample = |name, data, expected| Sample {
+        name,
+        data,
+        expected,
+    };
+    let docx = zip_archive(&[
+        (b"[Content_Types].xml", b"<Types/>"),
+        (b"_rels/.rels", b"<Relationships/>"),
+        (b"docProps/core.xml", b"<cp:coreProperties/>"),
+        (b"word/document.xml", b"<w:document/>"),
+    ]);
+    let text = b"Plain text that matches no format. ".repeat(128);
+    let samples = vec![
+        sample(
+            "png",
+            padded(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"),
+            Some(Format::Image(ImageFormat::Png)),
+        ),
+        sample(
+            "jpeg",
+            padded(b"\xff\xd8\xff\xe0\0\x10JFIF\0"),
+            Some(Format::Image(ImageFormat::Jpeg)),
+        ),
+        sample(
+            "webp",
+            padded(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some(Format::Image(ImageFormat::Webp)),
+        ),
+        sample(
+            "mp3",
+            padded(b"ID3\x04\0\0\0\0\0\x02\0\0\xff\xfb\x90\x64"),
+            Some(Format::Audio(AudioFormat::Mp3)),
+        ),
+        sample(
+            "wav",
+            padded(b"RIFF\0\0\0\0WAVEfmt "),
+            Some(Format::Audio(AudioFormat::Wav)),
+        ),
+        sample(
+            "mp4",
+            padded(b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2"),
+            Some(Format::Video(VideoFormat::Mp4)),
+        ),
+        sample(
+            "woff2",
+            padded(b"wOF2\0\x01\0\0"),
+            Some(Format::Font(FontFormat::Woff2)),
+        ),
+        sample(
+            "pdf",
+            padded(b"%PDF-1.7\n"),
+            Some(Format::Pdf(PdfFormat::Pdf)),
+        ),
+        sample("docx", docx, Some(Format::Office(OfficeFormat::Docx))),
+        // Every family runs all of its checks before `detect` gives up.
+        sample("unknown", text, None),
+    ];
+    for sample in &samples {
+        assert_eq!(
+            anyfiles::detect(&sample.data),
+            sample.expected,
+            "the {} sample",
+            sample.name
+        );
+    }
+    samples
+});
+
+fn samples() -> impl Iterator<Item = &'static Sample> {
+    SAMPLES.iter()
+}
+
+/// Detects the format with every family.
+#[divan::bench(args = samples())]
+fn detect(sample: &Sample) -> Option<Format> {
+    anyfiles::detect(black_box(&sample.data))
+}
+
+/// Returns the number of leading bytes that `detect` needs.
+#[divan::bench(args = samples())]
+fn detect_prefix_len(sample: &Sample) -> usize {
+    anyfiles::detect_prefix_len(black_box(&sample.data))
+}
+
+/// Detects the format with the image family only.
+#[divan::bench(args = samples())]
+fn detect_image_family(sample: &Sample) -> Option<Format> {
+    Family::Image.detect(black_box(&sample.data))
+}

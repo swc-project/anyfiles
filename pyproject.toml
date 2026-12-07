@@ -8,7 +8,7 @@ members = ["bindings/python/*"]
 dev = [
     "maturin>=1.16,<2",
     "pytest>=9.2",
-    # The reference of the SSIM tests of anyformat-image. scikit-image 0.26.0
+    # The reference of the SSIM tests of anyfiles-image. scikit-image 0.26.0
     # has wheels for Python 3.11 to 3.14. The tests skip the comparison with
     # scikit-image on other versions.
     "scikit-image==0.26.0; python_version >= '3.11' and python_version < '3.15'",

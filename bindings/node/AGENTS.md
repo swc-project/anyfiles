@@ -17,7 +17,7 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 ## Rules
 
 - Do not edit `binding.js` or `binding.d.ts` by hand. Regenerate them with
-  `pnpm turbo run build:debug --filter=@swc/anyformat-<family>`, and commit
+  `pnpm turbo run build:debug --filter=@swc/anyfiles-<family>`, and commit
   them when the native API changes. CI fails when the committed files differ
   from the generated files.
 - napi-rs converts Rust `snake_case` names to `camelCase` in JavaScript, for
@@ -26,7 +26,7 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
   by one. Do not re-export everything from `binding.js`, because the
   generated loader also exports internal names such as `__napiBindingTarget`.
 - Import from `../index.js` in tests, not from `../binding.js`.
-- Use the file path and stream helpers of `@swc/anyformat-utils`
+- Use the file path and stream helpers of `@swc/anyfiles-utils`
   (`toPath`, `fileFunction`, `fileFunctionSync`, and `streamFunction`). Do
   not copy them into a package.
 - Keep the `files` list of `package.json` in sync with the files that the
@@ -40,14 +40,14 @@ Instructions for the napi-rs packages in `bindings/node/<family>`. Also read
 
 A Rust panic must not stop the Node.js process. Node.js calls the native
 code through `extern "C"` functions, and a panic that reaches such a function
-aborts the process. The crate `anyformat_napi` (`crates/anyformat_napi`) has
+aborts the process. The crate `anyfiles_napi` (`crates/anyfiles_napi`) has
 the helpers that change a panic to a JavaScript error.
 
 - Put `catch_unwind` in the `#[napi]` attribute of each exported function,
   for example `#[napi(catch_unwind)]` or
   `#[napi(catch_unwind, ts_return_type = "...")]`. napi-rs then throws a
   JavaScript error when the function panics.
-- Make each `AsyncTask` with `anyformat_napi::async_task`, not with
+- Make each `AsyncTask` with `anyfiles_napi::async_task`, not with
   `AsyncTask::new`. The return type is `AsyncTask<PanicSafe>`. napi-rs
   does not catch a panic of a task on the thread pool. `PanicSafe` catches
   it, and the promise rejects.
@@ -60,7 +60,7 @@ the helpers that change a panic to a JavaScript error.
 
 ## Shared helpers and types
 
-`packages/utils` (`@swc/anyformat-utils`) is the package for JavaScript
+`packages/utils` (`@swc/anyfiles-utils`) is the package for JavaScript
 helpers and types that every binding shares. Put a helper there when two or
 more bindings need it. `args.js` has the helpers for argument checks,
 `input.js` has the helpers for file paths and streams, and `call.js` has
@@ -70,7 +70,7 @@ a native function and report its errors as Node.js does.
 - Each binding that uses it lists it in `dependencies` as `workspace:*`.
   `pnpm pack` in the Publish workflow replaces that protocol with the exact
   version.
-- Bump the version of `@swc/anyformat-utils` when you change it, because the
+- Bump the version of `@swc/anyfiles-utils` when you change it, because the
   Publish workflow skips a version that is already published.
 - Add each new file to the `files` list of its `package.json`.
 - Pass the `binding` object to `fileFunction`, `fileFunctionSync`, and
@@ -90,7 +90,7 @@ a native function and report its errors as Node.js does.
 
 ## Commands
 
-- Test one package: `pnpm turbo run test --filter=@swc/anyformat-<family>`.
+- Test one package: `pnpm turbo run test --filter=@swc/anyfiles-<family>`.
   The `test` task runs `build:debug` first, so it also regenerates
   `binding.js` and `binding.d.ts`.
 - Test all packages: `pnpm turbo run test --filter='./bindings/node/*'`.

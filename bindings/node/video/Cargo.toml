@@ -1,6 +1,6 @@
 [package]
-name = "anyformat_video_node"
-description = "Node.js binding for the video family of anyformat"
+name = "anyfiles_video_node"
+description = "Node.js binding for the video family of anyfiles"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,8 +14,8 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat = { workspace = true }
-anyformat_napi = { workspace = true }
+anyfiles = { workspace = true }
+anyfiles_napi = { workspace = true }
 napi = { workspace = true }
 napi-derive = { workspace = true }
 

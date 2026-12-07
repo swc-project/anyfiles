@@ -4,14 +4,14 @@
 # the bindings. See benchmarks/README.md.
 
 [project]
-name = "anyformat-benchmarks"
+name = "anyfiles-benchmarks"
 version = "0"
-description = "Comparison benchmarks of the anyformat bindings against other Python packages"
+description = "Comparison benchmarks of the anyfiles bindings against other Python packages"
 requires-python = ">=3.12"
 dependencies = [
-    "anyformat-audio",
-    "anyformat-image",
-    "anyformat-pdf",
+    "anyfiles-audio",
+    "anyfiles-image",
+    "anyfiles-pdf",
     # The packages that the migration guides compare. Pin the versions that
     # the guides name.
     "imagehash==4.3.2",
@@ -32,6 +32,6 @@ package = false
 # Build the local bindings as wheels. A wheel build of maturin uses the
 # release profile. An editable install would also work, but a wheel makes
 # sure that the measured module is a release build.
-anyformat-audio = { path = "../../bindings/python/audio", editable = false }
-anyformat-image = { path = "../../bindings/python/image", editable = false }
-anyformat-pdf = { path = "../../bindings/python/pdf", editable = false }
+anyfiles-audio = { path = "../../bindings/python/audio", editable = false }
+anyfiles-image = { path = "../../bindings/python/image", editable = false }
+anyfiles-pdf = { path = "../../bindings/python/pdf", editable = false }

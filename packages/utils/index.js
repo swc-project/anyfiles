@@ -1,6 +1,6 @@
 'use strict'
 
-// Helpers that every anyformat Node.js package shares.
+// Helpers that every anyfiles Node.js package shares.
 
 const { describe, invalidType, isUint8Array } = require('./args.js')
 const { BOOLEAN, NUMBER, STRING, STRINGS, normalizeError, normalizeOptions, wrap } = require('./call.js')

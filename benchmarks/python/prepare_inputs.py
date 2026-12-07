@@ -7,7 +7,7 @@ Run it once before the benchmarks of Node.js and Python:
 The files go to benchmarks/inputs, which Git ignores. The script checks the
 SHA-256 of each download. It makes the other files with Pillow, which uses
 libjpeg-turbo and zlib, so the inputs do not come from the encoders of
-anyformat.
+anyfiles.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ PDF_FILES = {
 def download(url: str, path: Path, sha256: str) -> None:
     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
         return
-    request = urllib.request.Request(url, headers={"User-Agent": "anyformat-benchmarks"})
+    request = urllib.request.Request(url, headers={"User-Agent": "anyfiles-benchmarks"})
     with urllib.request.urlopen(request) as response:
         body = response.read()
     digest = hashlib.sha256(body).hexdigest()

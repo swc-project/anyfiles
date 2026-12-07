@@ -1,4 +1,4 @@
-// The public type definitions of @swc/anyformat-pdf. See index.js.
+// The public type definitions of @swc/anyfiles-pdf. See index.js.
 
 /// <reference types="node" />
 

@@ -1,6 +1,6 @@
 [package]
-name = "anyformat_pdf_python"
-description = "Python binding for the pdf family of anyformat"
+name = "anyfiles_pdf_python"
+description = "Python binding for the pdf family of anyfiles"
 publish = false
 edition.workspace = true
 license.workspace = true
@@ -14,8 +14,8 @@ doctest = false
 test = false
 
 [dependencies]
-anyformat = { workspace = true }
-anyformat_pdf = { workspace = true }
+anyfiles = { workspace = true }
+anyfiles_pdf = { workspace = true }
 pyo3 = { workspace = true }
 
 [build-dependencies]

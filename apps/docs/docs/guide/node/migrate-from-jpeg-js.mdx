@@ -4,7 +4,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 
 [jpeg-js](https://github.com/eugeneware/jpeg-js) decodes and encodes JPEG files
 in JavaScript. [`decode`](../../api/image#decode) and
-[`encode`](../../api/image#encode) of `@swc/anyformat-image` do the same work
+[`encode`](../../api/image#encode) of `@swc/anyfiles-image` do the same work
 in native code:
 
 - At the same quality, the encoder uses the same quantization tables as
@@ -23,10 +23,10 @@ package for Node.js and browsers. In Python, use `decode` and `encode` with
 
 ## Before you migrate
 
-`@swc/anyformat-image` does not do all of the tasks of jpeg-js. Keep jpeg-js
+`@swc/anyfiles-image` does not do all of the tasks of jpeg-js. Keep jpeg-js
 for these tasks:
 
-- **Browsers.** jpeg-js runs in browsers. `@swc/anyformat-image` is a package
+- **Browsers.** jpeg-js runs in browsers. `@swc/anyfiles-image` is a package
   for Node.js.
 - **Metadata.** jpeg-js returns the EXIF data (`exifBuffer`) and the comments
   (`comments`) of a file, and it writes them when it encodes. `decode` returns
@@ -35,7 +35,7 @@ for these tasks:
 - **Control of the color transform.** jpeg-js can skip or force the
   transform from YCbCr to RGB (`colorTransform`). `decode` selects the
   transform from the file and has no option for it.
-- **Some baseline files.** The decoder of `@swc/anyformat-image` has a known
+- **Some baseline files.** The decoder of `@swc/anyfiles-image` has a known
   bug: it gives wrong pixels for a baseline file with 4:2:0 subsampling and a
   separate scan for each component. Most encoders write one scan for all the
   components of a baseline file. See
@@ -44,10 +44,10 @@ for these tasks:
 Install the package:
 
 ```sh
-npm install @swc/anyformat-image
+npm install @swc/anyfiles-image
 ```
 
-`@swc/anyformat-image` requires Node.js 18 or later.
+`@swc/anyfiles-image` requires Node.js 18 or later.
 
 ## Decode a file
 
@@ -61,10 +61,10 @@ const image = jpeg.decode(fs.readFileSync('photo.jpg'))
 console.log(image.width, image.height, image.data.length)
 ```
 
-With `@swc/anyformat-image`:
+With `@swc/anyfiles-image`:
 
 ```js
-import { decodeFile } from '@swc/anyformat-image'
+import { decodeFile } from '@swc/anyfiles-image'
 
 const image = await decodeFile('photo.jpg', { formats: ['jpeg'] })
 console.log(image.width, image.height, image.data.length)
@@ -94,11 +94,11 @@ const encoded = jpeg.encode({ width, height, data }, 90)
 fs.writeFileSync('output.jpg', encoded.data)
 ```
 
-With `@swc/anyformat-image`:
+With `@swc/anyfiles-image`:
 
 ```js
 import fs from 'node:fs/promises'
-import { encode } from '@swc/anyformat-image'
+import { encode } from '@swc/anyfiles-image'
 
 const encoded = await encode(
   { width, height, data },
@@ -126,7 +126,7 @@ time:
 ```js
 import fs from 'node:fs'
 import jpeg from 'jpeg-js'
-import { compareImagesSync, encodeSync } from '@swc/anyformat-image'
+import { compareImagesSync, encodeSync } from '@swc/anyfiles-image'
 
 const expected = jpeg.decode(fs.readFileSync('expected.jpg'))
 const actual = jpeg.decode(fs.readFileSync('actual.jpg'))
@@ -136,7 +136,7 @@ const { diffPixels } = compareImagesSync(expected, actual)
 
 ## API mapping
 
-| jpeg-js                                          | `@swc/anyformat-image`                                                                      |
+| jpeg-js                                          | `@swc/anyfiles-image`                                                                      |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | `jpeg.decode(buf)`                               | `decodeSync(buf)` or `await decode(buf)`                                                    |
 | `jpeg.decode(fs.readFileSync(path))`             | `decodeFileSync(path)` or `await decodeFile(path)`                                          |
@@ -159,7 +159,7 @@ const { diffPixels } = compareImagesSync(expected, actual)
 | `maxResolutionInMP limit exceeded`               | An error with `code` `ERR_IMAGE_LIMIT`                                                      |
 
 jpeg-js throws an `Error` with a message only. The errors of
-`@swc/anyformat-image` have a `code` property. See
+`@swc/anyfiles-image` have a `code` property. See
 [Errors](../../api/image#errors).
 
 These options of `encode` have no equivalent in jpeg-js:
@@ -186,7 +186,7 @@ the same. `decode` used `orientation: 'ignore'` for the pixel comparison.
   subsampling, a sample differed by 4 or less, and by less than 1 on average.
   For a grayscale file, a sample differed by 1 or less.
 - **Chroma upsampling.** For a file with 4:2:0 subsampling, jpeg-js repeats
-  each chroma sample. The decoder of `@swc/anyformat-image` interpolates
+  each chroma sample. The decoder of `@swc/anyfiles-image` interpolates
   between the chroma samples, as libjpeg does. For these files, a sample
   differed by up to 42, and by less than 1 on average.
 - **CMYK files.** Both packages convert CMYK to RGB. For one CMYK file from
@@ -240,7 +240,7 @@ were identical. So a quality value of jpeg-js gives the same quality in
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F) with
-Node.js 24.22, `@swc/anyformat-image` 0.2.2, and jpeg-js 0.4.4. The inputs
+Node.js 24.22, `@swc/anyfiles-image` 0.2.2, and jpeg-js 0.4.4. The inputs
 were one photo, scaled and saved by Pillow (libjpeg-turbo) at three sizes.
 The calls used the synchronous forms, on one thread. Each value is the
 median of five runs of the median time of the operation. The encode input
@@ -250,34 +250,34 @@ in the repository.
 
 <BenchmarkBars
   title="Time of each JPEG operation"
-  legend={{ highlight: '@swc/anyformat-image', other: 'jpeg-js 0.4.4' }}
+  legend={{ highlight: '@swc/anyfiles-image', other: 'jpeg-js 0.4.4' }}
   groups={[
     {
       label: 'Decode 1200 × 800, baseline, 4:2:0',
       bars: [
         { label: 'jpeg-js', value: 30.2 },
-        { label: '@swc/anyformat-image', value: 2.9, highlight: true },
+        { label: '@swc/anyfiles-image', value: 2.9, highlight: true },
       ],
     },
     {
       label: 'Decode 2268 × 1512, baseline, 4:4:4',
       bars: [
         { label: 'jpeg-js', value: 203.8 },
-        { label: '@swc/anyformat-image', value: 14.8, highlight: true },
+        { label: '@swc/anyfiles-image', value: 14.8, highlight: true },
       ],
     },
     {
       label: 'Decode 3840 × 2160, progressive, 4:4:4',
       bars: [
         { label: 'jpeg-js', value: 519.0 },
-        { label: '@swc/anyformat-image', value: 91.1, highlight: true },
+        { label: '@swc/anyfiles-image', value: 91.1, highlight: true },
       ],
     },
     {
       label: 'Encode 2268 × 1512, 4:4:4',
       bars: [
         { label: 'jpeg-js', value: 141.3 },
-        { label: "@swc/anyformat-image, '4:4:4'", value: 41.3, highlight: true },
+        { label: "@swc/anyfiles-image, '4:4:4'", value: 41.3, highlight: true },
       ],
     },
   ]}

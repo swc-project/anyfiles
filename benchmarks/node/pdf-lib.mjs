@@ -1,10 +1,10 @@
-// @swc/anyformat-pdf against pdf-lib and pdf-merger-js.
+// @swc/anyfiles-pdf against pdf-lib and pdf-merger-js.
 //
 // The results go to apps/docs/docs/guide/node/migrate-from-pdf-lib.mdx and
 // apps/docs/docs/guide/node/migrate-from-pdf-merger-js.mdx.
 //
 // The pdf-lib cases use the code of the pdf-lib guide. The functions of
-// @swc/anyformat-pdf use their synchronous forms, with buffers as inputs.
+// @swc/anyfiles-pdf use their synchronous forms, with buffers as inputs.
 
 import {
   mergePdfsSync,
@@ -12,7 +12,7 @@ import {
   rotatePagesSync,
   selectPagesSync,
   splitPdfSync,
-} from '@swc/anyformat-pdf'
+} from '@swc/anyfiles-pdf'
 import { PDFDocument, degrees } from 'pdf-lib'
 import PDFMerger from 'pdf-merger-js'
 
@@ -30,7 +30,7 @@ async function pdfLibInfo(data) {
   return doc.getPages().map((page) => ({ ...page.getSize(), rotation: page.getRotation().angle }))
 }
 
-function anyformatInfo(data) {
+function anyfilesInfo(data) {
   return readPdfInfoSync(data).pages.map((page) => ({
     width: page.mediaBox.width,
     height: page.mediaBox.height,
@@ -98,7 +98,7 @@ function check(name, bytes, pageCount, rotation = 0) {
 /** Check that both packages give the same results before the measurement. */
 async function checkResults() {
   const expected = JSON.stringify(await pdfLibInfo(BOOK))
-  if (JSON.stringify(anyformatInfo(BOOK)) !== expected) throw new Error('page sizes differ')
+  if (JSON.stringify(anyfilesInfo(BOOK)) !== expected) throw new Error('page sizes differ')
 
   const mergedPages = BOOK_PAGES + PAPER_PAGES
   check('pdf-lib merge', await pdfLibMerge([BOOK, PAPER]), mergedPages)
@@ -122,14 +122,14 @@ async function checkResults() {
   check('rotatePages', rotatePagesSync(BOOK, 90), BOOK_PAGES, 90)
 }
 
-versions('@swc/anyformat-pdf', 'pdf-lib', 'pdf-merger-js')
+versions('@swc/anyfiles-pdf', 'pdf-lib', 'pdf-merger-js')
 await checkResults()
 
 report(
   `Read the page count and the page sizes of the book (${BOOK_PAGES} pages)`,
   await measureAsync({
     'pdf-lib': () => pdfLibInfo(BOOK),
-    readPdfInfoSync: () => anyformatInfo(BOOK),
+    readPdfInfoSync: () => anyfilesInfo(BOOK),
   }),
 )
 report(

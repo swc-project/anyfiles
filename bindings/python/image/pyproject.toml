@@ -3,12 +3,12 @@ requires = ["maturin>=1.16,<2"]
 build-backend = "maturin"
 
 [project]
-name = "anyformat-image"
+name = "anyfiles-image"
 description = "Fast image processing for Python, written in Rust: PNG and JPEG codecs, pixelmatch image diffs, SSIM, resize, and imagehash perceptual hashes"
 readme = "README.md"
 license = "Apache-2.0"
 # The notices of the code that the perceptual hashes port. A copy of
-# crates/anyformat_image/THIRD_PARTY_NOTICES.md; a test checks that it is the same.
+# crates/anyfiles_image/THIRD_PARTY_NOTICES.md; a test checks that it is the same.
 license-files = ["THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.10"
 keywords = [
@@ -56,9 +56,9 @@ Issues = "https://github.com/swc-project/anyformat/issues"
 
 [tool.maturin]
 # The native extension module is private. The public API of the package is
-# `python/anyformat_image/__init__.py`.
+# `python/anyfiles_image/__init__.py`.
 python-source = "python"
-module-name = "anyformat_image._native"
+module-name = "anyfiles_image._native"
 # Keep the bytecode of local test runs out of the wheels and sdists.
 exclude = ["python/**/__pycache__/**"]
 

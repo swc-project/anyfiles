@@ -5,7 +5,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 [pypdf](https://github.com/py-pdf/pypdf) reads, changes, and writes PDF
 files in pure Python. When your program only merges, splits, selects,
 removes, reorders, or rotates pages, or reads the page count and the page
-boxes, the page functions of `anyformat-pdf` can replace pypdf:
+boxes, the page functions of `anyfiles-pdf` can replace pypdf:
 
 - One function call does one operation. It takes file paths or bytes and
   returns the bytes of a new PDF file. There are no reader and writer
@@ -51,7 +51,7 @@ tasks:
 Install the package:
 
 ```sh
-pip install anyformat-pdf
+pip install anyfiles-pdf
 ```
 
 ## Merge files
@@ -67,14 +67,14 @@ for path in ["a.pdf", "b.pdf"]:
 writer.write("merged.pdf")
 ```
 
-With `anyformat-pdf`:
+With `anyfiles-pdf`:
 
 ```python
 from pathlib import Path
 
-import anyformat_pdf
+import anyfiles_pdf
 
-Path("merged.pdf").write_bytes(anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
+Path("merged.pdf").write_bytes(anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
 ```
 
 Each input of `merge_pdfs` is a path (`str` or `os.PathLike`), a buffer (for
@@ -82,11 +82,11 @@ example `bytes`), or a `PdfPart`. A `PdfPart` holds the options of one
 input, as the arguments of `append` do:
 
 ```python
-from anyformat_pdf import PdfPart
+from anyfiles_pdf import PdfPart
 
 # pypdf: writer.append("a.pdf", pages=(0, 3))
 #        writer.append("b.pdf", outline_item="Appendix", import_outline=False)
-out = anyformat_pdf.merge_pdfs(
+out = anyfiles_pdf.merge_pdfs(
     [
         PdfPart("a.pdf", pages=slice(0, 3)),
         PdfPart("b.pdf", outline="Appendix", outlines=False),
@@ -119,7 +119,7 @@ A file object is not accepted:
 
 ```python
 # pypdf: writer.append(upload)
-out = anyformat_pdf.merge_pdfs([upload.read(), "b.pdf"])
+out = anyfiles_pdf.merge_pdfs([upload.read(), "b.pdf"])
 ```
 
 ### Insert a file into a document
@@ -134,7 +134,7 @@ two parts of the same document. `base=0` keeps the document-level data of
 # writer = PdfWriter(clone_from="doc.pdf")
 # writer.merge(2, "insert.pdf")
 # writer.write("out.pdf")
-out = anyformat_pdf.merge_pdfs(
+out = anyfiles_pdf.merge_pdfs(
     [PdfPart("doc.pdf", pages=slice(0, 2)), "insert.pdf", PdfPart("doc.pdf", pages=slice(2, None))],
     base=0,
 )
@@ -149,8 +149,8 @@ first:
 
 ```python
 # pypdf: writer.append("a.pdf"); writer.append("b.pdf"); writer.merge(3, "c.pdf")
-merged = anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"])
-out = anyformat_pdf.merge_pdfs(
+merged = anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"])
+out = anyfiles_pdf.merge_pdfs(
     [PdfPart(merged, pages=slice(0, 3)), "c.pdf", PdfPart(merged, pages=slice(3, None))]
 )
 ```
@@ -159,7 +159,7 @@ out = anyformat_pdf.merge_pdfs(
 document, use `base=1`:
 
 ```python
-out = anyformat_pdf.merge_pdfs(["cover.pdf", "doc.pdf"], base=1)
+out = anyfiles_pdf.merge_pdfs(["cover.pdf", "doc.pdf"], base=1)
 ```
 
 ### Append one file more than once
@@ -170,7 +170,7 @@ copy has its own outline, and its links point at its own pages. In
 first copy of a page. Set `separate=True` to get independent copies:
 
 ```python
-out = anyformat_pdf.merge_pdfs([PdfPart("a.pdf", separate=True), PdfPart("a.pdf", separate=True)])
+out = anyfiles_pdf.merge_pdfs([PdfPart("a.pdf", separate=True), PdfPart("a.pdf", separate=True)])
 ```
 
 ## Select, reorder, and remove pages
@@ -192,17 +192,17 @@ writer.remove_page(0)
 writer.write("without-first-page.pdf")
 ```
 
-With `anyformat-pdf`:
+With `anyfiles-pdf`:
 
 ```python
-Path("reordered.pdf").write_bytes(anyformat_pdf.select_pages("in.pdf", [2, 0, 1]))
-Path("without-first-page.pdf").write_bytes(anyformat_pdf.remove_pages("in.pdf", 0))
+Path("reordered.pdf").write_bytes(anyfiles_pdf.select_pages("in.pdf", [2, 0, 1]))
+Path("without-first-page.pdf").write_bytes(anyfiles_pdf.remove_pages("in.pdf", 0))
 ```
 
 `select_pages` and `remove_pages` keep the document-level data of the
 input. A page can occur more than once in a selection. More examples:
 
-| pypdf                                                 | `anyformat-pdf`                                     |
+| pypdf                                                 | `anyfiles-pdf`                                     |
 | ----------------------------------------------------- | --------------------------------------------------- |
 | `add_page` for each page in `reversed(reader.pages)`  | `select_pages(data, slice(None, None, -1))`         |
 | `add_page` for the last page, then the other pages    | `select_pages(data, [-1, slice(0, -1)])`            |
@@ -215,17 +215,17 @@ A type checker infers `list[object]` for a list that mixes `int` and
 `slice`. Annotate such a list as `list[PageSelectionItem]`:
 
 ```python
-from anyformat_pdf import PageSelectionItem
+from anyfiles_pdf import PageSelectionItem
 
 selection: list[PageSelectionItem] = [0, slice(2, 5), -1]
-out = anyformat_pdf.select_pages("in.pdf", selection)
+out = anyfiles_pdf.select_pages("in.pdf", selection)
 ```
 
 To insert one page of another file and keep the document-level data, use
 `merge_pdfs` with `base`:
 
 ```python
-out = anyformat_pdf.merge_pdfs(
+out = anyfiles_pdf.merge_pdfs(
     [PdfPart("doc.pdf", pages=slice(0, 3)), PdfPart("other.pdf", pages=0), PdfPart("doc.pdf", pages=slice(3, None))],
     base=0,
 )
@@ -247,10 +247,10 @@ for i, page in enumerate(reader.pages):
     writer.write(f"page-{i + 1}.pdf")
 ```
 
-With `anyformat-pdf`:
+With `anyfiles-pdf`:
 
 ```python
-for i, data in enumerate(anyformat_pdf.split_pdf("in.pdf")):
+for i, data in enumerate(anyfiles_pdf.split_pdf("in.pdf")):
     Path(f"page-{i + 1}.pdf").write_bytes(data)
 ```
 
@@ -270,13 +270,13 @@ example the metadata, into each file.
 # writer = PdfWriter(clone_from="in.pdf")
 # for i in (0, 2):
 #     writer.pages[i].rotate(90)
-out = anyformat_pdf.rotate_pages("in.pdf", 90, pages=[0, 2])
+out = anyfiles_pdf.rotate_pages("in.pdf", 90, pages=[0, 2])
 
 # Each page with its own angle, in one call:
-out = anyformat_pdf.rotate_pages("in.pdf", {0: 90, 3: 180, -1: -90})
+out = anyfiles_pdf.rotate_pages("in.pdf", {0: 90, 3: 180, -1: -90})
 
 # pypdf: writer.pages[0].rotation = 180
-out = anyformat_pdf.rotate_pages("in.pdf", {0: 180}, mode="set")
+out = anyfiles_pdf.rotate_pages("in.pdf", {0: 180}, mode="set")
 ```
 
 Without `pages`, `rotate_pages` rotates all pages. Each angle must be a
@@ -286,7 +286,7 @@ computed angle in the same way:
 
 ```python
 detected = 87.0
-out = anyformat_pdf.rotate_pages("in.pdf", {0: (int(detected) + 45) // 90 * 90}, mode="set")
+out = anyfiles_pdf.rotate_pages("in.pdf", {0: (int(detected) + 45) // 90 * 90}, mode="set")
 ```
 
 To rotate the pages of one file while you merge, set `rotate` on its part,
@@ -304,10 +304,10 @@ page = reader.pages[0]
 print(page.mediabox.width, page.mediabox.height, page.rotation)
 ```
 
-With `anyformat-pdf`:
+With `anyfiles-pdf`:
 
 ```python
-info = anyformat_pdf.read_pdf_info("in.pdf")
+info = anyfiles_pdf.read_pdf_info("in.pdf")
 print(info.page_count, info.version)
 page = info.pages[0]
 print(page.media_box.width, page.media_box.height, page.rotation)
@@ -335,7 +335,7 @@ rotation, in points. They are often what a pypdf program computes from
 
 ```python
 landscape = [i for i, p in enumerate(info.pages) if p.width > p.height]
-out = anyformat_pdf.rotate_pages("in.pdf", 90, pages=landscape)
+out = anyfiles_pdf.rotate_pages("in.pdf", 90, pages=landscape)
 ```
 
 `defined_boxes` also has the bleed, trim, and art boxes that the page
@@ -348,9 +348,9 @@ finds only the box of the page dictionary.
 example in a print dialog:
 
 ```python
-n = anyformat_pdf.read_pdf_info("in.pdf").page_count
-pages = anyformat_pdf.parse_page_ranges("1-3, 5, 8-z", page_count=n)
-out = anyformat_pdf.select_pages("in.pdf", pages)
+n = anyfiles_pdf.read_pdf_info("in.pdf").page_count
+pages = anyfiles_pdf.parse_page_ranges("1-3, 5, 8-z", page_count=n)
+out = anyfiles_pdf.select_pages("in.pdf", pages)
 ```
 
 It does not read the 0-based slice text of `PageRange`, for example
@@ -368,7 +368,7 @@ _PAGE_RANGE = re.compile(rf"{_INT}|{_INT}?(?::{_INT}?(?::{_INT}?)?)?")
 
 def page_range(text: str) -> int | slice:
     """Converts the text of a pypdf PageRange, for example "0:3", "-1",
-    or "::2", to a page selection of anyformat_pdf."""
+    or "::2", to a page selection of anyfiles_pdf."""
     m = _PAGE_RANGE.fullmatch(text)
     if not text or m is None or m[4] == "0":
         raise ValueError(f"not a pypdf page range: {text!r}")
@@ -378,7 +378,7 @@ def page_range(text: str) -> int | slice:
     return slice(start, stop, step)
 
 
-out = anyformat_pdf.select_pages("in.pdf", page_range("::2"))
+out = anyfiles_pdf.select_pages("in.pdf", page_range("::2"))
 ```
 
 It accepts the same text as `PageRange`. One difference: `PageRange("7")`
@@ -399,11 +399,11 @@ writer.append(reader, pages=(0, 2))
 writer.write("out.pdf")
 ```
 
-With `anyformat-pdf`, give the password to the function, or to the part:
+With `anyfiles-pdf`, give the password to the function, or to the part:
 
 ```python
-out = anyformat_pdf.select_pages("enc.pdf", slice(0, 2), password="secret")
-out = anyformat_pdf.merge_pdfs([PdfPart("enc.pdf", password="secret"), "b.pdf"])
+out = anyfiles_pdf.select_pages("enc.pdf", slice(0, 2), password="secret")
+out = anyfiles_pdf.merge_pdfs([PdfPart("enc.pdf", password="secret"), "b.pdf"])
 ```
 
 The password can be the user password or the owner password. Without
@@ -415,7 +415,7 @@ To remove the password of a file, select all of its pages. The output keeps
 all of the document-level data, as `PdfWriter(clone_from=reader)` does:
 
 ```python
-out = anyformat_pdf.select_pages("enc.pdf", slice(None), password="secret")
+out = anyfiles_pdf.select_pages("enc.pdf", slice(None), password="secret")
 ```
 
 `info.encrypted` is `True` when the file has an encryption dictionary, also
@@ -424,9 +424,9 @@ when the empty password opens it. `read_pdf_info` without a password raises
 
 ```python
 try:
-    anyformat_pdf.read_pdf_info("enc.pdf")
+    anyfiles_pdf.read_pdf_info("enc.pdf")
     needs_password = False
-except anyformat_pdf.PdfPasswordError:
+except anyfiles_pdf.PdfPasswordError:
     needs_password = True
 ```
 
@@ -438,7 +438,7 @@ had to correct the cross-reference data. To reject damaged files, as
 `strict=True` does, check it first:
 
 ```python
-if anyformat_pdf.read_pdf_info("in.pdf").repaired:
+if anyfiles_pdf.read_pdf_info("in.pdf").repaired:
     raise ValueError("damaged file")
 ```
 
@@ -447,7 +447,7 @@ not report.
 
 ## Errors
 
-| pypdf                                                   | `anyformat-pdf`                                   |
+| pypdf                                                   | `anyfiles-pdf`                                   |
 | ------------------------------------------------------- | ------------------------------------------------- |
 | `PyPdfError`                                            | `PdfError`, a subclass of `ValueError`            |
 | `PdfReadError`, `PdfStreamError`, `EmptyFileError`      | `PdfParseError`                                   |
@@ -462,8 +462,8 @@ one input has `input`, the index of that input:
 
 ```python
 try:
-    out = anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"])
-except anyformat_pdf.PdfError as e:
+    out = anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"])
+except anyfiles_pdf.PdfError as e:
     print("bad input:", e.input)
 except OSError as e:
     print("cannot read:", e.filename, getattr(e, "input", None))
@@ -475,7 +475,7 @@ PyPDF2 is the old name of pypdf. pypdf 5.0 removed `PdfMerger`. The
 arguments of `PdfMerger` and `PdfFileMerger` map to `merge_pdfs` as the
 arguments of `PdfWriter.append` and `PdfWriter.merge` do:
 
-| PyPDF2                                          | `anyformat-pdf`                                 |
+| PyPDF2                                          | `anyfiles-pdf`                                 |
 | ----------------------------------------------- | ----------------------------------------------- |
 | `PdfMerger.append(f)`, `PdfFileMerger.append(f)` | An item of `inputs`                            |
 | `bookmark="Title"`, `outline_item="Title"`      | `PdfPart(f, outline="Title")`                   |
@@ -491,7 +491,7 @@ arguments of `PdfWriter.append` and `PdfWriter.merge` do:
 # merger.append("ins.pdf", bookmark="Ins", import_bookmarks=False)
 # merger.append("base.pdf", pages=(2, 5))
 # merger.write("out.pdf")
-out = anyformat_pdf.merge_pdfs(
+out = anyfiles_pdf.merge_pdfs(
     [
         PdfPart("base.pdf", pages=slice(0, 2)),
         PdfPart("ins.pdf", outline="Ins", outlines=False),
@@ -551,7 +551,7 @@ These differences were found with pypdf 7.2.0 and PyPDF2 3.0.1.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, `anyformat-pdf` 0.2.2, and pypdf 7.2.0. The
+threads) with Python 3.12, `anyfiles-pdf` 0.2.2, and pypdf 7.2.0. The
 inputs were the book *Pro Git* (501 pages, 18 MB, with 123 outline items)
 and a paper with 14 pages (1 MB). The operations on one file read the files
 from `bytes`. The pypdf code follows the examples of this guide. Each
@@ -562,7 +562,7 @@ in the repository.
 
 <BenchmarkBars
   title="Time of each page operation"
-  legend={{ highlight: 'anyformat-pdf', other: 'pypdf 7.2.0' }}
+  legend={{ highlight: 'anyfiles-pdf', other: 'pypdf 7.2.0' }}
   groups={[
     {
       label: 'Read the page count and the page sizes of the book',

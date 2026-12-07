@@ -4,7 +4,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 
 [imagehash](https://github.com/JohannesBuchner/imagehash) computes perceptual
 hashes of Pillow images with NumPy, SciPy, and PyWavelets.
-[`hash_image`](../../api/image#hashimage) of `anyformat-image` computes the
+[`hash_image`](../../api/image#hashimage) of `anyfiles-image` computes the
 same hashes:
 
 - For a raw image and for most PNG files, the bits are the bits of
@@ -26,7 +26,7 @@ for the full API.
 
 ## Before you migrate
 
-`anyformat-image` does not do all of the tasks of imagehash. Keep imagehash
+`anyfiles-image` does not do all of the tasks of imagehash. Keep imagehash
 for these tasks:
 
 - **Crop-resistant hashes.** `crop_resistant_hash`, `ImageMultiHash`, and
@@ -45,7 +45,7 @@ image. See [Hash a Pillow image](#hash-a-pillow-image).
 Install the package:
 
 ```sh
-pip install anyformat-image
+pip install anyfiles-image
 ```
 
 ## Hash a file
@@ -63,15 +63,15 @@ if a - b <= 8:
 print(str(a))
 ```
 
-With `anyformat-image`:
+With `anyfiles-image`:
 
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-a = anyformat_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
-b = anyformat_image.hash_image(Path("b.png").read_bytes(), algorithm="phash")
+a = anyfiles_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
+b = anyfiles_image.hash_image(Path("b.png").read_bytes(), algorithm="phash")
 if a - b <= 8:
     print("similar images")
 print(str(a))
@@ -96,8 +96,8 @@ does not use raises `ValueError`, for example `high_freq_factor` with
 Pillow image. Convert the image to RGBA and give its pixels:
 
 ```python
-import anyformat_image
-from anyformat_image import RawImage
+import anyfiles_image
+from anyfiles_image import RawImage
 from PIL import Image
 
 
@@ -106,7 +106,7 @@ def to_raw(image: Image.Image) -> RawImage:
     return RawImage(rgba.width, rgba.height, rgba.tobytes())
 
 
-h = anyformat_image.hash_image(to_raw(Image.open("a.gif")), algorithm="dhash")
+h = anyfiles_image.hash_image(to_raw(Image.open("a.gif")), algorithm="dhash")
 ```
 
 For a raw image, the bits are the bits of imagehash for the same Pillow
@@ -129,9 +129,9 @@ time, and resizes it one time for each size. The result is a list in the
 order of `hashes`:
 
 ```python
-from anyformat_image import HashSpec
+from anyfiles_image import HashSpec
 
-ahash, phash, dhash = anyformat_image.hash_image(
+ahash, phash, dhash = anyfiles_image.hash_image(
     Path("a.png").read_bytes(),
     hashes=[HashSpec("average_hash"), HashSpec("phash"), HashSpec("dhash", hash_size=16)],
 )
@@ -149,8 +149,8 @@ to hash many files in parallel:
 from concurrent.futures import ThreadPoolExecutor
 
 
-def phash_file(path: Path) -> anyformat_image.ImageHash:
-    return anyformat_image.hash_image(path.read_bytes(), algorithm="phash")
+def phash_file(path: Path) -> anyfiles_image.ImageHash:
+    return anyfiles_image.hash_image(path.read_bytes(), algorithm="phash")
 
 
 paths = sorted(Path("photos").glob("*.png"))
@@ -166,7 +166,7 @@ with ThreadPoolExecutor() as pool:
 imagehash. A hash that imagehash stored loads with the `ImageHash`
 constructor:
 
-| imagehash                       | `anyformat-image`                     |
+| imagehash                       | `anyfiles-image`                     |
 | ------------------------------- | ------------------------------------- |
 | `hex_to_hash(s)`                | `ImageHash(s)`                        |
 | `hex_to_flathash(s, binbits)`   | `ImageHash(s, algorithm="colorhash")` |
@@ -178,20 +178,20 @@ constructor:
 hash with a stored string directly:
 
 ```python
-from anyformat_image import ImageHash, hash_distance
+from anyfiles_image import ImageHash, hash_distance
 
 stored = "c3c3a7a5c3b3b9a1"
-h = anyformat_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
+h = anyfiles_image.hash_image(Path("a.png").read_bytes(), algorithm="phash")
 assert h - stored == hash_distance(h, stored) == h - ImageHash(stored)
 ```
 
-An imagehash `ImageHash` and an `anyformat-image` `ImageHash` are different
+An imagehash `ImageHash` and an `anyfiles-image` `ImageHash` are different
 classes. `a - b` of one of each fails with `TypeError` or `AttributeError`.
 Convert with `str()`, for example `ImageHash(str(old_hash))`.
 
 ## API mapping
 
-| imagehash                           | `anyformat-image`                                                                     |
+| imagehash                           | `anyfiles-image`                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------------------- |
 | `average_hash(image, ...)`          | `hash_image(data, algorithm="average_hash", ...)`                                     |
 | `average_hash(image, mean=...)`     | No replacement                                                                        |
@@ -214,14 +214,14 @@ Convert with `str()`, for example `ImageHash(str(old_hash))`.
 ## The bit array
 
 imagehash keeps the bits in `h.hash`, a NumPy array of `bool`.
-`anyformat-image` keeps the shape in `rows` and `columns` and the bits in
+`anyfiles-image` keeps the shape in `rows` and `columns` and the bits in
 `hex`, in row order. This function makes the array of imagehash:
 
 ```python
 import numpy as np
 
 
-def to_bits(h: anyformat_image.ImageHash) -> np.ndarray:
+def to_bits(h: anyfiles_image.ImageHash) -> np.ndarray:
     n = h.rows * h.columns
     value = int(h.hex, 16)
     bits = [(value >> (n - 1 - i)) & 1 for i in range(n)]
@@ -258,7 +258,7 @@ These are the reasons for different bits:
   images. `hash_image` gives the same bits on every platform. See
   [Compatibility with imagehash](../../api/image#compatibility-with-imagehash).
 
-These results were measured with `anyformat-image` 0.2.1 and the versions of
+These results were measured with `anyfiles-image` 0.2.1 and the versions of
 the reference. For the PNG files and the JPEG photos, each file had 9
 hashes: the 7 algorithms with the default options, `whash` with `"db4"`, and
 `phash` with `hash_size=16`.
@@ -301,7 +301,7 @@ These behaviors are different from imagehash:
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, `anyformat-image` 0.2.2, imagehash 4.3.2, and the
+threads) with Python 3.12, `anyfiles-image` 0.2.2, imagehash 4.3.2, and the
 versions of the reference. The inputs were a 1920 × 1080 photo, saved as a
 PNG file (3.4 MiB) and as a JPEG file at quality 90 (589 KiB). Each time
 includes the decode: `Image.open` and the imagehash function, against
@@ -312,48 +312,48 @@ in the repository.
 
 <BenchmarkBars
   title="Time to hash a 1920 × 1080 image"
-  legend={{ highlight: 'anyformat-image', other: 'imagehash and Pillow' }}
+  legend={{ highlight: 'anyfiles-image', other: 'imagehash and Pillow' }}
   groups={[
     {
       label: 'PNG file, phash',
       bars: [
         { label: 'imagehash', value: 46.9 },
-        { label: 'anyformat-image', value: 16.5, highlight: true },
+        { label: 'anyfiles-image', value: 16.5, highlight: true },
       ],
     },
     {
       label: 'PNG file, colorhash',
       bars: [
         { label: 'imagehash', value: 86.3 },
-        { label: 'anyformat-image', value: 25.0, highlight: true },
+        { label: 'anyfiles-image', value: 25.0, highlight: true },
       ],
     },
     {
       label: 'PNG file, 5 hashes',
       bars: [
         { label: 'imagehash, one Image.open', value: 143.5 },
-        { label: 'anyformat-image, hashes', value: 47.1, highlight: true },
+        { label: 'anyfiles-image, hashes', value: 47.1, highlight: true },
       ],
     },
     {
       label: 'JPEG file, phash',
       bars: [
         { label: 'imagehash', value: 11.9 },
-        { label: 'anyformat-image', value: 8.0, highlight: true },
+        { label: 'anyfiles-image', value: 8.0, highlight: true },
       ],
     },
     {
       label: 'JPEG file, colorhash',
       bars: [
         { label: 'imagehash', value: 49.5 },
-        { label: 'anyformat-image', value: 16.6, highlight: true },
+        { label: 'anyfiles-image', value: 16.6, highlight: true },
       ],
     },
     {
       label: 'JPEG file, 5 hashes',
       bars: [
         { label: 'imagehash, one Image.open', value: 110.5 },
-        { label: 'anyformat-image, hashes', value: 38.3, highlight: true },
+        { label: 'anyfiles-image, hashes', value: 38.3, highlight: true },
       ],
     },
   ]}
@@ -363,7 +363,7 @@ The 5 hashes were `average_hash`, `phash`, `dhash`, `whash`, and
 `colorhash`. These are the causes of the differences:
 
 - For the PNG file, most of the time of imagehash is the PNG decode of
-  Pillow: 41 ms. The decoder of `anyformat-image` took 15 ms.
+  Pillow: 41 ms. The decoder of `anyfiles-image` took 15 ms.
 - For the JPEG file, the libjpeg-turbo decoder of Pillow is a little faster:
   6.2 ms against 6.6 ms.
 - The `phash` of decoded pixels took 1.6 ms with `hash_image` and 5.6 ms

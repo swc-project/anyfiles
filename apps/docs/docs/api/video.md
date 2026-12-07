@@ -2,10 +2,10 @@
 
 The video family identifies video formats from the leading bytes of a file.
 
-| Language | Package                | Module                 |
-| -------- | ---------------------- | ---------------------- |
-| Node.js  | `@swc/anyformat-video` | `@swc/anyformat-video` |
-| Python   | `anyformat-video`      | `anyformat_video`      |
+| Language | Package               | Module                |
+| -------- | --------------------- | --------------------- |
+| Node.js  | `@swc/anyfiles-video` | `@swc/anyfiles-video` |
+| Python   | `anyfiles-video`      | `anyfiles_video`      |
 
 ## Supported formats
 
@@ -39,7 +39,7 @@ function detectSync(data: Uint8Array): DetectedFormat | null
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyformat-video'
+import { detect } from '@swc/anyfiles-video'
 
 await detect(await readFile('clip.webm'))
 // => { format: 'webm', mimeType: 'video/webm' }
@@ -58,9 +58,9 @@ def detect(data: bytes) -> DetectedFormat | None
 ```python
 from pathlib import Path
 
-import anyformat_video
+import anyfiles_video
 
-anyformat_video.detect(Path("clip.webm").read_bytes())
+anyfiles_video.detect(Path("clip.webm").read_bytes())
 # => DetectedFormat(format='webm', mime_type='video/webm')
 ```
 
@@ -80,7 +80,7 @@ function detectFileSync(path: string | URL): DetectedFormat | null
 ```
 
 ```js
-import { detectFile } from '@swc/anyformat-video'
+import { detectFile } from '@swc/anyfiles-video'
 
 await detectFile('clip.webm')
 // => { format: 'webm', mimeType: 'video/webm' }
@@ -103,9 +103,9 @@ def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_video
+import anyfiles_video
 
-anyformat_video.detect_file("clip.webm")
+anyfiles_video.detect_file("clip.webm")
 # => DetectedFormat(format='webm', mime_type='video/webm')
 ```
 
@@ -130,7 +130,7 @@ function detectStream(
 
 ```js
 import { createReadStream } from 'node:fs'
-import { detectStream } from '@swc/anyformat-video'
+import { detectStream } from '@swc/anyfiles-video'
 
 const { result, stream } = await detectStream(createReadStream('clip.webm'))
 // result => { format: 'webm', mimeType: 'video/webm' }
@@ -151,10 +151,10 @@ def detect_stream(f: BinaryIO) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_video
+import anyfiles_video
 
 with open("clip.webm", "rb") as f:
-    anyformat_video.detect_stream(f)
+    anyfiles_video.detect_stream(f)
     # => DetectedFormat(format='webm', mime_type='video/webm')
     # f.tell() is the same as before the call.
 ```
@@ -167,12 +167,12 @@ recorded position. When `f.seekable()` is false, the function raises
 
 ```python
 data = b""
-while len(data) < anyformat_video.detect_prefix_len(data):
-    chunk = f.read(anyformat_video.detect_prefix_len(data) - len(data))
+while len(data) < anyfiles_video.detect_prefix_len(data):
+    chunk = f.read(anyfiles_video.detect_prefix_len(data) - len(data))
     if not chunk:
         break
     data += chunk
-anyformat_video.detect(data)
+anyfiles_video.detect(data)
 ```
 
 ## `detectPrefixLenSync`
@@ -220,7 +220,7 @@ function supportedFormats(): string[]
 ```
 
 ```js
-import { supportedFormats } from '@swc/anyformat-video'
+import { supportedFormats } from '@swc/anyfiles-video'
 
 supportedFormats()
 // => ['mp4', 'mov', '3gp', 'webm', 'mkv', 'avi', 'flv', 'ts', 'mpg']
@@ -233,8 +233,8 @@ def supported_formats() -> list[str]
 ```
 
 ```python
-import anyformat_video
+import anyfiles_video
 
-anyformat_video.supported_formats()
+anyfiles_video.supported_formats()
 # => ['mp4', 'mov', '3gp', 'webm', 'mkv', 'avi', 'flv', 'ts', 'mpg']
 ```

@@ -1,0 +1,26 @@
+[package]
+name = "anyfiles_image"
+description = "High-performance image format processing"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+anyfiles = { workspace = true }
+crc32fast = { workspace = true }
+fearless_simd = { workspace = true }
+flate2 = { workspace = true }
+jpeg-encoder = { workspace = true }
+png = { workspace = true }
+rayon = { workspace = true }
+zune-jpeg = { workspace = true }
+
+[dev-dependencies]
+divan = { workspace = true }
+
+[[bench]]
+name = "image"
+harness = false

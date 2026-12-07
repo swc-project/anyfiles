@@ -12,10 +12,10 @@ interface Snippet {
 const SNIPPETS: Record<Lang, Snippet> = {
   node: {
     label: 'Node.js',
-    install: 'npm i @swc/anyformat @swc/anyformat-image',
+    install: 'npm i @swc/anyfiles @swc/anyfiles-image',
     raw: `import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyformat'
-import { compareImages } from '@swc/anyformat-image'
+import { detect } from '@swc/anyfiles'
+import { compareImages } from '@swc/anyfiles-image'
 
 // Magic-byte detection across image, audio, video, font, PDF, and office.
 await detect(await readFile('upload.bin'))
@@ -31,11 +31,11 @@ const diff = await compareImages(expectedPng, actualPng, { threshold: 0.1 })`,
         {'\n'}
         <span className="af-tok-kw">import</span> {'{ detect }'}{' '}
         <span className="af-tok-kw">from</span>{' '}
-        <span className="af-tok-str">&apos;@swc/anyformat&apos;</span>
+        <span className="af-tok-str">&apos;@swc/anyfiles&apos;</span>
         {'\n'}
         <span className="af-tok-kw">import</span> {'{ compareImages }'}{' '}
         <span className="af-tok-kw">from</span>{' '}
-        <span className="af-tok-str">&apos;@swc/anyformat-image&apos;</span>
+        <span className="af-tok-str">&apos;@swc/anyfiles-image&apos;</span>
         {'\n\n'}
         <span className="af-tok-cm">
           // Magic-byte detection across image, audio, video, font, PDF, and
@@ -69,32 +69,32 @@ const diff = await compareImages(expectedPng, actualPng, { threshold: 0.1 })`,
   },
   python: {
     label: 'Python',
-    install: 'pip install anyformat-core anyformat-image',
+    install: 'pip install anyfiles-core anyfiles-image',
     raw: `from pathlib import Path
-import anyformat_core
-import anyformat_image
+import anyfiles_core
+import anyfiles_image
 
 # Magic-byte detection across image, audio, video, font, PDF, and office.
-anyformat_core.detect(Path("upload.bin").read_bytes())
+anyfiles_core.detect(Path("upload.bin").read_bytes())
 # => DetectedFile(family='video', format='mp4', mime_type='video/mp4', extensions=('mp4', 'm4v'))
 
 # Decode, pixelmatch, and encode diff in Rust with the GIL released.
-diff = anyformat_image.compare_images(expected_png, actual_png, threshold=0.1)`,
+diff = anyfiles_image.compare_images(expected_png, actual_png, threshold=0.1)`,
     render: () => (
       <>
         <span className="af-tok-kw">from</span> pathlib{' '}
         <span className="af-tok-kw">import</span> Path
         {'\n'}
-        <span className="af-tok-kw">import</span> anyformat_core
+        <span className="af-tok-kw">import</span> anyfiles_core
         {'\n'}
-        <span className="af-tok-kw">import</span> anyformat_image
+        <span className="af-tok-kw">import</span> anyfiles_image
         {'\n\n'}
         <span className="af-tok-cm">
           # Magic-byte detection across image, audio, video, font, PDF, and
           office.
         </span>
         {'\n'}
-        anyformat_core.<span className="af-tok-fn">detect</span>(
+        anyfiles_core.<span className="af-tok-fn">detect</span>(
         <span className="af-tok-fn">Path</span>(
         <span className="af-tok-str">&quot;upload.bin&quot;</span>).
         <span className="af-tok-fn">read_bytes</span>())
@@ -109,7 +109,7 @@ diff = anyformat_image.compare_images(expected_png, actual_png, threshold=0.1)`,
           # Decode, pixelmatch, and encode diff in Rust with the GIL released.
         </span>
         {'\n'}
-        diff = anyformat_image.<span className="af-tok-fn">compare_images</span>
+        diff = anyfiles_image.<span className="af-tok-fn">compare_images</span>
         (expected_png, actual_png, threshold=
         <span className="af-tok-num">0.1</span>)
       </>

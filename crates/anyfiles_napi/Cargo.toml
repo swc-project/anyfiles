@@ -1,0 +1,18 @@
+[package]
+name = "anyfiles_napi"
+description = "Shared helpers of the Node.js bindings of anyfiles"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+# napi needs the symbols of Node.js, so a test binary cannot link. Test the
+# helpers through the tests of the Node.js packages.
+[lib]
+doctest = false
+test = false
+
+[dependencies]
+napi = { workspace = true }

@@ -1,4 +1,4 @@
-"""Tests of the page functions of anyformat_pdf."""
+"""Tests of the page functions of anyfiles_pdf."""
 
 import hashlib
 import io
@@ -14,8 +14,8 @@ from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import pytest
 
-import anyformat_pdf
-from anyformat_pdf import (
+import anyfiles_pdf
+from anyfiles_pdf import (
     PageIndexError,
     PageSelectionItem,
     PdfError,
@@ -163,7 +163,7 @@ def encrypted_pdf(user: bytes = b"user", owner: bytes = b"owner", pages: int = 2
 
 
 def page_count(data: bytes) -> int:
-    return anyformat_pdf.read_pdf_info(data).page_count
+    return anyfiles_pdf.read_pdf_info(data).page_count
 
 
 def page_tags(data: bytes) -> List[str]:
@@ -173,7 +173,7 @@ def page_tags(data: bytes) -> List[str]:
     # Rewrite without object streams so that the markers can be found, and
     # order them by the page order: split the document into single pages.
     tags = []
-    for page in anyformat_pdf.split_pdf(data, object_streams=False):
+    for page in anyfiles_pdf.split_pdf(data, object_streams=False):
         found = re.findall(rb"% ([a-z0-9]+-page-\d+)", page)
         tags.append(found[0].decode() if found else "")
     return tags
@@ -200,7 +200,7 @@ LANDSCAPE = make_pdf(((612, 792), (792, 612), (612, 792), (842, 595)), tag="land
 
 def test_read_pdf_info() -> None:
     data = make_pdf(((612, 792), (792, 612)), rotations=(0, 90))
-    info = anyformat_pdf.read_pdf_info(data)
+    info = anyfiles_pdf.read_pdf_info(data)
     assert isinstance(info, PdfInfo)
     assert info.version == "1.7"
     assert info.page_count == 2
@@ -229,7 +229,7 @@ def PdfRect_of(x: float, y: float, width: float, height: float) -> PdfRect:
         2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         3: ("<< /Type /Page /Parent 2 0 R /MediaBox [%r %r %r %r] >>" % (x, y, x + width, y + height)).encode(),
     }
-    return anyformat_pdf.read_pdf_info(build_pdf(objects)).pages[0].media_box
+    return anyfiles_pdf.read_pdf_info(build_pdf(objects)).pages[0].media_box
 
 
 def test_page_boxes() -> None:
@@ -237,7 +237,7 @@ def test_page_boxes() -> None:
         ((600, 800),),
         extra_page=" /CropBox [10 10 590 790] /TrimBox [20 20 580 780] /UserUnit 2",
     )
-    page = anyformat_pdf.read_pdf_info(data).pages[0]
+    page = anyfiles_pdf.read_pdf_info(data).pages[0]
     assert page.crop_box.x == 10.0
     assert page.crop_box.width == 580.0
     assert page.trim_box.height == 760.0
@@ -248,8 +248,8 @@ def test_page_boxes() -> None:
 
 
 def test_result_classes_compare_by_value() -> None:
-    a = anyformat_pdf.read_pdf_info(DOC)
-    b = anyformat_pdf.read_pdf_info(bytearray(DOC))
+    a = anyfiles_pdf.read_pdf_info(DOC)
+    b = anyfiles_pdf.read_pdf_info(bytearray(DOC))
     assert a is not b
     assert a == b
     assert hash(a) == hash(b)
@@ -258,7 +258,7 @@ def test_result_classes_compare_by_value() -> None:
     assert a.pages[0].media_box == b.pages[0].media_box
     assert hash(a.pages[0].media_box) == hash(b.pages[0].media_box)
     assert len({a, b}) == 1
-    other = anyformat_pdf.read_pdf_info(LANDSCAPE)
+    other = anyfiles_pdf.read_pdf_info(LANDSCAPE)
     assert a != other
     assert a.pages[0] != other.pages[1]
     assert a.pages[0].media_box != other.pages[1].media_box
@@ -267,7 +267,7 @@ def test_result_classes_compare_by_value() -> None:
 
 
 def test_result_classes_are_frozen_and_not_iterable() -> None:
-    info = anyformat_pdf.read_pdf_info(DOC)
+    info = anyfiles_pdf.read_pdf_info(DOC)
     page = info.pages[0]
     rect = page.media_box
     for value in (info, page, rect):
@@ -285,7 +285,7 @@ def test_result_classes_are_frozen_and_not_iterable() -> None:
 
 
 def test_result_class_reprs() -> None:
-    info = anyformat_pdf.read_pdf_info(DOC)
+    info = anyfiles_pdf.read_pdf_info(DOC)
     assert repr(info) == "PdfInfo(version='1.7', page_count=3, encrypted=False, repaired=False)"
     assert repr(info.pages[0]) == "PdfPageInfo(width=612.0, height=792.0, rotation=0)"
     assert repr(info.pages[0].media_box) == "PdfRect(x=0.0, y=0.0, width=612.0, height=792.0)"
@@ -294,14 +294,14 @@ def test_result_class_reprs() -> None:
 def test_read_pdf_info_reports_repairs() -> None:
     # A wrong startxref makes the parser reconstruct the table.
     data = re.sub(rb"startxref\n\d+", b"startxref\n9", DOC)
-    info = anyformat_pdf.read_pdf_info(data)
+    info = anyfiles_pdf.read_pdf_info(data)
     assert info.repaired
     assert info.page_count == 3
 
 
 def test_parse_error() -> None:
     with pytest.raises(PdfParseError) as error:
-        anyformat_pdf.read_pdf_info(b"not a pdf")
+        anyfiles_pdf.read_pdf_info(b"not a pdf")
     assert isinstance(error.value, PdfError)
     assert isinstance(error.value, ValueError)
     assert error.value.input is None
@@ -315,36 +315,36 @@ def test_parse_error() -> None:
 def test_encrypted_file_needs_the_password() -> None:
     data = encrypted_pdf()
     with pytest.raises(PdfPasswordError) as error:
-        anyformat_pdf.read_pdf_info(data)
+        anyfiles_pdf.read_pdf_info(data)
     assert isinstance(error.value, PdfError)
     assert error.value.input is None
     with pytest.raises(PdfPasswordError):
-        anyformat_pdf.read_pdf_info(data, password="wrong")
-    info = anyformat_pdf.read_pdf_info(data, password="user")
+        anyfiles_pdf.read_pdf_info(data, password="wrong")
+    info = anyfiles_pdf.read_pdf_info(data, password="user")
     assert info.encrypted
     assert info.page_count == 2
-    assert anyformat_pdf.read_pdf_info(data, password=b"owner").page_count == 2
+    assert anyfiles_pdf.read_pdf_info(data, password=b"owner").page_count == 2
 
 
 def test_file_with_only_an_owner_password_opens() -> None:
-    info = anyformat_pdf.read_pdf_info(encrypted_pdf(user=b""))
+    info = anyfiles_pdf.read_pdf_info(encrypted_pdf(user=b""))
     assert info.encrypted
     assert info.page_count == 2
 
 
 def test_password_of_an_unencrypted_file_is_ignored() -> None:
-    assert anyformat_pdf.read_pdf_info(DOC, password="anything").page_count == 3
+    assert anyfiles_pdf.read_pdf_info(DOC, password="anything").page_count == 3
 
 
 def test_password_types() -> None:
     with pytest.raises(TypeError):
-        anyformat_pdf.read_pdf_info(DOC, password=1)  # type: ignore[arg-type]
+        anyfiles_pdf.read_pdf_info(DOC, password=1)  # type: ignore[arg-type]
 
 
 def test_remove_the_password() -> None:
     data = encrypted_pdf()
-    out = anyformat_pdf.select_pages(data, slice(None), password="user")
-    info = anyformat_pdf.read_pdf_info(out)
+    out = anyfiles_pdf.select_pages(data, slice(None), password="user")
+    info = anyfiles_pdf.read_pdf_info(out)
     assert not info.encrypted
     assert info.page_count == 2
 
@@ -360,7 +360,7 @@ def test_unsupported_security_handler() -> None:
         trailer="/Root 1 0 R /Encrypt 4 0 R /ID [<00> <00>]",
     )
     with pytest.raises(UnsupportedPdfError) as error:
-        anyformat_pdf.read_pdf_info(data)
+        anyfiles_pdf.read_pdf_info(data)
     assert isinstance(error.value, PdfError)
 
 
@@ -371,71 +371,71 @@ def test_unsupported_security_handler() -> None:
 
 def test_buffer_sources() -> None:
     for data in (DOC, bytearray(DOC), memoryview(DOC), memoryview(bytearray(DOC))):
-        assert page_count(anyformat_pdf.select_pages(data, 0)) == 1
+        assert page_count(anyfiles_pdf.select_pages(data, 0)) == 1
 
 
 def test_non_contiguous_buffer() -> None:
     doubled = bytes(b for byte in DOC for b in (byte, 0))
     view = memoryview(doubled)[::2]
     assert view.tobytes() == DOC
-    assert page_count(anyformat_pdf.select_pages(view, 0)) == 1
+    assert page_count(anyfiles_pdf.select_pages(view, 0)) == 1
 
 
 def test_mmap_source(tmp_path: Path) -> None:
     path = tmp_path / "in.pdf"
     path.write_bytes(DOC)
     with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
-        assert anyformat_pdf.read_pdf_info(mapped).page_count == 3
-        assert page_count(anyformat_pdf.merge_pdfs([mapped, PdfPart(mapped, pages=0)])) == 4
+        assert anyfiles_pdf.read_pdf_info(mapped).page_count == 3
+        assert page_count(anyfiles_pdf.merge_pdfs([mapped, PdfPart(mapped, pages=0)])) == 4
 
 
 def test_path_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "in.pdf"
     path.write_bytes(DOC)
-    assert anyformat_pdf.read_pdf_info(path).page_count == 3
-    assert anyformat_pdf.read_pdf_info(str(path)).page_count == 3
+    assert anyfiles_pdf.read_pdf_info(path).page_count == 3
+    assert anyfiles_pdf.read_pdf_info(str(path)).page_count == 3
     monkeypatch.chdir(tmp_path)
-    assert anyformat_pdf.read_pdf_info("in.pdf").page_count == 3
+    assert anyfiles_pdf.read_pdf_info("in.pdf").page_count == 3
 
 
 def test_output_can_replace_an_input_file(tmp_path: Path) -> None:
     path = tmp_path / "in.pdf"
     path.write_bytes(DOC)
-    path.write_bytes(anyformat_pdf.remove_pages(path, 0))
-    assert anyformat_pdf.read_pdf_info(path).page_count == 2
+    path.write_bytes(anyfiles_pdf.remove_pages(path, 0))
+    assert anyfiles_pdf.read_pdf_info(path).page_count == 2
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="needs a file system that allows non-UTF-8 names")
 def test_path_with_surrogate_escapes(tmp_path: Path) -> None:
     name = os.fsdecode(b"caf\xe9.pdf")
     (tmp_path / name).write_bytes(DOC)
-    assert anyformat_pdf.read_pdf_info(str(tmp_path / name)).page_count == 3
-    assert anyformat_pdf.read_pdf_info(tmp_path / name).page_count == 3
+    assert anyfiles_pdf.read_pdf_info(str(tmp_path / name)).page_count == 3
+    assert anyfiles_pdf.read_pdf_info(tmp_path / name).page_count == 3
 
 
 def test_bytes_are_a_buffer_not_a_path(tmp_path: Path) -> None:
     path = tmp_path / "in.pdf"
     path.write_bytes(DOC)
     with pytest.raises(PdfParseError):
-        anyformat_pdf.read_pdf_info(os.fsencode(path))
-    assert anyformat_pdf.read_pdf_info(os.fsdecode(os.fsencode(path))).page_count == 3
+        anyfiles_pdf.read_pdf_info(os.fsencode(path))
+    assert anyfiles_pdf.read_pdf_info(os.fsdecode(os.fsencode(path))).page_count == 3
 
 
 def test_missing_file(tmp_path: Path) -> None:
     path = tmp_path / "missing.pdf"
     with pytest.raises(FileNotFoundError) as error:
-        anyformat_pdf.read_pdf_info(path)
+        anyfiles_pdf.read_pdf_info(path)
     assert error.value.filename == path
     assert not hasattr(error.value, "input")
     with pytest.raises(FileNotFoundError) as error:
-        anyformat_pdf.select_pages(str(path), 0)
+        anyfiles_pdf.select_pages(str(path), 0)
     assert error.value.filename == str(path)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the error of reading a directory differs")
 def test_directory_path(tmp_path: Path) -> None:
     with pytest.raises(IsADirectoryError):
-        anyformat_pdf.read_pdf_info(tmp_path)
+        anyfiles_pdf.read_pdf_info(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -452,7 +452,7 @@ def test_directory_path(tmp_path: Path) -> None:
 )
 def test_strings_that_are_not_paths(text: str, hint: str) -> None:
     with pytest.raises(ValueError) as error:
-        anyformat_pdf.read_pdf_info(text)
+        anyfiles_pdf.read_pdf_info(text)
     assert not isinstance(error.value, PdfError)
     assert hint in str(error.value)
     assert "pathlib.Path" in str(error.value)
@@ -460,7 +460,7 @@ def test_strings_that_are_not_paths(text: str, hint: str) -> None:
         PdfPart(text)
     # In merge_pdfs, the error is a PdfError with the index of the input.
     with pytest.raises(PdfError) as merge_error:
-        anyformat_pdf.merge_pdfs([DOC, text])
+        anyfiles_pdf.merge_pdfs([DOC, text])
     assert merge_error.value.input == 1
     assert hint in str(merge_error.value)
 
@@ -468,23 +468,23 @@ def test_strings_that_are_not_paths(text: str, hint: str) -> None:
 def test_path_object_and_dot_slash_pass_a_prefixed_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     Path("%PDF.pdf").write_bytes(DOC)
-    assert anyformat_pdf.read_pdf_info(Path("%PDF.pdf")).page_count == 3
-    assert anyformat_pdf.read_pdf_info("./%PDF.pdf").page_count == 3
+    assert anyfiles_pdf.read_pdf_info(Path("%PDF.pdf")).page_count == 3
+    assert anyfiles_pdf.read_pdf_info("./%PDF.pdf").page_count == 3
 
 
 def test_file_objects_are_rejected() -> None:
     with pytest.raises(TypeError, match=r"pass f\.read\(\), or bio\.getbuffer\(\) for io\.BytesIO"):
-        anyformat_pdf.read_pdf_info(io.BytesIO(DOC))  # type: ignore[arg-type]
-    assert anyformat_pdf.read_pdf_info(io.BytesIO(DOC).getbuffer()).page_count == 3
+        anyfiles_pdf.read_pdf_info(io.BytesIO(DOC))  # type: ignore[arg-type]
+    assert anyfiles_pdf.read_pdf_info(io.BytesIO(DOC).getbuffer()).page_count == 3
     with pytest.raises(TypeError) as error:
-        anyformat_pdf.merge_pdfs([DOC, io.BytesIO(DOC)])  # type: ignore[list-item]
+        anyfiles_pdf.merge_pdfs([DOC, io.BytesIO(DOC)])  # type: ignore[list-item]
     assert getattr(error.value, "input", None) == 1
 
 
 def test_other_types_are_rejected() -> None:
     for value in (1, 1.5, None, [DOC]):
         with pytest.raises(TypeError):
-            anyformat_pdf.read_pdf_info(value)  # type: ignore[arg-type]
+            anyfiles_pdf.read_pdf_info(value)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------
@@ -493,22 +493,22 @@ def test_other_types_are_rejected() -> None:
 
 
 def test_select_pages_order_and_repeats() -> None:
-    out = anyformat_pdf.select_pages(DOC, [2, 0, 0, slice(None, None, -1)])
+    out = anyfiles_pdf.select_pages(DOC, [2, 0, 0, slice(None, None, -1)])
     assert page_tags(out) == ["doc-page-2", "doc-page-0", "doc-page-0", "doc-page-2", "doc-page-1", "doc-page-0"]
 
 
 def test_selection_forms() -> None:
-    assert page_tags(anyformat_pdf.select_pages(DOC, -1)) == ["doc-page-2"]
-    assert page_tags(anyformat_pdf.select_pages(DOC, slice(1, None))) == ["doc-page-1", "doc-page-2"]
-    assert page_tags(anyformat_pdf.select_pages(DOC, range(2))) == ["doc-page-0", "doc-page-1"]
-    assert page_tags(anyformat_pdf.select_pages(DOC, Index(1))) == ["doc-page-1"]
-    assert page_tags(anyformat_pdf.select_pages(DOC, [Index(2), Index(0)])) == ["doc-page-2", "doc-page-0"]
-    assert page_tags(anyformat_pdf.select_pages(DOC, slice(Index(0), Index(3), Index(2)))) == [
+    assert page_tags(anyfiles_pdf.select_pages(DOC, -1)) == ["doc-page-2"]
+    assert page_tags(anyfiles_pdf.select_pages(DOC, slice(1, None))) == ["doc-page-1", "doc-page-2"]
+    assert page_tags(anyfiles_pdf.select_pages(DOC, range(2))) == ["doc-page-0", "doc-page-1"]
+    assert page_tags(anyfiles_pdf.select_pages(DOC, Index(1))) == ["doc-page-1"]
+    assert page_tags(anyfiles_pdf.select_pages(DOC, [Index(2), Index(0)])) == ["doc-page-2", "doc-page-0"]
+    assert page_tags(anyfiles_pdf.select_pages(DOC, slice(Index(0), Index(3), Index(2)))) == [
         "doc-page-0",
         "doc-page-2",
     ]
     # Values outside the document are clamped, also very large ones.
-    assert page_tags(anyformat_pdf.select_pages(DOC, slice(-(10**30), 10**30))) == [
+    assert page_tags(anyfiles_pdf.select_pages(DOC, slice(-(10**30), 10**30))) == [
         "doc-page-0",
         "doc-page-1",
         "doc-page-2",
@@ -523,7 +523,7 @@ def test_generators_are_read_once() -> None:
             reads.append(page)
             yield page
 
-    assert page_tags(anyformat_pdf.select_pages(DOC, pages())) == ["doc-page-2", "doc-page-1"]
+    assert page_tags(anyfiles_pdf.select_pages(DOC, pages())) == ["doc-page-2", "doc-page-1"]
     assert reads == [2, 1]
     generator = pages()
     part = PdfPart(DOC, pages=generator)
@@ -534,32 +534,32 @@ def test_generators_are_read_once() -> None:
 
 def test_tuples_are_rejected() -> None:
     with pytest.raises(TypeError, match="slice"):
-        anyformat_pdf.select_pages(DOC, (0, 2))
+        anyfiles_pdf.select_pages(DOC, (0, 2))
     with pytest.raises(TypeError, match="slice"):
-        anyformat_pdf.select_pages(DOC, [(0, 2)])  # type: ignore[list-item]
+        anyfiles_pdf.select_pages(DOC, [(0, 2)])  # type: ignore[list-item]
     with pytest.raises(TypeError):
-        anyformat_pdf.remove_pages(DOC, (0,))
+        anyfiles_pdf.remove_pages(DOC, (0,))
     with pytest.raises(TypeError):
-        anyformat_pdf.rotate_pages(DOC, 90, pages=(0, 1))
+        anyfiles_pdf.rotate_pages(DOC, 90, pages=(0, 1))
     with pytest.raises(TypeError):
         PdfPart(DOC, pages=(0, 1))
     with pytest.raises(TypeError, match="tuple"):
-        anyformat_pdf.split_pdf(DOC, ranges=(0, 3))
+        anyfiles_pdf.split_pdf(DOC, ranges=(0, 3))
     with pytest.raises(TypeError):
-        anyformat_pdf.split_pdf(DOC, ranges=[(0, 3)])
+        anyfiles_pdf.split_pdf(DOC, ranges=[(0, 3)])
 
 
 def test_other_selection_types_are_rejected() -> None:
     for pages in ("1-2", b"\x00", 1.0, [1.0], ["1"], None, [[0]], object(), slice(0.5, 2)):
         with pytest.raises(TypeError):
-            anyformat_pdf.select_pages(DOC, pages)  # type: ignore[arg-type]
+            anyfiles_pdf.select_pages(DOC, pages)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="parse_page_ranges"):
-        anyformat_pdf.select_pages(DOC, "1-2")  # type: ignore[arg-type]
+        anyfiles_pdf.select_pages(DOC, "1-2")  # type: ignore[arg-type]
 
 
 def test_page_index_errors() -> None:
     with pytest.raises(PageIndexError) as error:
-        anyformat_pdf.select_pages(DOC, -20)
+        anyfiles_pdf.select_pages(DOC, -20)
     assert error.value.page == -20
     assert error.value.page_count == 3
     assert error.value.input is None
@@ -567,23 +567,23 @@ def test_page_index_errors() -> None:
     assert isinstance(error.value, PdfError)
     assert isinstance(error.value, ValueError)
     with pytest.raises(IndexError):
-        anyformat_pdf.remove_pages(DOC, 3)
+        anyfiles_pdf.remove_pages(DOC, 3)
 
 
 def test_selections_that_select_no_pages() -> None:
     with pytest.raises(PdfError):
-        anyformat_pdf.select_pages(DOC, [])
+        anyfiles_pdf.select_pages(DOC, [])
     with pytest.raises(PdfError):
-        anyformat_pdf.select_pages(DOC, slice(2, 0))
-    assert page_count(anyformat_pdf.remove_pages(DOC, [])) == 3
+        anyfiles_pdf.select_pages(DOC, slice(2, 0))
+    assert page_count(anyfiles_pdf.remove_pages(DOC, [])) == 3
     with pytest.raises(PdfError):
-        anyformat_pdf.remove_pages(DOC, slice(None))
+        anyfiles_pdf.remove_pages(DOC, slice(None))
     with pytest.raises(PdfError):
-        anyformat_pdf.select_pages(DOC, slice(None, None, 0))
+        anyfiles_pdf.select_pages(DOC, slice(None, None, 0))
 
 
 def test_remove_pages_removes_a_set() -> None:
-    out = anyformat_pdf.remove_pages(DOC, [0, 0, -3])
+    out = anyfiles_pdf.remove_pages(DOC, [0, 0, -3])
     assert page_tags(out) == ["doc-page-1", "doc-page-2"]
 
 
@@ -593,7 +593,7 @@ def test_remove_pages_removes_a_set() -> None:
 
 
 def test_parse_page_ranges_without_page_count() -> None:
-    parse = anyformat_pdf.parse_page_ranges
+    parse = anyfiles_pdf.parse_page_ranges
     assert parse("1-3, 5, 8-") == [slice(0, 3), 4, slice(7, None)]
     assert parse("3") == [2]
     assert parse("z") == [-1]
@@ -609,7 +609,7 @@ def test_parse_page_ranges_without_page_count() -> None:
 
 
 def test_parse_page_ranges_with_page_count() -> None:
-    parse = anyformat_pdf.parse_page_ranges
+    parse = anyfiles_pdf.parse_page_ranges
     assert parse("4-10,x7-9,12-8,xr5", page_count=15) == [3, 4, 5, 9, 11, 9, 8, 7]
     assert parse("5,7-9,12:odd", page_count=15) == [4, 7, 11]
     assert parse("1-z", page_count=Index(2)) == [0, 1]
@@ -623,7 +623,7 @@ def test_parse_page_ranges_with_page_count() -> None:
 
 
 def test_parse_page_ranges_errors() -> None:
-    parse = anyformat_pdf.parse_page_ranges
+    parse = anyfiles_pdf.parse_page_ranges
     for text in ("", "1,,3", "1,3,", "0", "r0", "x1", "1:odd,2"):
         with pytest.raises(ValueError):
             parse(text)
@@ -643,7 +643,7 @@ def test_parse_page_ranges_errors() -> None:
 
 
 def test_parse_page_ranges_result_is_a_selection() -> None:
-    assert page_tags(anyformat_pdf.select_pages(DOC, anyformat_pdf.parse_page_ranges("3-1"))) == [
+    assert page_tags(anyfiles_pdf.select_pages(DOC, anyfiles_pdf.parse_page_ranges("3-1"))) == [
         "doc-page-2",
         "doc-page-1",
         "doc-page-0",
@@ -656,61 +656,61 @@ def test_parse_page_ranges_result_is_a_selection() -> None:
 
 
 def rotations(data: bytes) -> List[int]:
-    return [page.rotation for page in anyformat_pdf.read_pdf_info(data).pages]
+    return [page.rotation for page in anyfiles_pdf.read_pdf_info(data).pages]
 
 
 def test_rotate_pages_uniform() -> None:
-    assert rotations(anyformat_pdf.rotate_pages(DOC, 90)) == [90, 90, 90]
-    assert rotations(anyformat_pdf.rotate_pages(DOC, -90, pages=[0, 0])) == [270, 0, 0]
-    assert rotations(anyformat_pdf.rotate_pages(DOC, Index(450), pages=slice(1, None))) == [0, 90, 90]
+    assert rotations(anyfiles_pdf.rotate_pages(DOC, 90)) == [90, 90, 90]
+    assert rotations(anyfiles_pdf.rotate_pages(DOC, -90, pages=[0, 0])) == [270, 0, 0]
+    assert rotations(anyfiles_pdf.rotate_pages(DOC, Index(450), pages=slice(1, None))) == [0, 90, 90]
     rotated = make_pdf(rotations=(90, 180, 270))
-    assert rotations(anyformat_pdf.rotate_pages(rotated, 90)) == [180, 270, 0]
-    assert rotations(anyformat_pdf.rotate_pages(rotated, 90, mode="set")) == [90, 90, 90]
-    assert rotations(anyformat_pdf.rotate_pages(rotated, 90, mode=None)) == [180, 270, 0]
+    assert rotations(anyfiles_pdf.rotate_pages(rotated, 90)) == [180, 270, 0]
+    assert rotations(anyfiles_pdf.rotate_pages(rotated, 90, mode="set")) == [90, 90, 90]
+    assert rotations(anyfiles_pdf.rotate_pages(rotated, 90, mode=None)) == [180, 270, 0]
 
 
 def test_rotate_pages_mapping_and_sequence() -> None:
-    assert rotations(anyformat_pdf.rotate_pages(DOC, {0: 90, -1: -90})) == [90, 0, 270]
-    assert rotations(anyformat_pdf.rotate_pages(DOC, {Index(1): Index(180)})) == [0, 180, 0]  # type: ignore[dict-item]
-    assert rotations(anyformat_pdf.rotate_pages(DOC, [90, None, 180])) == [90, 0, 180]
-    assert rotations(anyformat_pdf.rotate_pages(DOC, (None, 90))) == [0, 90, 0]
+    assert rotations(anyfiles_pdf.rotate_pages(DOC, {0: 90, -1: -90})) == [90, 0, 270]
+    assert rotations(anyfiles_pdf.rotate_pages(DOC, {Index(1): Index(180)})) == [0, 180, 0]  # type: ignore[dict-item]
+    assert rotations(anyfiles_pdf.rotate_pages(DOC, [90, None, 180])) == [90, 0, 180]
+    assert rotations(anyfiles_pdf.rotate_pages(DOC, (None, 90))) == [0, 90, 0]
     # Items past the end are allowed only when they are None.
-    assert rotations(anyformat_pdf.rotate_pages(DOC, [90, None, None, None, None])) == [90, 0, 0]
+    assert rotations(anyfiles_pdf.rotate_pages(DOC, [90, None, None, None, None])) == [90, 0, 0]
     with pytest.raises(PageIndexError) as error:
-        anyformat_pdf.rotate_pages(DOC, [None, None, None, None, 90])
+        anyfiles_pdf.rotate_pages(DOC, [None, None, None, None, 90])
     assert error.value.page == 4
 
 
 def test_rotate_pages_errors() -> None:
     with pytest.raises(ValueError):
-        anyformat_pdf.rotate_pages(DOC, 45)
+        anyfiles_pdf.rotate_pages(DOC, 45)
     with pytest.raises(ValueError):
-        anyformat_pdf.rotate_pages(DOC, {0: 45})
+        anyfiles_pdf.rotate_pages(DOC, {0: 45})
     with pytest.raises(ValueError):
-        anyformat_pdf.rotate_pages(DOC, [None, 100])
+        anyfiles_pdf.rotate_pages(DOC, [None, 100])
     with pytest.raises(ValueError):
-        anyformat_pdf.rotate_pages(DOC, 90 * 10**30)
+        anyfiles_pdf.rotate_pages(DOC, 90 * 10**30)
     with pytest.raises(TypeError):
-        anyformat_pdf.rotate_pages(DOC, 90.0)  # type: ignore[call-overload]
+        anyfiles_pdf.rotate_pages(DOC, 90.0)  # type: ignore[call-overload]
     with pytest.raises(TypeError):
-        anyformat_pdf.rotate_pages(DOC, [90.0])  # type: ignore[list-item]
+        anyfiles_pdf.rotate_pages(DOC, [90.0])  # type: ignore[list-item]
     with pytest.raises(TypeError):
-        anyformat_pdf.rotate_pages(DOC, {"0": 90})  # type: ignore[dict-item]
+        anyfiles_pdf.rotate_pages(DOC, {"0": 90})  # type: ignore[dict-item]
     with pytest.raises(TypeError):
-        anyformat_pdf.rotate_pages(DOC, "90")  # type: ignore[arg-type]
+        anyfiles_pdf.rotate_pages(DOC, "90")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="pages"):
-        anyformat_pdf.rotate_pages(DOC, {0: 90}, pages=[0])  # type: ignore[call-overload]
+        anyfiles_pdf.rotate_pages(DOC, {0: 90}, pages=[0])  # type: ignore[call-overload]
     with pytest.raises(ValueError, match="pages"):
-        anyformat_pdf.rotate_pages(DOC, [90], pages=[0])  # type: ignore[call-overload]
+        anyfiles_pdf.rotate_pages(DOC, [90], pages=[0])  # type: ignore[call-overload]
     # Two keys for the same page.
     with pytest.raises(PdfError):
-        anyformat_pdf.rotate_pages(DOC, {0: 90, -3: 90})
+        anyfiles_pdf.rotate_pages(DOC, {0: 90, -3: 90})
     with pytest.raises(PageIndexError):
-        anyformat_pdf.rotate_pages(DOC, {3: 90})
+        anyfiles_pdf.rotate_pages(DOC, {3: 90})
     with pytest.raises(ValueError, match="'add' or 'set'"):
-        anyformat_pdf.rotate_pages(DOC, 90, mode="relative")  # type: ignore[call-overload]
+        anyfiles_pdf.rotate_pages(DOC, 90, mode="relative")  # type: ignore[call-overload]
     with pytest.raises(TypeError):
-        anyformat_pdf.rotate_pages(DOC, 90, mode=1)  # type: ignore[call-overload]
+        anyfiles_pdf.rotate_pages(DOC, 90, mode=1)  # type: ignore[call-overload]
 
 
 # ---------------------------------------------------------------------------
@@ -719,44 +719,44 @@ def test_rotate_pages_errors() -> None:
 
 
 def test_split_pdf() -> None:
-    files = anyformat_pdf.split_pdf(DOC)
+    files = anyfiles_pdf.split_pdf(DOC)
     assert isinstance(files, list)
     assert [page_tags(f) for f in files] == [["doc-page-0"], ["doc-page-1"], ["doc-page-2"]]
-    files = anyformat_pdf.split_pdf(DOC, every=2)
+    files = anyfiles_pdf.split_pdf(DOC, every=2)
     assert [page_count(f) for f in files] == [2, 1]
-    files = anyformat_pdf.split_pdf(DOC, every=Index(5))
+    files = anyfiles_pdf.split_pdf(DOC, every=Index(5))
     assert [page_count(f) for f in files] == [3]
-    files = anyformat_pdf.split_pdf(DOC, ranges=[slice(0, 2), [2, 0], -1])
+    files = anyfiles_pdf.split_pdf(DOC, ranges=[slice(0, 2), [2, 0], -1])
     assert [page_tags(f) for f in files] == [
         ["doc-page-0", "doc-page-1"],
         ["doc-page-2", "doc-page-0"],
         ["doc-page-2"],
     ]
-    files = anyformat_pdf.split_pdf(DOC, ranges=(s for s in [slice(1, 2)]))
+    files = anyfiles_pdf.split_pdf(DOC, ranges=(s for s in [slice(1, 2)]))
     assert [page_tags(f) for f in files] == [["doc-page-1"]]
-    assert len(anyformat_pdf.split_pdf(DOC, document_data=True)) == 3
+    assert len(anyfiles_pdf.split_pdf(DOC, document_data=True)) == 3
 
 
 def test_split_pdf_errors() -> None:
     with pytest.raises(ValueError):
-        anyformat_pdf.split_pdf(DOC, ranges=[[0]], every=1)
+        anyfiles_pdf.split_pdf(DOC, ranges=[[0]], every=1)
     with pytest.raises(PdfError):
-        anyformat_pdf.split_pdf(DOC, every=0)
+        anyfiles_pdf.split_pdf(DOC, every=0)
     with pytest.raises(ValueError):
-        anyformat_pdf.split_pdf(DOC, every=-1)
+        anyfiles_pdf.split_pdf(DOC, every=-1)
     with pytest.raises(PdfError):
-        anyformat_pdf.split_pdf(DOC, ranges=[])
+        anyfiles_pdf.split_pdf(DOC, ranges=[])
     with pytest.raises(PdfError):
-        anyformat_pdf.split_pdf(DOC, ranges=[[0], []])
+        anyfiles_pdf.split_pdf(DOC, ranges=[[0], []])
     with pytest.raises(PageIndexError):
-        anyformat_pdf.split_pdf(DOC, ranges=[[5]])
+        anyfiles_pdf.split_pdf(DOC, ranges=[[5]])
     for ranges in ("1-2", 0, slice(0, 2), b"\x00"):
         with pytest.raises(TypeError):
-            anyformat_pdf.split_pdf(DOC, ranges=ranges)  # type: ignore[arg-type]
+            anyfiles_pdf.split_pdf(DOC, ranges=ranges)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        anyformat_pdf.split_pdf(DOC, every=1.0)  # type: ignore[arg-type]
+        anyfiles_pdf.split_pdf(DOC, every=1.0)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        anyformat_pdf.split_pdf(DOC, document_data=1)  # type: ignore[arg-type]
+        anyfiles_pdf.split_pdf(DOC, document_data=1)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------
@@ -766,14 +766,14 @@ def test_split_pdf_errors() -> None:
 
 def test_merge_pdfs() -> None:
     other = make_pdf(((100, 100),), tag="other")
-    out = anyformat_pdf.merge_pdfs([DOC, other])
+    out = anyfiles_pdf.merge_pdfs([DOC, other])
     assert page_tags(out) == ["doc-page-0", "doc-page-1", "doc-page-2", "other-page-0"]
-    out = anyformat_pdf.merge_pdfs(iter([PdfPart(other), PdfPart(DOC, pages=[2, 0])]))
+    out = anyfiles_pdf.merge_pdfs(iter([PdfPart(other), PdfPart(DOC, pages=[2, 0])]))
     assert page_tags(out) == ["other-page-0", "doc-page-2", "doc-page-0"]
 
 
 def test_merge_pdfs_rotates_parts() -> None:
-    out = anyformat_pdf.merge_pdfs([PdfPart(DOC, pages=0, rotate=90), PdfPart(DOC, pages=1, rotate=180, rotate_mode="set")])
+    out = anyfiles_pdf.merge_pdfs([PdfPart(DOC, pages=0, rotate=90), PdfPart(DOC, pages=1, rotate=180, rotate_mode="set")])
     assert rotations(out) == [90, 180]
 
 
@@ -782,28 +782,28 @@ def test_merge_pdfs_rejects_one_source(tmp_path: Path) -> None:
     path.write_bytes(DOC)
     for inputs in (str(path), path, DOC, bytearray(DOC), memoryview(DOC), PdfPart(DOC), 1):
         with pytest.raises(TypeError, match="iterable"):
-            anyformat_pdf.merge_pdfs(inputs)  # type: ignore[arg-type]
+            anyfiles_pdf.merge_pdfs(inputs)  # type: ignore[arg-type]
 
 
 def test_merge_pdfs_errors_have_the_input() -> None:
     with pytest.raises(PdfError):
-        anyformat_pdf.merge_pdfs([])
+        anyfiles_pdf.merge_pdfs([])
     with pytest.raises(PageIndexError) as page_error:
-        anyformat_pdf.merge_pdfs([DOC, PdfPart(DOC, pages=0), PdfPart(make_pdf(tag="b"), pages=5)])
+        anyfiles_pdf.merge_pdfs([DOC, PdfPart(DOC, pages=0), PdfPart(make_pdf(tag="b"), pages=5)])
     assert page_error.value.input == 2
     assert page_error.value.page == 5
     with pytest.raises(PdfParseError) as parse_error:
-        anyformat_pdf.merge_pdfs([DOC, b"garbage"])
+        anyfiles_pdf.merge_pdfs([DOC, b"garbage"])
     assert parse_error.value.input == 1
     encrypted = encrypted_pdf()
     with pytest.raises(PdfPasswordError) as password_error:
-        anyformat_pdf.merge_pdfs([DOC, encrypted])
+        anyfiles_pdf.merge_pdfs([DOC, encrypted])
     assert password_error.value.input == 1
     with pytest.raises(PdfError) as conflict:
-        anyformat_pdf.merge_pdfs([PdfPart(encrypted, password="user"), PdfPart(encrypted, password="other")])
+        anyfiles_pdf.merge_pdfs([PdfPart(encrypted, password="user"), PdfPart(encrypted, password="other")])
     assert conflict.value.input == 1
     with pytest.raises(TypeError) as type_error:
-        anyformat_pdf.merge_pdfs([DOC, DOC, 3])  # type: ignore[list-item]
+        anyfiles_pdf.merge_pdfs([DOC, DOC, 3])  # type: ignore[list-item]
     assert getattr(type_error.value, "input", None) == 2
 
 
@@ -812,29 +812,29 @@ def test_merge_pdfs_file_errors_have_the_input(tmp_path: Path) -> None:
     path.write_bytes(DOC)
     missing = tmp_path / "missing.pdf"
     with pytest.raises(FileNotFoundError) as error:
-        anyformat_pdf.merge_pdfs([path, DOC, missing, PdfPart(missing, pages=0)])
+        anyfiles_pdf.merge_pdfs([path, DOC, missing, PdfPart(missing, pages=0)])
     assert error.value.filename == missing
     assert getattr(error.value, "input", None) == 2
 
 
 def test_password_of_a_source_is_given_once() -> None:
     encrypted = encrypted_pdf()
-    out = anyformat_pdf.merge_pdfs([PdfPart(encrypted, pages=0), PdfPart(encrypted, pages=1, password="user")])
+    out = anyfiles_pdf.merge_pdfs([PdfPart(encrypted, pages=0), PdfPart(encrypted, pages=1, password="user")])
     assert page_count(out) == 2
 
 
 def test_merge_pdfs_base() -> None:
     cover = make_pdf(((100, 100),), tag="cover")
-    out = anyformat_pdf.merge_pdfs([cover, DOC], base=1)
+    out = anyfiles_pdf.merge_pdfs([cover, DOC], base=1)
     assert page_tags(out) == ["cover-page-0", "doc-page-0", "doc-page-1", "doc-page-2"]
-    assert anyformat_pdf.merge_pdfs([cover, DOC], base=-1) == out
-    assert anyformat_pdf.merge_pdfs([cover, DOC], base=Index(1)) == out
+    assert anyfiles_pdf.merge_pdfs([cover, DOC], base=-1) == out
+    assert anyfiles_pdf.merge_pdfs([cover, DOC], base=Index(1)) == out
     with pytest.raises(PdfError):
-        anyformat_pdf.merge_pdfs([cover, DOC], base=2)
+        anyfiles_pdf.merge_pdfs([cover, DOC], base=2)
     with pytest.raises(PdfError):
-        anyformat_pdf.merge_pdfs([cover, DOC], base=10**30)
+        anyfiles_pdf.merge_pdfs([cover, DOC], base=10**30)
     with pytest.raises(TypeError):
-        anyformat_pdf.merge_pdfs([cover, DOC], base="0")  # type: ignore[arg-type]
+        anyfiles_pdf.merge_pdfs([cover, DOC], base="0")  # type: ignore[arg-type]
 
 
 def count_streams(data: bytes, tag: str) -> int:
@@ -846,17 +846,17 @@ def count_streams(data: bytes, tag: str) -> int:
 def test_source_identity_by_object() -> None:
     data = make_pdf(((612, 792),), tag="ident")
     # The same object: one source, so the page copies share the stream.
-    out = anyformat_pdf.merge_pdfs([data, PdfPart(data), data], object_streams=False)
+    out = anyfiles_pdf.merge_pdfs([data, PdfPart(data), data], object_streams=False)
     assert page_count(out) == 3
     assert count_streams(out, "ident") == 1
     # Equal bytes in different objects: different sources.
     copy = bytes(bytearray(data))
     assert copy is not data
-    out = anyformat_pdf.merge_pdfs([data, copy], object_streams=False)
+    out = anyfiles_pdf.merge_pdfs([data, copy], object_streams=False)
     assert count_streams(out, "ident") == 2
     # One bytearray object, used twice, is one source too.
     array = bytearray(data)
-    out = anyformat_pdf.merge_pdfs([array, PdfPart(array)], object_streams=False)
+    out = anyfiles_pdf.merge_pdfs([array, PdfPart(array)], object_streams=False)
     assert count_streams(out, "ident") == 1
 
 
@@ -864,7 +864,7 @@ def test_source_identity_by_absolute_path(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.chdir(tmp_path)
     Path("in.pdf").write_bytes(make_pdf(((612, 792),), tag="path"))
     Path("dir").mkdir()
-    out = anyformat_pdf.merge_pdfs(
+    out = anyfiles_pdf.merge_pdfs(
         ["in.pdf", "./in.pdf", Path("in.pdf"), tmp_path / "in.pdf", "dir/../in.pdf"],
         object_streams=False,
     )
@@ -874,8 +874,8 @@ def test_source_identity_by_absolute_path(tmp_path: Path, monkeypatch: pytest.Mo
 
 def test_separate_parts() -> None:
     data = outlined_pdf()
-    shared = anyformat_pdf.merge_pdfs([data, data], object_streams=False)
-    separate = anyformat_pdf.merge_pdfs(
+    shared = anyfiles_pdf.merge_pdfs([data, data], object_streams=False)
+    separate = anyfiles_pdf.merge_pdfs(
         [PdfPart(data, separate=True), PdfPart(data, separate=True)],
         object_streams=False,
     )
@@ -885,14 +885,14 @@ def test_separate_parts() -> None:
 
 def test_outline_options() -> None:
     data = outlined_pdf()
-    out = anyformat_pdf.merge_pdfs([PdfPart(data, outline="Part A")], object_streams=False)
+    out = anyfiles_pdf.merge_pdfs([PdfPart(data, outline="Part A")], object_streams=False)
     assert b"(Part A)" in out
     assert b"(Chapter One)" in out
-    out = anyformat_pdf.merge_pdfs([data], outlines=False, object_streams=False)
+    out = anyfiles_pdf.merge_pdfs([data], outlines=False, object_streams=False)
     assert b"(Chapter One)" not in out
-    out = anyformat_pdf.merge_pdfs([PdfPart(data, outlines=True)], outlines=False, object_streams=False)
+    out = anyfiles_pdf.merge_pdfs([PdfPart(data, outlines=True)], outlines=False, object_streams=False)
     assert b"(Chapter One)" in out
-    out = anyformat_pdf.select_pages(data, [1], outlines=False, object_streams=False)
+    out = anyfiles_pdf.select_pages(data, [1], outlines=False, object_streams=False)
     assert b"(Chapter" not in out
 
 
@@ -970,47 +970,47 @@ def test_pdf_part_does_not_hold_the_buffer() -> None:
 
 
 def test_copy_options() -> None:
-    out = anyformat_pdf.select_pages(DOC, 0, object_streams=False, version="1.4")
+    out = anyfiles_pdf.select_pages(DOC, 0, object_streams=False, version="1.4")
     assert out.startswith(b"%PDF-1.4")
     assert b"/ObjStm" not in out
-    out = anyformat_pdf.merge_pdfs([DOC], object_streams=True)
+    out = anyfiles_pdf.merge_pdfs([DOC], object_streams=True)
     assert b"/ObjStm" in out
     with pytest.raises(PdfError):
-        anyformat_pdf.select_pages(DOC, 0, object_streams=True, version="1.4")
+        anyfiles_pdf.select_pages(DOC, 0, object_streams=True, version="1.4")
     with pytest.raises(PdfError):
-        anyformat_pdf.select_pages(DOC, 0, version="abc")
+        anyfiles_pdf.select_pages(DOC, 0, version="abc")
     with pytest.raises(TypeError):
-        anyformat_pdf.select_pages(DOC, 0, version=1.4)  # type: ignore[arg-type]
+        anyfiles_pdf.select_pages(DOC, 0, version=1.4)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        anyformat_pdf.select_pages(DOC, 0, object_streams=1)  # type: ignore[arg-type]
+        anyfiles_pdf.select_pages(DOC, 0, object_streams=1)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        anyformat_pdf.select_pages(DOC, 0, outlines="no")  # type: ignore[arg-type]
+        anyfiles_pdf.select_pages(DOC, 0, outlines="no")  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        anyformat_pdf.merge_pdfs([DOC], page_labels=0)  # type: ignore[arg-type]
+        anyfiles_pdf.merge_pdfs([DOC], page_labels=0)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="'rename' or 'join'"):
-        anyformat_pdf.merge_pdfs([DOC], form_fields="merge")  # type: ignore[arg-type]
+        anyfiles_pdf.merge_pdfs([DOC], form_fields="merge")  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        anyformat_pdf.merge_pdfs([DOC], form_fields=1)  # type: ignore[arg-type]
+        anyfiles_pdf.merge_pdfs([DOC], form_fields=1)  # type: ignore[arg-type]
     for form_fields in ("rename", "join", None):
-        assert page_count(anyformat_pdf.merge_pdfs([DOC, DOC], form_fields=form_fields)) == 6
+        assert page_count(anyfiles_pdf.merge_pdfs([DOC, DOC], form_fields=form_fields)) == 6
     with pytest.raises(TypeError):
-        anyformat_pdf.remove_pages(DOC, 0, outlines=True)  # type: ignore[call-arg]
+        anyfiles_pdf.remove_pages(DOC, 0, outlines=True)  # type: ignore[call-arg]
 
 
 def test_output_is_deterministic() -> None:
     other = make_pdf(((100, 100),), tag="other")
-    assert anyformat_pdf.merge_pdfs([DOC, other]) == anyformat_pdf.merge_pdfs([bytearray(DOC), other])
-    assert anyformat_pdf.select_pages(DOC, [2, 1]) == anyformat_pdf.select_pages(DOC, [2, 1])
-    assert anyformat_pdf.rotate_pages(DOC, 90) == anyformat_pdf.rotate_pages(DOC, 90)
-    assert anyformat_pdf.split_pdf(DOC) == anyformat_pdf.split_pdf(DOC)
+    assert anyfiles_pdf.merge_pdfs([DOC, other]) == anyfiles_pdf.merge_pdfs([bytearray(DOC), other])
+    assert anyfiles_pdf.select_pages(DOC, [2, 1]) == anyfiles_pdf.select_pages(DOC, [2, 1])
+    assert anyfiles_pdf.rotate_pages(DOC, 90) == anyfiles_pdf.rotate_pages(DOC, 90)
+    assert anyfiles_pdf.split_pdf(DOC) == anyfiles_pdf.split_pdf(DOC)
 
 
 def test_functions_return_bytes() -> None:
-    assert type(anyformat_pdf.select_pages(DOC, 0)) is bytes
-    assert type(anyformat_pdf.remove_pages(DOC, 0)) is bytes
-    assert type(anyformat_pdf.rotate_pages(DOC, 90)) is bytes
-    assert type(anyformat_pdf.merge_pdfs([DOC])) is bytes
-    assert all(type(f) is bytes for f in anyformat_pdf.split_pdf(DOC))
+    assert type(anyfiles_pdf.select_pages(DOC, 0)) is bytes
+    assert type(anyfiles_pdf.remove_pages(DOC, 0)) is bytes
+    assert type(anyfiles_pdf.rotate_pages(DOC, 90)) is bytes
+    assert type(anyfiles_pdf.merge_pdfs([DOC])) is bytes
+    assert all(type(f) is bytes for f in anyfiles_pdf.split_pdf(DOC))
 
 
 def test_functions_run_in_threads() -> None:
@@ -1018,7 +1018,7 @@ def test_functions_run_in_threads() -> None:
     lock = threading.Lock()
 
     def work() -> None:
-        out = anyformat_pdf.merge_pdfs([DOC, LANDSCAPE, DOC])
+        out = anyfiles_pdf.merge_pdfs([DOC, LANDSCAPE, DOC])
         with lock:
             results.append(out)
 
@@ -1040,15 +1040,15 @@ def test_page_functions_work_from_many_threads(tmp_path: Path) -> None:
 
     def call() -> Tuple[object, ...]:
         return (
-            anyformat_pdf.merge_pdfs([DOC, PdfPart(path, pages=slice(None, None, -1)), bytearray(DOC)]),
-            anyformat_pdf.select_pages(DOC, [2, 0, 2]),
-            anyformat_pdf.select_pages(encrypted, slice(None), password="user"),
-            anyformat_pdf.remove_pages(path, 1),
-            anyformat_pdf.split_pdf(LANDSCAPE, every=2),
-            anyformat_pdf.rotate_pages(DOC, {0: 90, -1: 180}),
-            anyformat_pdf.read_pdf_info(path),
-            anyformat_pdf.read_pdf_info(encrypted, password="user"),
-            anyformat_pdf.parse_page_ranges("1-z,x2", page_count=3),
+            anyfiles_pdf.merge_pdfs([DOC, PdfPart(path, pages=slice(None, None, -1)), bytearray(DOC)]),
+            anyfiles_pdf.select_pages(DOC, [2, 0, 2]),
+            anyfiles_pdf.select_pages(encrypted, slice(None), password="user"),
+            anyfiles_pdf.remove_pages(path, 1),
+            anyfiles_pdf.split_pdf(LANDSCAPE, every=2),
+            anyfiles_pdf.rotate_pages(DOC, {0: 90, -1: 180}),
+            anyfiles_pdf.read_pdf_info(path),
+            anyfiles_pdf.read_pdf_info(encrypted, password="user"),
+            anyfiles_pdf.parse_page_ranges("1-z,x2", page_count=3),
         )
 
     expected = call()
@@ -1071,20 +1071,20 @@ def test_page_functions_work_from_many_threads(tmp_path: Path) -> None:
 
 def test_zero_page_documents() -> None:
     empty = empty_pdf()
-    assert anyformat_pdf.read_pdf_info(empty).page_count == 0
-    assert anyformat_pdf.read_pdf_info(empty).pages == []
-    for pages in (slice(None), [], [slice(None)], range(0), anyformat_pdf.parse_page_ranges("1-z")):
-        assert page_count(anyformat_pdf.select_pages(empty, pages)) == 0
-        assert page_count(anyformat_pdf.remove_pages(empty, pages)) == 0
-        assert page_count(anyformat_pdf.rotate_pages(empty, 90, pages=pages)) == 0
-    assert anyformat_pdf.split_pdf(empty) == []
-    assert page_count(anyformat_pdf.rotate_pages(empty, 90)) == 0
-    assert page_count(anyformat_pdf.merge_pdfs([empty, empty])) == 0
-    assert page_count(anyformat_pdf.merge_pdfs([empty], base=0)) == 0
+    assert anyfiles_pdf.read_pdf_info(empty).page_count == 0
+    assert anyfiles_pdf.read_pdf_info(empty).pages == []
+    for pages in (slice(None), [], [slice(None)], range(0), anyfiles_pdf.parse_page_ranges("1-z")):
+        assert page_count(anyfiles_pdf.select_pages(empty, pages)) == 0
+        assert page_count(anyfiles_pdf.remove_pages(empty, pages)) == 0
+        assert page_count(anyfiles_pdf.rotate_pages(empty, 90, pages=pages)) == 0
+    assert anyfiles_pdf.split_pdf(empty) == []
+    assert page_count(anyfiles_pdf.rotate_pages(empty, 90)) == 0
+    assert page_count(anyfiles_pdf.merge_pdfs([empty, empty])) == 0
+    assert page_count(anyfiles_pdf.merge_pdfs([empty], base=0)) == 0
     with pytest.raises(PageIndexError) as error:
-        anyformat_pdf.select_pages(empty, 0)
+        anyfiles_pdf.select_pages(empty, 0)
     assert error.value.page_count == 0
-    assert anyformat_pdf.parse_page_ranges("all", page_count=0) == []
+    assert anyfiles_pdf.parse_page_ranges("all", page_count=0) == []
 
 
 # ---------------------------------------------------------------------------
@@ -1097,7 +1097,7 @@ def test_example_merge_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     Path("a.pdf").write_bytes(make_pdf(tag="a"))
     Path("b.pdf").write_bytes(make_pdf(((100, 100),), tag="b"))
 
-    Path("merged.pdf").write_bytes(anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
+    Path("merged.pdf").write_bytes(anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
 
     assert page_tags(Path("merged.pdf").read_bytes()) == ["a-page-0", "a-page-1", "a-page-2", "b-page-0"]
 
@@ -1105,8 +1105,8 @@ def test_example_merge_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 def test_example_extract_pages() -> None:
     data = make_pdf(((612, 792),) * 5, tag="ex")
 
-    out = anyformat_pdf.select_pages(data, [slice(0, 3), -1])
-    out2 = anyformat_pdf.select_pages(data, anyformat_pdf.parse_page_ranges("1-3"))
+    out = anyfiles_pdf.select_pages(data, [slice(0, 3), -1])
+    out2 = anyfiles_pdf.select_pages(data, anyfiles_pdf.parse_page_ranges("1-3"))
 
     assert page_tags(out) == ["ex-page-0", "ex-page-1", "ex-page-2", "ex-page-4"]
     assert page_tags(out2) == ["ex-page-0", "ex-page-1", "ex-page-2"]
@@ -1116,7 +1116,7 @@ def test_example_insert_a_file() -> None:
     doc = make_pdf(((612, 792),) * 4, tag="doc")
     insert = make_pdf(((100, 100),), tag="ins")
 
-    out = anyformat_pdf.merge_pdfs(
+    out = anyfiles_pdf.merge_pdfs(
         [PdfPart(doc, pages=slice(0, 2)), insert, PdfPart(doc, pages=slice(2, None))],
         base=0,
     )
@@ -1128,7 +1128,7 @@ def test_example_cover_page() -> None:
     cover = make_pdf(((100, 100),), tag="cover")
     doc = DOC
 
-    out = anyformat_pdf.merge_pdfs([cover, doc], base=1)
+    out = anyfiles_pdf.merge_pdfs([cover, doc], base=1)
 
     assert page_tags(out) == ["cover-page-0", "doc-page-0", "doc-page-1", "doc-page-2"]
 
@@ -1137,7 +1137,7 @@ def test_example_split_into_one_file_per_page(tmp_path: Path, monkeypatch: pytes
     monkeypatch.chdir(tmp_path)
     Path("in.pdf").write_bytes(DOC)
 
-    for i, f in enumerate(anyformat_pdf.split_pdf("in.pdf")):
+    for i, f in enumerate(anyfiles_pdf.split_pdf("in.pdf")):
         Path(f"page-{i + 1}.pdf").write_bytes(f)
 
     assert [page_tags(Path(f"page-{i}.pdf").read_bytes()) for i in (1, 2, 3)] == [
@@ -1150,19 +1150,19 @@ def test_example_split_into_one_file_per_page(tmp_path: Path, monkeypatch: pytes
 def test_example_rotate_landscape_pages() -> None:
     data = LANDSCAPE
 
-    info = anyformat_pdf.read_pdf_info(data)
+    info = anyfiles_pdf.read_pdf_info(data)
     landscape = [i for i, p in enumerate(info.pages) if p.width > p.height]
-    out = anyformat_pdf.rotate_pages(data, 90, pages=landscape)
+    out = anyfiles_pdf.rotate_pages(data, 90, pages=landscape)
 
     assert landscape == [1, 3]
     assert rotations(out) == [0, 90, 0, 90]
-    assert all(p.width < p.height for p in anyformat_pdf.read_pdf_info(out).pages)
+    assert all(p.width < p.height for p in anyfiles_pdf.read_pdf_info(out).pages)
 
 
 def test_example_rotate_by_different_angles() -> None:
     data = make_pdf(((612, 792),) * 5)
 
-    out = anyformat_pdf.rotate_pages(data, {0: 90, 3: 180, -1: -90})
+    out = anyfiles_pdf.rotate_pages(data, {0: 90, 3: 180, -1: -90})
 
     assert rotations(out) == [90, 0, 0, 180, 270]
 
@@ -1170,9 +1170,9 @@ def test_example_rotate_by_different_angles() -> None:
 def test_example_typed_page_range() -> None:
     data = make_pdf(((612, 792),) * 16, tag="t")
 
-    n = anyformat_pdf.read_pdf_info(data).page_count
-    out = anyformat_pdf.select_pages(data, anyformat_pdf.parse_page_ranges("1-10, x3-4, 15-z", page_count=n))
-    odd = anyformat_pdf.select_pages(data, anyformat_pdf.parse_page_ranges("1-z:odd"))
+    n = anyfiles_pdf.read_pdf_info(data).page_count
+    out = anyfiles_pdf.select_pages(data, anyfiles_pdf.parse_page_ranges("1-10, x3-4, 15-z", page_count=n))
+    odd = anyfiles_pdf.select_pages(data, anyfiles_pdf.parse_page_ranges("1-z:odd"))
 
     assert page_tags(out) == ["t-page-%d" % i for i in (0, 1, 4, 5, 6, 7, 8, 9, 14, 15)]
     assert page_tags(odd) == ["t-page-%d" % i for i in range(0, 16, 2)]
@@ -1181,7 +1181,7 @@ def test_example_typed_page_range() -> None:
 def test_example_remove_the_last_page() -> None:
     data = DOC
 
-    out = anyformat_pdf.remove_pages(data, -1)
+    out = anyfiles_pdf.remove_pages(data, -1)
 
     assert page_tags(out) == ["doc-page-0", "doc-page-1"]
 
@@ -1190,11 +1190,11 @@ def test_example_collate_duplex_scans() -> None:
     front = make_pdf(tag="front")
     back = make_pdf(tag="back")
 
-    n = anyformat_pdf.read_pdf_info(front).page_count
+    n = anyfiles_pdf.read_pdf_info(front).page_count
     parts: list[PdfPart] = []
     for i in range(n):
         parts += [PdfPart(front, pages=i), PdfPart(back, pages=n - 1 - i)]
-    out = anyformat_pdf.merge_pdfs(parts)
+    out = anyfiles_pdf.merge_pdfs(parts)
 
     assert page_tags(out) == [
         "front-page-0",
@@ -1213,9 +1213,9 @@ def test_example_bookmark_for_each_file(tmp_path: Path) -> None:
         path.write_bytes(make_pdf(((612, 792),), tag=name))
         paths.append(str(path))
 
-    out = anyformat_pdf.merge_pdfs([PdfPart(p, outline=Path(p).stem) for p in paths])
+    out = anyfiles_pdf.merge_pdfs([PdfPart(p, outline=Path(p).stem) for p in paths])
 
-    rewritten = anyformat_pdf.select_pages(out, slice(None), object_streams=False)
+    rewritten = anyfiles_pdf.select_pages(out, slice(None), object_streams=False)
     assert b"(intro)" in rewritten
     assert b"(body)" in rewritten
 
@@ -1228,10 +1228,10 @@ def test_example_ask_for_a_password() -> None:
 
     password = None
     try:
-        anyformat_pdf.read_pdf_info(data)
-    except anyformat_pdf.PdfPasswordError:
+        anyfiles_pdf.read_pdf_info(data)
+    except anyfiles_pdf.PdfPasswordError:
         password = ask()
-    out = anyformat_pdf.remove_pages(data, 0, password=password)
+    out = anyfiles_pdf.remove_pages(data, 0, password=password)
 
     assert page_count(out) == 2
 
@@ -1240,7 +1240,7 @@ def test_example_keep_the_data_of_a_moved_document() -> None:
     data = make_pdf(((612, 792),) * 4, tag="data")
     other = make_pdf(((100, 100),), tag="other")
 
-    out = anyformat_pdf.merge_pdfs([PdfPart(data, pages=[]), other, PdfPart(data, pages=[3, 1])], base=0)
+    out = anyfiles_pdf.merge_pdfs([PdfPart(data, pages=[]), other, PdfPart(data, pages=[3, 1])], base=0)
 
     assert page_tags(out) == ["other-page-0", "data-page-3", "data-page-1"]
 
@@ -1249,9 +1249,9 @@ def test_example_remove_the_password_of_a_file() -> None:
     data = encrypted_pdf()
     password = "user"
 
-    out = anyformat_pdf.select_pages(data, slice(None), password=password)
+    out = anyfiles_pdf.select_pages(data, slice(None), password=password)
 
-    assert not anyformat_pdf.read_pdf_info(out).encrypted
+    assert not anyfiles_pdf.read_pdf_info(out).encrypted
 
 
 # ---------------------------------------------------------------------------
@@ -1260,12 +1260,12 @@ def test_example_remove_the_password_of_a_file() -> None:
 
 
 def test_public_names() -> None:
-    for name in anyformat_pdf.__all__:
-        assert hasattr(anyformat_pdf, name), name
+    for name in anyfiles_pdf.__all__:
+        assert hasattr(anyfiles_pdf, name), name
     for name in ("PdfSource", "PageSelection", "PageSelectionItem", "PdfPassword"):
-        assert name in anyformat_pdf.__all__
+        assert name in anyfiles_pdf.__all__
     for cls in (PdfError, PdfParseError, PdfPasswordError, UnsupportedPdfError, PageIndexError, PdfPart, PdfRect, PdfPageInfo, PdfInfo):
-        assert cls.__module__ == "anyformat_pdf"
+        assert cls.__module__ == "anyfiles_pdf"
     assert issubclass(PageIndexError, PdfError)
     assert issubclass(PageIndexError, IndexError)
     assert issubclass(PdfError, ValueError)

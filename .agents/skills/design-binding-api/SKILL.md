@@ -1,13 +1,13 @@
 ---
 name: design-binding-api
-description: "Design the public Node.js and Python API of a new anyformat binding feature, or a large change to one. Validate each draft with one independent subagent for each major npm or PyPI package that the feature replaces, fix the gaps that the subagents report, and repeat until every in-scope use case of every package is supported. Use when a task must decide the public API of a binding."
+description: "Design the public Node.js and Python API of a new anyfiles binding feature, or a large change to one. Validate each draft with one independent subagent for each major npm or PyPI package that the feature replaces, fix the gaps that the subagents report, and repeat until every in-scope use case of every package is supported. Use when a task must decide the public API of a binding."
 argument-hint: "[feature, family, or package names]"
 ---
 
 # Design Binding API
 
 Design the public API of a binding feature so that the users of every major
-package in the Node.js and Python ecosystems can migrate to anyformat. The
+package in the Node.js and Python ecosystems can migrate to anyfiles. The
 design is complete only when each of these users can do every in-scope use
 case of their package with the new API.
 
@@ -48,12 +48,12 @@ Read these files. Do not rely on memory.
   `bindings/python/AGENTS.md`: the rules of the bindings.
 - `apps/docs/docs/api/<family>.md`: the documented public API of the family.
 - `bindings/node/<family>/index.d.ts`, and
-  `bindings/python/<family>/python/anyformat_<family>/__init__.py` and
+  `bindings/python/<family>/python/anyfiles_<family>/__init__.py` and
   `_native.pyi`: the public names and types.
 - `packages/utils`: the shared Node.js helpers for file paths and streams.
 - `apps/docs/docs/guide/node/` and `apps/docs/docs/guide/python/`: the
-  migration guides, which show how anyformat maps the API of other packages.
-- `crates/anyformat_<family>/src`: what the Rust code can do today.
+  migration guides, which show how anyfiles maps the API of other packages.
+- `crates/anyfiles_<family>/src`: what the Rust code can do today.
 
 Write down the conventions that the new API must follow. Examples: the
 asynchronous default and the `Sync` suffix in Node.js, `camelCase` and
@@ -65,7 +65,7 @@ already has. Reuse an existing type when it fits.
 ## 3. Select the packages
 
 For each ecosystem in scope, list the packages that do the feature today and
-whose users would migrate to anyformat. Select:
+whose users would migrate to anyfiles. Select:
 
 - The packages with the most users. Collect weekly npm downloads or monthly
   PyPI downloads, and note the date.

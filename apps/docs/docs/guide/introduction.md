@@ -1,31 +1,37 @@
 # Introduction
 
-anyformat processes the file formats of the web. The core is written in Rust,
+anyfiles processes the file formats of the web. The core is written in Rust,
 and each format family is published as a package for Node.js and for Python.
+
+:::info
+anyfiles was named anyformat before. Earlier releases are on npm as
+`@swc/anyformat` and `@swc/anyformat-<family>`, and on PyPI as
+`anyformat-core` and `anyformat-<family>`.
+:::
 
 ## Format families
 
-| Family                  | npm package             | PyPI package       |
-| ----------------------- | ----------------------- | ------------------ |
-| [Image](../api/image)   | `@swc/anyformat-image`  | `anyformat-image`  |
-| [Audio](../api/audio)   | `@swc/anyformat-audio`  | `anyformat-audio`  |
-| [Video](../api/video)   | `@swc/anyformat-video`  | `anyformat-video`  |
-| [Font](../api/font)     | `@swc/anyformat-font`   | `anyformat-font`   |
-| [PDF](../api/pdf)       | `@swc/anyformat-pdf`    | `anyformat-pdf`    |
-| [Office](../api/office) | `@swc/anyformat-office` | `anyformat-office` |
+| Family                  | npm package            | PyPI package      |
+| ----------------------- | ---------------------- | ----------------- |
+| [Image](../api/image)   | `@swc/anyfiles-image`  | `anyfiles-image`  |
+| [Audio](../api/audio)   | `@swc/anyfiles-audio`  | `anyfiles-audio`  |
+| [Video](../api/video)   | `@swc/anyfiles-video`  | `anyfiles-video`  |
+| [Font](../api/font)     | `@swc/anyfiles-font`   | `anyfiles-font`   |
+| [PDF](../api/pdf)       | `@swc/anyfiles-pdf`    | `anyfiles-pdf`    |
+| [Office](../api/office) | `@swc/anyfiles-office` | `anyfiles-office` |
 
 Install only the families that you use. Each package contains one native module
 and has no runtime dependencies. Where no native module can load, the Node.js
 packages can use a [WebAssembly build](./node/webassembly).
 
 To identify a file that can be of any family, for example a file that a user
-uploads, install [`@swc/anyformat`](../api/anyformat) (`anyformat-core` on PyPI).
+uploads, install [`@swc/anyfiles`](../api/anyfiles) (`anyfiles-core` on PyPI).
 Its `detect` function tries the detection of every family and returns the
 family, the format, the MIME type, and the usual file extensions.
 
-| Package                        | npm package      | PyPI package     |
-| ------------------------------ | ---------------- | ---------------- |
-| [Any format](../api/anyformat) | `@swc/anyformat` | `anyformat-core` |
+| Package                       | npm package     | PyPI package    |
+| ----------------------------- | --------------- | --------------- |
+| [Any format](../api/anyfiles) | `@swc/anyfiles` | `anyfiles-core` |
 
 ## What a package does today
 

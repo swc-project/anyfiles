@@ -1,5 +1,5 @@
 {
-  "name": "@swc/anyformat-benchmarks",
+  "name": "@swc/anyfiles-benchmarks",
   "private": true,
   "description": "Comparison benchmarks of the Node.js bindings against other npm packages. Not published to npm.",
   "type": "module",
@@ -11,9 +11,9 @@
     "ssim-js": "node ssim-js.mjs"
   },
   "devDependencies": {
-    "@swc/anyformat-audio": "workspace:*",
-    "@swc/anyformat-image": "workspace:*",
-    "@swc/anyformat-pdf": "workspace:*",
+    "@swc/anyfiles-audio": "workspace:*",
+    "@swc/anyfiles-image": "workspace:*",
+    "@swc/anyfiles-pdf": "workspace:*",
     "jpeg-js": "0.4.4",
     "music-metadata": "13.0.5",
     "pdf-lib": "1.17.1",

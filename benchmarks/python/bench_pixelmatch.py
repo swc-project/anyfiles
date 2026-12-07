@@ -1,4 +1,4 @@
-"""anyformat-image against pixelmatch-py, Pillow, and pypng.
+"""anyfiles-image against pixelmatch-py, Pillow, and pypng.
 
 The results go to apps/docs/docs/guide/python/migrate-from-pixelmatch-py.mdx
 and to bindings/python/image/README.md.
@@ -14,23 +14,23 @@ from PIL import Image
 from pixelmatch import pixelmatch
 from pixelmatch.contrib.PIL import pixelmatch as pixelmatch_pil
 
-import anyformat_image
-from anyformat_image import PngEncodeOptions, RawImage
+import anyfiles_image
+from anyfiles_image import PngEncodeOptions, RawImage
 from measure import ONE_THREAD, input_path, measure, report, run_one_thread, versions
 
 PATH_A = input_path("screenshot-a.png")
 PATH_B = input_path("screenshot-b.png")
 FILE_A = PATH_A.read_bytes()
 FILE_B = PATH_B.read_bytes()
-RAW_A = anyformat_image.decode(FILE_A)
-RAW_B = anyformat_image.decode(FILE_B)
+RAW_A = anyfiles_image.decode(FILE_A)
+RAW_B = anyfiles_image.decode(FILE_B)
 WIDTH, HEIGHT = RAW_A.width, RAW_A.height
 BYTES_A = bytes(RAW_A.data)
 BYTES_B = bytes(RAW_B.data)
 
 
 def compare_raw() -> int:
-    result = anyformat_image.compare_images(
+    result = anyfiles_image.compare_images(
         RawImage(WIDTH, HEIGHT, BYTES_A),
         RawImage(WIDTH, HEIGHT, BYTES_B),
         algorithm="pixelmatch6",
@@ -41,7 +41,7 @@ def compare_raw() -> int:
 
 
 def compare_files() -> bytes:
-    result = anyformat_image.compare_images(
+    result = anyfiles_image.compare_images(
         PATH_A.read_bytes(),
         PATH_B.read_bytes(),
         algorithm="pixelmatch6",
@@ -51,7 +51,7 @@ def compare_files() -> bytes:
     return result.diff_encoded
 
 
-ANYFORMAT = {
+ANYFILES = {
     "compare raw": compare_raw,
     "decode two files, compare, encode": compare_files,
 }
@@ -80,8 +80,8 @@ def encode_pillow(pixels: bytes) -> bytes:
     return out.getvalue()
 
 
-def encode_anyformat(pixels: bytes) -> bytes:
-    return anyformat_image.encode(RawImage(WIDTH, HEIGHT, pixels), PngEncodeOptions())
+def encode_anyfiles(pixels: bytes) -> bytes:
+    return anyfiles_image.encode(RawImage(WIDTH, HEIGHT, pixels), PngEncodeOptions())
 
 
 def compare_pixelmatch_py() -> int:
@@ -102,7 +102,7 @@ def compare_files_pixelmatch_py() -> bytes:
 def check_compare() -> None:
     output = bytearray(len(BYTES_A))
     count = pixelmatch(BYTES_A, BYTES_B, WIDTH, HEIGHT, output, threshold=0.1)
-    result = anyformat_image.compare_images(
+    result = anyfiles_image.compare_images(
         RawImage(WIDTH, HEIGHT, BYTES_A),
         RawImage(WIDTH, HEIGHT, BYTES_B),
         algorithm="pixelmatch6",
@@ -116,7 +116,7 @@ def check_compare() -> None:
 
 def check_codecs() -> None:
     assert decode_pypng(FILE_A) == decode_pillow(FILE_A) == BYTES_A
-    for name, fn in [("pypng", encode_pypng), ("Pillow", encode_pillow), ("anyformat-image", encode_anyformat)]:
+    for name, fn in [("pypng", encode_pypng), ("Pillow", encode_pillow), ("anyfiles-image", encode_anyfiles)]:
         encoded = fn(BYTES_A)
         assert decode_pillow(encoded) == BYTES_A
         print(f"PNG size, {name}: {len(encoded) // 1024} KiB")
@@ -124,12 +124,12 @@ def check_codecs() -> None:
 
 def main() -> None:
     if ONE_THREAD:
-        print(json.dumps(measure(ANYFORMAT)))
+        print(json.dumps(measure(ANYFILES)))
         return
-    versions("anyformat-image", "pixelmatch", "pillow", "pypng")
+    versions("anyfiles-image", "pixelmatch", "pillow", "pypng")
     check_compare()
     single = run_one_thread(__file__)
-    r = measure(ANYFORMAT)
+    r = measure(ANYFILES)
     # pixelmatch-py takes more than a second for each call, so it has fewer
     # runs.
     r |= measure(
@@ -144,16 +144,16 @@ def main() -> None:
         "Compare raw images with a diff image",
         {
             "pixelmatch-py": r["pixelmatch-py"],
-            "anyformat-image": r["compare raw"],
-            "anyformat-image, one thread": single["compare raw"],
+            "anyfiles-image": r["compare raw"],
+            "anyfiles-image, one thread": single["compare raw"],
         },
     )
     report(
         "Decode two files, compare, encode the diff",
         {
             "pixelmatch-py (Pillow, contrib.PIL)": r["pixelmatch-py files"],
-            "anyformat-image": r["decode two files, compare, encode"],
-            "anyformat-image, one thread": single["decode two files, compare, encode"],
+            "anyfiles-image": r["decode two files, compare, encode"],
+            "anyfiles-image, one thread": single["decode two files, compare, encode"],
         },
     )
     check_codecs()
@@ -163,7 +163,7 @@ def main() -> None:
             {
                 "pypng": lambda: decode_pypng(FILE_A),
                 "Pillow": lambda: decode_pillow(FILE_A),
-                "anyformat-image": lambda: anyformat_image.decode(FILE_A),
+                "anyfiles-image": lambda: anyfiles_image.decode(FILE_A),
             }
         ),
     )
@@ -173,7 +173,7 @@ def main() -> None:
             {
                 "pypng": lambda: encode_pypng(BYTES_A),
                 "Pillow": lambda: encode_pillow(BYTES_A),
-                "anyformat-image": lambda: encode_anyformat(BYTES_A),
+                "anyfiles-image": lambda: encode_anyfiles(BYTES_A),
             }
         ),
     )

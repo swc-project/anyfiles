@@ -3,7 +3,7 @@ requires = ["maturin>=1.16,<2"]
 build-backend = "maturin"
 
 [project]
-name = "anyformat-office"
+name = "anyfiles-office"
 description = "Office document detection for Python, written in Rust: DOCX, XLSX, PPTX, OpenDocument, legacy DOC/XLS/PPT, and RTF"
 readme = "README.md"
 license = "Apache-2.0"
@@ -47,9 +47,9 @@ Issues = "https://github.com/swc-project/anyformat/issues"
 
 [tool.maturin]
 # The native extension module is private. The public API of the package is
-# `python/anyformat_office/__init__.py`.
+# `python/anyfiles_office/__init__.py`.
 python-source = "python"
-module-name = "anyformat_office._native"
+module-name = "anyfiles_office._native"
 # Keep the bytecode of local test runs out of the wheels and sdists.
 exclude = ["python/**/__pycache__/**"]
 

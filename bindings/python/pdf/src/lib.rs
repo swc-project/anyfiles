@@ -1,11 +1,11 @@
-//! Python binding for the pdf family of `anyformat`.
+//! Python binding for the pdf family of `anyfiles`.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use anyformat_pdf::{
+use anyfiles_pdf::{
     CopyOptions, ErrorKind, FormFields, MergeOptions, PageAngles, PageRange, Part, Password,
     RotateMode, SelectionItem, SplitBy, SplitOptions, WriteOptions,
 };
@@ -21,7 +21,7 @@ use pyo3::types::{
 /// Returns `True` when `data` starts with a PDF file header.
 #[pyfunction]
 fn is_pdf(data: &[u8]) -> bool {
-    anyformat::pdf::detect(data).is_some()
+    anyfiles::pdf::detect(data).is_some()
 }
 
 /// Reads the version, for example `"1.7"`, from the PDF header of `data`.
@@ -30,7 +30,7 @@ fn is_pdf(data: &[u8]) -> bool {
 /// header.
 #[pyfunction]
 fn detect_version(data: &[u8]) -> Option<String> {
-    anyformat::pdf::detect_version(data).map(|version| version.to_string())
+    anyfiles::pdf::detect_version(data).map(|version| version.to_string())
 }
 
 /// Returns `True` when the file at `path` starts with a PDF file header.
@@ -39,7 +39,7 @@ fn detect_version(data: &[u8]) -> Option<String> {
 fn is_pdf_file(path: &Bound<'_, PyAny>) -> PyResult<bool> {
     let file: PathBuf = path.extract()?;
     path.py()
-        .detach(|| anyformat::pdf::detect_file(&file).map(|format| format.is_some()))
+        .detach(|| anyfiles::pdf::detect_file(&file).map(|format| format.is_some()))
         .map_err(|error| io_error(error, path))
 }
 
@@ -53,7 +53,7 @@ fn detect_version_file(path: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
     let file: PathBuf = path.extract()?;
     let version = path
         .py()
-        .detach(|| anyformat::pdf::detect_version_file(&file))
+        .detach(|| anyfiles::pdf::detect_version_file(&file))
         .map_err(|error| io_error(error, path))?;
     Ok(version.map(|version| version.to_string()))
 }
@@ -65,10 +65,10 @@ fn detect_version_file(path: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
 fn is_pdf_stream(f: &Bound<'_, PyAny>) -> PyResult<bool> {
     let data = read_stream_prefix(
         f,
-        |_| anyformat::pdf::HEADER_PREFIX_LEN,
+        |_| anyfiles::pdf::HEADER_PREFIX_LEN,
         "read a prefix of 1031 bytes and call is_pdf",
     )?;
-    Ok(anyformat::pdf::detect(&data).is_some())
+    Ok(anyfiles::pdf::detect(&data).is_some())
 }
 
 pyo3::import_exception!(io, UnsupportedOperation);
@@ -149,25 +149,25 @@ fn read_prefix(f: &Bound<'_, PyAny>, prefix_len: impl Fn(&[u8]) -> usize) -> PyR
 // ---------------------------------------------------------------------------
 
 create_exception!(
-    anyformat_pdf,
+    anyfiles_pdf,
     PdfError,
     PyValueError,
     "The base class of the errors of the page functions. An argument error of one input of `merge_pdfs` (for example two passwords for one source) is a `PdfError` too, with `input`."
 );
 create_exception!(
-    anyformat_pdf,
+    anyfiles_pdf,
     PdfParseError,
     PdfError,
     "The data is not a PDF file that the parser can read."
 );
 create_exception!(
-    anyformat_pdf,
+    anyfiles_pdf,
     PdfPasswordError,
     PdfError,
     "The file is encrypted, and the password does not open it."
 );
 create_exception!(
-    anyformat_pdf,
+    anyfiles_pdf,
     UnsupportedPdfError,
     PdfError,
     "The file uses a feature that the functions do not support, for example an unknown security handler."
@@ -182,7 +182,7 @@ fn page_index_error_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     PAGE_INDEX_ERROR
         .get_or_try_init(py, || {
             let namespace = PyDict::new(py);
-            namespace.set_item("__module__", "anyformat_pdf")?;
+            namespace.set_item("__module__", "anyfiles_pdf")?;
             namespace.set_item("__doc__", "A page index is not in the document.")?;
             let bases = PyTuple::new(
                 py,
@@ -197,8 +197,8 @@ fn page_index_error_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
         .map(|error_type| error_type.bind(py))
 }
 
-/// Converts an error of the `anyformat_pdf` crate to a Python exception.
-fn pdf_error(py: Python<'_>, error: anyformat_pdf::Error) -> PyErr {
+/// Converts an error of the `anyfiles_pdf` crate to a Python exception.
+fn pdf_error(py: Python<'_>, error: anyfiles_pdf::Error) -> PyErr {
     let make = || -> PyResult<PyErr> {
         let message = error.message().to_owned();
         let err = match error.kind() {
@@ -494,7 +494,7 @@ fn angle(value: &Bound<'_, PyAny>) -> PyResult<i64> {
     let angle = int
         .extract::<i64>()
         .map_err(|_| PyValueError::new_err(format!("the angle {int} is too large")))?;
-    anyformat_pdf::check_angle(angle).map_err(|error| pdf_error(value.py(), error))?;
+    anyfiles_pdf::check_angle(angle).map_err(|error| pdf_error(value.py(), error))?;
     Ok(angle)
 }
 
@@ -762,7 +762,7 @@ fn source<'py>(
 /// `run` starts.
 fn with_source<T: Send>(
     data: &Bound<'_, PyAny>,
-    run: impl Send + FnOnce(&[u8]) -> anyformat_pdf::Result<T>,
+    run: impl Send + FnOnce(&[u8]) -> anyfiles_pdf::Result<T>,
 ) -> PyResult<T> {
     let py = data.py();
     let result = match source(data, BufferUse::Read).map_err(SourceError::into_py)? {
@@ -795,9 +795,9 @@ fn py_bool(value: bool) -> &'static str {
 }
 
 /// A rectangle in PDF user space. `x` and `y` are the lower-left corner.
-#[pyclass(frozen, eq, hash, module = "anyformat_pdf")]
+#[pyclass(frozen, eq, hash, module = "anyfiles_pdf")]
 #[derive(Clone, Copy, PartialEq)]
-struct PdfRect(anyformat_pdf::Rect);
+struct PdfRect(anyfiles_pdf::Rect);
 
 impl Hash for PdfRect {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -842,9 +842,9 @@ impl PdfRect {
 }
 
 /// The boxes and the rotation of a page.
-#[pyclass(frozen, eq, hash, module = "anyformat_pdf")]
+#[pyclass(frozen, eq, hash, module = "anyfiles_pdf")]
 #[derive(Clone, PartialEq)]
-struct PdfPageInfo(anyformat_pdf::PageInfo);
+struct PdfPageInfo(anyfiles_pdf::PageInfo);
 
 impl Hash for PdfPageInfo {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -948,7 +948,7 @@ impl PdfPageInfo {
 }
 
 /// The result of `read_pdf_info`.
-#[pyclass(frozen, eq, hash, module = "anyformat_pdf")]
+#[pyclass(frozen, eq, hash, module = "anyfiles_pdf")]
 struct PdfInfo {
     version: String,
     encrypted: bool,
@@ -1031,7 +1031,7 @@ impl PdfInfo {
 // ----- PdfPart ------------------------------------------------------------
 
 /// The pages of one input of `merge_pdfs`.
-#[pyclass(frozen, module = "anyformat_pdf")]
+#[pyclass(frozen, module = "anyfiles_pdf")]
 struct PdfPart {
     data: Py<PyAny>,
     pages: Option<Vec<SelectionItem>>,
@@ -1202,18 +1202,18 @@ fn parse_page_ranges<'py>(
 ) -> PyResult<Bound<'py, PyList>> {
     let page_count = match index_option("page_count", page_count)? {
         Some(count) => match count.extract::<usize>() {
-            Ok(count) if count <= anyformat_pdf::MAX_PAGE_COUNT => Some(count),
+            Ok(count) if count <= anyfiles_pdf::MAX_PAGE_COUNT => Some(count),
             _ => {
                 return Err(PyValueError::new_err(format!(
                     "page_count must be an integer from 0 to {}, not {count}",
-                    anyformat_pdf::MAX_PAGE_COUNT
+                    anyfiles_pdf::MAX_PAGE_COUNT
                 )));
             }
         },
         None => None,
     };
     let items =
-        anyformat_pdf::parse_page_ranges(text, page_count).map_err(|error| pdf_error(py, error))?;
+        anyfiles_pdf::parse_page_ranges(text, page_count).map_err(|error| pdf_error(py, error))?;
     selection_to_py(py, &items)
 }
 
@@ -1229,7 +1229,7 @@ fn read_pdf_info(
 ) -> PyResult<PdfInfo> {
     let password = password_option(password)?;
     let info = with_source(data, |bytes| {
-        anyformat_pdf::read_pdf_info(bytes, password.as_ref())
+        anyfiles_pdf::read_pdf_info(bytes, password.as_ref())
     })?;
     Ok(PdfInfo {
         version: info.version,
@@ -1384,7 +1384,7 @@ fn merge_pdfs<'py>(
             .zip(&files)
             .map(|(buffer, file)| buffer.unwrap_or(file.as_slice()))
             .collect();
-        anyformat_pdf::merge_pdfs(&data, &parts, &options).map_err(Ok)
+        anyfiles_pdf::merge_pdfs(&data, &parts, &options).map_err(Ok)
     });
     drop(objects);
     match result {
@@ -1422,7 +1422,7 @@ fn select_pages<'py>(
     let password = password_option(password)?;
     let options = copy_options(outlines, page_labels, form_fields, object_streams, version)?;
     let output = with_source(data, |bytes| {
-        anyformat_pdf::select_pages(bytes, &pages, password.as_ref(), &options)
+        anyfiles_pdf::select_pages(bytes, &pages, password.as_ref(), &options)
     })?;
     Ok(PyBytes::new(py, &output))
 }
@@ -1446,7 +1446,7 @@ fn remove_pages<'py>(
     let password = password_option(password)?;
     let options = write_options(object_streams, version)?;
     let output = with_source(data, |bytes| {
-        anyformat_pdf::remove_pages(bytes, &pages, password.as_ref(), &options)
+        anyfiles_pdf::remove_pages(bytes, &pages, password.as_ref(), &options)
     })?;
     Ok(PyBytes::new(py, &output))
 }
@@ -1527,7 +1527,7 @@ fn split_pdf<'py>(
         document_data: bool_option("document_data", document_data)?.unwrap_or(false),
     };
     let outputs = with_source(data, |bytes| {
-        anyformat_pdf::split_pdf(bytes, password.as_ref(), &options)
+        anyfiles_pdf::split_pdf(bytes, password.as_ref(), &options)
     })?;
     PyList::new(py, outputs.iter().map(|output| PyBytes::new(py, output)))
 }
@@ -1557,13 +1557,13 @@ fn rotate_pages<'py>(
     let password = password_option(password)?;
     let options = write_options(object_streams, version)?;
     let output = with_source(data, |bytes| {
-        anyformat_pdf::rotate_pages(bytes, &angles, mode, password.as_ref(), &options)
+        anyfiles_pdf::rotate_pages(bytes, &angles, mode, password.as_ref(), &options)
     })?;
     Ok(PyBytes::new(py, &output))
 }
 
 #[pymodule(name = "_native")]
-fn anyformat_pdf_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn anyfiles_pdf_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add_function(wrap_pyfunction!(is_pdf, m)?)?;
     m.add_function(wrap_pyfunction!(detect_version, m)?)?;

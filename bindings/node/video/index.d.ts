@@ -1,4 +1,4 @@
-// The public type definitions of @swc/anyformat-video. See index.js.
+// The public type definitions of @swc/anyfiles-video. See index.js.
 
 import type { ReadableStream } from 'node:stream/web'
 

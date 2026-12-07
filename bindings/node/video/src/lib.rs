@@ -1,12 +1,12 @@
-//! Node.js binding for the video family of `anyformat`.
+//! Node.js binding for the video family of `anyfiles`.
 
 #![deny(clippy::all)]
 
 use std::io;
 
-use anyformat::source::errno_name;
-use anyformat::video::VideoFormat;
-use anyformat_napi::{PanicSafe, async_task};
+use anyfiles::source::errno_name;
+use anyfiles::video::VideoFormat;
+use anyfiles_napi::{PanicSafe, async_task};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
@@ -33,7 +33,7 @@ impl From<VideoFormat> for DetectedFormat {
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind)]
 pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat::video::detect(data).map(DetectedFormat::from)
+    anyfiles::video::detect(data).map(DetectedFormat::from)
 }
 
 pub struct DetectTask {
@@ -45,7 +45,7 @@ impl Task for DetectTask {
     type JsValue = Option<DetectedFormat>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat::video::detect(&self.prefix))
+        Ok(anyfiles::video::detect(&self.prefix))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -60,7 +60,7 @@ impl Task for DetectTask {
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
 pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe> {
-    let len = anyformat::video::detect_prefix_len(data).min(data.len());
+    let len = anyfiles::video::detect_prefix_len(data).min(data.len());
     async_task(DetectTask {
         prefix: data[..len].to_vec(),
     })
@@ -81,7 +81,7 @@ pub fn supported_formats() -> Vec<&'static str> {
 /// maximum value is 16 MiB.
 #[napi(catch_unwind)]
 pub fn detect_prefix_len_sync(data: &[u8]) -> u32 {
-    u32::try_from(anyformat::video::detect_prefix_len(data)).unwrap_or(u32::MAX)
+    u32::try_from(anyfiles::video::detect_prefix_len(data)).unwrap_or(u32::MAX)
 }
 
 /// Makes a JavaScript `Error` for an I/O error on the file at `path`. The
@@ -108,7 +108,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind)]
 pub fn detect_file_sync(env: Env, path: String) -> Result<Option<DetectedFormat>> {
-    anyformat::video::detect_file(&path)
+    anyfiles::video::detect_file(&path)
         .map(|format| format.map(DetectedFormat::from))
         .map_err(|error| io_error(&env, error, &path))
 }
@@ -122,7 +122,7 @@ impl Task for DetectFileTask {
     type JsValue = Option<DetectedFormat>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyformat::video::detect_file(&self.path))
+        Ok(anyfiles::video::detect_file(&self.path))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {

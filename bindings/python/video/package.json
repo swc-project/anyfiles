@@ -1,9 +1,9 @@
 {
-  "name": "@swc/anyformat-video-python",
+  "name": "@swc/anyfiles-video-python",
   "private": true,
-  "description": "Turborepo tasks for the anyformat-video Python package. Not published to npm.",
+  "description": "Turborepo tasks for the anyfiles-video Python package. Not published to npm.",
   "scripts": {
     "build": "uv build --wheel --out-dir dist",
-    "test": "uv run --locked --package anyformat-video --group dev pytest tests"
+    "test": "uv run --locked --package anyfiles-video --group dev pytest tests"
   }
 }

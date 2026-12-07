@@ -9,22 +9,22 @@ from typing import Callable, TypeVar
 
 import pytest
 
-import anyformat_pdf
+import anyfiles_pdf
 
 
 def test_reads_header_version() -> None:
-    assert anyformat_pdf.detect_version(b"%PDF-1.7\n") == "1.7"
-    assert anyformat_pdf.detect_version(b"%PDF-2.0\n") == "2.0"
+    assert anyfiles_pdf.detect_version(b"%PDF-1.7\n") == "1.7"
+    assert anyfiles_pdf.detect_version(b"%PDF-2.0\n") == "2.0"
 
 
 def test_detects_pdf_data() -> None:
-    assert anyformat_pdf.is_pdf(b"%PDF-1.4\n")
-    assert not anyformat_pdf.is_pdf(b"plain text")
+    assert anyfiles_pdf.is_pdf(b"%PDF-1.4\n")
+    assert not anyfiles_pdf.is_pdf(b"plain text")
 
 
 def test_returns_none_for_unknown_data() -> None:
-    assert anyformat_pdf.detect_version(b"plain text") is None
-    assert anyformat_pdf.detect_version(b"") is None
+    assert anyfiles_pdf.detect_version(b"plain text") is None
+    assert anyfiles_pdf.detect_version(b"") is None
 
 
 # A header that starts at byte 1023, the last position that the functions
@@ -64,50 +64,50 @@ class _Unseekable(io.RawIOBase):
 
 
 def test_file_functions_give_the_result_of_the_bytes_functions(tmp_path: Path) -> None:
-    assert anyformat_pdf.is_pdf(_LATE_HEADER)
-    assert not anyformat_pdf.is_pdf(_TOO_LATE_HEADER)
+    assert anyfiles_pdf.is_pdf(_LATE_HEADER)
+    assert not anyfiles_pdf.is_pdf(_TOO_LATE_HEADER)
     for index, data in enumerate(SAMPLES):
         path = tmp_path / f"sample-{index}.pdf"
         path.write_bytes(data)
         for argument in (path, str(path)):
-            assert anyformat_pdf.is_pdf_file(argument) == anyformat_pdf.is_pdf(data), index
-            assert anyformat_pdf.detect_version_file(argument) == anyformat_pdf.detect_version(data), index
+            assert anyfiles_pdf.is_pdf_file(argument) == anyfiles_pdf.is_pdf(data), index
+            assert anyfiles_pdf.detect_version_file(argument) == anyfiles_pdf.detect_version(data), index
 
 
 def test_file_functions_report_a_missing_file(tmp_path: Path) -> None:
     path = tmp_path / "missing.pdf"
     with pytest.raises(FileNotFoundError) as info:
-        anyformat_pdf.is_pdf_file(path)
+        anyfiles_pdf.is_pdf_file(path)
     assert info.value.filename == path
     assert info.value.errno == errno.ENOENT
     with pytest.raises(FileNotFoundError):
-        anyformat_pdf.detect_version_file(path)
+        anyfiles_pdf.detect_version_file(path)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot open a directory as a file")
 def test_file_functions_report_a_directory(tmp_path: Path) -> None:
     with pytest.raises(IsADirectoryError):
-        anyformat_pdf.is_pdf_file(tmp_path)
+        anyfiles_pdf.is_pdf_file(tmp_path)
 
 
 def test_is_pdf_stream_gives_the_result_of_is_pdf() -> None:
     for index, data in enumerate(SAMPLES):
         f = io.BytesIO(b"junk" + data)
         f.seek(4)
-        assert anyformat_pdf.is_pdf_stream(f) == anyformat_pdf.is_pdf(data), index
+        assert anyfiles_pdf.is_pdf_stream(f) == anyfiles_pdf.is_pdf(data), index
         assert f.tell() == 4
 
 
 def test_is_pdf_stream_reads_only_the_first_1031_bytes() -> None:
     f = _CountingReader(_TOO_LATE_HEADER)
-    assert not anyformat_pdf.is_pdf_stream(f)
+    assert not anyfiles_pdf.is_pdf_stream(f)
     assert f.bytes_read == 1031
     assert f.tell() == 0
 
 
 def test_is_pdf_stream_requires_a_seekable_file() -> None:
     with pytest.raises(io.UnsupportedOperation):
-        anyformat_pdf.is_pdf_stream(_Unseekable())
+        anyfiles_pdf.is_pdf_stream(_Unseekable())
 
 
 T = TypeVar("T")
@@ -136,5 +136,5 @@ def test_import_keeps_the_gil_disabled() -> None:
 
 
 def test_detect_version_works_from_many_threads() -> None:
-    results = _call_in_threads(lambda: anyformat_pdf.detect_version(_LATE_HEADER))
+    results = _call_in_threads(lambda: anyfiles_pdf.detect_version(_LATE_HEADER))
     assert results == ["1.4"] * 8

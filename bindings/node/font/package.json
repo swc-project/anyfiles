@@ -1,5 +1,5 @@
 {
-  "name": "@swc/anyformat-font",
+  "name": "@swc/anyfiles-font",
   "version": "0.2.2",
   "description": "High-performance font processing for Node.js",
   "license": "Apache-2.0",
@@ -17,7 +17,7 @@
     "binding.d.ts"
   ],
   "napi": {
-    "binaryName": "anyformat-font",
+    "binaryName": "anyfiles-font",
     "targets": [
       "x86_64-apple-darwin",
       "aarch64-apple-darwin",
@@ -47,7 +47,7 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@swc/anyformat-utils": "workspace:*"
+    "@swc/anyfiles-utils": "workspace:*"
   },
   "devDependencies": {
     "@emnapi/core": "catalog:",

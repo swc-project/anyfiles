@@ -1,4 +1,4 @@
-"""anyformat-image against imagehash and Pillow.
+"""anyfiles-image against imagehash and Pillow.
 
 The results go to apps/docs/docs/guide/python/migrate-from-imagehash.mdx and
 to bindings/python/image/README.md.
@@ -13,8 +13,8 @@ from pathlib import Path
 import imagehash
 from PIL import Image
 
-import anyformat_image
-from anyformat_image import HashSpec, RawImage
+import anyfiles_image
+from anyfiles_image import HashSpec, RawImage
 from measure import input_path, measure, report, versions
 
 FILES = {
@@ -38,9 +38,9 @@ def all_imagehash(path: Path) -> list[imagehash.ImageHash]:
     return [fn(image) for _, fn in HASHES]
 
 
-def all_anyformat(path: Path) -> list[anyformat_image.ImageHash]:
+def all_anyfiles(path: Path) -> list[anyfiles_image.ImageHash]:
     specs = [HashSpec(name) for name, _ in HASHES]
-    return anyformat_image.hash_image(path.read_bytes(), hashes=specs)
+    return anyfiles_image.hash_image(path.read_bytes(), hashes=specs)
 
 
 def decode_pillow(path: Path) -> Image.Image:
@@ -50,7 +50,7 @@ def decode_pillow(path: Path) -> Image.Image:
 
 
 def main() -> None:
-    versions("anyformat-image", "imagehash", "pillow", "numpy", "scipy", "pywavelets")
+    versions("anyfiles-image", "imagehash", "pillow", "numpy", "scipy", "pywavelets")
     for kind, path in FILES.items():
         # `measure` calls the lambdas before the next iteration, so they can use `path`.
         data = path.read_bytes()
@@ -59,15 +59,15 @@ def main() -> None:
             measure(
                 {
                     "phash, imagehash": lambda: imagehash.phash(Image.open(path)),
-                    "phash, anyformat-image": lambda: anyformat_image.hash_image(path.read_bytes(), algorithm="phash"),
+                    "phash, anyfiles-image": lambda: anyfiles_image.hash_image(path.read_bytes(), algorithm="phash"),
                     "colorhash, imagehash": lambda: imagehash.colorhash(Image.open(path)),
-                    "colorhash, anyformat-image": lambda: anyformat_image.hash_image(
+                    "colorhash, anyfiles-image": lambda: anyfiles_image.hash_image(
                         path.read_bytes(), algorithm="colorhash"
                     ),
                     "5 hashes, imagehash, one Image.open": lambda: all_imagehash(path),
-                    "5 hashes, anyformat-image, hashes": lambda: all_anyformat(path),
+                    "5 hashes, anyfiles-image, hashes": lambda: all_anyfiles(path),
                     "decode, Pillow": lambda: decode_pillow(path),
-                    "decode, anyformat-image": lambda: anyformat_image.decode(data),
+                    "decode, anyfiles-image": lambda: anyfiles_image.decode(data),
                 }
             ),
         )
@@ -80,7 +80,7 @@ def main() -> None:
         measure(
             {
                 "imagehash": lambda: imagehash.phash(image),
-                "hash_image": lambda: anyformat_image.hash_image(raw, algorithm="phash"),
+                "hash_image": lambda: anyfiles_image.hash_image(raw, algorithm="phash"),
             }
         ),
     )
@@ -89,15 +89,15 @@ def main() -> None:
     def imagehash_phash(path: Path) -> imagehash.ImageHash:
         return imagehash.phash(Image.open(path))
 
-    def anyformat_phash(path: Path) -> anyformat_image.ImageHash:
-        return anyformat_image.hash_image(path.read_bytes(), algorithm="phash")
+    def anyfiles_phash(path: Path) -> anyfiles_image.ImageHash:
+        return anyfiles_image.hash_image(path.read_bytes(), algorithm="phash")
 
     cases = {}
     with ThreadPoolExecutor(THREADS) as pool:
         for kind, path in FILES.items():
             paths = [path] * COPIES
             cases[f"{kind}, imagehash"] = lambda paths=paths: list(pool.map(imagehash_phash, paths))
-            cases[f"{kind}, anyformat-image"] = lambda paths=paths: list(pool.map(anyformat_phash, paths))
+            cases[f"{kind}, anyfiles-image"] = lambda paths=paths: list(pool.map(anyfiles_phash, paths))
         report(f"phash of {COPIES} copies, {THREADS} threads", measure(cases))
 
 

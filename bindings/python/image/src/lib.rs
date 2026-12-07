@@ -1,25 +1,25 @@
-//! Python binding for `anyformat_image`.
+//! Python binding for `anyfiles_image`.
 
 use std::ffi::CStr;
 use std::io;
 use std::path::PathBuf;
 
-use anyformat::image::ImageFormat;
-use anyformat_image::compare::{
+use anyfiles::image::ImageFormat;
+use anyfiles_image::compare::{
     Algorithm, CompareImagesOptions, CompareImagesResult, DiffOutput, ImageInput,
 };
-use anyformat_image::hash::{
+use anyfiles_image::hash::{
     HashAlgorithm, HashOptions, ImageHash as CoreImageHash, MAX_BIN_BITS, MAX_HASH_IMAGE_SIZE,
     MAX_HASH_SIZE, Wavelet,
 };
-use anyformat_image::jpeg::{
+use anyfiles_image::jpeg::{
     JpegChromaSubsampling, JpegEncodeColorType, JpegEncodeOptions as CoreJpegEncodeOptions,
 };
-use anyformat_image::png::{
+use anyfiles_image::png::{
     PngCompression, PngDecodeOptions as CorePngDecodeOptions, PngEncodeColorType,
     PngEncodeOptions as CorePngEncodeOptions, PngFilter,
 };
-use anyformat_image::{
+use anyfiles_image::{
     CompareInput, FormatDetails, ImageError, ImageOutput, LoadedImage, Orientation, OutputImage,
     PixelFormat, ResizeFilter, ResizeFit,
 };
@@ -35,32 +35,32 @@ use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple, PyType};
 const ERROR_CLASSES: [(&str, &CStr, &CStr); 6] = [
     (
         "UnsupportedFormatError",
-        c"anyformat_image.UnsupportedFormatError",
+        c"anyfiles_image.UnsupportedFormatError",
         c"The format is unknown, has no implementation of the operation, or is not allowed.",
     ),
     (
         "ImageDecodeError",
-        c"anyformat_image.ImageDecodeError",
+        c"anyfiles_image.ImageDecodeError",
         c"The data is not a valid file of its format.",
     ),
     (
         "ImageEncodeError",
-        c"anyformat_image.ImageEncodeError",
+        c"anyfiles_image.ImageEncodeError",
         c"The encoder cannot encode the image with the options.",
     ),
     (
         "ImageLimitError",
-        c"anyformat_image.ImageLimitError",
+        c"anyfiles_image.ImageLimitError",
         c"The image has more pixels than `max_pixels` allows.",
     ),
     (
         "InvalidImageError",
-        c"anyformat_image.InvalidImageError",
+        c"anyfiles_image.InvalidImageError",
         c"The dimensions or the pixel data of a raw image are not valid.",
     ),
     (
         "ImageSizeMismatchError",
-        c"anyformat_image.ImageSizeMismatchError",
+        c"anyfiles_image.ImageSizeMismatchError",
         c"The two images have different dimensions.",
     ),
 ];
@@ -155,7 +155,7 @@ fn invalid_image(py: Python<'_>, message: String) -> PyErr {
 }
 
 /// A format identified by `detect`.
-#[pyclass(frozen, eq, hash, get_all, module = "anyformat_image")]
+#[pyclass(frozen, eq, hash, get_all, module = "anyfiles_image")]
 #[derive(PartialEq, Eq, Hash)]
 struct DetectedFormat {
     /// The stable lowercase identifier of the format, for example `"png"`.
@@ -180,7 +180,7 @@ impl DetectedFormat {
 #[pyfunction]
 fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = bytes_of(data)?;
-    Ok(anyformat::image::detect(data.as_bytes()).map(detected_format))
+    Ok(anyfiles::image::detect(data.as_bytes()).map(detected_format))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -206,7 +206,7 @@ fn detected_format(format: ImageFormat) -> DetectedFormat {
 #[pyfunction]
 fn detect_prefix_len(data: &Bound<'_, PyAny>) -> PyResult<usize> {
     let data = bytes_of(data)?;
-    Ok(anyformat::image::detect_prefix_len(data.as_bytes()))
+    Ok(anyfiles::image::detect_prefix_len(data.as_bytes()))
 }
 
 /// Identifies the image format of the file at `path`. Reads only the leading
@@ -218,7 +218,7 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let file: PathBuf = path.extract()?;
     let format = path
         .py()
-        .detach(|| anyformat::image::detect_file(&file))
+        .detach(|| anyfiles::image::detect_file(&file))
         .map_err(|error| io_error(error, path))?;
     Ok(format.map(detected_format))
 }
@@ -232,10 +232,10 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = read_stream_prefix(
         f,
-        anyformat::image::detect_prefix_len,
+        anyfiles::image::detect_prefix_len,
         "read a prefix of detect_prefix_len(data) bytes and call detect",
     )?;
-    Ok(anyformat::image::detect(&data).map(detected_format))
+    Ok(anyfiles::image::detect(&data).map(detected_format))
 }
 
 // ---------------------------------------------------------------------------
@@ -439,13 +439,13 @@ fn dimension(name: &str, value: &Bound<'_, PyAny>) -> PyResult<u32> {
     };
     u32::try_from(value)
         .ok()
-        .filter(|value| (1..=anyformat_image::MAX_DIMENSION).contains(value))
+        .filter(|value| (1..=anyfiles_image::MAX_DIMENSION).contains(value))
         .ok_or_else(|| {
             invalid_image(
                 py,
                 format!(
                     "{name} must be an integer from 1 to {}, not {value}",
-                    anyformat_image::MAX_DIMENSION
+                    anyfiles_image::MAX_DIMENSION
                 ),
             )
         })
@@ -456,7 +456,7 @@ fn dimension(name: &str, value: &Bound<'_, PyAny>) -> PyResult<u32> {
 // ---------------------------------------------------------------------------
 
 /// The operations that are available for a format.
-#[pyclass(frozen, eq, get_all, module = "anyformat_image")]
+#[pyclass(frozen, eq, get_all, module = "anyfiles_image")]
 #[derive(PartialEq, Eq)]
 struct FormatSupport {
     /// The format.
@@ -493,7 +493,7 @@ fn py_bool(value: bool) -> &'static str {
 /// "rgba8" is 8-bit RGBA, non-premultiplied, row-major, with no padding
 /// between rows. The constructor copies `data` unless it is `bytes`, and
 /// checks that it has `width * height * 4` bytes.
-#[pyclass(frozen, subclass, module = "anyformat_image")]
+#[pyclass(frozen, subclass, module = "anyfiles_image")]
 struct RawImage {
     width: u32,
     height: u32,
@@ -504,12 +504,12 @@ struct RawImage {
 /// Copies a raw image of the family crate to a new `RawImage` object. The
 /// image is dropped after its copy.
 #[inline(never)]
-fn raw_image_py(py: Python<'_>, image: anyformat_image::RawImage) -> PyResult<Py<RawImage>> {
+fn raw_image_py(py: Python<'_>, image: anyfiles_image::RawImage) -> PyResult<Py<RawImage>> {
     Py::new(py, RawImage::from_core(py, image))
 }
 
 impl RawImage {
-    fn from_core(py: Python<'_>, image: anyformat_image::RawImage) -> Self {
+    fn from_core(py: Python<'_>, image: anyfiles_image::RawImage) -> Self {
         Self {
             width: image.width(),
             height: image.height(),
@@ -518,8 +518,8 @@ impl RawImage {
         }
     }
 
-    fn image<'a>(&self, data: &'a [u8]) -> anyformat_image::RawImageRef<'a> {
-        match anyformat_image::RawImageRef::new(self.width, self.height, self.pixel_format, data) {
+    fn image<'a>(&self, data: &'a [u8]) -> anyfiles_image::RawImageRef<'a> {
+        match anyfiles_image::RawImageRef::new(self.width, self.height, self.pixel_format, data) {
             Ok(image) => image,
             // `unreachable!` does not format the error, so that the module
             // does not need the `Debug` implementation of `ImageError`.
@@ -547,7 +547,7 @@ impl RawImage {
             .transpose()?
             .unwrap_or_default();
         let data = bytes_of(data)?;
-        anyformat_image::RawImageRef::new(width, height, pixel_format, data.as_bytes())
+        anyfiles_image::RawImageRef::new(width, height, pixel_format, data.as_bytes())
             .map_err(|error| to_py_err(py, error))?;
         Ok(Self {
             width,
@@ -592,7 +592,7 @@ impl RawImage {
 }
 
 /// The header and the metadata of an encoded image.
-#[pyclass(frozen, subclass, get_all, module = "anyformat_image")]
+#[pyclass(frozen, subclass, get_all, module = "anyfiles_image")]
 struct ImageInfo {
     /// The format of the file.
     format: &'static str,
@@ -623,7 +623,7 @@ impl ImageInfo {
 }
 
 /// The info of a PNG file.
-#[pyclass(frozen, extends = ImageInfo, get_all, module = "anyformat_image")]
+#[pyclass(frozen, extends = ImageInfo, get_all, module = "anyfiles_image")]
 struct PngInfo {
     /// The bit depth of each sample: 1, 2, 4, 8, or 16.
     bit_depth: u8,
@@ -648,7 +648,7 @@ impl PngInfo {
 }
 
 /// The info of a JPEG file.
-#[pyclass(frozen, extends = ImageInfo, get_all, module = "anyformat_image")]
+#[pyclass(frozen, extends = ImageInfo, get_all, module = "anyfiles_image")]
 struct JpegInfo {
     /// The file uses progressive coding.
     progressive: bool,
@@ -669,7 +669,7 @@ impl JpegInfo {
     }
 }
 
-fn info_to_py(py: Python<'_>, info: anyformat_image::ImageInfo) -> PyResult<Py<PyAny>> {
+fn info_to_py(py: Python<'_>, info: anyfiles_image::ImageInfo) -> PyResult<Py<PyAny>> {
     let base = ImageInfo {
         format: info.format.as_str(),
         mime_type: info.format.mime_type(),
@@ -702,7 +702,7 @@ fn info_to_py(py: Python<'_>, info: anyformat_image::ImageInfo) -> PyResult<Py<P
 }
 
 /// A decoded image and the metadata of its file.
-#[pyclass(frozen, extends = RawImage, module = "anyformat_image")]
+#[pyclass(frozen, extends = RawImage, module = "anyfiles_image")]
 struct DecodedImage {
     info: Py<PyAny>,
 }
@@ -727,7 +727,7 @@ impl DecodedImage {
 }
 
 /// Decode options for PNG files.
-#[pyclass(frozen, get_all, module = "anyformat_image")]
+#[pyclass(frozen, get_all, module = "anyfiles_image")]
 struct PngDecodeOptions {
     /// True: reject a bad CRC in IHDR, PLTE, or IDAT, and ignore an ancillary
     /// chunk with a bad CRC. False: use every chunk without a CRC check.
@@ -757,8 +757,8 @@ fn decode_options(
     orientation: Option<&str>,
     pixel_format: Option<&str>,
     png: Option<&PngDecodeOptions>,
-) -> PyResult<anyformat_image::DecodeOptions> {
-    let mut options = anyformat_image::DecodeOptions::default();
+) -> PyResult<anyfiles_image::DecodeOptions> {
+    let mut options = anyfiles_image::DecodeOptions::default();
     options.formats = parse_formats(formats)?;
     if let Some(max_pixels) = max_pixels {
         options.max_pixels = positive_int("max_pixels", max_pixels, u64::MAX)?;
@@ -788,9 +788,9 @@ fn decode_options(
 }
 
 /// Options of `decode`, for `compare_images`.
-#[pyclass(frozen, module = "anyformat_image")]
+#[pyclass(frozen, module = "anyfiles_image")]
 struct DecodeOptions {
-    options: anyformat_image::DecodeOptions,
+    options: anyfiles_image::DecodeOptions,
 }
 
 #[pymethods]
@@ -877,14 +877,14 @@ impl DecodeOptions {
 /// Returns the options of a `decode` argument, or the default options for
 /// None.
 #[inline(never)]
-fn decode_options_of(decode: Option<PyRef<'_, DecodeOptions>>) -> anyformat_image::DecodeOptions {
+fn decode_options_of(decode: Option<PyRef<'_, DecodeOptions>>) -> anyfiles_image::DecodeOptions {
     decode
         .map(|decode| decode.options.clone())
         .unwrap_or_default()
 }
 
 /// Encode options for PNG files.
-#[pyclass(frozen, module = "anyformat_image")]
+#[pyclass(frozen, module = "anyfiles_image")]
 struct PngEncodeOptions {
     options: CorePngEncodeOptions,
 }
@@ -973,7 +973,7 @@ impl PngEncodeOptions {
 }
 
 /// Encode options for JPEG files.
-#[pyclass(frozen, module = "anyformat_image")]
+#[pyclass(frozen, module = "anyfiles_image")]
 struct JpegEncodeOptions {
     options: CoreJpegEncodeOptions,
 }
@@ -1081,14 +1081,14 @@ impl JpegEncodeOptions {
     }
 }
 
-fn encode_options(options: &Bound<'_, PyAny>) -> PyResult<anyformat_image::EncodeOptions> {
+fn encode_options(options: &Bound<'_, PyAny>) -> PyResult<anyfiles_image::EncodeOptions> {
     if let Ok(png) = options.cast::<PngEncodeOptions>() {
-        return Ok(anyformat_image::EncodeOptions::Png(
+        return Ok(anyfiles_image::EncodeOptions::Png(
             png.get().options.clone(),
         ));
     }
     if let Ok(jpeg) = options.cast::<JpegEncodeOptions>() {
-        return Ok(anyformat_image::EncodeOptions::Jpeg(
+        return Ok(anyfiles_image::EncodeOptions::Jpeg(
             jpeg.get().options.clone(),
         ));
     }
@@ -1098,7 +1098,7 @@ fn encode_options(options: &Bound<'_, PyAny>) -> PyResult<anyformat_image::Encod
 }
 
 /// A rectangle in pixels.
-#[pyclass(frozen, eq, hash, get_all, module = "anyformat_image")]
+#[pyclass(frozen, eq, hash, get_all, module = "anyfiles_image")]
 #[derive(PartialEq, Eq, Hash)]
 struct Rect {
     x: u32,
@@ -1107,8 +1107,8 @@ struct Rect {
     height: u32,
 }
 
-impl From<anyformat_image::Rect> for Rect {
-    fn from(rect: anyformat_image::Rect) -> Self {
+impl From<anyfiles_image::Rect> for Rect {
+    fn from(rect: anyfiles_image::Rect) -> Self {
         Self {
             x: rect.x,
             y: rect.y,
@@ -1119,8 +1119,8 @@ impl From<anyformat_image::Rect> for Rect {
 }
 
 impl Rect {
-    fn to_core(&self) -> anyformat_image::Rect {
-        anyformat_image::Rect {
+    fn to_core(&self) -> anyfiles_image::Rect {
+        anyfiles_image::Rect {
             x: self.x,
             y: self.y,
             width: self.width,
@@ -1139,7 +1139,7 @@ impl Rect {
         width: &Bound<'_, PyAny>,
         height: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
-        let max = anyformat_image::MAX_DIMENSION;
+        let max = anyfiles_image::MAX_DIMENSION;
         Ok(Self {
             x: int_in_range("x", x, 0, max)?,
             y: int_in_range("y", y, 0, max)?,
@@ -1157,7 +1157,7 @@ impl Rect {
 }
 
 /// The result of `compare_images`.
-#[pyclass(frozen, get_all, module = "anyformat_image")]
+#[pyclass(frozen, get_all, module = "anyfiles_image")]
 struct CompareResult {
     /// The width of the images.
     width: u32,
@@ -1212,11 +1212,11 @@ impl CompareResult {
 
     fn new(
         py: Python<'_>,
-        result: anyformat_image::compare::CompareResult,
+        result: anyfiles_image::compare::CompareResult,
         diff_image: Option<Py<RawImage>>,
         diff_encoded: Option<Py<PyBytes>>,
-        decoded_a: Option<anyformat_image::RawImage>,
-        decoded_b: Option<anyformat_image::RawImage>,
+        decoded_a: Option<anyfiles_image::RawImage>,
+        decoded_b: Option<anyfiles_image::RawImage>,
     ) -> PyResult<Self> {
         Ok(Self {
             width: result.width,
@@ -1239,7 +1239,7 @@ impl CompareResult {
 }
 
 /// The result of `ssim`.
-#[pyclass(frozen, get_all, module = "anyformat_image")]
+#[pyclass(frozen, get_all, module = "anyfiles_image")]
 struct SsimResult {
     /// The mean SSIM, from -1 to 1. Images with identical luma give 1.
     ssim: f64,
@@ -1268,12 +1268,12 @@ fn read_image_info(
     data: &Bound<'_, PyAny>,
     formats: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
-    let mut options = anyformat_image::ReadInfoOptions::default();
+    let mut options = anyfiles_image::ReadInfoOptions::default();
     options.formats = parse_formats(formats)?;
     let data = bytes_of(data)?;
     let bytes = data.as_bytes();
     let info = py
-        .detach(|| anyformat_image::read_info(bytes, &options))
+        .detach(|| anyfiles_image::read_info(bytes, &options))
         .map_err(|error| to_py_err(py, error))?;
     info_to_py(py, info)
 }
@@ -1288,11 +1288,11 @@ fn read_image_info_file(
     path: &Bound<'_, PyAny>,
     formats: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
-    let mut options = anyformat_image::ReadInfoOptions::default();
+    let mut options = anyfiles_image::ReadInfoOptions::default();
     options.formats = parse_formats(formats)?;
     let file: PathBuf = path.extract()?;
     let info = py
-        .detach(|| anyformat_image::read_info_file(&file, &options))
+        .detach(|| anyfiles_image::read_info_file(&file, &options))
         .map_err(|error| io_error(error, path))?
         .map_err(|error| to_py_err(py, error))?;
     info_to_py(py, info)
@@ -1331,7 +1331,7 @@ fn decode(
     let data = bytes_of(data)?;
     let bytes = data.as_bytes();
     let decoded = py
-        .detach(|| anyformat_image::decode(bytes, &options))
+        .detach(|| anyfiles_image::decode(bytes, &options))
         .map_err(|error| to_py_err(py, error))?;
     decoded_to_py(py, decoded)
 }
@@ -1341,7 +1341,7 @@ fn decode(
 #[inline(never)]
 fn decoded_to_py(
     py: Python<'_>,
-    decoded: anyformat_image::DecodedImage,
+    decoded: anyfiles_image::DecodedImage,
 ) -> PyResult<Py<DecodedImage>> {
     let info = info_to_py(py, decoded.info)?;
     let initializer = PyClassInitializer::from(RawImage::from_core(py, decoded.image))
@@ -1382,7 +1382,7 @@ fn decode_file(
     )?;
     let file: PathBuf = path.extract()?;
     let decoded = py
-        .detach(|| anyformat_image::decode_file(&file, &options))
+        .detach(|| anyfiles_image::decode_file(&file, &options))
         .map_err(|error| io_error(error, path))?
         .map_err(|error| to_py_err(py, error))?;
     decoded_to_py(py, decoded)
@@ -1399,7 +1399,7 @@ fn encode(
     let data = image.data.bind(py);
     let raw = image.image(data.as_bytes());
     let encoded = py
-        .detach(|| anyformat_image::encode(raw, &options))
+        .detach(|| anyfiles_image::encode(raw, &options))
         .map_err(|error| to_py_err(py, error))?;
     Ok(PyBytes::new(py, &encoded).unbind())
 }
@@ -1497,7 +1497,7 @@ fn compare_images(
     let a = Input::new(a)?;
     let b = Input::new(b)?;
 
-    let mut compare = anyformat_image::compare::CompareOptions::default();
+    let mut compare = anyfiles_image::compare::CompareOptions::default();
     if let Some(algorithm) = algorithm {
         compare.algorithm = parse_name("algorithm", algorithm, Algorithm::ALL, Algorithm::as_str)?;
     }
@@ -1536,7 +1536,7 @@ fn compare_images(
         return compare_with_raw_diff(py, a, b, &options);
     }
     let output = py
-        .detach(|| anyformat_image::compare::compare_images(a, b, &options))
+        .detach(|| anyfiles_image::compare::compare_images(a, b, &options))
         .map_err(|error| to_py_err(py, error))?;
     CompareResult::from_core(py, output)
 }
@@ -1560,7 +1560,7 @@ fn compare_with_raw_diff(
     let mut result = None;
     let data = PyBytes::new_with(py, image_a.data().len(), |output| {
         let compared = py.detach(|| {
-            anyformat_image::compare::compare(image_a, image_b, Some(output), &options.compare)
+            anyfiles_image::compare::compare(image_a, image_b, Some(output), &options.compare)
         });
         result = Some(compared.map_err(|error| to_py_err(py, error))?);
         Ok(())
@@ -1598,13 +1598,13 @@ fn ssim(
 ) -> PyResult<SsimResult> {
     let a = Input::new(a)?;
     let b = Input::new(b)?;
-    let mut options = anyformat_image::ssim::SsimOptions::default();
+    let mut options = anyfiles_image::ssim::SsimOptions::default();
     options.map = map.unwrap_or(false);
     options.decode = decode_options_of(decode);
 
     let (a, b) = (a.core(), b.core());
     let result = py
-        .detach(|| anyformat_image::ssim::ssim_images(a, b, &options))
+        .detach(|| anyfiles_image::ssim::ssim_images(a, b, &options))
         .map_err(|error| to_py_err(py, error))?;
     Ok(SsimResult {
         ssim: result.ssim,
@@ -1646,7 +1646,7 @@ fn with_loaded(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
     decode: Option<PyRef<'_, DecodeOptions>>,
-    f: &mut (dyn FnMut(anyformat_image::RawImageRef<'_>) -> Result<(), ImageError> + Send),
+    f: &mut (dyn FnMut(anyfiles_image::RawImageRef<'_>) -> Result<(), ImageError> + Send),
 ) -> PyResult<()> {
     let input = Input::new(image)?;
     let decode = decode_options_of(decode);
@@ -1665,7 +1665,7 @@ fn transform_image(
     decode: Option<PyRef<'_, DecodeOptions>>,
     output: ImageOutput,
     transform: &(
-         dyn Fn(anyformat_image::RawImageRef<'_>) -> Result<anyformat_image::RawImage, ImageError>
+         dyn Fn(anyfiles_image::RawImageRef<'_>) -> Result<anyfiles_image::RawImage, ImageError>
              + Sync
      ),
 ) -> PyResult<Py<PyAny>> {
@@ -1711,8 +1711,8 @@ fn resize(
     decode: Option<PyRef<'_, DecodeOptions>>,
     output: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
-    let max = anyformat_image::MAX_DIMENSION;
-    let mut options = anyformat_image::ResizeOptions::new(
+    let max = anyfiles_image::MAX_DIMENSION;
+    let mut options = anyfiles_image::ResizeOptions::new(
         width
             .map(|value| int_in_range("width", value, 1, max))
             .transpose()?,
@@ -1728,7 +1728,7 @@ fn resize(
     }
     let output = image_output(output)?;
     transform_image(py, image, decode, output, &|image| {
-        anyformat_image::resize(image, &options)
+        anyfiles_image::resize(image, &options)
     })
 }
 
@@ -1751,7 +1751,7 @@ fn crop(
     let rect = rect.to_core();
     let output = image_output(output)?;
     transform_image(py, image, decode, output, &|image| {
-        anyformat_image::crop(image, rect)
+        anyfiles_image::crop(image, rect)
     })
 }
 
@@ -1774,7 +1774,7 @@ fn alpha_bounds(
         .unwrap_or(255) as u8;
     let mut rect = None;
     with_loaded(py, image, decode, &mut |image| {
-        rect = anyformat_image::alpha_bounds(image, min_alpha);
+        rect = anyfiles_image::alpha_bounds(image, min_alpha);
         Ok(())
     })?;
     Ok(rect.map(Rect::from))
@@ -1822,7 +1822,7 @@ fn hash_options(
 }
 
 /// The algorithm and the options of one hash of `hash_image`.
-#[pyclass(frozen, module = "anyformat_image")]
+#[pyclass(frozen, module = "anyfiles_image")]
 struct HashSpec {
     options: HashOptions,
 }
@@ -1952,7 +1952,7 @@ impl HashSpec {
 }
 
 /// A perceptual hash: a matrix of bits.
-#[pyclass(frozen, module = "anyformat_image")]
+#[pyclass(frozen, module = "anyfiles_image")]
 struct ImageHash {
     hash: CoreImageHash,
 }
@@ -1984,7 +1984,7 @@ fn distance(py: Python<'_>, a: &HashOperand, b: &HashOperand) -> PyResult<u32> {
         (HashOperand::Hash(a), HashOperand::Hash(b)) => a.distance(b),
         (HashOperand::Hash(a), HashOperand::Hex(b)) => a.distance_to_hex(b),
         (HashOperand::Hex(a), HashOperand::Hash(b)) => b.distance_to_hex(a),
-        (HashOperand::Hex(a), HashOperand::Hex(b)) => anyformat_image::hash::hex_distance(a, b),
+        (HashOperand::Hex(a), HashOperand::Hex(b)) => anyfiles_image::hash::hex_distance(a, b),
     });
     result.map_err(|error| to_py_err(py, error))
 }
@@ -2206,7 +2206,7 @@ fn hash_image(
     }
     let mut results = Vec::new();
     with_loaded(py, image, decode, &mut |image| {
-        results = anyformat_image::hash::hash_image_many(image, &options)?;
+        results = anyfiles_image::hash::hash_image_many(image, &options)?;
         Ok(())
     })?;
     if hashes.is_none() {
@@ -2327,7 +2327,7 @@ fn read_prefix(f: &Bound<'_, PyAny>, prefix_len: impl Fn(&[u8]) -> usize) -> PyR
 }
 
 #[pymodule(name = "_native")]
-fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn anyfiles_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add_class::<DetectedFormat>()?;
     m.add_class::<FormatSupport>()?;
@@ -2357,7 +2357,7 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let support = ImageFormat::ALL
         .iter()
         .map(|&format| {
-            let support = anyformat_image::format_support(format);
+            let support = anyfiles_image::format_support(format);
             Py::new(
                 py,
                 FormatSupport {
@@ -2371,7 +2371,7 @@ fn anyformat_image_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
         })
         .collect::<PyResult<Vec<_>>>()?;
     m.add("FORMAT_SUPPORT", PyTuple::new(py, support)?)?;
-    m.add("DEFAULT_MAX_PIXELS", anyformat_image::DEFAULT_MAX_PIXELS)?;
+    m.add("DEFAULT_MAX_PIXELS", anyfiles_image::DEFAULT_MAX_PIXELS)?;
 
     m.add_function(wrap_pyfunction!(detect, m)?)?;
     m.add_function(wrap_pyfunction!(detect_file, m)?)?;

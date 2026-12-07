@@ -1,9 +1,9 @@
 {
-  "name": "@swc/anyformat-office-python",
+  "name": "@swc/anyfiles-office-python",
   "private": true,
-  "description": "Turborepo tasks for the anyformat-office Python package. Not published to npm.",
+  "description": "Turborepo tasks for the anyfiles-office Python package. Not published to npm.",
   "scripts": {
     "build": "uv build --wheel --out-dir dist",
-    "test": "uv run --locked --package anyformat-office --group dev pytest tests"
+    "test": "uv run --locked --package anyfiles-office --group dev pytest tests"
   }
 }

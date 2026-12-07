@@ -38,7 +38,7 @@ const SAMPLES = [
   new Uint8Array(),
 ]
 
-const dir = mkdtempSync(join(tmpdir(), 'anyformat-pdf-'))
+const dir = mkdtempSync(join(tmpdir(), 'anyfiles-pdf-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 // Runs `fn` with `directory` as the working directory of the process.

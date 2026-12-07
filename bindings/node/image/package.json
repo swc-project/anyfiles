@@ -1,5 +1,5 @@
 {
-  "name": "@swc/anyformat-image",
+  "name": "@swc/anyfiles-image",
   "version": "0.2.2",
   "description": "High-performance image processing for Node.js",
   "license": "Apache-2.0",
@@ -18,7 +18,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "napi": {
-    "binaryName": "anyformat-image",
+    "binaryName": "anyfiles-image",
     "targets": [
       "x86_64-apple-darwin",
       "aarch64-apple-darwin",
@@ -48,7 +48,7 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@swc/anyformat-utils": "workspace:*"
+    "@swc/anyfiles-utils": "workspace:*"
   },
   "devDependencies": {
     "@emnapi/core": "catalog:",

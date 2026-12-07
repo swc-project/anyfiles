@@ -12,10 +12,10 @@ threads. It also opens encrypted files. For these tasks, it replaces the page
 operations of pdf-lib in Node.js and of pypdf in Python. See
 [Page functions](#page-functions).
 
-| Language | Package              | Module               |
-| -------- | -------------------- | -------------------- |
-| Node.js  | `@swc/anyformat-pdf` | `@swc/anyformat-pdf` |
-| Python   | `anyformat-pdf`      | `anyformat_pdf`      |
+| Language | Package             | Module              |
+| -------- | ------------------- | ------------------- |
+| Node.js  | `@swc/anyfiles-pdf` | `@swc/anyfiles-pdf` |
+| Python   | `anyfiles-pdf`      | `anyfiles_pdf`      |
 
 The PDF specification lets the `%PDF-M.m` header start anywhere in the first
 1024 bytes of a file. The detection functions (`isPdf`, `detectVersion`, and
@@ -35,7 +35,7 @@ function isPdfSync(data: Uint8Array): boolean
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { isPdf } from '@swc/anyformat-pdf'
+import { isPdf } from '@swc/anyfiles-pdf'
 
 await isPdf(await readFile('paper.pdf'))
 // => true
@@ -54,9 +54,9 @@ def is_pdf(data: bytes) -> bool
 ```python
 from pathlib import Path
 
-import anyformat_pdf
+import anyfiles_pdf
 
-anyformat_pdf.is_pdf(Path("paper.pdf").read_bytes())
+anyfiles_pdf.is_pdf(Path("paper.pdf").read_bytes())
 # => True
 ```
 
@@ -75,7 +75,7 @@ function detectVersionSync(data: Uint8Array): string | null
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { detectVersion } from '@swc/anyformat-pdf'
+import { detectVersion } from '@swc/anyfiles-pdf'
 
 await detectVersion(await readFile('paper.pdf'))
 // => '1.7'
@@ -94,9 +94,9 @@ def detect_version(data: bytes) -> str | None
 ```python
 from pathlib import Path
 
-import anyformat_pdf
+import anyfiles_pdf
 
-anyformat_pdf.detect_version(Path("paper.pdf").read_bytes())
+anyfiles_pdf.detect_version(Path("paper.pdf").read_bytes())
 # => '1.7'
 ```
 
@@ -116,7 +116,7 @@ function detectVersionFileSync(path: string | URL): string | null
 ```
 
 ```js
-import { detectVersionFile } from '@swc/anyformat-pdf'
+import { detectVersionFile } from '@swc/anyfiles-pdf'
 
 await detectVersionFile('paper.pdf')
 // => '1.7'
@@ -140,9 +140,9 @@ def detect_version_file(path: str | os.PathLike[str]) -> str | None
 ```
 
 ```python
-import anyformat_pdf
+import anyfiles_pdf
 
-anyformat_pdf.detect_version_file("paper.pdf")
+anyfiles_pdf.detect_version_file("paper.pdf")
 # => '1.7'
 ```
 
@@ -166,7 +166,7 @@ function isPdfStream(
 
 ```js
 import { createReadStream } from 'node:fs'
-import { isPdfStream } from '@swc/anyformat-pdf'
+import { isPdfStream } from '@swc/anyfiles-pdf'
 
 const { result, stream } = await isPdfStream(createReadStream('paper.pdf'))
 // result => true
@@ -187,10 +187,10 @@ def is_pdf_stream(f: BinaryIO) -> bool
 ```
 
 ```python
-import anyformat_pdf
+import anyfiles_pdf
 
 with open("paper.pdf", "rb") as f:
-    anyformat_pdf.is_pdf_stream(f)
+    anyfiles_pdf.is_pdf_stream(f)
     # => True
     # f.tell() is the same as before the call.
 ```
@@ -290,7 +290,7 @@ the file functions also apply to paths.
   without a copy. The package uses the stable ABI of Python 3.10, which has
   no buffer API, so each other buffer object (`bytearray`, `memoryview`,
   `mmap`, a NumPy array) is copied once for each call, before the GIL is
-  released. The other anyformat packages do the same.
+  released. The other anyfiles packages do the same.
 - The peak memory of a call is about the size of its inputs plus the size of
   its outputs. `splitPdf` returns all of its outputs at the same time.
 - The functions cannot be cancelled. The work of a call is linear in the
@@ -329,7 +329,7 @@ copy pages to a new page list:
   `Buffer` type, so a TypeScript project needs `@types/node`.
 - `PdfError` and `PdfFileError` describe the errors, and `PdfErrorCode` lists
   their codes. The package exports no error class: check `code`.
-- In Python, `anyformat_pdf` exports the type aliases `PdfSource`,
+- In Python, `anyfiles_pdf` exports the type aliases `PdfSource`,
   `PageSelection`, `PageSelectionItem`, and `PdfPassword`. Annotate a list
   that mixes indices and slices as `list[PageSelectionItem]`, because a type
   checker infers `list[object]` for it.
@@ -405,7 +405,7 @@ interface ReadPdfInfoOptions {
 ```
 
 ```js
-import { readPdfInfo } from '@swc/anyformat-pdf'
+import { readPdfInfo } from '@swc/anyfiles-pdf'
 
 const info = await readPdfInfo('paper.pdf')
 info.pageCount // => 12
@@ -420,9 +420,9 @@ def read_pdf_info(data: PdfSource, *, password: PdfPassword | None = None) -> Pd
 ```
 
 ```python
-import anyformat_pdf
+import anyfiles_pdf
 
-info = anyformat_pdf.read_pdf_info("paper.pdf")
+info = anyfiles_pdf.read_pdf_info("paper.pdf")
 info.page_count  # => 12
 info.pages[0].width  # => 612.0
 info.pages[0].rotation  # => 0
@@ -497,7 +497,7 @@ interface SelectPagesOptions {
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { selectPages } from '@swc/anyformat-pdf'
+import { selectPages } from '@swc/anyfiles-pdf'
 
 // Pages 1 to 3 and the last page.
 await writeFile('out.pdf', await selectPages('in.pdf', [{ start: 0, end: 3 }, -1]))
@@ -524,12 +524,12 @@ def select_pages(
 ```python
 from pathlib import Path
 
-import anyformat_pdf
+import anyfiles_pdf
 
 # Pages 1 to 3 and the last page.
-Path("out.pdf").write_bytes(anyformat_pdf.select_pages("in.pdf", [slice(0, 3), -1]))
+Path("out.pdf").write_bytes(anyfiles_pdf.select_pages("in.pdf", [slice(0, 3), -1]))
 # All pages in reverse order.
-reversed_pdf = anyformat_pdf.select_pages("in.pdf", slice(None, None, -1))
+reversed_pdf = anyfiles_pdf.select_pages("in.pdf", slice(None, None, -1))
 ```
 
 ## `removePages`
@@ -553,7 +553,7 @@ interface RemovePagesOptions {
 ```
 
 ```js
-import { removePages } from '@swc/anyformat-pdf'
+import { removePages } from '@swc/anyfiles-pdf'
 
 // Remove the last page.
 const out = await removePages(data, -1)
@@ -574,7 +574,7 @@ def remove_pages(
 
 ```python
 # Remove the last page.
-out = anyformat_pdf.remove_pages(data, -1)
+out = anyfiles_pdf.remove_pages(data, -1)
 ```
 
 ## `mergePdfs`
@@ -614,7 +614,7 @@ interface MergePdfsOptions {
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { mergePdfs } from '@swc/anyformat-pdf'
+import { mergePdfs } from '@swc/anyfiles-pdf'
 
 await writeFile('merged.pdf', await mergePdfs(['a.pdf', 'b.pdf']))
 
@@ -660,13 +660,13 @@ class PdfPart:
 ```python
 from pathlib import Path
 
-import anyformat_pdf
-from anyformat_pdf import PdfPart
+import anyfiles_pdf
+from anyfiles_pdf import PdfPart
 
-Path("merged.pdf").write_bytes(anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
+Path("merged.pdf").write_bytes(anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
 
 # Insert a file after page 2 of a document, and keep the document's data.
-out = anyformat_pdf.merge_pdfs(
+out = anyfiles_pdf.merge_pdfs(
     [PdfPart(doc, pages=slice(0, 2)), insert, PdfPart(doc, pages=slice(2, None))],
     base=0,
 )
@@ -724,7 +724,7 @@ const out = await mergePdfs([{ data, pages: [] }, other, { data, pages: [3, 1] }
 ```
 
 ```python
-out = anyformat_pdf.merge_pdfs([PdfPart(data, pages=[]), other, PdfPart(data, pages=[3, 1])], base=0)
+out = anyfiles_pdf.merge_pdfs([PdfPart(data, pages=[]), other, PdfPart(data, pages=[3, 1])], base=0)
 ```
 
 ### Repeated sources
@@ -780,7 +780,7 @@ interface SplitPdfOptions {
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { splitPdf } from '@swc/anyformat-pdf'
+import { splitPdf } from '@swc/anyfiles-pdf'
 
 const files = await splitPdf('in.pdf')
 await Promise.all(files.map((f, i) => writeFile(`page-${i + 1}.pdf`, f)))
@@ -810,13 +810,13 @@ def split_pdf(
 ```python
 from pathlib import Path
 
-import anyformat_pdf
+import anyfiles_pdf
 
-for i, f in enumerate(anyformat_pdf.split_pdf("in.pdf")):
+for i, f in enumerate(anyfiles_pdf.split_pdf("in.pdf")):
     Path(f"page-{i + 1}.pdf").write_bytes(f)
 
 # Pages 1 to 3, and pages 4 and 6.
-first, second = anyformat_pdf.split_pdf("in.pdf", ranges=[slice(0, 3), [3, 5]])
+first, second = anyfiles_pdf.split_pdf("in.pdf", ranges=[slice(0, 3), [3, 5]])
 ```
 
 ### Split options
@@ -874,7 +874,7 @@ interface RotatePagesOptions {
 ```
 
 ```js
-import { readPdfInfo, rotatePages } from '@swc/anyformat-pdf'
+import { readPdfInfo, rotatePages } from '@swc/anyfiles-pdf'
 
 // Rotate the landscape pages to portrait.
 const info = await readPdfInfo(data)
@@ -907,15 +907,15 @@ def rotate_pages(
 ```
 
 ```python
-import anyformat_pdf
+import anyfiles_pdf
 
 # Rotate the landscape pages to portrait.
-info = anyformat_pdf.read_pdf_info(data)
+info = anyfiles_pdf.read_pdf_info(data)
 landscape = [i for i, p in enumerate(info.pages) if p.width > p.height]
-out = anyformat_pdf.rotate_pages(data, 90, pages=landscape)
+out = anyfiles_pdf.rotate_pages(data, 90, pages=landscape)
 
 # Rotate pages by different angles in one pass (a document with 10 pages).
-out2 = anyformat_pdf.rotate_pages(data, {0: 90, 3: 180, -1: -90})
+out2 = anyfiles_pdf.rotate_pages(data, {0: 90, 3: 180, -1: -90})
 ```
 
 An angle can be any object with `__index__`. A key of a mapping must have
@@ -959,7 +959,7 @@ interface ParsePageRangesOptions {
 ```
 
 ```js
-import { parsePageRanges, readPdfInfo, selectPages } from '@swc/anyformat-pdf'
+import { parsePageRanges, readPdfInfo, selectPages } from '@swc/anyfiles-pdf'
 
 parsePageRanges('1-3, 5, 8-')
 // => [{ start: 0, end: 3 }, 4, { start: 7 }]
@@ -978,13 +978,13 @@ def parse_page_ranges(text: str, *, page_count: None = None) -> list[int | slice
 ```
 
 ```python
-import anyformat_pdf
+import anyfiles_pdf
 
-anyformat_pdf.parse_page_ranges("1-3, 5, 8-")
+anyfiles_pdf.parse_page_ranges("1-3, 5, 8-")
 # => [slice(0, 3, None), 4, slice(7, None, None)]
 
-n = anyformat_pdf.read_pdf_info(data).page_count
-out = anyformat_pdf.select_pages(data, anyformat_pdf.parse_page_ranges("1-10, x3-4, 15-z", page_count=n))
+n = anyfiles_pdf.read_pdf_info(data).page_count
+out = anyfiles_pdf.select_pages(data, anyfiles_pdf.parse_page_ranges("1-10, x3-4, 15-z", page_count=n))
 ```
 
 `pageCount` (Python: `page_count`) is the page count of the document, an
@@ -1283,10 +1283,10 @@ const out = await removePages(data, 0, { password })
 ```python
 password = None
 try:
-    anyformat_pdf.read_pdf_info(data)
-except anyformat_pdf.PdfPasswordError:
+    anyfiles_pdf.read_pdf_info(data)
+except anyfiles_pdf.PdfPasswordError:
     password = ask()
-out = anyformat_pdf.remove_pages(data, 0, password=password)
+out = anyfiles_pdf.remove_pages(data, 0, password=password)
 ```
 
 To write a decrypted copy of a whole file, select all pages:
@@ -1296,7 +1296,7 @@ const out = await selectPages(data, {}, { password })
 ```
 
 ```python
-out = anyformat_pdf.select_pages(data, slice(None), password=password)
+out = anyfiles_pdf.select_pages(data, slice(None), password=password)
 ```
 
 ## Damaged files
@@ -1384,7 +1384,7 @@ const out = await mergePdfs([cover, doc], { base: 1 })
 ```
 
 ```python
-out = anyformat_pdf.merge_pdfs([cover, doc], base=1)
+out = anyfiles_pdf.merge_pdfs([cover, doc], base=1)
 ```
 
 ### Apply a page range in qpdf syntax without the page count
@@ -1394,13 +1394,13 @@ const odd = await selectPages(data, parsePageRanges('1-z:odd'))
 ```
 
 ```python
-odd = anyformat_pdf.select_pages(data, anyformat_pdf.parse_page_ranges("1-z:odd"))
+odd = anyfiles_pdf.select_pages(data, anyfiles_pdf.parse_page_ranges("1-z:odd"))
 ```
 
 ### Collate the front and back scans of a duplex document
 
 ```ts
-import { mergePdfs, readPdfInfo, type PdfPart } from '@swc/anyformat-pdf'
+import { mergePdfs, readPdfInfo, type PdfPart } from '@swc/anyfiles-pdf'
 
 const n = (await readPdfInfo(front)).pageCount
 const parts: PdfPart[] = []
@@ -1411,13 +1411,13 @@ const out = await mergePdfs(parts)
 ```
 
 ```python
-from anyformat_pdf import PdfPart
+from anyfiles_pdf import PdfPart
 
-n = anyformat_pdf.read_pdf_info(front).page_count
+n = anyfiles_pdf.read_pdf_info(front).page_count
 parts: list[PdfPart] = []
 for i in range(n):
     parts += [PdfPart(front, pages=i), PdfPart(back, pages=n - 1 - i)]
-out = anyformat_pdf.merge_pdfs(parts)
+out = anyfiles_pdf.merge_pdfs(parts)
 ```
 
 ### Merge with a bookmark for each file
@@ -1431,7 +1431,7 @@ const out = await mergePdfs(files.map((path) => ({ data: path, outline: basename
 ```python
 from pathlib import Path
 
-out = anyformat_pdf.merge_pdfs([PdfPart(p, outline=Path(p).stem) for p in paths])
+out = anyfiles_pdf.merge_pdfs([PdfPart(p, outline=Path(p).stem) for p in paths])
 ```
 
 ## Migration guides

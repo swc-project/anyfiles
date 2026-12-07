@@ -5,7 +5,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 Python programs often calculate the structural similarity (SSIM) of two
 images with
 [`skimage.metrics.structural_similarity`](https://scikit-image.org/docs/stable/api/skimage.metrics.html#skimage.metrics.structural_similarity)
-of scikit-image. `ssim` of `anyformat-image` calculates the same metric:
+of scikit-image. `ssim` of `anyfiles-image` calculates the same metric:
 
 - Its score is the score of `structural_similarity` with these settings, on
   the luma of the two images, within 1e-6:
@@ -36,7 +36,7 @@ API. To migrate from ssim.js in Node.js, read
 Install the package:
 
 ```sh
-pip install anyformat-image
+pip install anyfiles-image
 ```
 
 ## Compare two PNG files
@@ -55,14 +55,14 @@ score = structural_similarity(a, b)
 assert score >= 0.98, score
 ```
 
-With `anyformat-image`:
+With `anyfiles-image`:
 
 ```python
 from pathlib import Path
 
-import anyformat_image
+import anyfiles_image
 
-result = anyformat_image.ssim(
+result = anyfiles_image.ssim(
     Path("expected.png").read_bytes(),
     Path("actual.png").read_bytes(),
 )
@@ -82,7 +82,7 @@ Convert an array to an opaque RGBA image first:
 ```python
 import numpy as np
 
-from anyformat_image import RawImage, ssim
+from anyfiles_image import RawImage, ssim
 
 
 def to_raw(pixels: np.ndarray) -> RawImage:
@@ -153,7 +153,7 @@ Do these steps:
 
 ## API mapping
 
-| scikit-image                                          | `anyformat-image`                                                            |
+| scikit-image                                          | `anyfiles-image`                                                            |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `structural_similarity(a, b, ...)`                    | `ssim(a, b).ssim`                                                            |
 | `structural_similarity(..., full=True)`               | `ssim(a, b, map=True)`; see [The map](#the-map)                              |
@@ -213,13 +213,13 @@ values = np.frombuffer(m.data, dtype=np.uint8).reshape(m.height, m.width, 4)[...
 The map is a valid input of `encode`, so you can write it to a PNG file:
 
 ```python
-Path("ssim-map.png").write_bytes(anyformat_image.encode(m, anyformat_image.PngEncodeOptions()))
+Path("ssim-map.png").write_bytes(anyfiles_image.encode(m, anyfiles_image.PngEncodeOptions()))
 ```
 
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, `anyformat-image` 0.2.2, scikit-image 0.26.0,
+threads) with Python 3.12, `anyfiles-image` 0.2.2, scikit-image 0.26.0,
 NumPy 2.5.5, SciPy 1.18.1, and Pillow 13.0.0. The inputs were the
 1920 × 1080 photograph of [Settings](#settings) and its copy at JPEG quality
 30. Each value is the median of five runs of the median time of one call.
@@ -229,23 +229,23 @@ in the repository.
 
 <BenchmarkBars
   title="Time to calculate the SSIM of two 1920 × 1080 images"
-  legend={{ highlight: 'anyformat-image', other: 'scikit-image and Pillow' }}
+  legend={{ highlight: 'anyfiles-image', other: 'scikit-image and Pillow' }}
   groups={[
     {
       label: 'Gray uint8 arrays',
       bars: [
         { label: 'scikit-image, defaults', value: 101 },
         { label: 'scikit-image, ssim settings', value: 130 },
-        { label: 'anyformat-image, with to_raw', value: 18.9, highlight: true },
-        { label: 'anyformat-image, with to_raw, one thread', value: 44.0, highlight: true },
+        { label: 'anyfiles-image, with to_raw', value: 18.9, highlight: true },
+        { label: 'anyfiles-image, with to_raw, one thread', value: 44.0, highlight: true },
       ],
     },
     {
       label: 'Decoded RGBA images',
       bars: [
         { label: 'scikit-image, ssim settings, on the luma', value: 165 },
-        { label: 'anyformat-image', value: 4.7, highlight: true },
-        { label: 'anyformat-image, one thread', value: 30.4, highlight: true },
+        { label: 'anyfiles-image', value: 4.7, highlight: true },
+        { label: 'anyfiles-image, one thread', value: 30.4, highlight: true },
       ],
     },
     {
@@ -253,8 +253,8 @@ in the repository.
       bars: [
         { label: 'Pillow convert("L"), scikit-image, defaults', value: 176 },
         { label: 'Pillow convert("L"), scikit-image, ssim settings', value: 204 },
-        { label: 'anyformat-image', value: 20.2, highlight: true },
-        { label: 'anyformat-image, one thread', value: 57.1, highlight: true },
+        { label: 'anyfiles-image', value: 20.2, highlight: true },
+        { label: 'anyfiles-image, one thread', value: 57.1, highlight: true },
       ],
     },
   ]}

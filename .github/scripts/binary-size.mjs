@@ -28,7 +28,7 @@ import { join, relative, sep } from 'node:path'
 
 // The first line of the report. The workflow finds its earlier comment on a
 // pull request by this text.
-const MARKER = '<!-- anyformat-binary-size -->'
+const MARKER = '<!-- anyfiles-binary-size -->'
 
 // The WebAssembly target of the Node.js packages. napi-rs publishes its module
 // in the `<package>-wasm32-wasi` package.

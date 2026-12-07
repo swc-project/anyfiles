@@ -1,6 +1,6 @@
 # Development
 
-anyformat is a [Turborepo](https://turborepo.dev) monorepo on a pnpm workspace.
+anyfiles is a [Turborepo](https://turborepo.dev) monorepo on a pnpm workspace.
 The Rust crates are one Cargo workspace, and the Python packages are one uv
 workspace.
 
@@ -10,11 +10,11 @@ workspace.
 apps/
   docs/               This documentation site (Rspress)
 crates/
-  anyformat/          Format detection of every family
-  anyformat_<family>/ One crate per format family, for processing
+  anyfiles/          Format detection of every family
+  anyfiles_<family>/ One crate per format family, for processing
 bindings/
-  node/<family>/      napi-rs binding, published as @swc/anyformat-<family>
-  python/<family>/    PyO3 binding, published as anyformat-<family>
+  node/<family>/      napi-rs binding, published as @swc/anyfiles-<family>
+  python/<family>/    PyO3 binding, published as anyfiles-<family>
 ```
 
 ## Requirements
@@ -43,7 +43,7 @@ pnpm build:debug   # debug builds of the Node.js bindings
 Use `turbo` filters to work on a subset:
 
 ```sh
-pnpm turbo run test --filter=@swc/anyformat-image          # one Node.js package
+pnpm turbo run test --filter=@swc/anyfiles-image          # one Node.js package
 pnpm turbo run test --filter='./bindings/python/*'          # all Python packages
 ```
 
@@ -58,13 +58,13 @@ NAPI_RS_FORCE_WASI=error pnpm --filter './bindings/node/*' run test
 
 ## Work on this site
 
-The site is the `@swc/anyformat-docs` package in `apps/docs`. It uses
+The site is the `@swc/anyfiles-docs` package in `apps/docs`. It uses
 [Rspress](https://rspress.rs). The pages are in `apps/docs/docs`.
 
 ```sh
-pnpm --filter @swc/anyformat-docs dev       # start a development server
-pnpm --filter @swc/anyformat-docs build     # build the site into apps/docs/dist
-pnpm --filter @swc/anyformat-docs preview   # serve the built site
+pnpm --filter @swc/anyfiles-docs dev       # start a development server
+pnpm --filter @swc/anyfiles-docs build     # build the site into apps/docs/dist
+pnpm --filter @swc/anyfiles-docs preview   # serve the built site
 ```
 
 When you change the API of a binding, update the page of its family in

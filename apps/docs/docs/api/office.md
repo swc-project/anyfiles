@@ -3,10 +3,10 @@
 The office document family identifies office document formats from the leading
 bytes of a file.
 
-| Language | Package                 | Module                  |
-| -------- | ----------------------- | ----------------------- |
-| Node.js  | `@swc/anyformat-office` | `@swc/anyformat-office` |
-| Python   | `anyformat-office`      | `anyformat_office`      |
+| Language | Package                | Module                 |
+| -------- | ---------------------- | ---------------------- |
+| Node.js  | `@swc/anyfiles-office` | `@swc/anyfiles-office` |
+| Python   | `anyfiles-office`      | `anyfiles_office`      |
 
 ## Supported formats
 
@@ -39,7 +39,7 @@ function detectSync(data: Uint8Array): DetectedFormat | null
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyformat-office'
+import { detect } from '@swc/anyfiles-office'
 
 await detect(await readFile('report.docx'))
 // => { format: 'docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
@@ -58,9 +58,9 @@ def detect(data: bytes) -> DetectedFormat | None
 ```python
 from pathlib import Path
 
-import anyformat_office
+import anyfiles_office
 
-anyformat_office.detect(Path("report.docx").read_bytes())
+anyfiles_office.detect(Path("report.docx").read_bytes())
 # => DetectedFormat(format='docx', mime_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
 ```
 
@@ -81,7 +81,7 @@ function detectFileSync(path: string | URL): DetectedFormat | null
 ```
 
 ```js
-import { detectFile } from '@swc/anyformat-office'
+import { detectFile } from '@swc/anyfiles-office'
 
 await detectFile('report.docx')
 // => { format: 'docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
@@ -104,9 +104,9 @@ def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_office
+import anyfiles_office
 
-anyformat_office.detect_file("report.docx")
+anyfiles_office.detect_file("report.docx")
 # => DetectedFormat(format='docx', mime_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
 ```
 
@@ -131,7 +131,7 @@ function detectStream(
 
 ```js
 import { createReadStream } from 'node:fs'
-import { detectStream } from '@swc/anyformat-office'
+import { detectStream } from '@swc/anyfiles-office'
 
 const { result, stream } = await detectStream(createReadStream('report.docx'))
 // result => { format: 'docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
@@ -152,10 +152,10 @@ def detect_stream(f: BinaryIO) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_office
+import anyfiles_office
 
 with open("report.docx", "rb") as f:
-    anyformat_office.detect_stream(f)
+    anyfiles_office.detect_stream(f)
     # => DetectedFormat(format='docx', mime_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
     # f.tell() is the same as before the call.
 ```
@@ -168,12 +168,12 @@ recorded position. When `f.seekable()` is false, the function raises
 
 ```python
 data = b""
-while len(data) < anyformat_office.detect_prefix_len(data):
-    chunk = f.read(anyformat_office.detect_prefix_len(data) - len(data))
+while len(data) < anyfiles_office.detect_prefix_len(data):
+    chunk = f.read(anyfiles_office.detect_prefix_len(data) - len(data))
     if not chunk:
         break
     data += chunk
-anyformat_office.detect(data)
+anyfiles_office.detect(data)
 ```
 
 ## `detectPrefixLenSync`
@@ -223,7 +223,7 @@ function supportedFormats(): string[]
 ```
 
 ```js
-import { supportedFormats } from '@swc/anyformat-office'
+import { supportedFormats } from '@swc/anyfiles-office'
 
 supportedFormats()
 // => ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'cfb', 'rtf']
@@ -236,8 +236,8 @@ def supported_formats() -> list[str]
 ```
 
 ```python
-import anyformat_office
+import anyfiles_office
 
-anyformat_office.supported_formats()
+anyfiles_office.supported_formats()
 # => ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'cfb', 'rtf']
 ```

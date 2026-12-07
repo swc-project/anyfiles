@@ -1,6 +1,6 @@
-# anyformat-office
+# anyfiles-office
 
-Office document detection for Python, written in Rust. `anyformat-office`
+Office document detection for Python, written in Rust. `anyfiles-office`
 identifies 8 office document formats from the leading bytes of a file: DOCX,
 XLSX, PPTX, ODT, ODS, ODP, Compound File Binary (the container of legacy DOC,
 XLS, and PPT files), and RTF.
@@ -11,18 +11,18 @@ will come later.
 ## Install
 
 ```sh
-pip install anyformat-office
+pip install anyfiles-office
 ```
 
 ## Detect the format of a file
 
 ```python
-import anyformat_office
+import anyfiles_office
 
-anyformat_office.detect_file("report.docx")
+anyfiles_office.detect_file("report.docx")
 # => DetectedFormat(format='docx', mime_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
 
-anyformat_office.supported_formats()
+anyfiles_office.supported_formats()
 # => ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'cfb', 'rtf']
 ```
 
@@ -44,15 +44,15 @@ PyPI has wheels for Linux (x86_64 and aarch64, glibc and musl), macOS (x86_64
 and arm64), and Windows (x64 and arm64). On other platforms, pip builds the
 package from the source distribution, which needs a Rust toolchain.
 
-## Other anyformat packages
+## Other anyfiles packages
 
-anyformat processes the file formats of the web. To identify a file of any
-family, use [`anyformat-core`](https://pypi.org/project/anyformat-core/). The
-other families are [`anyformat-image`](https://pypi.org/project/anyformat-image/),
-[`anyformat-audio`](https://pypi.org/project/anyformat-audio/),
-[`anyformat-video`](https://pypi.org/project/anyformat-video/),
-[`anyformat-font`](https://pypi.org/project/anyformat-font/), and
-[`anyformat-pdf`](https://pypi.org/project/anyformat-pdf/).
+anyfiles processes the file formats of the web. To identify a file of any
+family, use [`anyfiles-core`](https://pypi.org/project/anyfiles-core/). The
+other families are [`anyfiles-image`](https://pypi.org/project/anyfiles-image/),
+[`anyfiles-audio`](https://pypi.org/project/anyfiles-audio/),
+[`anyfiles-video`](https://pypi.org/project/anyfiles-video/),
+[`anyfiles-font`](https://pypi.org/project/anyfiles-font/), and
+[`anyfiles-pdf`](https://pypi.org/project/anyfiles-pdf/).
 
 ## License
 

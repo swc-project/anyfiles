@@ -1,9 +1,9 @@
 {
-  "name": "@swc/anyformat-font-python",
+  "name": "@swc/anyfiles-font-python",
   "private": true,
-  "description": "Turborepo tasks for the anyformat-font Python package. Not published to npm.",
+  "description": "Turborepo tasks for the anyfiles-font Python package. Not published to npm.",
   "scripts": {
     "build": "uv build --wheel --out-dir dist",
-    "test": "uv run --locked --package anyformat-font --group dev pytest tests"
+    "test": "uv run --locked --package anyfiles-font --group dev pytest tests"
   }
 }

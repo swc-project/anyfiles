@@ -2,10 +2,10 @@
 
 The font family identifies font formats from the leading bytes of a file.
 
-| Language | Package               | Module                |
-| -------- | --------------------- | --------------------- |
-| Node.js  | `@swc/anyformat-font` | `@swc/anyformat-font` |
-| Python   | `anyformat-font`      | `anyformat_font`      |
+| Language | Package              | Module               |
+| -------- | -------------------- | -------------------- |
+| Node.js  | `@swc/anyfiles-font` | `@swc/anyfiles-font` |
+| Python   | `anyfiles-font`      | `anyfiles_font`      |
 
 ## Supported formats
 
@@ -32,7 +32,7 @@ function detectSync(data: Uint8Array): DetectedFormat | null
 
 ```js
 import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyformat-font'
+import { detect } from '@swc/anyfiles-font'
 
 await detect(await readFile('Inter.woff2'))
 // => { format: 'woff2', mimeType: 'font/woff2' }
@@ -51,9 +51,9 @@ def detect(data: bytes) -> DetectedFormat | None
 ```python
 from pathlib import Path
 
-import anyformat_font
+import anyfiles_font
 
-anyformat_font.detect(Path("Inter.woff2").read_bytes())
+anyfiles_font.detect(Path("Inter.woff2").read_bytes())
 # => DetectedFormat(format='woff2', mime_type='font/woff2')
 ```
 
@@ -73,7 +73,7 @@ function detectFileSync(path: string | URL): DetectedFormat | null
 ```
 
 ```js
-import { detectFile } from '@swc/anyformat-font'
+import { detectFile } from '@swc/anyfiles-font'
 
 await detectFile('Inter.woff2')
 // => { format: 'woff2', mimeType: 'font/woff2' }
@@ -96,9 +96,9 @@ def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_font
+import anyfiles_font
 
-anyformat_font.detect_file("Inter.woff2")
+anyfiles_font.detect_file("Inter.woff2")
 # => DetectedFormat(format='woff2', mime_type='font/woff2')
 ```
 
@@ -123,7 +123,7 @@ function detectStream(
 
 ```js
 import { createReadStream } from 'node:fs'
-import { detectStream } from '@swc/anyformat-font'
+import { detectStream } from '@swc/anyfiles-font'
 
 const { result, stream } = await detectStream(createReadStream('Inter.woff2'))
 // result => { format: 'woff2', mimeType: 'font/woff2' }
@@ -144,10 +144,10 @@ def detect_stream(f: BinaryIO) -> DetectedFormat | None
 ```
 
 ```python
-import anyformat_font
+import anyfiles_font
 
 with open("Inter.woff2", "rb") as f:
-    anyformat_font.detect_stream(f)
+    anyfiles_font.detect_stream(f)
     # => DetectedFormat(format='woff2', mime_type='font/woff2')
     # f.tell() is the same as before the call.
 ```
@@ -160,12 +160,12 @@ recorded position. When `f.seekable()` is false, the function raises
 
 ```python
 data = b""
-while len(data) < anyformat_font.detect_prefix_len(data):
-    chunk = f.read(anyformat_font.detect_prefix_len(data) - len(data))
+while len(data) < anyfiles_font.detect_prefix_len(data):
+    chunk = f.read(anyfiles_font.detect_prefix_len(data) - len(data))
     if not chunk:
         break
     data += chunk
-anyformat_font.detect(data)
+anyfiles_font.detect(data)
 ```
 
 ## `detectPrefixLenSync`
@@ -213,7 +213,7 @@ function supportedFormats(): string[]
 ```
 
 ```js
-import { supportedFormats } from '@swc/anyformat-font'
+import { supportedFormats } from '@swc/anyfiles-font'
 
 supportedFormats()
 // => ['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot']
@@ -226,8 +226,8 @@ def supported_formats() -> list[str]
 ```
 
 ```python
-import anyformat_font
+import anyfiles_font
 
-anyformat_font.supported_formats()
+anyfiles_font.supported_formats()
 # => ['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot']
 ```

@@ -1,9 +1,0 @@
-{
-  "name": "@swc/anyformat-python",
-  "private": true,
-  "description": "Turborepo tasks for the anyformat Python package. Not published to npm.",
-  "scripts": {
-    "build": "uv build --wheel --out-dir dist",
-    "test": "uv run --locked --package anyformat-core --group dev pytest tests"
-  }
-}

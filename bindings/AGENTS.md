@@ -13,7 +13,7 @@ Each binding has two layers:
 
 - A native layer in Rust (`src/lib.rs`). It converts the types of the Rust
   crates to JavaScript or Python types. Keep format logic out of this layer;
-  put detection in the `anyformat` crate and processing in the family crate
+  put detection in the `anyfiles` crate and processing in the family crate
   in `crates/`.
 - A hand-written layer that is the public API of the package. It re-exports
   the public names of the native layer one by one. Optional feature packages
@@ -35,7 +35,7 @@ against the major npm and PyPI packages that the feature replaces.
 To add or change a binding function, make the change in both languages:
 
 1. Implement the function in `crates/`: detection in the family module of the
-   `anyformat` crate, and processing in the family crate.
+   `anyfiles` crate, and processing in the family crate.
 2. Node.js: follow "Add or change a function" in
    [`node/AGENTS.md`](node/AGENTS.md).
 3. Python: follow "Add or change a function" in

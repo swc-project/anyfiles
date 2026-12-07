@@ -15,26 +15,26 @@ Read the file of each directory that you change:
 
 ## Project summary
 
-anyformat processes the file formats of the web. The core is Rust. Each format
+anyfiles processes the file formats of the web. The core is Rust. Each format
 family (image, audio, video, font, pdf, office) has:
 
-- A Rust crate in `crates/anyformat_<family>` for processing, for example
+- A Rust crate in `crates/anyfiles_<family>` for processing, for example
   decoding. Today the image and audio crates have code.
-- A module in the `anyformat` crate (`crates/anyformat/src/<family>.rs`) that
+- A module in the `anyfiles` crate (`crates/anyfiles/src/<family>.rs`) that
   detects the formats of the family.
 - A Node.js binding (napi-rs) in `bindings/node/<family>`, published as
-  `@swc/anyformat-<family>`.
+  `@swc/anyfiles-<family>`.
 - A Python binding (PyO3 and maturin) in `bindings/python/<family>`, published
-  as `anyformat-<family>`.
+  as `anyfiles-<family>`.
 
-The `anyformat` package detects the format of a file of any family. It has
-the same layers: the crate `crates/anyformat`, the Node.js binding
-`bindings/node/anyformat` (`@swc/anyformat`), and the Python binding
-`bindings/python/anyformat` (`anyformat-core` on PyPI, imported as
-`anyformat_core`, private Turborepo package `@swc/anyformat-python`). The
-bindings of each family also use the crate `anyformat` for `detect`.
+The `anyfiles` package detects the format of a file of any family. It has
+the same layers: the crate `crates/anyfiles`, the Node.js binding
+`bindings/node/anyfiles` (`@swc/anyfiles`), and the Python binding
+`bindings/python/anyfiles` (`anyfiles-core` on PyPI, imported as
+`anyfiles_core`, private Turborepo package `@swc/anyfiles-python`). The
+bindings of each family also use the crate `anyfiles` for `detect`.
 
-`packages/utils` is the plain JavaScript package `@swc/anyformat-utils`. It
+`packages/utils` is the plain JavaScript package `@swc/anyfiles-utils`. It
 holds the helpers and types that every Node.js binding shares. It has no
 native code.
 
@@ -46,18 +46,18 @@ are one Cargo workspace, and the Python packages are one uv workspace.
 Run the commands from the repository root. Install the workspace first with
 `pnpm install`.
 
-| Purpose                       | Command                                                    |
-| ----------------------------- | ---------------------------------------------------------- |
-| All tests (Rust and bindings) | `pnpm test`                                                |
-| rustfmt and clippy            | `pnpm lint`                                                |
-| Format Rust code              | `cargo fmt --all`                                          |
-| Tests of one Rust crate       | `cargo test -p anyformat_image --locked`                   |
-| Tests of one Node.js package  | `pnpm turbo run test --filter=@swc/anyformat-image`        |
-| Tests of one Python package   | `pnpm turbo run test --filter=@swc/anyformat-image-python` |
-| Tests of all Node.js packages | `pnpm turbo run test --filter='./bindings/node/*'`         |
-| Tests of all Python packages  | `pnpm turbo run test --filter='./bindings/python/*'`       |
-| Build the documentation site  | `pnpm turbo run build --filter=@swc/anyformat-docs`        |
-| Benchmarks of one Rust crate  | `cargo bench -p anyformat_image --locked`                  |
+| Purpose                       | Command                                                   |
+| ----------------------------- | --------------------------------------------------------- |
+| All tests (Rust and bindings) | `pnpm test`                                               |
+| rustfmt and clippy            | `pnpm lint`                                               |
+| Format Rust code              | `cargo fmt --all`                                         |
+| Tests of one Rust crate       | `cargo test -p anyfiles_image --locked`                   |
+| Tests of one Node.js package  | `pnpm turbo run test --filter=@swc/anyfiles-image`        |
+| Tests of one Python package   | `pnpm turbo run test --filter=@swc/anyfiles-image-python` |
+| Tests of all Node.js packages | `pnpm turbo run test --filter='./bindings/node/*'`        |
+| Tests of all Python packages  | `pnpm turbo run test --filter='./bindings/python/*'`      |
+| Build the documentation site  | `pnpm turbo run build --filter=@swc/anyfiles-docs`        |
+| Benchmarks of one Rust crate  | `cargo bench -p anyfiles_image --locked`                  |
 
 - Clippy runs with `-D warnings`. A warning fails CI.
 - Cargo commands in CI use `--locked`. If you change a dependency, commit the
@@ -97,7 +97,7 @@ Cloudflare Pages (project `anyformat`) deploys the site to
 branches for previews. The build settings are in the Cloudflare dashboard,
 not in this repository:
 
-- Build command: `pnpm install --frozen-lockfile --filter @swc/anyformat-docs && pnpm --filter @swc/anyformat-docs build`
+- Build command: `pnpm install --frozen-lockfile --filter @swc/anyfiles-docs && pnpm --filter @swc/anyfiles-docs build`
 - Build output directory: `apps/docs/dist`
 - Environment variables: `NODE_VERSION=24`, `PNPM_VERSION=12.18.0`, and
   `SKIP_DEPENDENCY_INSTALL=1`. Without `SKIP_DEPENDENCY_INSTALL`, Pages
@@ -114,14 +114,14 @@ Copy the structure of an existing family, for example image. Then:
 1. Add the binding crates to `members` and the family crate to
    `[workspace.dependencies]` in the root `Cargo.toml`. The `crates/*` glob
    already includes the family crate.
-2. Use the package names `@swc/anyformat-<family>` (Node.js),
-   `@swc/anyformat-<family>-python` (private Turborepo package), and
-   `anyformat-<family>` (PyPI).
+2. Use the package names `@swc/anyfiles-<family>` (Node.js),
+   `@swc/anyfiles-<family>-python` (private Turborepo package), and
+   `anyfiles-<family>` (PyPI).
 3. Run `pnpm install` and `uv lock`, and commit the lock files.
 4. Add the family to the tables in `README.md`. Add a detection module for
-   the family to `crates/anyformat`, and add a `Family` variant, a `Format`
+   the family to `crates/anyfiles`, and add a `Family` variant, a `Format`
    variant, the detection order, and its samples to the cross-family test in
-   `crates/anyformat/src/lib.rs`.
+   `crates/anyfiles/src/lib.rs`.
 5. Add a page for the family in `apps/docs/docs/api`, and add the family to
    the sidebar in `apps/docs/rspress.config.ts` and the tables in
    `apps/docs/docs/guide/introduction.md` and `apps/docs/docs/api/index.md`.

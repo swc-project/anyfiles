@@ -1,6 +1,6 @@
-# anyformat-font
+# anyfiles-font
 
-Font format detection for Python, written in Rust. `anyformat-font` identifies
+Font format detection for Python, written in Rust. `anyfiles-font` identifies
 6 font formats from the leading bytes of a file: TrueType and OpenType (TTF and
 OTF), font collections (TTC), WOFF, WOFF2, and Embedded OpenType (EOT).
 
@@ -10,18 +10,18 @@ later.
 ## Install
 
 ```sh
-pip install anyformat-font
+pip install anyfiles-font
 ```
 
 ## Detect the format of a file
 
 ```python
-import anyformat_font
+import anyfiles_font
 
-anyformat_font.detect_file("Inter.woff2")
+anyfiles_font.detect_file("Inter.woff2")
 # => DetectedFormat(format='woff2', mime_type='font/woff2')
 
-anyformat_font.supported_formats()
+anyfiles_font.supported_formats()
 # => ['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot']
 ```
 
@@ -43,15 +43,15 @@ PyPI has wheels for Linux (x86_64 and aarch64, glibc and musl), macOS (x86_64
 and arm64), and Windows (x64 and arm64). On other platforms, pip builds the
 package from the source distribution, which needs a Rust toolchain.
 
-## Other anyformat packages
+## Other anyfiles packages
 
-anyformat processes the file formats of the web. To identify a file of any
-family, use [`anyformat-core`](https://pypi.org/project/anyformat-core/). The
-other families are [`anyformat-image`](https://pypi.org/project/anyformat-image/),
-[`anyformat-audio`](https://pypi.org/project/anyformat-audio/),
-[`anyformat-video`](https://pypi.org/project/anyformat-video/),
-[`anyformat-pdf`](https://pypi.org/project/anyformat-pdf/), and
-[`anyformat-office`](https://pypi.org/project/anyformat-office/).
+anyfiles processes the file formats of the web. To identify a file of any
+family, use [`anyfiles-core`](https://pypi.org/project/anyfiles-core/). The
+other families are [`anyfiles-image`](https://pypi.org/project/anyfiles-image/),
+[`anyfiles-audio`](https://pypi.org/project/anyfiles-audio/),
+[`anyfiles-video`](https://pypi.org/project/anyfiles-video/),
+[`anyfiles-pdf`](https://pypi.org/project/anyfiles-pdf/), and
+[`anyfiles-office`](https://pypi.org/project/anyfiles-office/).
 
 ## License
 

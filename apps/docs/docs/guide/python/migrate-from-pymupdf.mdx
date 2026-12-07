@@ -6,7 +6,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 `import fitz` in old versions) binds MuPDF, a library that renders, reads,
 and edits PDF files and other documents. When your program only merges,
 splits, selects, removes, reorders, or rotates pages, or reads the page count
-and the page boxes, the page functions of `anyformat-pdf` can replace
+and the page boxes, the page functions of `anyfiles-pdf` can replace
 PyMuPDF:
 
 - One function call does one operation. It takes file paths or bytes and
@@ -20,7 +20,7 @@ PyMuPDF:
 - The functions release the GIL, so threads process files in parallel.
   PyMuPDF does not support threads, and its documentation recommends
   processes.
-- `anyformat-pdf` is under the Apache License 2.0. PyMuPDF is under the
+- `anyfiles-pdf` is under the Apache License 2.0. PyMuPDF is under the
   AGPL or a commercial license.
 - In the [measurement below](#performance), each operation took 1.9 to 5
   times less time than with PyMuPDF.
@@ -54,7 +54,7 @@ these tasks:
 Install the package:
 
 ```sh
-pip install anyformat-pdf
+pip install anyfiles-pdf
 ```
 
 ## Merge files
@@ -71,14 +71,14 @@ for path in ["a.pdf", "b.pdf"]:
 doc.save("merged.pdf")
 ```
 
-With `anyformat-pdf`:
+With `anyfiles-pdf`:
 
 ```python
 from pathlib import Path
 
-import anyformat_pdf
+import anyfiles_pdf
 
-Path("merged.pdf").write_bytes(anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
+Path("merged.pdf").write_bytes(anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
 ```
 
 Each input of `merge_pdfs` is a path (`str` or `os.PathLike`), a buffer (for
@@ -86,13 +86,13 @@ example `bytes`), or a `PdfPart`. A `PdfPart` holds the options of one
 input, as the arguments of `insert_pdf` do:
 
 ```python
-from anyformat_pdf import PdfPart
+from anyfiles_pdf import PdfPart
 
 # PyMuPDF: doc.insert_pdf(src, from_page=2, to_page=5, rotate=90)
-out = anyformat_pdf.merge_pdfs([PdfPart("in.pdf", pages=range(2, 6), rotate=90, rotate_mode="set")])
+out = anyfiles_pdf.merge_pdfs([PdfPart("in.pdf", pages=range(2, 6), rotate=90, rotate_mode="set")])
 ```
 
-| `insert_pdf` of PyMuPDF                       | `anyformat-pdf`                                    |
+| `insert_pdf` of PyMuPDF                       | `anyfiles-pdf`                                    |
 | --------------------------------------------- | -------------------------------------------------- |
 | `from_page=a, to_page=b`, with `a <= b`       | `PdfPart(src, pages=range(a, b + 1))`              |
 | `from_page=a, to_page=b`, with `a > b`        | `PdfPart(src, pages=range(a, b - 1, -1))`          |
@@ -138,7 +138,7 @@ With `merge_pdfs`, give the title in `outline`. The outline items of each
 file become children of its new item. Add `outlines=False` to drop them:
 
 ```python
-out = anyformat_pdf.merge_pdfs([PdfPart(p, outline=Path(p).stem) for p in paths])
+out = anyfiles_pdf.merge_pdfs([PdfPart(p, outline=Path(p).stem) for p in paths])
 ```
 
 ### Insert a file into a document
@@ -153,7 +153,7 @@ parts of the same document. `base=0` keeps the document-level data of
 # doc = pymupdf.open("doc.pdf")
 # doc.insert_pdf(pymupdf.open("insert.pdf"), start_at=2)
 # doc.save("out.pdf")
-out = anyformat_pdf.merge_pdfs(
+out = anyfiles_pdf.merge_pdfs(
     [PdfPart("doc.pdf", pages=slice(0, 2)), PdfPart("insert.pdf", outlines=False), PdfPart("doc.pdf", pages=slice(2, None))],
     base=0,
 )
@@ -165,7 +165,7 @@ output. `base` can be any index. To add a cover page and keep the data of
 the document, use `base=1`:
 
 ```python
-out = anyformat_pdf.merge_pdfs(["cover.pdf", "doc.pdf"], base=1)
+out = anyfiles_pdf.merge_pdfs(["cover.pdf", "doc.pdf"], base=1)
 ```
 
 ### Insert one file more than once
@@ -175,7 +175,7 @@ out = anyformat_pdf.merge_pdfs(["cover.pdf", "doc.pdf"], base=1)
 first copy of a page. Set `separate=True` to get independent copies:
 
 ```python
-out = anyformat_pdf.merge_pdfs([PdfPart("a.pdf", separate=True), PdfPart("a.pdf", separate=True)])
+out = anyfiles_pdf.merge_pdfs([PdfPart("a.pdf", separate=True), PdfPart("a.pdf", separate=True)])
 ```
 
 ## Select, delete, copy, and move pages
@@ -192,18 +192,18 @@ doc.delete_page(0)
 doc.save("without-first-page.pdf")
 ```
 
-With `anyformat-pdf`:
+With `anyfiles-pdf`:
 
 ```python
-Path("reordered.pdf").write_bytes(anyformat_pdf.select_pages("in.pdf", [2, 0, 1]))
-Path("without-first-page.pdf").write_bytes(anyformat_pdf.remove_pages("in.pdf", 0))
+Path("reordered.pdf").write_bytes(anyfiles_pdf.select_pages("in.pdf", [2, 0, 1]))
+Path("without-first-page.pdf").write_bytes(anyfiles_pdf.remove_pages("in.pdf", 0))
 ```
 
 `select_pages` and `remove_pages` keep the document-level data of the
 input, also the form and the page labels. A page can occur more than once
 in a selection.
 
-| PyMuPDF                                            | `anyformat-pdf`                               |
+| PyMuPDF                                            | `anyfiles-pdf`                               |
 | -------------------------------------------------- | --------------------------------------------- |
 | `doc.select([4, 0, 0])`                            | `select_pages(data, [4, 0, 0])`               |
 | `doc.select(range(0, 10, 3))`                      | `select_pages(data, range(0, 10, 3))`         |
@@ -218,18 +218,18 @@ in a selection.
 when `to` is -1. These functions do the same with `select_pages`:
 
 ```python
-def copy_page(data: anyformat_pdf.PdfSource, pno: int, to: int = -1) -> bytes:
-    order = list(range(anyformat_pdf.read_pdf_info(data).page_count))
+def copy_page(data: anyfiles_pdf.PdfSource, pno: int, to: int = -1) -> bytes:
+    order = list(range(anyfiles_pdf.read_pdf_info(data).page_count))
     order.insert(len(order) if to == -1 else to, pno)
-    return anyformat_pdf.select_pages(data, order)
+    return anyfiles_pdf.select_pages(data, order)
 
 
-def move_page(data: anyformat_pdf.PdfSource, pno: int, to: int = -1) -> bytes:
-    order = list(range(anyformat_pdf.read_pdf_info(data).page_count))
+def move_page(data: anyfiles_pdf.PdfSource, pno: int, to: int = -1) -> bytes:
+    order = list(range(anyfiles_pdf.read_pdf_info(data).page_count))
     order.insert(len(order) if to == -1 else to, pno)
     # Remove the page from its old position.
     del order[pno + 1 if to != -1 and to <= pno else pno]
-    return anyformat_pdf.select_pages(data, order)
+    return anyfiles_pdf.select_pages(data, order)
 
 
 out = move_page("in.pdf", 4, 0)
@@ -242,10 +242,10 @@ A type checker infers `list[object]` for a list that mixes `int` and
 `slice`. Annotate such a list as `list[PageSelectionItem]`:
 
 ```python
-from anyformat_pdf import PageSelectionItem
+from anyfiles_pdf import PageSelectionItem
 
 selection: list[PageSelectionItem] = [0, slice(2, 5), -1]
-out = anyformat_pdf.select_pages("in.pdf", selection)
+out = anyfiles_pdf.select_pages("in.pdf", selection)
 ```
 
 ## Rotate pages
@@ -258,11 +258,11 @@ rotation by default, and sets it with `mode="set"`:
 # doc = pymupdf.open("in.pdf")
 # doc[0].set_rotation(90)
 # doc[3].set_rotation(180)
-out = anyformat_pdf.rotate_pages("in.pdf", {0: 90, 3: 180}, mode="set")
+out = anyfiles_pdf.rotate_pages("in.pdf", {0: 90, 3: 180}, mode="set")
 
 # PyMuPDF: page.set_rotation(page.rotation + 90) for each page in sel
 sel = [0, 2]
-out = anyformat_pdf.rotate_pages("in.pdf", 90, pages=sel)
+out = anyfiles_pdf.rotate_pages("in.pdf", 90, pages=sel)
 ```
 
 Without `pages`, `rotate_pages` rotates all pages. A mapping gives each page
@@ -274,9 +274,9 @@ and raises no error.
 To turn the landscape pages to portrait:
 
 ```python
-info = anyformat_pdf.read_pdf_info("in.pdf")
+info = anyfiles_pdf.read_pdf_info("in.pdf")
 landscape = [i for i, p in enumerate(info.pages) if p.width > p.height]
-out = anyformat_pdf.rotate_pages("in.pdf", 90, pages=landscape)
+out = anyfiles_pdf.rotate_pages("in.pdf", 90, pages=landscape)
 ```
 
 ## Read the page count and the page boxes
@@ -290,10 +290,10 @@ page = doc[0]
 print(page.rect.width, page.rect.height, page.rotation)
 ```
 
-With `anyformat-pdf`:
+With `anyfiles-pdf`:
 
 ```python
-info = anyformat_pdf.read_pdf_info("in.pdf")
+info = anyfiles_pdf.read_pdf_info("in.pdf")
 print(info.page_count, info.version)
 page = info.pages[0]
 print(page.width, page.height, page.rotation)
@@ -320,7 +320,7 @@ down from the top of the media box. This function converts a box to the
 coordinates of PyMuPDF:
 
 ```python
-from anyformat_pdf import PdfPageInfo
+from anyfiles_pdf import PdfPageInfo
 
 
 def pymupdf_box(page: PdfPageInfo, box_name: str) -> tuple[float, float, float, float]:
@@ -345,8 +345,8 @@ PyMuPDF and MuPDF:
 
 ```python
 # PyMuPDF command line: pymupdf join -output out.pdf in.pdf,,1-3,5-N
-n = anyformat_pdf.read_pdf_info("in.pdf").page_count
-out = anyformat_pdf.select_pages("in.pdf", anyformat_pdf.parse_page_ranges("1-3,5-N", page_count=n))
+n = anyfiles_pdf.read_pdf_info("in.pdf").page_count
+out = anyfiles_pdf.select_pages("in.pdf", anyfiles_pdf.parse_page_ranges("1-3,5-N", page_count=n))
 ```
 
 With `page_count`, a page number past the end raises `PageIndexError`. The
@@ -367,11 +367,11 @@ doc.select([0, 1])
 doc.save("out.pdf")
 ```
 
-With `anyformat-pdf`, give the password to the function, or to the part:
+With `anyfiles-pdf`, give the password to the function, or to the part:
 
 ```python
-out = anyformat_pdf.select_pages("enc.pdf", [0, 1], password="secret")
-out = anyformat_pdf.merge_pdfs([PdfPart("enc.pdf", password="secret"), "b.pdf"])
+out = anyfiles_pdf.select_pages("enc.pdf", [0, 1], password="secret")
+out = anyfiles_pdf.merge_pdfs([PdfPart("enc.pdf", password="secret"), "b.pdf"])
 ```
 
 The password can be the user password or the owner password. Without
@@ -384,7 +384,7 @@ all of the document-level data:
 
 ```python
 # PyMuPDF: doc.authenticate("secret"); doc.save("plain.pdf")
-out = anyformat_pdf.select_pages("enc.pdf", slice(None), password="secret")
+out = anyfiles_pdf.select_pages("enc.pdf", slice(None), password="secret")
 ```
 
 `info.encrypted` is `True` when the file has an encryption dictionary, also
@@ -393,9 +393,9 @@ when the empty password opens it. `read_pdf_info` without a password raises
 
 ```python
 try:
-    anyformat_pdf.read_pdf_info("enc.pdf")
+    anyfiles_pdf.read_pdf_info("enc.pdf")
     needs_pass = False
-except anyformat_pdf.PdfPasswordError:
+except anyfiles_pdf.PdfPasswordError:
     needs_pass = True
 ```
 
@@ -410,7 +410,7 @@ cross-reference data. To reject damaged files, as
 `save(raise_on_repair=True)` does, check it first:
 
 ```python
-if anyformat_pdf.read_pdf_info("in.pdf").repaired:
+if anyfiles_pdf.read_pdf_info("in.pdf").repaired:
     raise ValueError("damaged file")
 ```
 
@@ -420,7 +420,7 @@ repairs a file when it loads a damaged object, so `doc.is_repaired` can be
 
 ## Save and open options
 
-| PyMuPDF                                    | `anyformat-pdf`                                   |
+| PyMuPDF                                    | `anyfiles-pdf`                                   |
 | ------------------------------------------ | ------------------------------------------------- |
 | `doc.save(path)`                           | `Path(path).write_bytes(out)`                     |
 | `doc.tobytes()`                            | The return value                                  |
@@ -442,7 +442,7 @@ for PDF/A-1.
 
 ## Errors
 
-| PyMuPDF                                          | `anyformat-pdf`                                       |
+| PyMuPDF                                          | `anyfiles-pdf`                                       |
 | ------------------------------------------------ | ----------------------------------------------------- |
 | `pymupdf.FileDataError`, a `RuntimeError`        | `PdfParseError`, a subclass of `PdfError` and `ValueError` |
 | `pymupdf.FileNotFoundError`, a `RuntimeError`    | The built-in `FileNotFoundError`, an `OSError`        |
@@ -454,8 +454,8 @@ one input has `input`, the index of that input:
 
 ```python
 try:
-    out = anyformat_pdf.merge_pdfs(["a.pdf", "b.pdf"])
-except anyformat_pdf.PdfError as e:
+    out = anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"])
+except anyfiles_pdf.PdfError as e:
     print("bad input:", e.input)
 except OSError as e:
     print("cannot read:", e.filename, getattr(e, "input", None))
@@ -464,14 +464,14 @@ except OSError as e:
 ## Process files in threads
 
 PyMuPDF does not support threads, so programs use processes. The functions
-of `anyformat-pdf` release the GIL, so a thread pool works:
+of `anyfiles-pdf` release the GIL, so a thread pool works:
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
 
 
 def drop_first_page(path: str) -> bytes:
-    return anyformat_pdf.remove_pages(path, 0)
+    return anyfiles_pdf.remove_pages(path, 0)
 
 
 with ThreadPoolExecutor() as pool:
@@ -511,7 +511,7 @@ These differences were found with PyMuPDF 2.2.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, `anyformat-pdf` 0.2.2, and PyMuPDF 2.2. The
+threads) with Python 3.12, `anyfiles-pdf` 0.2.2, and PyMuPDF 2.2. The
 inputs were the book *Pro Git* (501 pages, 18 MB, with 123 outline items)
 and a paper with 14 pages (1 MB). The operations on one file read the files
 from `bytes`. The PyMuPDF code follows the examples of this guide. Each
@@ -522,7 +522,7 @@ in the repository.
 
 <BenchmarkBars
   title="Time of each page operation"
-  legend={{ highlight: 'anyformat-pdf', other: 'PyMuPDF 2.2' }}
+  legend={{ highlight: 'anyfiles-pdf', other: 'PyMuPDF 2.2' }}
   groups={[
     {
       label: 'Read the page count and the page sizes of the book',
@@ -577,6 +577,6 @@ output of `merge_pdfs` had the 123 outline items of the book. The output of
 The group with 96 files gave paths to the functions, as in
 [Process files in threads](#process-files-in-threads). PyMuPDF does not
 support threads, so it used a `ProcessPoolExecutor` with 24 processes, which
-started before the measurement. `anyformat-pdf` used a `ThreadPoolExecutor`
+started before the measurement. `anyfiles-pdf` used a `ThreadPoolExecutor`
 with 24 threads. "One thread" is a loop over the files without a pool.
 Measure with your own files if the time matters.

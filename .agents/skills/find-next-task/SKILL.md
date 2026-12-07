@@ -1,13 +1,13 @@
 ---
 name: find-next-task
-description: "Survey the Node.js and Python ecosystems for file-format packages that are slow or hard to install because of their dependencies, and rank them as candidate features for anyformat. Use only when a human explicitly invokes $find-next-task or /find-next-task."
+description: "Survey the Node.js and Python ecosystems for file-format packages that are slow or hard to install because of their dependencies, and rank them as candidate features for anyfiles. Use only when a human explicitly invokes $find-next-task or /find-next-task."
 argument-hint: "[family, ecosystem, or package names]"
 disable-model-invocation: true
 ---
 
 # Find Next Task
 
-Find the next feature to add to anyformat. Look for npm and PyPI packages that
+Find the next feature to add to anyfiles. Look for npm and PyPI packages that
 process file formats of the web and have one of these problems:
 
 - **Slow**: the package does the work in pure JavaScript or pure Python, for
@@ -19,7 +19,7 @@ process file formats of the web and have one of these problems:
   LibreOffice, or a Python package that has only an sdist for common
   platforms.
 
-anyformat ships prebuilt native modules and WebAssembly modules with no system
+anyfiles ships prebuilt native modules and WebAssembly modules with no system
 dependencies. A package with either problem is a good replacement target.
 
 Start only when a human invokes this skill directly. Do not start it from
@@ -38,16 +38,16 @@ next step, for example `$write-prd` or `$add-issue`.
   new family.
 - Write the report in the language of the human's request.
 
-## 1. Learn what anyformat already does
+## 1. Learn what anyfiles already does
 
 Read these files in the repository. Do not rely on memory.
 
 - `README.md`: the families and the features of each family.
 - `apps/docs/docs/api/*.md`: the public API of each binding.
 - `apps/docs/docs/guide/node/` and `apps/docs/docs/guide/python/`: the
-  migration guides. Each guide names a package that anyformat already
+  migration guides. Each guide names a package that anyfiles already
   replaces.
-- `crates/anyformat_<family>/Cargo.toml`: the Rust dependencies that each
+- `crates/anyfiles_<family>/Cargo.toml`: the Rust dependencies that each
   family uses today.
 
 Then list the open issues and pull requests, so that you do not suggest work
@@ -58,7 +58,7 @@ gh issue list --state open --limit 200
 gh pr list --state open --limit 200
 ```
 
-Exclude a package that anyformat already replaces. If an open issue already
+Exclude a package that anyfiles already replaces. If an open issue already
 covers a candidate, keep the candidate only if you add new evidence, and link
 the issue.
 
@@ -124,19 +124,19 @@ fact, write "unknown".
   list, an issue, or a benchmark.
 - **Rust feasibility**: the pure Rust crates that can do the work, for example
   `image`, `resvg`, `symphonia`, `lopdf`, or `calamine`. Check that each
-  crate is maintained and has a compatible license (anyformat uses
+  crate is maintained and has a compatible license (anyfiles uses
   Apache-2.0). Note any part that needs C code or a system library. Such a
   part removes the install benefit.
 - **API surface**: the functions that a migration needs. Note the behavior
   that is hard to match exactly, for example output that must be equal byte
   for byte.
 - **Fit**: the family that gets the feature, or a new family. Note the
-  features of anyformat that the candidate can reuse.
+  features of anyfiles that the candidate can reuse.
 - **Size**: small (days), medium (one to two weeks), or large (more).
 
 ## 4. Rank and report
 
-Rank the candidates by value for anyformat users:
+Rank the candidates by value for anyfiles users:
 
 1. High demand and a severe problem.
 2. Pure Rust implementation with no system dependency.
@@ -146,7 +146,7 @@ Rank the candidates by value for anyformat users:
 Report the top 5 to 10 candidates. For each candidate, give:
 
 - The package name, the ecosystem, and a link to the package.
-- One sentence about what anyformat would add.
+- One sentence about what anyfiles would add.
 - The demand numbers and the date when you collected them.
 - The problem, with links to the evidence.
 - The Rust crates, the size, and the main risks.

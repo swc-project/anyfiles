@@ -1,6 +1,6 @@
 'use strict'
 
-// The public entry point of @swc/anyformat-image.
+// The public entry point of @swc/anyfiles-image.
 //
 // `napi build` generates `binding.js` and `binding.d.ts`. This file selects the
 // exports of the generated binding that are the public API. Optional feature
@@ -18,7 +18,7 @@ const {
   streamFunction,
   toPath,
   wrap,
-} = require('@swc/anyformat-utils')
+} = require('@swc/anyfiles-utils')
 
 function isPixelData(value) {
   const tag = Object.prototype.toString.call(value)
@@ -80,7 +80,7 @@ function normalizeRect(name, value) {
 }
 
 // The types of the options that only this package has. See the schemas of
-// `wrap` in @swc/anyformat-utils.
+// `wrap` in @swc/anyfiles-utils.
 const COLOR = {
   name: 'an array of three numbers',
   test: (value) => Array.isArray(value) && Array.from(value).every((item) => typeof item === 'number'),

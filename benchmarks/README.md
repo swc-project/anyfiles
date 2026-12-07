@@ -40,16 +40,16 @@ commands from the repository root.
 
    ```sh
    pnpm install
-   pnpm turbo run build --filter=@swc/anyformat-image --filter=@swc/anyformat-audio --filter=@swc/anyformat-pdf
-   pnpm --filter @swc/anyformat-benchmarks run jpeg-js
-   pnpm --filter @swc/anyformat-benchmarks run music-metadata
-   pnpm --filter @swc/anyformat-benchmarks run pdf-lib
-   pnpm --filter @swc/anyformat-benchmarks run pngjs-pixelmatch
-   pnpm --filter @swc/anyformat-benchmarks run ssim-js
+   pnpm turbo run build --filter=@swc/anyfiles-image --filter=@swc/anyfiles-audio --filter=@swc/anyfiles-pdf
+   pnpm --filter @swc/anyfiles-benchmarks run jpeg-js
+   pnpm --filter @swc/anyfiles-benchmarks run music-metadata
+   pnpm --filter @swc/anyfiles-benchmarks run pdf-lib
+   pnpm --filter @swc/anyfiles-benchmarks run pngjs-pixelmatch
+   pnpm --filter @swc/anyfiles-benchmarks run ssim-js
    ```
 
-3. Run the Python benchmarks. uv builds `anyformat-image`,
-   `anyformat-audio`, and `anyformat-pdf` from the local source as release
+3. Run the Python benchmarks. uv builds `anyfiles-image`,
+   `anyfiles-audio`, and `anyfiles-pdf` from the local source as release
    wheels.
 
    ```sh
@@ -97,7 +97,7 @@ run one script at a time.
 ## Dependencies
 
 - `node` is a private package of the pnpm workspace. It uses the local
-  `@swc/anyformat-image`, `@swc/anyformat-audio`, and `@swc/anyformat-pdf`
+  `@swc/anyfiles-image`, `@swc/anyfiles-audio`, and `@swc/anyfiles-pdf`
   through `workspace:*`.
 - `python` is a uv project with its own `uv.lock`. It is not a member of the
   uv workspace in the repository root, so its dependencies do not change

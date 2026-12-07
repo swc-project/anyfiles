@@ -1,30 +1,30 @@
-//! Python binding for the audio family of `anyformat`.
+//! Python binding for the audio family of `anyfiles`.
 
 use std::io;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use anyformat::audio::AudioFormat;
-use anyformat_audio::{AudioError, DurationMode, FormatDetails, PictureMode, TagMap};
+use anyfiles::audio::AudioFormat;
+use anyfiles_audio::{AudioError, DurationMode, FormatDetails, PictureMode, TagMap};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyBlockingIOError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyTuple};
 
 create_exception!(
-    anyformat_audio,
+    anyfiles_audio,
     UnsupportedFormatError,
     PyValueError,
     "The format is unknown, has no implementation of the operation, or is not allowed."
 );
 create_exception!(
-    anyformat_audio,
+    anyfiles_audio,
     AudioDecodeError,
     PyValueError,
     "The data is not a valid file of its format."
 );
 create_exception!(
-    anyformat_audio,
+    anyfiles_audio,
     AudioLimitError,
     PyValueError,
     "A tag or a picture is larger than `max_tag_bytes` allows."
@@ -49,7 +49,7 @@ fn to_py_err(py: Python<'_>, error: AudioError) -> PyErr {
 }
 
 /// A format identified by `detect`.
-#[pyclass(frozen, eq, hash, get_all, module = "anyformat_audio")]
+#[pyclass(frozen, eq, hash, get_all, module = "anyfiles_audio")]
 #[derive(PartialEq, Eq, Hash)]
 struct DetectedFormat {
     /// The stable lowercase identifier of the format, for example `"mp3"`.
@@ -82,7 +82,7 @@ impl DetectedFormat {
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyformat::audio::detect(data).map(DetectedFormat::from)
+    anyfiles::audio::detect(data).map(DetectedFormat::from)
 }
 
 /// The number of leading bytes that `detect` needs to give its final result
@@ -90,7 +90,7 @@ fn detect(data: &[u8]) -> Option<DetectedFormat> {
 /// maximum value is 16 MiB.
 #[pyfunction]
 fn detect_prefix_len(data: &[u8]) -> usize {
-    anyformat::audio::detect_prefix_len(data)
+    anyfiles::audio::detect_prefix_len(data)
 }
 
 /// Identifies the audio format of the file at `path`. Reads only the leading
@@ -102,7 +102,7 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let file: PathBuf = path.extract()?;
     let format = path
         .py()
-        .detach(|| anyformat::audio::detect_file(&file))
+        .detach(|| anyfiles::audio::detect_file(&file))
         .map_err(|error| io_error(error, path))?;
     Ok(format.map(DetectedFormat::from))
 }
@@ -116,10 +116,10 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     let data = read_stream_prefix(
         f,
-        anyformat::audio::detect_prefix_len,
+        anyfiles::audio::detect_prefix_len,
         "read a prefix of detect_prefix_len(data) bytes and call detect",
     )?;
-    Ok(anyformat::audio::detect(&data).map(DetectedFormat::from))
+    Ok(anyfiles::audio::detect(&data).map(DetectedFormat::from))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -214,7 +214,7 @@ fn py_bool(value: bool) -> &'static str {
 }
 
 /// The operations that are available for a format.
-#[pyclass(frozen, eq, get_all, module = "anyformat_audio")]
+#[pyclass(frozen, eq, get_all, module = "anyfiles_audio")]
 #[derive(PartialEq, Eq)]
 struct FormatSupport {
     /// The format.
@@ -242,7 +242,7 @@ impl FormatSupport {
 
 /// The first value of each common tag. A tag that the file does not have is
 /// None.
-#[pyclass(frozen, get_all, module = "anyformat_audio")]
+#[pyclass(frozen, get_all, module = "anyfiles_audio")]
 struct CommonTags {
     title: Option<String>,
     artist: Option<String>,
@@ -285,8 +285,8 @@ impl CommonTags {
     }
 }
 
-impl From<anyformat_audio::CommonTags> for CommonTags {
-    fn from(tags: anyformat_audio::CommonTags) -> Self {
+impl From<anyfiles_audio::CommonTags> for CommonTags {
+    fn from(tags: anyfiles_audio::CommonTags) -> Self {
         Self {
             title: tags.title,
             artist: tags.artist,
@@ -313,7 +313,7 @@ impl From<anyformat_audio::CommonTags> for CommonTags {
 }
 
 /// A picture in a tag, for example the front cover.
-#[pyclass(frozen, get_all, module = "anyformat_audio")]
+#[pyclass(frozen, get_all, module = "anyfiles_audio")]
 struct Picture {
     /// The type of the picture, for example "front-cover".
     picture_type: &'static str,
@@ -340,7 +340,7 @@ impl Picture {
 
 /// A text entry of a tag block, with the key that the format uses, for
 /// example "TIT2" or "©nam".
-#[pyclass(frozen, get_all, module = "anyformat_audio")]
+#[pyclass(frozen, get_all, module = "anyfiles_audio")]
 struct TagEntry {
     key: String,
     values: Vec<String>,
@@ -354,7 +354,7 @@ impl TagEntry {
 }
 
 /// A tag block of the file, with its text entries in the order of the file.
-#[pyclass(frozen, get_all, module = "anyformat_audio")]
+#[pyclass(frozen, get_all, module = "anyfiles_audio")]
 struct TagBlock {
     /// The kind of the block, for example "id3v2".
     kind: &'static str,
@@ -379,7 +379,7 @@ impl TagBlock {
 /// The object keeps the tags, the pictures, and the tag blocks as Rust data,
 /// and makes their Python objects at the first access. Most callers read
 /// only some of them, and the Python objects take time to make with the GIL.
-#[pyclass(frozen, subclass, module = "anyformat_audio")]
+#[pyclass(frozen, subclass, module = "anyfiles_audio")]
 struct AudioInfo {
     /// The format of the file.
     #[pyo3(get)]
@@ -415,8 +415,8 @@ struct AudioInfo {
     #[pyo3(get)]
     bitrate: Option<u32>,
     tags: TagMap,
-    pictures: Vec<anyformat_audio::Picture>,
-    tag_blocks: Vec<anyformat_audio::TagBlock>,
+    pictures: Vec<anyfiles_audio::Picture>,
+    tag_blocks: Vec<anyfiles_audio::TagBlock>,
     common_object: OnceLock<Py<CommonTags>>,
     picture_objects: OnceLock<Vec<Py<Picture>>>,
     tag_block_objects: OnceLock<Vec<Py<TagBlock>>>,
@@ -451,7 +451,7 @@ impl AudioInfo {
         let common = cached(&self.common_object, || {
             Py::new(
                 py,
-                CommonTags::from(anyformat_audio::CommonTags::from_tags(&self.tags)),
+                CommonTags::from(anyfiles_audio::CommonTags::from_tags(&self.tags)),
             )
         })?;
         Ok(common.clone_ref(py))
@@ -531,7 +531,7 @@ impl AudioInfo {
 }
 
 /// The info of an MP3 file.
-#[pyclass(frozen, extends = AudioInfo, get_all, module = "anyformat_audio")]
+#[pyclass(frozen, extends = AudioInfo, get_all, module = "anyfiles_audio")]
 struct Mp3Info {
     /// The MPEG version: "1", "2", or "2.5".
     mpeg_version: &'static str,
@@ -548,14 +548,14 @@ struct Mp3Info {
 }
 
 /// The info of a FLAC file.
-#[pyclass(frozen, extends = AudioInfo, get_all, module = "anyformat_audio")]
+#[pyclass(frozen, extends = AudioInfo, get_all, module = "anyfiles_audio")]
 struct FlacInfo {
     /// The MD5 hash of the decoded audio in hexadecimal, or None when the
     /// encoder did not compute it.
     md5: Option<String>,
 }
 
-fn info_to_py(py: Python<'_>, info: anyformat_audio::AudioInfo) -> PyResult<Py<PyAny>> {
+fn info_to_py(py: Python<'_>, info: anyfiles_audio::AudioInfo) -> PyResult<Py<PyAny>> {
     let base = AudioInfo {
         format: info.format.as_str(),
         mime_type: info.format.mime_type(),
@@ -682,8 +682,8 @@ fn read_info_options<'py>(
     pictures: Option<&Bound<'py, PyAny>>,
     duration: Option<&Bound<'py, PyAny>>,
     max_tag_bytes: Option<&Bound<'py, PyAny>>,
-) -> PyResult<anyformat_audio::ReadInfoOptions> {
-    let mut options = anyformat_audio::ReadInfoOptions::default();
+) -> PyResult<anyfiles_audio::ReadInfoOptions> {
+    let mut options = anyfiles_audio::ReadInfoOptions::default();
     options.formats = parse_formats(formats)?;
     let given = |value: Option<&Bound<'py, PyAny>>| value.filter(|v| !v.is_none()).cloned();
     if let Some(tags) = given(tags) {
@@ -751,7 +751,7 @@ fn read_audio_info(
     let data = bytes_of(data)?;
     let bytes = data.as_bytes();
     let info = py
-        .detach(|| anyformat_audio::read_info(bytes, &options))
+        .detach(|| anyfiles_audio::read_info(bytes, &options))
         .map_err(|error| to_py_err(py, error))?;
     info_to_py(py, info)
 }
@@ -776,14 +776,14 @@ fn read_audio_info_file(
     let options = read_info_options(formats, tags, pictures, duration, max_tag_bytes)?;
     let file: PathBuf = path.extract()?;
     let info = py
-        .detach(|| anyformat_audio::read_info_file(&file, &options))
+        .detach(|| anyfiles_audio::read_info_file(&file, &options))
         .map_err(|error| io_error(error, path))?
         .map_err(|error| to_py_err(py, error))?;
     info_to_py(py, info)
 }
 
 #[pymodule(name = "_native")]
-fn anyformat_audio_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn anyfiles_audio_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add_class::<DetectedFormat>()?;
     m.add_class::<FormatSupport>()?;
@@ -812,7 +812,7 @@ fn anyformat_audio_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let support = AudioFormat::ALL
         .iter()
         .map(|&format| {
-            let support = anyformat_audio::format_support(format);
+            let support = anyfiles_audio::format_support(format);
             Py::new(
                 py,
                 FormatSupport {
@@ -827,7 +827,7 @@ fn anyformat_audio_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("FORMAT_SUPPORT", PyTuple::new(py, support)?)?;
     m.add(
         "DEFAULT_MAX_TAG_BYTES",
-        anyformat_audio::DEFAULT_MAX_TAG_BYTES,
+        anyfiles_audio::DEFAULT_MAX_TAG_BYTES,
     )?;
     m.add_function(wrap_pyfunction!(read_audio_info, m)?)?;
     m.add_function(wrap_pyfunction!(read_audio_info_file, m)?)?;

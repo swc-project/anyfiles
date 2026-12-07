@@ -27,7 +27,7 @@ from pathlib import Path
 INPUTS = Path(__file__).resolve().parent.parent / "inputs"
 
 # Set by `run_one_thread` in the child process.
-ONE_THREAD = os.environ.get("ANYFORMAT_BENCH_ONE_THREAD") == "1"
+ONE_THREAD = os.environ.get("ANYFILES_BENCH_ONE_THREAD") == "1"
 
 
 def input_path(*parts: str) -> Path:
@@ -74,7 +74,7 @@ def run_one_thread(script: str) -> dict[str, float]:
     starts, so the measurement with one thread needs a new process. In that
     process, `ONE_THREAD` is true, and the script prints its results as JSON.
     """
-    env = dict(os.environ, RAYON_NUM_THREADS="1", ANYFORMAT_BENCH_ONE_THREAD="1")
+    env = dict(os.environ, RAYON_NUM_THREADS="1", ANYFILES_BENCH_ONE_THREAD="1")
     out = subprocess.run(
         [sys.executable, script],
         env=env,
