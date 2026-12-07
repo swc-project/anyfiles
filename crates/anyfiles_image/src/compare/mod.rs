@@ -794,14 +794,12 @@ fn max_window_count(
     let mut max_count: u64 = 0;
     let mut band_total: i64 = 0;
     let y_end = (height - 1).min(last_diff_y + n - 1);
-    let level = Level::new();
 
     for y in first_diff_y..=y_end {
         let entering = &mask[y * width..(y + 1) * width];
         if y >= n {
             let leaving = &mask[(y - n) * width..(y - n + 1) * width];
-            band_total +=
-                dispatch!(level, simd => update_window_cols(simd, &mut col_sum, entering, leaving));
+            band_total += update_window_cols(&mut col_sum, entering, leaving);
         } else {
             band_total += add_window_cols(&mut col_sum, entering);
             if y + 1 < n {
@@ -837,13 +835,7 @@ fn add_window_cols(col_sum: &mut [u16], entering: &[u8]) -> i64 {
 
 /// Updates `col_sum` for an entering row and a leaving row, and returns the
 /// net change in total count.
-#[inline(always)]
-fn update_window_cols<S: Simd>(
-    _simd: S,
-    col_sum: &mut [u16],
-    entering: &[u8],
-    leaving: &[u8],
-) -> i64 {
+fn update_window_cols(col_sum: &mut [u16], entering: &[u8], leaving: &[u8]) -> i64 {
     let mut delta = 0i64;
     for ((sum, &e), &l) in col_sum.iter_mut().zip(entering).zip(leaving) {
         let d = i16::from(e & 1) - i16::from(l & 1);
