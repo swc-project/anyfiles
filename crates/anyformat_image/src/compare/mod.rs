@@ -282,18 +282,33 @@ fn compare_in_bands(
     band_rows: usize,
 ) -> Result<CompareResult, ImageError> {
     validate(a, b, output.as_deref(), options)?;
-    match options.algorithm {
-        Algorithm::Pixelmatch8 => run(a, b, output, options, band_rows, || {
-            pixelmatch8::Pixelmatch8::new(options)
-        }),
-        Algorithm::Pixelmatch7 => run(a, b, output, options, band_rows, || {
-            pixelmatch7::Pixelmatch7::new(options)
-        }),
-        Algorithm::Pixelmatch6 => run(a, b, output, options, band_rows, || {
-            pixelmatch6::Pixelmatch6::new(options)
-        }),
+    let new_worker: &NewWorker<'_> = match options.algorithm {
+        Algorithm::Pixelmatch8 => &|| Box::new(pixelmatch8::Pixelmatch8::new(options)),
+        Algorithm::Pixelmatch7 => &|| Box::new(pixelmatch7::Pixelmatch7::new(options)),
+        Algorithm::Pixelmatch6 => &|| Box::new(pixelmatch6::Pixelmatch6::new(options)),
+    };
+    run(a, b, output, options, band_rows, new_worker)
+}
+
+/// Compares the bands of one metric. Each worker thread has its own
+/// worker, because a metric has a cache.
+///
+/// `run` calls the metric through this trait object, so the code that
+/// divides the image into bands and runs them in parallel has one copy, not
+/// one copy for each metric. The call is made once for each band, and the
+/// pixel loop of [`run_band`] is still compiled for each metric.
+trait BandWorker: Send {
+    fn run_band(&mut self, shared: &Shared<'_>, band: Band<'_>) -> BandResult;
+}
+
+impl<M: Metric + Send> BandWorker for M {
+    fn run_band(&mut self, shared: &Shared<'_>, band: Band<'_>) -> BandResult {
+        run_band(shared, self, band)
     }
 }
+
+/// Makes the worker of one thread.
+type NewWorker<'a> = dyn Fn() -> Box<dyn BandWorker + 'a> + Sync + 'a;
 
 fn draw(output: &mut [u8], pos: usize, [r, g, b]: [u8; 3]) {
     output[pos..pos + 4].copy_from_slice(&[r, g, b, 255]);
@@ -362,13 +377,13 @@ struct Shared<'a> {
     options: &'a CompareOptions<'a>,
 }
 
-fn run<M: Metric + Send>(
+fn run(
     a: RawImageRef<'_>,
     b: RawImageRef<'_>,
     output: Option<&mut [u8]>,
     options: &CompareOptions<'_>,
     band_rows: usize,
-    new_metric: impl Fn() -> M + Sync + Send,
+    new_worker: &NewWorker<'_>,
 ) -> Result<CompareResult, ImageError> {
     let width = a.width() as usize;
     let height = a.height() as usize;
@@ -406,13 +421,13 @@ fn run<M: Metric + Send>(
     let results: Vec<BandResult> = if bands.len() > 1 {
         bands
             .into_par_iter()
-            .map_init(&new_metric, |metric, band| run_band(&shared, metric, band))
+            .map_init(new_worker, |worker, band| worker.run_band(&shared, band))
             .collect()
     } else {
-        let mut metric = new_metric();
+        let mut worker = new_worker();
         bands
             .into_iter()
-            .map(|band| run_band(&shared, &mut metric, band))
+            .map(|band| worker.run_band(&shared, band))
             .collect()
     };
 
