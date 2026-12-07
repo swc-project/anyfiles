@@ -222,6 +222,68 @@ class ImageQualityError(ValueError):
     quality_min: float
 
 
+_ERROR_CLASSES = (
+    ValueError,
+    UnsupportedFormatError,
+    ImageDecodeError,
+    ImageEncodeError,
+    ImageLimitError,
+    InvalidImageError,
+    ImageSizeMismatchError,
+    ImageQualityError,
+)
+
+# The option names in messages of the family crate, which uses the Node.js
+# names, and their Python names.
+_PYTHON_ERROR_NAMES = (
+    ("regionFraction", "region_fraction"),
+    ("maxDimension", "max_dimension"),
+    ("clearTransparent", "clear_transparent"),
+    ("minAlpha", "min_alpha"),
+    ("whiteThreshold", "white_threshold"),
+    ("blackThreshold", "black_threshold"),
+    ("minSaturation", "min_saturation"),
+    ("fixedColors", "fixed_colors"),
+    ("colorSpace", "color_space"),
+    ("oneBitAlpha", "one_bit_alpha"),
+    ("clearAlphaThreshold", "clear_alpha_threshold"),
+    ("clearAlphaColor", "clear_alpha_color"),
+    ("minDistance", "min_distance"),
+    ("queueSize", "queue_size"),
+    ("gimpError", "gimp_error"),
+    ("quality.min", "quality_min"),
+    ("quality.target", "quality_target"),
+    ("alpha: true", "alpha=True"),
+    ("alpha: false", "alpha=False"),
+)
+
+
+def _make_error(
+    kind: int,
+    message: str,
+    fmt: str | None,
+    inp: str | None,
+    index: int | None,
+    extra: tuple[Any, ...] | None,
+) -> ValueError:
+    for node_name, py_name in _PYTHON_ERROR_NAMES:
+        if node_name in message:
+            message = message.replace(node_name, py_name)
+    err = _ERROR_CLASSES[kind](message)
+    if kind != 0 and kind != 5:
+        err.format = fmt  # type: ignore[attr-defined]
+        err.input = inp  # type: ignore[attr-defined]
+    if kind != 0:
+        err.index = index  # type: ignore[attr-defined]
+    if kind == 6 and extra is not None:
+        err.expected = (extra[0], extra[1])  # type: ignore[attr-defined]
+        err.actual = (extra[2], extra[3])  # type: ignore[attr-defined]
+    elif kind == 7 and extra is not None:
+        err.quality = extra[0]  # type: ignore[attr-defined]
+        err.quality_min = extra[1]  # type: ignore[attr-defined]
+    return err
+
+
 # ---------------------------------------------------------------------------
 # Validation helpers
 # ---------------------------------------------------------------------------
@@ -2970,7 +3032,18 @@ WEB_PALETTE: tuple[tuple[int, int, int], ...] = ((0, 0, 0),) * 10 + tuple(
 # Module constants derived from the native crate
 # ---------------------------------------------------------------------------
 
-_SUPPORT_RAW: tuple[tuple[str, str, bool, bool, bool], ...] = _invoke(_OP_FORMAT_SUPPORT, ())
+def _parse_format_support(raw: str) -> tuple[tuple[str, str, bool, bool, bool], ...]:
+    items: list[tuple[str, str, bool, bool, bool]] = []
+    for line in raw.splitlines():
+        name, mime_type, flags_s = line.split("\t")
+        flags = int(flags_s)
+        items.append((name, mime_type, bool(flags & 1), bool(flags & 2), bool(flags & 4)))
+    return tuple(items)
+
+
+_SUPPORT_RAW: tuple[tuple[str, str, bool, bool, bool], ...] = _parse_format_support(
+    _invoke(_OP_FORMAT_SUPPORT, ())
+)
 FORMAT_SUPPORT: tuple[FormatSupport, ...] = tuple(
     FormatSupport._from_native(item) for item in _SUPPORT_RAW
 )

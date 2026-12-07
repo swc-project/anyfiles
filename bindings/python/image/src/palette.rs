@@ -16,9 +16,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
 
 use crate::{
-    Input, arg, arg_bool, arg_f64, arg_opt_bool, arg_opt_f64, arg_opt_u32, arg_u32, arg_u64,
-    decode_options_from, encode_options_from, enum_at, py_bool, py_bytes, py_f64, py_str, py_tuple,
-    py_u32, py_u64, raw_image_to_py, raw_ref, to_py_err, value_error,
+    Input, PyTupleBuilder, arg, arg_bool, arg_f64, arg_opt_bool, arg_opt_f64, arg_opt_u32, arg_u32,
+    arg_u64, decode_options_from, detach, encode_options_from, enum_at, extract_u32,
+    invalid_option_code, py_bytes, raw_image_to_py, raw_ref, to_py_err, value_error,
 };
 
 const OP_EXTRACT_PALETTE: u32 = 17;
@@ -154,7 +154,7 @@ fn algorithm_from(val: &Bound<'_, PyAny>) -> PyResult<Option<PaletteAlgorithm>> 
         11 => PaletteAlgorithm::Extcolors {
             tolerance: arg_f64(t, 1)?,
         },
-        _ => return Err(value_error("invalid option code")),
+        _ => return Err(invalid_option_code()),
     }))
 }
 
@@ -280,7 +280,7 @@ fn output_from(val: &Bound<'_, PyAny>) -> PyResult<PaletteOutput> {
     if val.is_instance_of::<PyTuple>() {
         return Ok(PaletteOutput::Encoded(encode_options_from(val)?));
     }
-    Ok(if val.extract::<u32>()? == 1 {
+    Ok(if extract_u32(val)? == 1 {
         PaletteOutput::Raw
     } else {
         PaletteOutput::Indexed
@@ -299,21 +299,25 @@ fn generator_from(val: &Bound<'_, PyAny>) -> PyResult<SwatchGenerator> {
         return Ok(SwatchGenerator::default());
     }
     let v = targets.cast::<PyTuple>()?;
+    let mut f = [0.0f64; 14];
+    for (i, slot) in f.iter_mut().enumerate() {
+        *slot = arg_f64(v, i)?;
+    }
     Ok(SwatchGenerator::NodeVibrant(SwatchTargets {
-        target_dark_luma: arg_f64(v, 0)?,
-        max_dark_luma: arg_f64(v, 1)?,
-        min_light_luma: arg_f64(v, 2)?,
-        target_light_luma: arg_f64(v, 3)?,
-        min_normal_luma: arg_f64(v, 4)?,
-        target_normal_luma: arg_f64(v, 5)?,
-        max_normal_luma: arg_f64(v, 6)?,
-        target_mutes_saturation: arg_f64(v, 7)?,
-        max_mutes_saturation: arg_f64(v, 8)?,
-        target_vibrant_saturation: arg_f64(v, 9)?,
-        min_vibrant_saturation: arg_f64(v, 10)?,
-        weight_saturation: arg_f64(v, 11)?,
-        weight_luma: arg_f64(v, 12)?,
-        weight_population: arg_f64(v, 13)?,
+        target_dark_luma: f[0],
+        max_dark_luma: f[1],
+        min_light_luma: f[2],
+        target_light_luma: f[3],
+        min_normal_luma: f[4],
+        target_normal_luma: f[5],
+        max_normal_luma: f[6],
+        target_mutes_saturation: f[7],
+        max_mutes_saturation: f[8],
+        target_vibrant_saturation: f[9],
+        min_vibrant_saturation: f[10],
+        weight_saturation: f[11],
+        weight_luma: f[12],
+        weight_population: f[13],
     }))
 }
 
@@ -325,12 +329,15 @@ fn generator_from(val: &Bound<'_, PyAny>) -> PyResult<SwatchGenerator> {
 #[inline(never)]
 fn palette_to_py(py: Python<'_>, colors: &[PaletteColor]) -> PyResult<Py<PyAny>> {
     let mut data = Vec::with_capacity(colors.len() * 4);
-    let mut populations = Vec::with_capacity(colors.len());
+    let mut populations = PyTupleBuilder::with_capacity(py, colors.len());
     for color in colors {
         data.extend_from_slice(&color.color.to_rgba());
-        populations.push(py_u64(py, color.population)?);
+        populations.u64(color.population)?;
     }
-    py_tuple(py, &[py_bytes(py, &data), py_tuple(py, &populations)?])
+    let mut t = PyTupleBuilder::with_capacity(py, 2);
+    t.bytes(&data);
+    t.push(populations.finish()?);
+    t.finish()
 }
 
 /// Returns `(width, height, data, palette_data, populations, quality)`.
@@ -339,21 +346,17 @@ fn indexed_to_py(py: Python<'_>, image: IndexedImage) -> PyResult<Py<PyAny>> {
     let (width, height, palette, data, quality) = image.into_parts();
     let palette = palette_to_py(py, &palette)?;
     let palette = palette.bind(py);
-    let quality = match quality {
-        Some(quality) => py_f64(py, quality)?,
-        None => py.None(),
-    };
-    py_tuple(
-        py,
-        &[
-            py_u32(py, width)?,
-            py_u32(py, height)?,
-            py_bytes(py, &data),
-            palette.get_item(0)?.unbind(),
-            palette.get_item(1)?.unbind(),
-            quality,
-        ],
-    )
+    let mut t = PyTupleBuilder::with_capacity(py, 6);
+    t.u32(width)?;
+    t.u32(height)?;
+    t.bytes(&data);
+    t.push(palette.get_item(0)?.unbind());
+    t.push(palette.get_item(1)?.unbind());
+    match quality {
+        Some(quality) => t.f64(quality)?,
+        None => t.none(),
+    }
+    t.finish()
 }
 
 #[inline(never)]
@@ -370,30 +373,29 @@ fn result_to_py(py: Python<'_>, result: PaletteResult) -> PyResult<Py<PyAny>> {
 /// title_text_color, body_text_color, derived)` for each role.
 #[inline(never)]
 fn swatches_to_py(py: Python<'_>, swatches: &Swatches) -> PyResult<Py<PyAny>> {
-    let mut items = Vec::with_capacity(swatches.len());
+    let mut items = PyTupleBuilder::with_capacity(py, swatches.len());
     for swatch in swatches {
-        items.push(match swatch {
-            Some(swatch) => py_tuple(
-                py,
-                &[
-                    py_u32(py, u32::from(swatch.r))?,
-                    py_u32(py, u32::from(swatch.g))?,
-                    py_u32(py, u32::from(swatch.b))?,
-                    // The sources of the Python API have integer populations.
-                    py_u64(py, swatch.population as u64)?,
-                    py_f64(py, swatch.proportion)?,
-                    py_f64(py, swatch.hsl[0])?,
-                    py_f64(py, swatch.hsl[1])?,
-                    py_f64(py, swatch.hsl[2])?,
-                    py_str(py, swatch.title_text_color)?,
-                    py_str(py, swatch.body_text_color)?,
-                    py_bool(py, swatch.derived),
-                ],
-            )?,
-            None => py.None(),
-        });
+        match swatch {
+            Some(swatch) => {
+                let mut t = PyTupleBuilder::with_capacity(py, 11);
+                t.u32(u32::from(swatch.r))?;
+                t.u32(u32::from(swatch.g))?;
+                t.u32(u32::from(swatch.b))?;
+                // The sources of the Python API have integer populations.
+                t.u64(swatch.population as u64)?;
+                t.f64(swatch.proportion)?;
+                t.f64(swatch.hsl[0])?;
+                t.f64(swatch.hsl[1])?;
+                t.f64(swatch.hsl[2])?;
+                t.str(swatch.title_text_color)?;
+                t.str(swatch.body_text_color)?;
+                t.bool(swatch.derived);
+                items.push(t.finish()?);
+            }
+            None => items.none(),
+        }
     }
-    py_tuple(py, &items)
+    items.finish()
 }
 
 /// Converts an error of a palette function. A function that got one image,
@@ -429,13 +431,21 @@ fn extract_op(py: Python<'_>, args: &Bound<'_, PyTuple>, swatches: bool) -> PyRe
             palette: options,
             generator: generator_from(&arg(args, 5)?)?,
         };
-        let swatches = py
-            .detach(|| core::extract_swatches(&images, &swatch_options))
+        let mut swatches = None;
+        detach(py, &mut || {
+            swatches = Some(core::extract_swatches(&images, &swatch_options));
+        });
+        let swatches = swatches
+            .unwrap()
             .map_err(|error| palette_err(py, error, list))?;
         return swatches_to_py(py, &swatches);
     }
-    let palette = py
-        .detach(|| core::extract_palette(&images, &options))
+    let mut palette = None;
+    detach(py, &mut || {
+        palette = Some(core::extract_palette(&images, &options));
+    });
+    let palette = palette
+        .unwrap()
         .map_err(|error| palette_err(py, error, list))?;
     palette_to_py(py, &palette)
 }
@@ -455,9 +465,11 @@ fn select_swatches_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<
             population: arg_u64(populations, index)? as f64,
         });
     }
-    let swatches = py
-        .detach(|| core::select_swatches(&sources, &generator))
-        .map_err(|error| to_py_err(py, error))?;
+    let mut swatches = None;
+    detach(py, &mut || {
+        swatches = Some(core::select_swatches(&sources, &generator));
+    });
+    let swatches = swatches.unwrap().map_err(|error| to_py_err(py, error))?;
     swatches_to_py(py, &swatches)
 }
 
@@ -475,8 +487,12 @@ fn apply_palette_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<Py
         output: output_from(&arg(args, 8)?)?,
     };
     let image = input.core();
-    let result = py
-        .detach(|| core::apply_palette(image, &palette, &options))
+    let mut result = None;
+    detach(py, &mut || {
+        result = Some(core::apply_palette(image, &palette, &options));
+    });
+    let result = result
+        .unwrap()
         .map_err(|error| palette_err(py, error, false))?;
     result_to_py(py, result)
 }
@@ -507,8 +523,12 @@ fn quantize_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>>
         output: output_from(&arg(args, 6)?)?,
     };
     let image = input.core();
-    let result = py
-        .detach(|| core::quantize(image, &options))
+    let mut result = None;
+    detach(py, &mut || {
+        result = Some(core::quantize(image, &options));
+    });
+    let result = result
+        .unwrap()
         .map_err(|error| palette_err(py, error, false))?;
     result_to_py(py, result)
 }
@@ -543,29 +563,34 @@ fn indexed_op(py: Python<'_>, op: u32, args: &Bound<'_, PyTuple>) -> PyResult<Py
     } else if op == OP_ENCODE_INDEXED {
         encode = Some(encode_options_from(&arg(args, 1)?)?);
     }
-    let output = py
-        .detach(|| {
-            let image = IndexedImage::new(width, height, palette, data.to_vec())?;
-            Ok(match &encode {
-                Some(options) => {
-                    IndexedOutput::Encoded(anyfiles_image::encode_indexed(&image, options)?)
-                }
-                None if op == OP_REMAP_PALETTE => {
-                    IndexedOutput::Image(core::remap_palette(&image, &order)?)
-                }
-                None => IndexedOutput::Image(image),
-            })
-        })
-        .map_err(|error| to_py_err(py, error))?;
+    let mut output = None;
+    let mut palette = Some(palette);
+    detach(py, &mut || {
+        let palette = palette.take().unwrap();
+        output = Some(
+            IndexedImage::new(width, height, palette, data.to_vec()).and_then(|image| {
+                Ok(match &encode {
+                    Some(options) => {
+                        IndexedOutput::Encoded(anyfiles_image::encode_indexed(&image, options)?)
+                    }
+                    None if op == OP_REMAP_PALETTE => {
+                        IndexedOutput::Image(core::remap_palette(&image, &order)?)
+                    }
+                    None => IndexedOutput::Image(image),
+                })
+            }),
+        );
+    });
+    let output = output.unwrap().map_err(|error| to_py_err(py, error))?;
     match output {
         IndexedOutput::Encoded(data) => Ok(py_bytes(py, &data)),
         IndexedOutput::Image(image) if op == OP_REMAP_PALETTE => indexed_to_py(py, image),
         IndexedOutput::Image(image) => {
-            let mut populations = Vec::with_capacity(image.palette().len());
+            let mut populations = PyTupleBuilder::with_capacity(py, image.palette().len());
             for color in image.palette() {
-                populations.push(py_u64(py, color.population)?);
+                populations.u64(color.population)?;
             }
-            py_tuple(py, &populations)
+            populations.finish()
         }
     }
 }
@@ -584,8 +609,14 @@ pub(crate) fn invoke(py: Python<'_>, op: u32, args: &Bound<'_, PyTuple>) -> PyRe
             let Some(&color) = color.first() else {
                 return Err(value_error("invalid color"));
             };
-            let (index, distance) = py.detach(|| core::nearest_color(&palette, color, distance));
-            py_tuple(py, &[py_u64(py, index as u64)?, py_f64(py, distance)?])
+            let mut found = (0usize, 0.0f64);
+            detach(py, &mut || {
+                found = core::nearest_color(&palette, color, distance);
+            });
+            let mut t = PyTupleBuilder::with_capacity(py, 2);
+            t.u64(found.0 as u64)?;
+            t.f64(found.1)?;
+            t.finish()
         }
         OP_INDEXED_IMAGE | OP_REMAP_PALETTE | OP_ENCODE_INDEXED => indexed_op(py, op, args),
         _ => Err(value_error("unknown operation")),
