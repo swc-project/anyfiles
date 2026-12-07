@@ -10,13 +10,6 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 /**
- * The number of leading bytes that `detect` needs to give its final result
- * for this input. The value can grow when more bytes are available. The
- * maximum value is 16 MiB.
- */
-export declare function detectPrefixLenSync(data: Uint8Array): number
-
-/**
  * Dispatches all image operations through a single native entry point so
  * `catch_unwind` and napi callback boilerplate are compiled once.
  */
