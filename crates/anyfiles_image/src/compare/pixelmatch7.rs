@@ -4,7 +4,7 @@
 use std::f64::consts::GOLDEN_RATIO;
 
 use super::js::to_int32;
-use super::{CompareOptions, Metric};
+use super::{CompareOptions, Metric, SKIP_BLOCK};
 
 pub(super) struct Pixelmatch7 {
     max_delta: f64,
@@ -64,6 +64,15 @@ fn read(img: &[u8], pos: usize) -> [u8; 4] {
 impl Metric for Pixelmatch7 {
     fn within_threshold(&self, p1: [u8; 4], p2: [u8; 4]) -> bool {
         super::yiq_within(p1, p2, self.reject_bound)
+    }
+
+    #[inline(always)]
+    fn block_within_threshold(
+        &self,
+        b1: &[[u8; 4]; SKIP_BLOCK],
+        b2: &[[u8; 4]; SKIP_BLOCK],
+    ) -> bool {
+        super::yiq_block_within(b1, b2, self.reject_bound)
     }
 
     fn delta(&mut self, img1: &[u8], img2: &[u8], pos: usize) -> i8 {

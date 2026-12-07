@@ -178,6 +178,7 @@ impl Plan {
     }
 
     /// The number of output values.
+    #[cfg(test)]
     fn len(&self) -> usize {
         self.starts.len() - 1
     }
@@ -188,13 +189,20 @@ impl Plan {
     }
 
     /// Applies the plan to the line `input`.
+    #[cfg(test)]
     fn apply_line(&self, input: &[f64], output: &mut [f64]) {
-        for (o, output) in output.iter_mut().enumerate() {
+        self.apply_range(input, output, 0..output.len());
+    }
+
+    /// Applies the plan to `output[range]` of the line `input`.
+    #[inline(never)]
+    fn apply_range(&self, input: &[f64], output: &mut [f64], range: std::ops::Range<usize>) {
+        for o in range {
             let mut sum = 0.0;
             for &(weight, k) in self.taps(o) {
                 sum += weight * input[k];
             }
-            *output = sum;
+            output[o] = sum;
         }
     }
 
@@ -209,6 +217,107 @@ impl Plan {
                     *sum += weight * value;
                 }
             }
+        }
+    }
+}
+
+/// Converts grayscale pixel bytes to `f64` values in `[0.0, 1.0]`.
+pub(crate) fn from_u8(pixels: &[u8]) -> Result<Vec<f64>, ImageError> {
+    let mut values = zeros(pixels.len())?;
+    dispatch!(Level::new(), simd => u8_to_f64(simd, pixels, &mut values));
+    Ok(values)
+}
+
+/// The loop of [`from_u8`]. `dispatch!` compiles it for each SIMD level of the
+/// CPU.
+#[inline(always)]
+fn u8_to_f64<S: Simd>(_simd: S, pixels: &[u8], out: &mut [f64]) {
+    for (value, &pixel) in out.iter_mut().zip(pixels) {
+        *value = f64::from(pixel) / 255.0;
+    }
+}
+
+/// Applies a 2-tap downsampling filter along the rows (`axis == 1`).
+/// Preserves the exact addition order `(0.0 + w0 * input[2*o + 1]) + w1 * input[2*o]`.
+#[inline(always)]
+fn dwt_rows_2<S: Simd>(
+    _simd: S,
+    input: &[f64],
+    in_cols: usize,
+    out_cols: usize,
+    w: [f64; 2],
+    output: &mut [f64],
+) {
+    let pairs = in_cols / 2;
+    let [w0, w1] = w;
+    for (in_row, out_row) in input
+        .chunks_exact(in_cols)
+        .zip(output.chunks_exact_mut(out_cols))
+    {
+        for (&[a, b], out) in in_row.as_chunks::<2>().0.iter().zip(&mut out_row[..pairs]) {
+            *out = (0.0 + w0 * b) + w1 * a;
+        }
+        if out_cols > pairs {
+            let last = in_row[in_cols - 1];
+            out_row[pairs] = (0.0 + w0 * last) + w1 * last;
+        }
+    }
+}
+
+/// Applies a 2-tap downsampling filter along the columns (`axis == 0`) in one
+/// pass per output row.
+#[inline(always)]
+fn dwt_cols_2<S: Simd>(
+    _simd: S,
+    input: &[f64],
+    in_rows: usize,
+    columns: usize,
+    w: [f64; 2],
+    output: &mut [f64],
+) {
+    let pairs = in_rows / 2;
+    let [w0, w1] = w;
+    let (pair_out, tail_out) = output.split_at_mut(pairs * columns);
+    for (pair_in, out_row) in input
+        .chunks_exact(2 * columns)
+        .zip(pair_out.chunks_exact_mut(columns))
+    {
+        let (r0, r1) = pair_in.split_at(columns);
+        for ((out, &a), &b) in out_row.iter_mut().zip(r0).zip(r1) {
+            *out = (0.0 + w0 * b) + w1 * a;
+        }
+    }
+    if !tail_out.is_empty() {
+        let last = &input[(in_rows - 1) * columns..in_rows * columns];
+        for (out, &a) in tail_out.iter_mut().zip(last) {
+            *out = (0.0 + w0 * a) + w1 * a;
+        }
+    }
+}
+
+/// Applies an 8-tap downsampling filter along the interior of each row
+/// (`axis == 1`), for outputs `3..in_cols / 2`. Boundary outputs use `plan`.
+#[inline(always)]
+fn dwt_rows_8_inner<S: Simd>(
+    _simd: S,
+    input: &[f64],
+    in_cols: usize,
+    out_cols: usize,
+    w: [f64; 8],
+    output: &mut [f64],
+) {
+    let pairs = in_cols / 2;
+    let [w0, w1, w2, w3, w4, w5, w6, w7] = w;
+    for (in_row, out_row) in input
+        .chunks_exact(in_cols)
+        .zip(output.chunks_exact_mut(out_cols))
+    {
+        for (k, out) in out_row[3..pairs].iter_mut().enumerate() {
+            let s = &in_row[2 * k..2 * k + 8];
+            *out = (((((((0.0 + w0 * s[7]) + w1 * s[6]) + w2 * s[5]) + w3 * s[4]) + w4 * s[3])
+                + w5 * s[2])
+                + w6 * s[1])
+                + w7 * s[0];
         }
     }
 }
@@ -232,32 +341,77 @@ pub(crate) fn zeros(len: usize) -> Result<Vec<f64>, ImageError> {
 /// columns, 1: the rows).
 fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Result<Array2, ImageError> {
     if axis == 1 {
-        let plan = Plan::downsample(array.columns, filter);
-        let columns = plan.len();
-        let mut data = zeros(array.rows * columns)?;
-        for (input, output) in array
-            .data
-            .chunks_exact(array.columns)
-            .zip(data.chunks_exact_mut(columns))
-        {
-            plan.apply_line(input, output);
+        let out_cols = (array.columns + filter.len() - 1) / 2;
+        let mut data = zeros(array.rows * out_cols)?;
+        if let Ok(w) = <[f64; 2]>::try_from(filter) {
+            dispatch!(Level::new(), simd => dwt_rows_2(
+                simd,
+                &array.data,
+                array.columns,
+                out_cols,
+                w,
+                &mut data,
+            ));
+        } else {
+            let plan = Plan::downsample(array.columns, filter);
+            let inner_end = array.columns / 2;
+            if let Ok(w) = <[f64; 8]>::try_from(filter)
+                && inner_end > 3
+            {
+                dispatch!(Level::new(), simd => dwt_rows_8_inner(
+                    simd,
+                    &array.data,
+                    array.columns,
+                    out_cols,
+                    w,
+                    &mut data,
+                ));
+                for (input, output) in array
+                    .data
+                    .chunks_exact(array.columns)
+                    .zip(data.chunks_exact_mut(out_cols))
+                {
+                    plan.apply_range(input, output, 0..3);
+                    plan.apply_range(input, output, inner_end..out_cols);
+                }
+            } else {
+                for (input, output) in array
+                    .data
+                    .chunks_exact(array.columns)
+                    .zip(data.chunks_exact_mut(out_cols))
+                {
+                    plan.apply_range(input, output, 0..out_cols);
+                }
+            }
         }
         Ok(Array2 {
             rows: array.rows,
-            columns,
+            columns: out_cols,
             data,
         })
     } else {
-        let plan = Plan::downsample(array.rows, filter);
-        let mut data = zeros(plan.len() * array.columns)?;
-        dispatch!(Level::new(), simd => plan.apply_columns(
-            simd,
-            &array.data,
-            array.columns,
-            &mut data,
-        ));
+        let out_rows = (array.rows + filter.len() - 1) / 2;
+        let mut data = zeros(out_rows * array.columns)?;
+        if let Ok(w) = <[f64; 2]>::try_from(filter) {
+            dispatch!(Level::new(), simd => dwt_cols_2(
+                simd,
+                &array.data,
+                array.rows,
+                array.columns,
+                w,
+                &mut data,
+            ));
+        } else {
+            let plan = Plan::downsample(array.rows, filter);
+            dispatch!(Level::new(), simd => plan.apply_columns(
+                simd,
+                &array.data,
+                array.columns,
+                &mut data,
+            ));
+        }
         Ok(Array2 {
-            rows: plan.len(),
+            rows: out_rows,
             columns: array.columns,
             data,
         })
@@ -504,13 +658,28 @@ mod tests {
                 downsample(&input, filter, &mut expected);
                 let mut line = vec![0.0; out_len];
                 plan.apply_line(&input, &mut line);
-                // A column of an array with one column.
+                // A column of an array with one column, and a row of an array
+                // with one row, through `dwt_axis`.
                 let mut column = vec![0.0; out_len];
                 dispatch!(Level::new(), simd => plan.apply_columns(simd, &input, 1, &mut column));
+                let row_arr = Array2 {
+                    rows: 1,
+                    columns: n,
+                    data: input.clone(),
+                };
+                let col_arr = Array2 {
+                    rows: n,
+                    columns: 1,
+                    data: input.clone(),
+                };
+                let row_dwt = dwt_axis(&row_arr, filter, 1).unwrap();
+                let col_dwt = dwt_axis(&col_arr, filter, 0).unwrap();
                 for (a, b) in expected
                     .iter()
                     .zip(&line)
                     .chain(expected.iter().zip(&column))
+                    .chain(expected.iter().zip(&row_dwt.data))
+                    .chain(expected.iter().zip(&col_dwt.data))
                 {
                     assert_eq!(a.to_bits(), b.to_bits(), "{n} {filter:?}");
                 }

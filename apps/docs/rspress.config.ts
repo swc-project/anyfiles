@@ -1,19 +1,55 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from '@rspress/core'
+import {
+  OG_IMAGE_HEIGHT,
+  OG_IMAGE_WIDTH,
+  ogImagePath,
+  pluginOgImage,
+} from './plugins/og-image'
 
 const repository = 'https://github.com/swc-project/anyfiles'
+const siteOrigin = 'https://anyfiles.swc.rs'
+const title = 'anyfiles'
+const description =
+  'High-performance processing for the file formats of the web, written in Rust and published for Node.js and Python.'
+const docsDir = path.dirname(fileURLToPath(import.meta.url))
 
 const families = ['image', 'audio', 'video', 'font', 'pdf', 'office']
 
 export default defineConfig({
   root: 'docs',
   outDir: 'dist',
-  siteOrigin: 'https://anyfiles.swc.rs',
-  title: 'anyfiles',
-  description:
-    'High-performance processing for the file formats of the web, written in Rust and published for Node.js and Python.',
+  siteOrigin,
+  title,
+  description,
   icon: '/logo.svg',
   logo: '/logo.svg',
   logoText: 'anyfiles',
+  head: [
+    (route) => [
+      'meta',
+      {
+        property: 'og:image',
+        content: `${siteOrigin}/${ogImagePath(route.routePath)}`,
+      },
+    ],
+    ['meta', { property: 'og:image:width', content: String(OG_IMAGE_WIDTH) }],
+    [
+      'meta',
+      { property: 'og:image:height', content: String(OG_IMAGE_HEIGHT) },
+    ],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+  ],
+  plugins: [
+    pluginOgImage({
+      outDir: path.join(docsDir, 'dist'),
+      logo: path.join(docsDir, 'docs/public/logo.svg'),
+      siteTitle: title,
+      siteHost: new URL(siteOrigin).host,
+      siteDescription: description,
+    }),
+  ],
   themeConfig: {
     nav: [
       { text: 'Guide', link: '/guide/introduction' },

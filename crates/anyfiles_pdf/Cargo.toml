@@ -16,4 +16,9 @@ stringprep = { workspace = true }
 
 [dev-dependencies]
 aes = { workspace = true }
+divan = { workspace = true }
 sha2 = { workspace = true }
+
+[[bench]]
+name = "pdf"
+harness = false
