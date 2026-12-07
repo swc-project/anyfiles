@@ -662,8 +662,12 @@ fn pack_auto(rgba: &[u8], width: usize) -> Packed<'_> {
     }
     if fits {
         // Put the transparent colors first, so that the tRNS chunk is short.
-        let mut order: Vec<usize> = (0..colors.len()).collect();
-        order.sort_by_key(|&i| colors[i] & 0xff == 0xff);
+        // Each group keeps the order of the first pixel of each color.
+        let is_opaque = |i: &usize| colors[*i] & 0xff == 0xff;
+        let order: Vec<usize> = (0..colors.len())
+            .filter(|i| !is_opaque(i))
+            .chain((0..colors.len()).filter(is_opaque))
+            .collect();
         let mut remap = vec![0u8; colors.len()];
         for (new, &old) in order.iter().enumerate() {
             remap[old] = new as u8;
@@ -925,6 +929,46 @@ mod tests {
             assert_eq!(&decoded.image, image);
             assert_eq!(decoded.info.png().unwrap().color_type, color_type);
         }
+    }
+
+    /// The data of the first chunk of type `kind` in a PNG file.
+    fn find_chunk<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+        let mut rest = &data[8..];
+        while rest.len() >= 12 {
+            let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+            if &rest[4..8] == kind {
+                return Some(&rest[8..8 + len]);
+            }
+            rest = &rest[12 + len..];
+        }
+        None
+    }
+
+    #[test]
+    fn puts_the_transparent_colors_first_in_the_palette() {
+        let pixels: [[u8; 4]; 6] = [
+            [10, 20, 30, 255],
+            [40, 50, 60, 0],
+            [70, 80, 90, 255],
+            [1, 2, 3, 128],
+            [10, 20, 30, 255],
+            [4, 5, 6, 7],
+        ];
+        let image =
+            RawImage::new(3, 2, PixelFormat::Rgba8, pixels.as_flattened().to_vec()).unwrap();
+        let options = PngEncodeOptions {
+            color_type: PngEncodeColorType::Auto,
+            ..PngEncodeOptions::default()
+        };
+        let data = encode_png(&image, options);
+        // The transparent colors, then the opaque colors, each in the order
+        // of their first pixel.
+        assert_eq!(
+            find_chunk(&data, b"PLTE"),
+            Some(&[40, 50, 60, 1, 2, 3, 4, 5, 6, 10, 20, 30, 70, 80, 90][..])
+        );
+        assert_eq!(find_chunk(&data, b"tRNS"), Some(&[0, 128, 7][..]));
+        assert_eq!(decode_png(&data).image, image);
     }
 
     #[test]
