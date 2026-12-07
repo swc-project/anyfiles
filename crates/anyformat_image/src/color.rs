@@ -7,13 +7,19 @@ pub(crate) const WHITE: [u8; 3] = [255, 255, 255];
 
 /// Blends a color channel with the background as pngjs does:
 /// `round((1 - a) * background + a * color)` with `a = alpha / 255`.
+///
+/// pngjs calculates with floating-point numbers. The exact value is
+/// `n / 255`, where `n = (255 - alpha) * background + alpha * color` is an
+/// integer. 255 is odd, so the value is never halfway between two integers,
+/// and `(n + 127) / 255` in integers rounds it in the same way. The
+/// floating-point error is much smaller than the distance to the halfway
+/// point, so the results are the same. `n + 127` is at most 65152, so the
+/// calculation fits in 16 bits, and the compiler vectorizes it with 16-bit
+/// lanes.
 #[inline(always)]
-fn blend(color: u8, alpha: f64, background: u8) -> u8 {
-    byte_of_integer(
-        ((1.0 - alpha) * f64::from(background) + alpha * f64::from(color))
-            .round()
-            .clamp(0.0, 255.0),
-    )
+fn blend(color: u8, alpha: u8, background: u8) -> u8 {
+    let alpha = u16::from(alpha);
+    (((255 - alpha) * u16::from(background) + alpha * u16::from(color) + 127) / 255) as u8
 }
 
 /// Converts `value`, an integer from 0 to 255, to a byte.
@@ -58,11 +64,10 @@ pub(crate) fn flatten(rgba: &[u8], background: [u8; 3], gray_output: bool) -> Ve
 /// Blends one RGBA pixel with `background`.
 #[inline(always)]
 fn blend_pixel(pixel: [u8; 4], background: [u8; 3]) -> [u8; 3] {
-    let alpha = f64::from(pixel[3]) / 255.0;
     [
-        blend(pixel[0], alpha, background[0]),
-        blend(pixel[1], alpha, background[1]),
-        blend(pixel[2], alpha, background[2]),
+        blend(pixel[0], pixel[3], background[0]),
+        blend(pixel[1], pixel[3], background[1]),
+        blend(pixel[2], pixel[3], background[2]),
     ]
 }
 
@@ -96,6 +101,21 @@ mod tests {
     fn converts_each_byte() {
         for value in 0..=255u8 {
             assert_eq!(byte_of_integer(f64::from(value)), value);
+        }
+    }
+
+    #[test]
+    fn blend_matches_the_floating_point_formula() {
+        for alpha in 0..=255u8 {
+            let a = f64::from(alpha) / 255.0;
+            for background in 0..=255u8 {
+                for color in 0..=255u8 {
+                    let expected = ((1.0 - a) * f64::from(background) + a * f64::from(color))
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    assert_eq!(blend(color, alpha, background), expected);
+                }
+            }
         }
     }
 
