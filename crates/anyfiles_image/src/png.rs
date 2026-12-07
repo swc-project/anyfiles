@@ -481,7 +481,7 @@ fn to_rgba8(
         _ => {
             return Err(ImageError::Decode {
                 format: ImageFormat::Png,
-                message: format!("unexpected decoder output: {bit_depth:?} bits"),
+                message: format!("unexpected decoder output: {} bits", bit_depth as u8),
             });
         }
     };
@@ -492,10 +492,9 @@ fn to_rgba8(
             message: "the decoder returned a wrong number of pixels".to_owned(),
         });
     }
-    let level = Level::new();
     if bit_depth == BitDepth::Sixteen {
         let count = pixels * samples;
-        dispatch!(level, simd => scale_16_in_place(simd, &mut data[..count * 2]));
+        scale_16_in_place(&mut data[..count * 2]);
         data.truncate(count);
         if color_type == ColorType::Rgba {
             return Ok(data);
@@ -503,14 +502,13 @@ fn to_rgba8(
     }
     let src = &data[..pixels * samples];
     let mut out = vec![0u8; pixels * 4];
-    dispatch!(level, simd => to_rgba8_with(simd, src, samples, &mut out));
+    dispatch!(Level::new(), simd => to_rgba8_with(simd, src, samples, &mut out));
     Ok(out)
 }
 
 /// Scales big-endian 16-bit samples in `data` to 8-bit samples in the first
 /// half of `data`, using a stack buffer so the compiler vectorizes each chunk.
-#[inline(always)]
-fn scale_16_in_place<S: Simd>(_simd: S, data: &mut [u8]) {
+fn scale_16_in_place(data: &mut [u8]) {
     const CHUNK: usize = 256;
     let count = data.len() / 2;
     let mut offset = 0;
@@ -557,12 +555,6 @@ fn to_rgba8_with<S: Simd>(_simd: S, src: &[u8], samples: usize, out: &mut [u8]) 
 /// pngjs does for grayscale and truecolor images. Only these pixels have an
 /// alpha of 0 in an image without an alpha channel.
 fn clear_transparent(rgba: &mut [u8]) {
-    dispatch!(Level::new(), simd => clear_transparent_with(simd, rgba));
-}
-
-/// The branchless loop of [`clear_transparent`].
-#[inline(always)]
-fn clear_transparent_with<S: Simd>(_simd: S, rgba: &mut [u8]) {
     for pixel in rgba.as_chunks_mut::<4>().0 {
         let mask = u8::from(pixel[3] != 0).wrapping_neg();
         *pixel = [pixel[0] & mask, pixel[1] & mask, pixel[2] & mask, pixel[3]];
@@ -667,16 +659,21 @@ fn pack_indices(indices: &[u8], width: usize, bits: u8) -> Vec<u8> {
 
 /// Returns `(opaque, grayscale)` for `rgba` in one block-wise SIMD pass.
 fn scan_rgba_properties(rgba: &[u8]) -> (bool, bool) {
-    dispatch!(Level::new(), simd => scan_rgba_properties_with(simd, rgba))
+    let pixels = rgba.as_chunks::<4>().0;
+    let (blocks, rest) = pixels.as_chunks::<64>();
+    let (mut opaque, mut grayscale) =
+        dispatch!(Level::new(), simd => scan_rgba_blocks(simd, blocks));
+    for &[r, g, b, a] in rest {
+        opaque &= a == 255;
+        grayscale &= r == g && g == b;
+    }
+    (opaque, grayscale)
 }
 
 #[inline(always)]
-fn scan_rgba_properties_with<S: Simd>(_simd: S, rgba: &[u8]) -> (bool, bool) {
-    const BLOCK: usize = 64;
-    let pixels = rgba.as_chunks::<4>().0;
+fn scan_rgba_blocks<S: Simd>(_simd: S, blocks: &[[[u8; 4]; 64]]) -> (bool, bool) {
     let mut opaque = true;
     let mut grayscale = true;
-    let (blocks, rest) = pixels.as_chunks::<BLOCK>();
     for block in blocks {
         let mut alpha_and = 255u8;
         let mut chroma_or = 0u8;
@@ -689,10 +686,6 @@ fn scan_rgba_properties_with<S: Simd>(_simd: S, rgba: &[u8]) -> (bool, bool) {
         if !opaque && !grayscale {
             return (false, false);
         }
-    }
-    for &[r, g, b, a] in rest {
-        opaque &= a == 255;
-        grayscale &= r == g && g == b;
     }
     (opaque, grayscale)
 }

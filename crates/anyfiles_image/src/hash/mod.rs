@@ -723,37 +723,47 @@ const CLASS_BRIGHT: usize = 8;
 /// A color pixel with a saturation of exactly 170, which is in no bin.
 const CLASS_NONE: usize = 14;
 
-/// Counts the class of each pixel of `rgba` in `classes`.
+/// Block size for branchless SIMD classification in [`count_classes`].
+///
+/// The vectorized loop does not read the alpha bytes, so the compiler runs at
+/// least one pixel of the loop without SIMD. With a fixed length of 257 pixels,
+/// 256 pixels use SIMD and one does not, and the compiler does not add loops
+/// for other lengths to the code of each SIMD level.
+const COLOR_CLASS_BLOCK: usize = 257;
+
+/// Classifies one fixed-size block of pixels. Compiled inside `dispatch!` for
+/// each SIMD level without tail copies or scalar histogram updates.
 #[inline(always)]
-fn count_classes<S: Simd>(_simd: S, rgba: &[u8], luma: &[u8], classes: &mut [u64; 256]) {
-    // Classify the pixels in blocks without branches, so that the compiler
-    // vectorizes the conversion to HSV, then count the classes.
-    //
-    // Each block has `BLOCK` pixels: the last pixels are in a copy with
-    // zeros after them, and only their classes are counted. The vectorized
-    // loop does not read the alpha bytes, so the compiler runs at least one
-    // pixel of the loop without SIMD. With a fixed length of 257 pixels, 256
-    // pixels use SIMD and one does not, and the compiler does not add loops
-    // for other lengths to the code of each SIMD level.
-    const BLOCK: usize = 257;
-    let (pixel_blocks, pixel_rest) = rgba.as_chunks::<{ BLOCK * 4 }>();
-    let (luma_blocks, luma_rest) = luma.as_chunks::<BLOCK>();
-    let mut last = ([0u8; BLOCK * 4], [0u8; BLOCK]);
+fn classify_block<S: Simd>(
+    _simd: S,
+    pixels: &[u8; COLOR_CLASS_BLOCK * 4],
+    intensities: &[u8; COLOR_CLASS_BLOCK],
+    block: &mut [u8; COLOR_CLASS_BLOCK],
+) {
+    for ((class, &[r, g, b, _]), &intensity) in block
+        .iter_mut()
+        .zip(pixels.as_chunks::<4>().0)
+        .zip(intensities)
+    {
+        *class = color_class(r, g, b, intensity);
+    }
+}
+
+/// Counts the class of each pixel of `rgba` in `classes`.
+fn count_classes(rgba: &[u8], luma: &[u8], classes: &mut [u64; 256]) {
+    let (pixel_blocks, pixel_rest) = rgba.as_chunks::<{ COLOR_CLASS_BLOCK * 4 }>();
+    let (luma_blocks, luma_rest) = luma.as_chunks::<COLOR_CLASS_BLOCK>();
+    let mut last = ([0u8; COLOR_CLASS_BLOCK * 4], [0u8; COLOR_CLASS_BLOCK]);
     last.0[..pixel_rest.len()].copy_from_slice(pixel_rest);
     last.1[..luma_rest.len()].copy_from_slice(luma_rest);
-    let mut block = [0u8; BLOCK];
-    for index in 0..luma.len().div_ceil(BLOCK) {
+    let mut block = [0u8; COLOR_CLASS_BLOCK];
+    let level = Level::new();
+    for index in 0..luma.len().div_ceil(COLOR_CLASS_BLOCK) {
         let (pixels, intensities, len) = match (pixel_blocks.get(index), luma_blocks.get(index)) {
-            (Some(pixels), Some(intensities)) => (pixels, intensities, BLOCK),
+            (Some(pixels), Some(intensities)) => (pixels, intensities, COLOR_CLASS_BLOCK),
             _ => (&last.0, &last.1, luma_rest.len()),
         };
-        for ((class, &[r, g, b, _]), &intensity) in block
-            .iter_mut()
-            .zip(pixels.as_chunks::<4>().0)
-            .zip(intensities)
-        {
-            *class = color_class(r, g, b, intensity);
-        }
+        dispatch!(level, simd => classify_block(simd, pixels, intensities, &mut block));
         for &class in &block[..len] {
             classes[usize::from(class)] += 1;
         }
@@ -835,7 +845,7 @@ impl ColorCounts {
         // One count for each value of a byte, so that counting a class
         // needs no bounds check.
         let mut classes = [0u64; 256];
-        dispatch!(Level::new(), simd => count_classes(simd, image.data(), luma, &mut classes));
+        count_classes(image.data(), luma, &mut classes);
         counts.black = classes[CLASS_BLACK];
         counts.gray = classes[CLASS_GRAY];
         counts

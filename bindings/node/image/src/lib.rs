@@ -273,33 +273,7 @@ fn parse_dimension(name: &str, value: f64) -> BindingResult<u32> {
     Ok(value as u32)
 }
 
-/// Options of `readImageInfo`.
-#[napi(object, object_to_js = false)]
-pub struct ReadImageInfoOptions {
-    /// Accept only these formats.
-    pub formats: Option<Vec<String>>,
-}
-
-impl ReadImageInfoOptions {
-    fn to_core(options: Option<Self>) -> BindingResult<anyfiles_image::ReadInfoOptions> {
-        let mut core = anyfiles_image::ReadInfoOptions::default();
-        if let Some(options) = options {
-            core.formats = parse_formats(options.formats)?;
-        }
-        Ok(core)
-    }
-}
-
-/// Decode options for PNG files.
-#[napi(object, object_to_js = false)]
-pub struct PngDecodeOptionsInput {
-    /// true: reject a bad CRC in IHDR, PLTE, or IDAT, and ignore an ancillary
-    /// chunk with a bad CRC. false: use every chunk without a CRC check.
-    /// Default: true.
-    pub check_crc: Option<bool>,
-}
-
-/// Options of `decode`.
+/// Options of `decode`, with `png.checkCrc` flattened by `index.js`.
 #[napi(object, object_to_js = false)]
 pub struct DecodeOptions {
     /// Accept only these formats.
@@ -310,8 +284,8 @@ pub struct DecodeOptions {
     pub orientation: Option<String>,
     /// The pixel format of the output.
     pub pixel_format: Option<String>,
-    /// Options for PNG files.
-    pub png: Option<PngDecodeOptionsInput>,
+    /// PNG: check CRC of critical and ancillary chunks. Default: true.
+    pub png_check_crc: Option<bool>,
 }
 
 impl DecodeOptions {
@@ -347,11 +321,9 @@ impl DecodeOptions {
         )? {
             core.pixel_format = pixel_format;
         }
-        if let Some(png) = options.png {
+        if let Some(check_crc) = options.png_check_crc {
             let mut png_options = PngDecodeOptions::default();
-            if let Some(check_crc) = png.check_crc {
-                png_options.check_crc = check_crc;
-            }
+            png_options.check_crc = check_crc;
             core.png = png_options;
         }
         Ok(core)
@@ -471,22 +443,18 @@ impl EncodeOptions {
 // Images and info
 // ---------------------------------------------------------------------------
 
-/// The pixel data of a raw image.
-type PixelData = Either<Uint8Array, Uint8ClampedArray>;
-
 /// Bytes from JavaScript. A synchronous call reads the JavaScript buffer.
 /// An asynchronous task copies the bytes first, because JavaScript can
 /// change or detach the buffer while the task runs on another thread.
 enum Bytes {
-    Js(PixelData),
+    Js(Uint8Array),
     Owned(Vec<u8>),
 }
 
 impl Bytes {
     fn as_slice(&self) -> &[u8] {
         match self {
-            Self::Js(Either::A(data)) => data,
-            Self::Js(Either::B(data)) => data,
+            Self::Js(data) => data,
             Self::Owned(data) => data,
         }
     }
@@ -494,24 +462,24 @@ impl Bytes {
     /// Copies the bytes. Call it on the JavaScript thread.
     fn into_owned(self) -> Self {
         match self {
-            Self::Js(_) => Self::Owned(self.as_slice().to_vec()),
+            Self::Js(data) => Self::Owned(data.to_vec()),
             Self::Owned(_) => self,
         }
     }
 }
 
-/// A raw image from JavaScript: pixels in memory, not an encoded file.
+/// An image input from JavaScript: either an encoded file (`width` and `height`
+/// omitted) or a raw image with `width`, `height`, and `data`.
 #[napi(object, object_to_js = false)]
 pub struct RawImageInput {
-    /// The width in pixels.
-    pub width: f64,
-    /// The height in pixels.
-    pub height: f64,
+    /// The width in pixels, omitted for an encoded file.
+    pub width: Option<f64>,
+    /// The height in pixels, omitted for an encoded file.
+    pub height: Option<f64>,
     /// The pixel format. Default: 'rgba8'.
     pub pixel_format: Option<String>,
-    /// The pixel data.
-    #[napi(ts_type = "Uint8Array | Uint8ClampedArray")]
-    pub data: PixelData,
+    /// The pixel or encoded file data.
+    pub data: Uint8Array,
 }
 
 /// A validated raw image that keeps a reference to the JavaScript buffer.
@@ -523,9 +491,10 @@ struct RawImageHandle {
 }
 
 impl RawImageHandle {
+    #[inline(never)]
     fn new(input: RawImageInput) -> BindingResult<Self> {
-        let width = parse_dimension("width", input.width)?;
-        let height = parse_dimension("height", input.height)?;
+        let width = parse_dimension("width", input.width.unwrap_or(f64::NAN))?;
+        let height = parse_dimension("height", input.height.unwrap_or(f64::NAN))?;
         let pixel_format = parse_name(
             "pixelFormat",
             input.pixel_format,
@@ -692,59 +661,51 @@ impl DecodedImage {
     }
 }
 
-/// The operations that are available for a format.
-#[napi(object, object_from_js = false)]
-pub struct FormatSupport {
-    /// The format.
-    pub format: String,
-    /// The MIME type of the format.
-    pub mime_type: String,
-    /// `readImageInfo` can read files of the format.
-    pub read_info: bool,
-    /// `decode` can decode files of the format.
-    pub decode: bool,
-    /// `encode` can encode files of the format.
-    pub encode: bool,
-}
-
-/// Returns the operations that are available for each format. The public
-/// API exposes the result as the `formatSupport` constant.
+/// Returns the operations that are available for each format as tab-separated
+/// lines `format\tmimeType\tflags` (1 = readInfo, 2 = decode, 4 = encode).
+/// `index.js` parses this once at load time into the `formatSupport` constant.
 #[napi(catch_unwind)]
-pub fn list_format_support() -> Vec<FormatSupport> {
-    ImageFormat::ALL
-        .iter()
-        .map(|&format| {
-            let support = anyfiles_image::format_support(format);
-            FormatSupport {
-                format: format.as_str().to_owned(),
-                mime_type: format.mime_type().to_owned(),
-                read_info: support.read_info,
-                decode: support.decode,
-                encode: support.encode,
-            }
-        })
-        .collect()
+pub fn list_format_support() -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for (index, &format) in ImageFormat::ALL.iter().enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let support = anyfiles_image::format_support(format);
+        let flags = u8::from(support.read_info)
+            | (u8::from(support.decode) << 1)
+            | (u8::from(support.encode) << 2);
+        let _ = write!(out, "{}\t{}\t{flags}", format.as_str(), format.mime_type());
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
 // Read info, decode, and encode
 // ---------------------------------------------------------------------------
 
+#[inline(never)]
+fn read_info_options(
+    formats: Option<Vec<String>>,
+) -> BindingResult<anyfiles_image::ReadInfoOptions> {
+    let mut core = anyfiles_image::ReadInfoOptions::default();
+    core.formats = parse_formats(formats)?;
+    Ok(core)
+}
+
 /// Reads the header and the metadata of an encoded image.
 #[napi(catch_unwind)]
 pub fn read_image_info_sync(
     env: Env,
     data: &[u8],
-    options: Option<ReadImageInfoOptions>,
+    formats: Option<Vec<String>>,
 ) -> Result<ImageInfo> {
-    sync_result(&env, read_image_info_impl(data, options))
+    sync_result(&env, read_image_info_impl(data, formats))
 }
 
-fn read_image_info_impl(
-    data: &[u8],
-    options: Option<ReadImageInfoOptions>,
-) -> BindingResult<ImageInfo> {
-    let options = ReadImageInfoOptions::to_core(options)?;
+fn read_image_info_impl(data: &[u8], formats: Option<Vec<String>>) -> BindingResult<ImageInfo> {
+    let options = read_info_options(formats)?;
     Ok(anyfiles_image::read_info(data, &options)?.into())
 }
 
@@ -753,9 +714,9 @@ fn read_image_info_impl(
 pub fn read_image_info(
     env: Env,
     data: Uint8Array,
-    options: Option<ReadImageInfoOptions>,
+    formats: Option<Vec<String>>,
 ) -> Result<AsyncTask<PanicSafe>> {
-    let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
+    let options = sync_result(&env, read_info_options(formats))?;
     Ok(spawn(Job::ReadInfo {
         data: data.to_vec(),
         options,
@@ -769,9 +730,9 @@ pub fn read_image_info(
 pub fn read_image_info_file_sync(
     env: Env,
     path: String,
-    options: Option<ReadImageInfoOptions>,
+    formats: Option<Vec<String>>,
 ) -> Result<ImageInfo> {
-    let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
+    let options = sync_result(&env, read_info_options(formats))?;
     match anyfiles_image::read_info_file(&path, &options) {
         Ok(result) => sync_result(
             &env,
@@ -789,9 +750,9 @@ pub fn read_image_info_file_sync(
 pub fn read_image_info_file(
     env: Env,
     path: String,
-    options: Option<ReadImageInfoOptions>,
+    formats: Option<Vec<String>>,
 ) -> Result<AsyncTask<PanicSafe>> {
-    let options = sync_result(&env, ReadImageInfoOptions::to_core(options))?;
+    let options = sync_result(&env, read_info_options(formats))?;
     Ok(spawn(Job::ReadInfoFile { path, options }))
 }
 
@@ -861,6 +822,7 @@ struct EncodeJob {
 }
 
 impl EncodeJob {
+    #[inline(never)]
     fn new(image: RawImageInput, options: EncodeOptions) -> BindingResult<Self> {
         Ok(Self {
             image: RawImageHandle::new(image)?,
@@ -868,6 +830,7 @@ impl EncodeJob {
         })
     }
 
+    #[inline(never)]
     fn run(&self) -> BindingResult<Vec<u8>> {
         Ok(anyfiles_image::encode(self.image.image()?, &self.options)?)
     }
@@ -935,6 +898,7 @@ enum JobOutput {
 
 impl Job {
     /// Copies the JavaScript buffers for an asynchronous task.
+    #[inline(never)]
     fn into_owned(self) -> Self {
         match self {
             Self::Encode(job) => Self::Encode(EncodeJob {
@@ -965,6 +929,7 @@ impl Job {
 
     /// Runs the job. The outer error is an I/O error on the file of a job
     /// that reads a file.
+    #[inline(never)]
     fn run(&self) -> io::Result<BindingResult<JobOutput>> {
         Ok(match self {
             Self::Detect(prefix) => Ok(JobOutput::Detect(anyfiles::image::detect(prefix))),
@@ -1089,13 +1054,13 @@ pub struct CompareOptions {
     #[napi(ts_type = "number | null")]
     pub window_size: Option<f64>,
     /// One byte for each pixel. The comparison skips pixels with a non-zero value.
-    #[napi(ts_type = "Uint8Array | Uint8ClampedArray | null")]
-    pub ignore_mask: Option<PixelData>,
+    pub ignore_mask: Option<Uint8Array>,
     /// The decode options for inputs that are encoded files.
     pub decode: Option<DecodeOptions>,
-    /// 'raw' or encode options.
-    #[napi(ts_type = "'raw' | EncodeOptions | null")]
-    pub diff: Option<Either<String, EncodeOptions>>,
+    /// Encode options for the diff image.
+    pub diff: Option<EncodeOptions>,
+    /// Return the diff image as raw pixels.
+    pub diff_raw: Option<bool>,
     /// Return the decoded pixels of the inputs that are encoded files.
     pub decoded: Option<bool>,
 }
@@ -1157,15 +1122,13 @@ impl ParsedCompareOptions {
             .window_size
             .filter(|size| size.is_finite())
             .map(|size| size.floor().clamp(1.0, f64::from(u32::MAX)) as u32);
-        let diff = match options.diff {
-            None => DiffOutput::None,
-            Some(Either::A(name)) if name == "raw" => DiffOutput::Raw,
-            Some(Either::A(name)) => {
-                return Err(argument(format!(
-                    "diff must be 'raw', encode options, or null, not \"{name}\""
-                )));
+        let diff = if options.diff_raw.unwrap_or(false) {
+            DiffOutput::Raw
+        } else {
+            match options.diff {
+                None => DiffOutput::None,
+                Some(options) => DiffOutput::Encoded(options.into_core()?),
             }
-            Some(Either::B(options)) => DiffOutput::Encoded(options.into_core()?),
         };
         Ok(Self {
             compare,
@@ -1189,7 +1152,7 @@ impl ParsedCompareOptions {
 }
 
 /// An input of `compareImages`: an encoded file or a raw image.
-type ImageInput = Either<Uint8Array, RawImageInput>;
+type ImageInput = RawImageInput;
 
 enum InputHandle {
     Encoded(Bytes),
@@ -1197,15 +1160,18 @@ enum InputHandle {
 }
 
 impl InputHandle {
+    #[inline(never)]
     fn new(input: ImageInput) -> BindingResult<Self> {
-        Ok(match input {
-            Either::A(data) => Self::Encoded(Bytes::Js(Either::A(data))),
-            Either::B(image) => Self::Raw(RawImageHandle::new(image)?),
-        })
+        if input.width.is_none() && input.height.is_none() {
+            Ok(Self::Encoded(Bytes::Js(input.data)))
+        } else {
+            Ok(Self::Raw(RawImageHandle::new(input)?))
+        }
     }
 
     /// Makes the handle of an input of a comparison. An error in a raw image
     /// names its input, as a decode error does.
+    #[inline(never)]
     fn compared(input: ImageInput, which: CompareInput) -> BindingResult<Self> {
         Self::new(input).map_err(|error| match error {
             BindingError::Image(error) => BindingError::Image(ImageError::Input {
@@ -1311,6 +1277,7 @@ struct CompareJob {
 }
 
 impl CompareJob {
+    #[inline(never)]
     fn new(a: ImageInput, b: ImageInput, options: Option<CompareOptions>) -> BindingResult<Self> {
         Ok(Self {
             a: InputHandle::compared(a, CompareInput::A)?,
@@ -1331,6 +1298,7 @@ impl CompareJob {
         }
     }
 
+    #[inline(never)]
     fn run(&self) -> BindingResult<anyfiles_image::compare::CompareImagesResult> {
         Ok(anyfiles_image::compare::compare_images(
             self.a.core()?,
@@ -1341,10 +1309,7 @@ impl CompareJob {
 }
 
 /// Compares two images that are raw images or encoded files.
-#[napi(
-    catch_unwind,
-    ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: CompareOptions | undefined | null"
-)]
+#[napi(catch_unwind)]
 pub fn compare_images_sync(
     env: Env,
     a: ImageInput,
@@ -1356,11 +1321,7 @@ pub fn compare_images_sync(
 }
 
 /// Compares two images on the thread pool.
-#[napi(
-    catch_unwind,
-    ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: CompareOptions | undefined | null",
-    ts_return_type = "Promise<CompareResult>"
-)]
+#[napi(catch_unwind, ts_return_type = "Promise<CompareResult>")]
 pub fn compare_images(
     env: Env,
     a: ImageInput,
@@ -1373,15 +1334,6 @@ pub fn compare_images(
 // ---------------------------------------------------------------------------
 // SSIM
 // ---------------------------------------------------------------------------
-
-/// Options of `ssim`.
-#[napi(object, object_to_js = false)]
-pub struct SsimOptions {
-    /// Return the SSIM map: a raw 'rgba8' image with gray pixels.
-    pub map: Option<bool>,
-    /// The decode options for inputs that are encoded files.
-    pub decode: Option<DecodeOptions>,
-}
 
 /// The result of `ssim`.
 #[napi(object, object_from_js = false, use_nullable = true)]
@@ -1412,14 +1364,18 @@ struct SsimJob {
 }
 
 impl SsimJob {
-    fn new(a: ImageInput, b: ImageInput, options: Option<SsimOptions>) -> BindingResult<Self> {
+    #[inline(never)]
+    fn new(
+        a: ImageInput,
+        b: ImageInput,
+        map: Option<bool>,
+        decode: Option<DecodeOptions>,
+    ) -> BindingResult<Self> {
         let a = InputHandle::compared(a, CompareInput::A)?;
         let b = InputHandle::compared(b, CompareInput::B)?;
         let mut core = anyfiles_image::ssim::SsimOptions::default();
-        if let Some(options) = options {
-            core.map = options.map.unwrap_or(false);
-            core.decode = DecodeOptions::to_core(options.decode)?;
-        }
+        core.map = map.unwrap_or(false);
+        core.decode = DecodeOptions::to_core(decode)?;
         Ok(Self {
             a,
             b,
@@ -1427,6 +1383,7 @@ impl SsimJob {
         })
     }
 
+    #[inline(never)]
     fn run(&self) -> BindingResult<anyfiles_image::ssim::SsimResult> {
         Ok(anyfiles_image::ssim::ssim_images(
             self.a.core()?,
@@ -1440,33 +1397,28 @@ impl SsimJob {
 ///
 /// Each input is a raw image or an encoded file. The images must have the
 /// same size, and each side must be 11 pixels or more.
-#[napi(
-    catch_unwind,
-    ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null"
-)]
+#[napi(catch_unwind)]
 pub fn ssim_sync(
     env: Env,
     a: ImageInput,
     b: ImageInput,
-    options: Option<SsimOptions>,
+    map: Option<bool>,
+    decode: Option<DecodeOptions>,
 ) -> Result<SsimResult> {
-    let result = SsimJob::new(a, b, options).and_then(|job| job.run());
+    let result = SsimJob::new(a, b, map, decode).and_then(|job| job.run());
     SsimResult::from_core(&env, sync_result(&env, result)?)
 }
 
 /// Calculates the SSIM of two images on the thread pool.
-#[napi(
-    catch_unwind,
-    ts_args_type = "a: Uint8Array | RawImageInput, b: Uint8Array | RawImageInput, options?: SsimOptions | undefined | null",
-    ts_return_type = "Promise<SsimResult>"
-)]
+#[napi(catch_unwind, ts_return_type = "Promise<SsimResult>")]
 pub fn ssim(
     env: Env,
     a: ImageInput,
     b: ImageInput,
-    options: Option<SsimOptions>,
+    map: Option<bool>,
+    decode: Option<DecodeOptions>,
 ) -> Result<AsyncTask<PanicSafe>> {
-    start_job(&env, SsimJob::new(a, b, options).map(Job::Ssim))
+    start_job(&env, SsimJob::new(a, b, map, decode).map(Job::Ssim))
 }
 
 // ---------------------------------------------------------------------------
@@ -1484,16 +1436,12 @@ impl From<anyfiles_image::Rect> for Rect {
     }
 }
 
-/// Parses `output`: 'raw', encode options, or null for 'raw'.
+/// Parses `output`: encode options, or None for 'raw'.
 #[inline(never)]
-fn parse_output(value: Option<Either<String, EncodeOptions>>) -> BindingResult<ImageOutput> {
+fn parse_output(value: Option<EncodeOptions>) -> BindingResult<ImageOutput> {
     match value {
         None => Ok(ImageOutput::Raw),
-        Some(Either::A(name)) if name == "raw" => Ok(ImageOutput::Raw),
-        Some(Either::A(name)) => Err(argument(format!(
-            "output must be 'raw', encode options, or null, not \"{name}\""
-        ))),
-        Some(Either::B(options)) => Ok(ImageOutput::Encoded(options.into_core()?)),
+        Some(options) => Ok(ImageOutput::Encoded(options.into_core()?)),
     }
 }
 
@@ -1583,6 +1531,7 @@ fn integer_message(option: &str, value: f64, min: u32, max: u32) -> String {
 /// when `output` is encode options.
 type ImageResult = Either<RawImage, Buffer>;
 
+#[inline(never)]
 fn image_result(env: &Env, output: OutputImage) -> Result<ImageResult> {
     Ok(match output {
         OutputImage::Raw(image) => Either::A(RawImage::from_core(env, &image)?),
@@ -1603,19 +1552,8 @@ pub struct ResizeOptions {
     pub filter: Option<String>,
     /// The decode options for an input that is an encoded file.
     pub decode: Option<DecodeOptions>,
-    /// 'raw' or encode options.
-    #[napi(ts_type = "'raw' | EncodeOptions | null")]
-    pub output: Option<Either<String, EncodeOptions>>,
-}
-
-/// Options of `crop`.
-#[napi(object, object_to_js = false)]
-pub struct CropOptions {
-    /// The decode options for an input that is an encoded file.
-    pub decode: Option<DecodeOptions>,
-    /// 'raw' or encode options.
-    #[napi(ts_type = "'raw' | EncodeOptions | null")]
-    pub output: Option<Either<String, EncodeOptions>>,
+    /// Encode options, or omitted for raw output.
+    pub output: Option<EncodeOptions>,
 }
 
 /// A rectangle from JavaScript.
@@ -1643,15 +1581,6 @@ impl RectInput {
     }
 }
 
-/// Options of `alphaBounds`.
-#[napi(object, object_to_js = false)]
-pub struct AlphaBoundsOptions {
-    /// From 0 to 255.
-    pub min_alpha: Option<f64>,
-    /// The decode options for an input that is an encoded file.
-    pub decode: Option<DecodeOptions>,
-}
-
 enum Transform {
     Resize(anyfiles_image::ResizeOptions),
     Crop(anyfiles_image::Rect),
@@ -1666,6 +1595,7 @@ struct TransformJob {
 }
 
 impl TransformJob {
+    #[inline(never)]
     fn resize(image: ImageInput, options: ResizeOptions) -> BindingResult<Self> {
         let max = anyfiles_image::MAX_DIMENSION;
         let mut resize = anyfiles_image::ResizeOptions::new(
@@ -1697,16 +1627,14 @@ impl TransformJob {
         })
     }
 
+    #[inline(never)]
     fn crop(
         image: ImageInput,
         rect: RectInput,
-        options: Option<CropOptions>,
+        decode: Option<DecodeOptions>,
+        output: Option<EncodeOptions>,
     ) -> BindingResult<Self> {
         let rect = rect.to_core()?;
-        let (decode, output) = match options {
-            Some(options) => (options.decode, options.output),
-            None => (None, None),
-        };
         Ok(Self {
             input: InputHandle::new(image)?,
             decode: DecodeOptions::to_core(decode)?,
@@ -1715,6 +1643,7 @@ impl TransformJob {
         })
     }
 
+    #[inline(never)]
     fn run(&self) -> BindingResult<OutputImage> {
         let loaded = self.input.core()?.load(&self.decode)?;
         let image = match &self.transform {
@@ -1725,27 +1654,20 @@ impl TransformJob {
     }
 }
 
+#[inline(never)]
 fn run_transform_sync(env: &Env, job: BindingResult<TransformJob>) -> Result<ImageResult> {
     let output = sync_result(env, job.and_then(|job| job.run()))?;
     image_result(env, output)
 }
 
 /// Resizes an image that is a raw image or an encoded file.
-#[napi(
-    catch_unwind,
-    ts_args_type = "image: Uint8Array | RawImageInput, options: ResizeOptions",
-    ts_return_type = "RawImage | Buffer"
-)]
+#[napi(catch_unwind, ts_return_type = "RawImage | Buffer")]
 pub fn resize_sync(env: Env, image: ImageInput, options: ResizeOptions) -> Result<ImageResult> {
     run_transform_sync(&env, TransformJob::resize(image, options))
 }
 
 /// Resizes an image on the thread pool.
-#[napi(
-    catch_unwind,
-    ts_args_type = "image: Uint8Array | RawImageInput, options: ResizeOptions",
-    ts_return_type = "Promise<RawImage | Buffer>"
-)]
+#[napi(catch_unwind, ts_return_type = "Promise<RawImage | Buffer>")]
 pub fn resize(env: Env, image: ImageInput, options: ResizeOptions) -> Result<AsyncTask<PanicSafe>> {
     start_job(
         &env,
@@ -1754,35 +1676,29 @@ pub fn resize(env: Env, image: ImageInput, options: ResizeOptions) -> Result<Asy
 }
 
 /// Copies a rectangle of an image that is a raw image or an encoded file.
-#[napi(
-    catch_unwind,
-    ts_args_type = "image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null",
-    ts_return_type = "RawImage | Buffer"
-)]
+#[napi(catch_unwind, ts_return_type = "RawImage | Buffer")]
 pub fn crop_sync(
     env: Env,
     image: ImageInput,
     rect: RectInput,
-    options: Option<CropOptions>,
+    decode: Option<DecodeOptions>,
+    output: Option<EncodeOptions>,
 ) -> Result<ImageResult> {
-    run_transform_sync(&env, TransformJob::crop(image, rect, options))
+    run_transform_sync(&env, TransformJob::crop(image, rect, decode, output))
 }
 
 /// Copies a rectangle of an image on the thread pool.
-#[napi(
-    catch_unwind,
-    ts_args_type = "image: Uint8Array | RawImageInput, rect: RectInput, options?: CropOptions | undefined | null",
-    ts_return_type = "Promise<RawImage | Buffer>"
-)]
+#[napi(catch_unwind, ts_return_type = "Promise<RawImage | Buffer>")]
 pub fn crop(
     env: Env,
     image: ImageInput,
     rect: RectInput,
-    options: Option<CropOptions>,
+    decode: Option<DecodeOptions>,
+    output: Option<EncodeOptions>,
 ) -> Result<AsyncTask<PanicSafe>> {
     start_job(
         &env,
-        TransformJob::crop(image, rect, options).map(Job::Transform),
+        TransformJob::crop(image, rect, decode, output).map(Job::Transform),
     )
 }
 
@@ -1794,11 +1710,12 @@ struct AlphaBoundsJob {
 }
 
 impl AlphaBoundsJob {
-    fn new(image: ImageInput, options: Option<AlphaBoundsOptions>) -> BindingResult<Self> {
-        let (min_alpha, decode) = match options {
-            Some(options) => (options.min_alpha, options.decode),
-            None => (None, None),
-        };
+    #[inline(never)]
+    fn new(
+        image: ImageInput,
+        min_alpha: Option<f64>,
+        decode: Option<DecodeOptions>,
+    ) -> BindingResult<Self> {
         let min_alpha = min_alpha
             .map(|value| parse_integer("minAlpha", value, 0, 255))
             .transpose()?
@@ -1810,6 +1727,7 @@ impl AlphaBoundsJob {
         })
     }
 
+    #[inline(never)]
     fn run(&self) -> BindingResult<Option<anyfiles_image::Rect>> {
         let loaded = self.input.core()?.load(&self.decode)?;
         Ok(anyfiles_image::alpha_bounds(loaded.image(), self.min_alpha))
@@ -1818,36 +1736,31 @@ impl AlphaBoundsJob {
 
 /// Returns the smallest rectangle that contains every pixel whose alpha is
 /// `minAlpha` or more. Returns `null` when there is no such pixel.
-#[napi(
-    catch_unwind,
-    ts_args_type = "image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null"
-)]
+#[napi(catch_unwind)]
 pub fn alpha_bounds_sync(
     env: Env,
     image: ImageInput,
-    options: Option<AlphaBoundsOptions>,
+    min_alpha: Option<f64>,
+    decode: Option<DecodeOptions>,
 ) -> Result<Option<Rect>> {
     let rect = sync_result(
         &env,
-        AlphaBoundsJob::new(image, options).and_then(|job| job.run()),
+        AlphaBoundsJob::new(image, min_alpha, decode).and_then(|job| job.run()),
     )?;
     Ok(rect.map(Rect::from))
 }
 
 /// Returns the bounds of the pixels with a minimum alpha on the thread pool.
-#[napi(
-    catch_unwind,
-    ts_args_type = "image: Uint8Array | RawImageInput, options?: AlphaBoundsOptions | undefined | null",
-    ts_return_type = "Promise<Rect | null>"
-)]
+#[napi(catch_unwind, ts_return_type = "Promise<Rect | null>")]
 pub fn alpha_bounds(
     env: Env,
     image: ImageInput,
-    options: Option<AlphaBoundsOptions>,
+    min_alpha: Option<f64>,
+    decode: Option<DecodeOptions>,
 ) -> Result<AsyncTask<PanicSafe>> {
     start_job(
         &env,
-        AlphaBoundsJob::new(image, options).map(Job::AlphaBounds),
+        AlphaBoundsJob::new(image, min_alpha, decode).map(Job::AlphaBounds),
     )
 }
 
@@ -1908,26 +1821,13 @@ impl HashSpec {
     }
 }
 
-/// Options of `hashImage`: one algorithm and its options, or `hashes`.
+/// Options of `hashImage`, normalized by `index.js`.
 #[napi(object, object_to_js = false)]
 pub struct HashImageOptions {
-    /// The name of the imagehash function, for example 'phash'.
-    pub algorithm: Option<String>,
-    /// The number of rows and columns of the hash. Default: 8.
-    pub hash_size: Option<f64>,
-    /// The factor of the image size of 'phash' and 'phash_simple'. Default: 4.
-    pub high_freq_factor: Option<f64>,
-    /// The image size of 'whash'.
-    pub image_scale: Option<f64>,
-    /// The wavelet of 'whash': 'haar' or 'db4'. Default: 'haar'.
-    pub wavelet: Option<String>,
-    /// Remove the lowest Haar frequency in 'whash'. Default: true.
-    #[napi(js_name = "removeMaxHaarLL")]
-    pub remove_max_haar_ll: Option<bool>,
-    /// The bits of each bin of 'colorhash'. Default: 3.
-    pub bin_bits: Option<f64>,
-    /// Several hashes. The result is an array in the same order.
-    pub hashes: Option<Vec<HashSpec>>,
+    /// The hashes to compute.
+    pub hashes: Vec<HashSpec>,
+    /// Return an array instead of a single hash.
+    pub many: bool,
     /// The decode options for an input that is an encoded file.
     pub decode: Option<DecodeOptions>,
 }
@@ -1961,24 +1861,26 @@ impl From<CoreImageHash> for ImageHash {
     }
 }
 
-/// A hash as `hashDistanceSync` takes it: an object with `hex`, `rows`, and
-/// `columns`, and optionally `algorithm`.
+/// A hash as `hashDistanceSync` takes it: either a hex string (`rows` and
+/// `columns` omitted) or an object with `hex`, `rows`, `columns`, and optional
+/// `algorithm`.
 #[napi(object, object_to_js = false)]
 pub struct ImageHashInput {
     /// The hexadecimal form.
     pub hex: String,
-    /// The number of rows of the bit matrix.
-    pub rows: f64,
-    /// The number of columns of the bit matrix.
-    pub columns: f64,
+    /// The number of rows of the bit matrix, omitted for a hex string.
+    pub rows: Option<f64>,
+    /// The number of columns of the bit matrix, omitted for a hex string.
+    pub columns: Option<f64>,
     /// The algorithm that made the hash, when it is known.
     pub algorithm: Option<String>,
 }
 
 impl ImageHashInput {
+    #[inline(never)]
     fn into_core(self) -> BindingResult<CoreImageHash> {
-        let rows = parse_integer("rows", self.rows, 1, u32::MAX)?;
-        let columns = parse_integer("columns", self.columns, 1, u32::MAX)?;
+        let rows = parse_integer("rows", self.rows.unwrap_or(f64::NAN), 1, u32::MAX)?;
+        let columns = parse_integer("columns", self.columns.unwrap_or(f64::NAN), 1, u32::MAX)?;
         let algorithm = parse_name(
             "algorithm",
             self.algorithm,
@@ -2003,61 +1905,25 @@ struct HashJob {
 }
 
 impl HashJob {
+    #[inline(never)]
     fn new(image: ImageInput, options: HashImageOptions) -> BindingResult<Self> {
-        let HashImageOptions {
-            algorithm,
-            hash_size,
-            high_freq_factor,
-            image_scale,
-            wavelet,
-            remove_max_haar_ll,
-            bin_bits,
-            hashes,
-            decode,
-        } = options;
-        let single_options = hash_size.is_some()
-            || high_freq_factor.is_some()
-            || image_scale.is_some()
-            || wavelet.is_some()
-            || remove_max_haar_ll.is_some()
-            || bin_bits.is_some();
-        let many = hashes.is_some();
-        let options = match (algorithm, hashes) {
-            (Some(_), Some(_)) => return Err(argument("give algorithm or hashes, not both")),
-            (None, Some(_)) if single_options => {
-                return Err(argument(
-                    "with hashes, give the options of each hash in its object in hashes",
-                ));
-            }
-            (None, None) => return Err(argument("give algorithm or hashes")),
-            (Some(algorithm), None) => vec![
-                HashSpec {
-                    algorithm,
-                    hash_size,
-                    high_freq_factor,
-                    image_scale,
-                    wavelet,
-                    remove_max_haar_ll,
-                    bin_bits,
-                }
-                .into_core()?,
-            ],
-            (None, Some(hashes)) => hashes
-                .into_iter()
-                .map(HashSpec::into_core)
-                .collect::<BindingResult<_>>()?,
-        };
-        for options in &options {
-            options.check()?;
+        let parsed = options
+            .hashes
+            .into_iter()
+            .map(HashSpec::into_core)
+            .collect::<BindingResult<Vec<_>>>()?;
+        for item in &parsed {
+            item.check()?;
         }
         Ok(Self {
             input: InputHandle::new(image)?,
-            decode: DecodeOptions::to_core(decode)?,
-            options,
-            many,
+            decode: DecodeOptions::to_core(options.decode)?,
+            options: parsed,
+            many: options.many,
         })
     }
 
+    #[inline(never)]
     fn run(&self) -> BindingResult<Vec<CoreImageHash>> {
         let loaded = self.input.core()?.load(&self.decode)?;
         Ok(anyfiles_image::hash::hash_image_many(
@@ -2070,6 +1936,7 @@ impl HashJob {
 /// The result of `hashImage`: one hash, or an array with `hashes`.
 type HashResult = Either<ImageHash, Vec<ImageHash>>;
 
+#[inline(never)]
 fn hash_result(many: bool, hashes: Vec<CoreImageHash>) -> HashResult {
     let mut hashes: Vec<ImageHash> = hashes.into_iter().map(ImageHash::from).collect();
     if many {
@@ -2082,11 +1949,7 @@ fn hash_result(many: bool, hashes: Vec<CoreImageHash>) -> HashResult {
 /// Computes the perceptual hash of an image with the algorithm of
 /// imagehash, or several hashes with `hashes`. The input is a raw image or
 /// an encoded file.
-#[napi(
-    catch_unwind,
-    ts_args_type = "image: Uint8Array | RawImageInput, options: HashImageOptions",
-    ts_return_type = "ImageHash | Array<ImageHash>"
-)]
+#[napi(catch_unwind, ts_return_type = "ImageHash | Array<ImageHash>")]
 pub fn hash_image_sync(
     env: Env,
     image: ImageInput,
@@ -2098,11 +1961,7 @@ pub fn hash_image_sync(
 }
 
 /// Computes perceptual hashes on the thread pool.
-#[napi(
-    catch_unwind,
-    ts_args_type = "image: Uint8Array | RawImageInput, options: HashImageOptions",
-    ts_return_type = "Promise<ImageHash | Array<ImageHash>>"
-)]
+#[napi(catch_unwind, ts_return_type = "Promise<ImageHash | Array<ImageHash>>")]
 pub fn hash_image(
     env: Env,
     image: ImageInput,
@@ -2111,22 +1970,18 @@ pub fn hash_image(
     start_job(&env, HashJob::new(image, options).map(Job::Hash))
 }
 
-/// A hash or a hash in hexadecimal form.
-type HashOperand = Either<String, ImageHashInput>;
-
 /// Returns the number of bits that differ between two hashes. Each hash is
 /// an `ImageHash` or its hexadecimal form.
-#[napi(
-    catch_unwind,
-    ts_args_type = "a: string | ImageHashInput, b: string | ImageHashInput"
-)]
-pub fn hash_distance_sync(env: Env, a: HashOperand, b: HashOperand) -> Result<u32> {
+#[napi(catch_unwind)]
+pub fn hash_distance_sync(env: Env, a: ImageHashInput, b: ImageHashInput) -> Result<u32> {
     let run = || -> BindingResult<u32> {
-        Ok(match (a, b) {
-            (Either::B(a), Either::B(b)) => a.into_core()?.distance(&b.into_core()?)?,
-            (Either::A(a), Either::A(b)) => anyfiles_image::hash::hex_distance(&a, &b)?,
-            (Either::A(a), Either::B(b)) => b.into_core()?.distance_to_hex(&a)?,
-            (Either::B(a), Either::A(b)) => a.into_core()?.distance_to_hex(&b)?,
+        let a_hex = a.rows.is_none() && a.columns.is_none();
+        let b_hex = b.rows.is_none() && b.columns.is_none();
+        Ok(match (a_hex, b_hex) {
+            (false, false) => a.into_core()?.distance(&b.into_core()?)?,
+            (true, true) => anyfiles_image::hash::hex_distance(&a.hex, &b.hex)?,
+            (true, false) => b.into_core()?.distance_to_hex(&a.hex)?,
+            (false, true) => a.into_core()?.distance_to_hex(&b.hex)?,
         })
     };
     sync_result(&env, run())

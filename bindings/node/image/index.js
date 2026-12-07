@@ -25,6 +25,21 @@ function isPixelData(value) {
   return ArrayBuffer.isView(value) && (tag === '[object Uint8Array]' || tag === '[object Uint8ClampedArray]')
 }
 
+// Wraps a Uint8ClampedArray as a zero-copy Uint8Array so the native binding
+// only needs one typed-array type.
+function toUint8Array(value) {
+  if (Object.prototype.toString.call(value) === '[object Uint8ClampedArray]') {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  }
+  return value
+}
+
+function invalidArgValue(message) {
+  const error = new Error(message)
+  error.code = 'ERR_INVALID_ARG_VALUE'
+  return error
+}
+
 // Checks the arguments that napi-rs reports with unclear messages.
 function checkFile(name, value) {
   if (!isUint8Array(value)) throw invalidType(`"${name}" argument`, 'a Uint8Array, for example a Buffer', value)
@@ -45,11 +60,14 @@ function normalizeRawImage(name, value) {
   if (!isPixelData(data)) {
     throw invalidType(`"${name}.data" property`, 'a Uint8Array or a Uint8ClampedArray', data)
   }
-  return pixelFormat === undefined || pixelFormat === null ? { width, height, data } : { width, height, pixelFormat, data }
+  const bytes = toUint8Array(data)
+  return pixelFormat === undefined || pixelFormat === null
+    ? { width, height, data: bytes }
+    : { width, height, pixelFormat, data: bytes }
 }
 
 function normalizeImageInput(name, value) {
-  if (isUint8Array(value)) return value
+  if (isUint8Array(value)) return { data: value }
   if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value === null || typeof value !== 'object') {
     throw invalidType(`"${name}" argument`, 'a Uint8Array (an encoded file) or a raw image object', value)
   }
@@ -152,19 +170,46 @@ const HASH_SPEC = {
 // `checkHashImage`. The schemas of `wrap` have no type for arrays.
 const HASH_IMAGE_OPTIONS = { ...HASH_SPEC, decode: DECODE_OPTIONS }
 
-const checkData = (args) => checkFile('data', args[0])
-const checkPath = (args) => {
+const checkReadInfo = (args) => {
+  checkFile('data', args[0])
+  const copy = normalizeOptions(args[1], READ_INFO_OPTIONS, 'options')
+  args[1] = copy ? copy.formats : undefined
+}
+const checkReadInfoFile = (args) => {
   args[0] = toPath(args[0], binding)
+  const copy = normalizeOptions(args[1], READ_INFO_OPTIONS, 'options')
+  args[1] = copy ? copy.formats : undefined
+}
+function flattenDecodeOptions(copy) {
+  if (copy && copy.png) {
+    if (copy.png.checkCrc !== undefined) copy.pngCheckCrc = copy.png.checkCrc
+    delete copy.png
+  }
+  return copy
+}
+const checkDecode = (args) => {
+  checkFile('data', args[0])
+  args[1] = flattenDecodeOptions(normalizeOptions(args[1], DECODE_OPTIONS, 'options'))
+}
+const checkDecodeFile = (args) => {
+  args[0] = toPath(args[0], binding)
+  args[1] = flattenDecodeOptions(normalizeOptions(args[1], DECODE_OPTIONS, 'options'))
 }
 const checkImage = (args) => {
   args[0] = normalizeRawImage('image', args[0])
 }
-const checkInputs = (args) => {
+const checkSsim = (args) => {
   args[0] = normalizeCompareInput('a', args[0])
   args[1] = normalizeCompareInput('b', args[1])
+  const copy = normalizeOptions(args[2], SSIM_OPTIONS, 'options')
+  args[2] = copy ? copy.map : undefined
+  args[3] = copy ? flattenDecodeOptions(copy.decode) : undefined
 }
-const checkInput = (args) => {
+const checkAlphaBounds = (args) => {
   args[0] = normalizeImageInput('image', args[0])
+  const copy = normalizeOptions(args[1], ALPHA_BOUNDS_OPTIONS, 'options')
+  args[1] = copy ? copy.minAlpha : undefined
+  args[2] = copy ? flattenDecodeOptions(copy.decode) : undefined
 }
 // Returns plain copies of the items of `options.hashes`. Reads the items by
 // index into a plain array, so that a `map` method or the species of an array
@@ -193,21 +238,97 @@ function normalizeHashSpecs(name, value) {
   return items
 }
 
+const checkData = (args) => checkFile('data', args[0])
+const checkPath = (args) => {
+  args[0] = toPath(args[0], binding)
+}
+// Checks the arguments of `compareImages`.
+const checkCompare = (args) => {
+  args[0] = normalizeCompareInput('a', args[0])
+  args[1] = normalizeCompareInput('b', args[1])
+  const copy = normalizeOptions(args[2], COMPARE_OPTIONS, 'options')
+  if (copy) {
+    flattenDecodeOptions(copy.decode)
+    if (copy.ignoreMask) copy.ignoreMask = toUint8Array(copy.ignoreMask)
+    if (typeof copy.diff === 'string') {
+      if (copy.diff !== 'raw') {
+        throw invalidArgValue(`diff must be 'raw', encode options, or null, not "${copy.diff}"`)
+      }
+      delete copy.diff
+      copy.diffRaw = true
+    }
+  }
+  args[2] = copy
+}
+
+function normalizeOutputField(copy) {
+  if (copy && typeof copy.output === 'string') {
+    if (copy.output !== 'raw') {
+      throw invalidArgValue(`output must be 'raw', encode options, or null, not "${copy.output}"`)
+    }
+    delete copy.output
+  }
+}
+
+const checkResize = (args) => {
+  args[0] = normalizeImageInput('image', args[0])
+  const options = args[1]
+  if (options === undefined || options === null) throw invalidType('"options" argument', 'an object', options)
+  const copy = normalizeOptions(options, RESIZE_OPTIONS, 'options')
+  flattenDecodeOptions(copy.decode)
+  normalizeOutputField(copy)
+  args[1] = copy
+}
+
+const checkCrop = (args) => {
+  args[0] = normalizeImageInput('image', args[0])
+  args[1] = normalizeRect('rect', args[1])
+  const copy = normalizeOptions(args[2], CROP_OPTIONS, 'options')
+  normalizeOutputField(copy)
+  args[2] = copy ? flattenDecodeOptions(copy.decode) : undefined
+  args[3] = copy ? copy.output : undefined
+}
+
 // Checks the arguments of `hashImage`. The options argument is required.
 const checkHashImage = (args) => {
   args[0] = normalizeImageInput('image', args[0])
   const options = args[1]
   if (options === undefined || options === null) throw invalidType('"options" argument', 'an object', options)
   const copy = normalizeOptions(options, HASH_IMAGE_OPTIONS, 'options')
-  const hashes = options.hashes
-  if (hashes !== undefined && hashes !== null) copy.hashes = normalizeHashSpecs('options.hashes', hashes)
-  args[1] = copy
+  const rawHashes = options.hashes
+  const hasHashes = rawHashes !== undefined && rawHashes !== null
+  const hashes = hasHashes ? normalizeHashSpecs('options.hashes', rawHashes) : undefined
+  const singleOption =
+    copy.hashSize !== undefined ||
+    copy.highFreqFactor !== undefined ||
+    copy.imageScale !== undefined ||
+    copy.wavelet !== undefined ||
+    copy.removeMaxHaarLL !== undefined ||
+    copy.binBits !== undefined
+  if (copy.algorithm !== undefined && hasHashes) {
+    throw invalidArgValue('give algorithm or hashes, not both')
+  }
+  if (copy.algorithm === undefined && hasHashes && singleOption) {
+    throw invalidArgValue('with hashes, give the options of each hash in its object in hashes')
+  }
+  if (copy.algorithm === undefined && !hasHashes) {
+    throw invalidArgValue('give algorithm or hashes')
+  }
+  const normalized = {
+    hashes: hasHashes ? hashes : [copy],
+    many: hasHashes,
+  }
+  if (copy.decode !== undefined) {
+    normalized.decode = flattenDecodeOptions(copy.decode)
+    delete copy.decode
+  }
+  args[1] = normalized
 }
 
 // Returns a plain copy of a hash for `hashDistanceSync`: a string, or an
 // object with `hex`, `rows`, `columns`, and an optional `algorithm`.
 function normalizeHash(name, value) {
-  if (typeof value === 'string') return value
+  if (typeof value === 'string') return { hex: value }
   if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) {
     throw invalidType(`"${name}" argument`, 'a string or an object with hex, rows, and columns', value)
   }
@@ -224,10 +345,6 @@ const checkHashes = (args) => {
   args[0] = normalizeHash('a', args[0])
   args[1] = normalizeHash('b', args[1])
 }
-const checkInputAndRect = (args) => {
-  args[0] = normalizeImageInput('image', args[0])
-  args[1] = normalizeRect('rect', args[1])
-}
 
 module.exports.detect = wrap(binding.detect, true, checkData)
 module.exports.detectSync = wrap(binding.detectSync, false, checkData)
@@ -237,29 +354,42 @@ module.exports.detectPrefixLenSync = wrap(binding.detectPrefixLenSync, false, ch
 module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, binding.detectSync)
 module.exports.supportedFormats = wrap(binding.supportedFormats, false)
 module.exports.formatSupport = Object.freeze(
-  binding.listFormatSupport().map((support) => Object.freeze(support)),
+  binding
+    .listFormatSupport()
+    .split('\n')
+    .map((line) => {
+      const [format, mimeType, flags] = line.split('\t')
+      const bits = Number(flags)
+      return Object.freeze({
+        format,
+        mimeType,
+        readInfo: (bits & 1) !== 0,
+        decode: (bits & 2) !== 0,
+        encode: (bits & 4) !== 0,
+      })
+    }),
 )
 
-module.exports.readImageInfo = wrap(binding.readImageInfo, true, checkData, 1, READ_INFO_OPTIONS)
-module.exports.readImageInfoSync = wrap(binding.readImageInfoSync, false, checkData, 1, READ_INFO_OPTIONS)
-module.exports.readImageInfoFile = wrap(binding.readImageInfoFile, true, checkPath, 1, READ_INFO_OPTIONS)
-module.exports.readImageInfoFileSync = wrap(binding.readImageInfoFileSync, false, checkPath, 1, READ_INFO_OPTIONS)
-module.exports.decode = wrap(binding.decode, true, checkData, 1, DECODE_OPTIONS)
-module.exports.decodeSync = wrap(binding.decodeSync, false, checkData, 1, DECODE_OPTIONS)
-module.exports.decodeFile = wrap(binding.decodeFile, true, checkPath, 1, DECODE_OPTIONS)
-module.exports.decodeFileSync = wrap(binding.decodeFileSync, false, checkPath, 1, DECODE_OPTIONS)
+module.exports.readImageInfo = wrap(binding.readImageInfo, true, checkReadInfo)
+module.exports.readImageInfoSync = wrap(binding.readImageInfoSync, false, checkReadInfo)
+module.exports.readImageInfoFile = wrap(binding.readImageInfoFile, true, checkReadInfoFile)
+module.exports.readImageInfoFileSync = wrap(binding.readImageInfoFileSync, false, checkReadInfoFile)
+module.exports.decode = wrap(binding.decode, true, checkDecode)
+module.exports.decodeSync = wrap(binding.decodeSync, false, checkDecode)
+module.exports.decodeFile = wrap(binding.decodeFile, true, checkDecodeFile)
+module.exports.decodeFileSync = wrap(binding.decodeFileSync, false, checkDecodeFile)
 module.exports.encode = wrap(binding.encode, true, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
 module.exports.encodeSync = wrap(binding.encodeSync, false, checkImage, 1, ENCODE_OPTIONS, FORMAT_REQUIRED)
-module.exports.compareImages = wrap(binding.compareImages, true, checkInputs, 2, COMPARE_OPTIONS)
-module.exports.compareImagesSync = wrap(binding.compareImagesSync, false, checkInputs, 2, COMPARE_OPTIONS)
-module.exports.ssim = wrap(binding.ssim, true, checkInputs, 2, SSIM_OPTIONS)
-module.exports.ssimSync = wrap(binding.ssimSync, false, checkInputs, 2, SSIM_OPTIONS)
-module.exports.resize = wrap(binding.resize, true, checkInput, 1, RESIZE_OPTIONS, true)
-module.exports.resizeSync = wrap(binding.resizeSync, false, checkInput, 1, RESIZE_OPTIONS, true)
-module.exports.crop = wrap(binding.crop, true, checkInputAndRect, 2, CROP_OPTIONS)
-module.exports.cropSync = wrap(binding.cropSync, false, checkInputAndRect, 2, CROP_OPTIONS)
-module.exports.alphaBounds = wrap(binding.alphaBounds, true, checkInput, 1, ALPHA_BOUNDS_OPTIONS)
-module.exports.alphaBoundsSync = wrap(binding.alphaBoundsSync, false, checkInput, 1, ALPHA_BOUNDS_OPTIONS)
+module.exports.compareImages = wrap(binding.compareImages, true, checkCompare)
+module.exports.compareImagesSync = wrap(binding.compareImagesSync, false, checkCompare)
+module.exports.ssim = wrap(binding.ssim, true, checkSsim)
+module.exports.ssimSync = wrap(binding.ssimSync, false, checkSsim)
+module.exports.resize = wrap(binding.resize, true, checkResize)
+module.exports.resizeSync = wrap(binding.resizeSync, false, checkResize)
+module.exports.crop = wrap(binding.crop, true, checkCrop)
+module.exports.cropSync = wrap(binding.cropSync, false, checkCrop)
+module.exports.alphaBounds = wrap(binding.alphaBounds, true, checkAlphaBounds)
+module.exports.alphaBoundsSync = wrap(binding.alphaBoundsSync, false, checkAlphaBounds)
 module.exports.hashImage = wrap(binding.hashImage, true, checkHashImage)
 module.exports.hashImageSync = wrap(binding.hashImageSync, false, checkHashImage)
 module.exports.hashDistanceSync = wrap(binding.hashDistanceSync, false, checkHashes)

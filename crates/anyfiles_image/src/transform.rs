@@ -214,77 +214,150 @@ fn box_spans(source: u32, target: u32) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Returns `round(sum / count)`, rounded half up.
-#[inline]
-fn mean(sum: u64, count: u64) -> u8 {
-    let numerator = 2 * sum + count;
-    let denominator = 2 * count;
-    // A 32-bit division is faster on many processors.
-    if numerator <= u64::from(u32::MAX) {
-        (numerator as u32 / denominator as u32) as u8
-    } else {
-        (numerator / denominator) as u8
+/// Returns `round(sum / count)`, rounded half up, for counts whose numerator
+/// may exceed `u32::MAX`.
+#[cold]
+#[inline(never)]
+fn mean_u64(sum: [u64; 4], count: u64) -> [u8; 4] {
+    let half = count >> 1;
+    sum.map(|s| ((s + half) / count) as u8)
+}
+
+/// Computes one resized output row from 32-bit column sums.
+fn finish_row_u32(
+    columns: &[[u32; 4]],
+    x_spans: &[(usize, usize)],
+    rows: u32,
+    out: &mut [[u8; 4]],
+) {
+    let mut cached_count = 0u32;
+    let mut cached_recip = 0u64;
+    for (dst, &(x0, x1)) in out.iter_mut().zip(x_spans) {
+        let mut sum = [0u32; 4];
+        for column in &columns[x0..x1] {
+            for (total, &value) in sum.iter_mut().zip(column) {
+                *total += value;
+            }
+        }
+        let count = rows * (x1 - x0) as u32;
+        let half = count >> 1;
+        if count <= u32::from(u16::MAX) {
+            // For `1 <= count <= 65535` and `s <= 255 * count`,
+            // `((s + count/2) * ceil(2^40 / count)) >> 40` equals
+            // `(s + count/2) / count` exactly without per-channel division.
+            if count != cached_count {
+                cached_count = count;
+                cached_recip = (1u64 << 40).div_ceil(u64::from(count));
+            }
+            *dst = sum.map(|s| ((u64::from(s + half) * cached_recip) >> 40) as u8);
+        } else {
+            *dst = sum.map(|s| ((s + half) / count) as u8);
+        }
     }
 }
 
 fn resize_box(image: RawImageRef<'_>, target: Dimensions, out: &mut Vec<u8>) {
     let x_spans = box_spans(image.width(), target.width);
     let y_spans = box_spans(image.height(), target.height);
-    let rows = y_spans.iter().map(|(start, end)| end - start).max();
-    // 32-bit column sums are faster. They fit unless a target row covers
-    // more than `u32::MAX / 255` source rows. Only an image with more than
-    // 16 million rows needs 64-bit column sums, so that code is compiled
-    // only for the baseline SIMD level.
-    if rows.unwrap_or(1) as u64 * 255 <= u64::from(u32::MAX) {
-        dispatch!(Level::new(), simd => box_sums::<_, u32>(simd, image, &x_spans, &y_spans, out));
+    let max_rows = y_spans
+        .iter()
+        .map(|(start, end)| end - start)
+        .max()
+        .unwrap_or(1) as u64;
+    let max_cols = x_spans
+        .iter()
+        .map(|(start, end)| end - start)
+        .max()
+        .unwrap_or(1) as u64;
+    // 32-bit sums fit whenever `max_rows * max_cols * 255 + count / 2 <= u32::MAX`.
+    if max_rows.saturating_mul(max_cols) <= u64::from(u32::MAX / 256) {
+        box_sums_u32(image, &x_spans, &y_spans, out);
     } else {
-        dispatch!(Level::baseline(), simd => box_sums::<_, u64>(simd, image, &x_spans, &y_spans, out));
+        box_sums_u64(image, &x_spans, &y_spans, out);
     }
 }
 
-/// The sums of [`resize_box`]. `dispatch!` compiles the function for each
-/// SIMD level of the CPU, and the compiler vectorizes the loops. `T` is the
-/// type of the column sums. The sums of each target pixel are 64-bit. The
-/// sums are integers, so the results are the same on each level.
+/// Sums source rows into 32-bit column accumulators. `dispatch!` compiles this
+/// loop for each SIMD level of the CPU.
 #[inline(always)]
-fn box_sums<S: Simd, T>(
+fn accumulate_rows_u32<S: Simd>(
     _simd: S,
+    rows: &[[u8; 4]],
+    width: usize,
+    columns: &mut [[u32; 4]],
+) {
+    columns.fill([0; 4]);
+    for row in rows.chunks_exact(width) {
+        for (sum, pixel) in columns.iter_mut().zip(row) {
+            for (channel, value) in sum.iter_mut().zip(pixel) {
+                *channel += u32::from(*value);
+            }
+        }
+    }
+}
+
+/// Fast path of [`resize_box`] using 32-bit column and pixel sums.
+fn box_sums_u32(
     image: RawImageRef<'_>,
     x_spans: &[(usize, usize)],
     y_spans: &[(usize, usize)],
     out: &mut Vec<u8>,
-) where
-    T: Copy + Default + From<u8> + Into<u64> + std::ops::AddAssign,
-{
+) {
     let source_width = image.width() as usize;
     let pixels = image.data().as_chunks::<4>().0;
-    // The sum of each channel of each source column over the rows of the
-    // current target row.
-    let mut columns = vec![[T::default(); 4]; source_width];
+    let mut columns = vec![[0u32; 4]; source_width];
+    let mut row_buf = vec![[0u8; 4]; x_spans.len()];
+    let mut current_rows = None;
+    let level = Level::new();
+    for &(y0, y1) in y_spans {
+        if current_rows != Some((y0, y1)) {
+            current_rows = Some((y0, y1));
+            let rows = &pixels[y0 * source_width..y1 * source_width];
+            dispatch!(level, simd => accumulate_rows_u32(simd, rows, source_width, &mut columns));
+            finish_row_u32(&columns, x_spans, (y1 - y0) as u32, &mut row_buf);
+        }
+        out.extend_from_slice(row_buf.as_flattened());
+    }
+}
+
+/// Scalar 64-bit fallback for images where a target pixel covers more than
+/// `u32::MAX / 256` source pixels.
+#[cold]
+#[inline(never)]
+fn box_sums_u64(
+    image: RawImageRef<'_>,
+    x_spans: &[(usize, usize)],
+    y_spans: &[(usize, usize)],
+    out: &mut Vec<u8>,
+) {
+    let source_width = image.width() as usize;
+    let pixels = image.data().as_chunks::<4>().0;
+    let mut columns = vec![[0u64; 4]; source_width];
+    let mut row_buf = vec![[0u8; 4]; x_spans.len()];
     let mut current_rows = None;
     for &(y0, y1) in y_spans {
         if current_rows != Some((y0, y1)) {
             current_rows = Some((y0, y1));
-            columns.fill([T::default(); 4]);
+            columns.fill([0; 4]);
             for row in pixels[y0 * source_width..y1 * source_width].chunks_exact(source_width) {
                 for (sum, pixel) in columns.iter_mut().zip(row) {
                     for (channel, value) in sum.iter_mut().zip(pixel) {
-                        *channel += T::from(*value);
+                        *channel += u64::from(*value);
                     }
                 }
             }
-        }
-        let rows = (y1 - y0) as u64;
-        for &(x0, x1) in x_spans {
-            let mut sum = [0u64; 4];
-            for column in &columns[x0..x1] {
-                for (total, value) in sum.iter_mut().zip(column) {
-                    *total += (*value).into();
+            let rows = (y1 - y0) as u64;
+            for (dst, &(x0, x1)) in row_buf.iter_mut().zip(x_spans) {
+                let mut sum = [0u64; 4];
+                for column in &columns[x0..x1] {
+                    for (total, &value) in sum.iter_mut().zip(column) {
+                        *total += value;
+                    }
                 }
+                *dst = mean_u64(sum, rows * (x1 - x0) as u64);
             }
-            let count = rows * (x1 - x0) as u64;
-            out.extend(sum.map(|total| mean(total, count)));
         }
+        out.extend_from_slice(row_buf.as_flattened());
     }
 }
 
@@ -520,8 +593,8 @@ mod tests {
             let image = rng.image(sw, sh);
             let (xs, ys) = (box_spans(sw, tw), box_spans(sh, th));
             let (mut narrow, mut wide) = (Vec::new(), Vec::new());
-            dispatch!(Level::new(), simd => box_sums::<_, u32>(simd, image.as_ref(), &xs, &ys, &mut narrow));
-            dispatch!(Level::new(), simd => box_sums::<_, u64>(simd, image.as_ref(), &xs, &ys, &mut wide));
+            box_sums_u32(image.as_ref(), &xs, &ys, &mut narrow);
+            box_sums_u64(image.as_ref(), &xs, &ys, &mut wide);
             assert_eq!(narrow, wide);
             assert_eq!(wide, reference_box(image.as_ref(), tw, th));
         }
@@ -533,6 +606,23 @@ mod tests {
         let image = RawImage::new(2, 1, PixelFormat::Rgba8, vec![0, 0, 0, 0, 1, 1, 1, 1]).unwrap();
         let resized = resize(image.as_ref(), &sized(1, 1)).unwrap();
         assert_eq!(resized.data(), [1, 1, 1, 1]);
+
+        // Check the 40-bit reciprocal formula at boundary counts and remainders.
+        for count in [1u32, 2, 3, 4, 7, 255, 256, 1023, 65534, 65535] {
+            let recip = (1u64 << 40).div_ceil(u64::from(count));
+            let half = count >> 1;
+            let exact =
+                |s: u32| ((2 * u64::from(s) + u64::from(count)) / (2 * u64::from(count))) as u8;
+            for q in [0u32, 1, 127, 254, 255] {
+                for r in [0, half.saturating_sub(1), half, count - 1] {
+                    let s = q * count + r;
+                    if s <= 255 * count {
+                        let fast = ((u64::from(s + half) * recip) >> 40) as u8;
+                        assert_eq!(fast, exact(s), "count={count} s={s}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
