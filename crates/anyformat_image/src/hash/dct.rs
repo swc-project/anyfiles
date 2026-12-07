@@ -243,6 +243,74 @@ impl Pass {
     }
 }
 
+// The passes below read and write the arrays of the C++ code through rows
+// of `ido` values. With `cc` of a radix pass, `cc[a + ido * (b + ip * k)]`
+// is `c[b][a]`, where `c` holds the rows of block `k`. With `ch`,
+// `ch[a + ido * (k + l1 * x)]` is `h[x][a]`, where `h` holds row `k` of each
+// plane `x`. The compiler knows the length of each row, so it removes the
+// bounds checks of the loops over a row.
+//
+// The operations and their order are the same as in the C++ code. The C++
+// code runs some loops over all the blocks, or over all the planes, before
+// the next loop. Here, these loops run as one loop. They write different
+// values and read only values that none of them writes, so the results do
+// not change.
+
+/// `values[start..start + len]`. A range that is out of bounds panics
+/// through one shared function. The ranges are always in bounds.
+#[inline(always)]
+fn row(values: &[f64], start: usize, len: usize) -> &[f64] {
+    match values.get(start..).and_then(|rest| rest.get(..len)) {
+        Some(row) => row,
+        None => out_of_range(),
+    }
+}
+
+/// The mutable form of [`row`].
+#[inline(always)]
+fn row_mut(values: &mut [f64], start: usize, len: usize) -> &mut [f64] {
+    match values.get_mut(start..).and_then(|rest| rest.get_mut(..len)) {
+        Some(row) => row,
+        None => out_of_range(),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn out_of_range() -> ! {
+    panic!("a range of the DCT is out of bounds")
+}
+
+/// `values[start]` and `values[start + 1]`.
+#[inline(always)]
+fn pair(values: &[f64], start: usize) -> [f64; 2] {
+    let pair = row(values, start, 2);
+    [pair[0], pair[1]]
+}
+
+/// The `N` rows of `len` values from `values[start..]`.
+#[inline(always)]
+fn rows<const N: usize>(values: &[f64], start: usize, len: usize) -> [&[f64]; N] {
+    std::array::from_fn(|index| row(values, start + index * len, len))
+}
+
+/// Splits `ch` into its `N` planes of `l1 * ido` values.
+#[inline(always)]
+fn planes<const N: usize>(ch: &mut [f64], l1: usize, ido: usize) -> [&mut [f64]; N] {
+    let mut planes = ch.chunks_exact_mut(l1 * ido);
+    std::array::from_fn(|_| planes.next().unwrap_or_else(|| out_of_range()))
+}
+
+/// Row `k` of each plane.
+#[inline(always)]
+fn plane_rows<'a, const N: usize>(
+    planes: &'a mut [&mut [f64]; N],
+    k: usize,
+    ido: usize,
+) -> [&'a mut [f64]; N] {
+    planes.each_mut().map(|plane| row_mut(plane, ido * k, ido))
+}
+
 /// `MULPM`: `(a, b) = (c * e + d * f, c * f - d * e)`.
 #[inline]
 fn mulpm(c: f64, d: f64, e: f64, f: f64) -> (f64, f64) {
@@ -251,34 +319,31 @@ fn mulpm(c: f64, d: f64, e: f64, f: f64) -> (f64, f64) {
 
 fn radb2(l1: usize, ido: usize, wa: &[f64], cc: &[f64], ch: &mut [f64]) {
     const IP: usize = 2;
-    let cci = |a: usize, b: usize, c: usize| a + ido * (b + IP * c);
-    let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
+    let wa = row(wa, 0, ido - 1);
+    let mut planes = planes::<IP>(ch, l1, ido);
     for k in 0..l1 {
-        let (x, y) = (cc[cci(0, 0, k)], cc[cci(ido - 1, 1, k)]);
-        ch[chi(0, k, 0)] = x + y;
-        ch[chi(0, k, 1)] = x - y;
-    }
-    if ido & 1 == 0 {
-        for k in 0..l1 {
-            ch[chi(ido - 1, k, 0)] = 2.0 * cc[cci(ido - 1, 0, k)];
-            ch[chi(ido - 1, k, 1)] = -2.0 * cc[cci(0, 1, k)];
+        let c = rows::<IP>(cc, ido * IP * k, ido);
+        let h = plane_rows(&mut planes, k, ido);
+        let (x, y) = (c[0][0], c[1][ido - 1]);
+        h[0][0] = x + y;
+        h[1][0] = x - y;
+        if ido & 1 == 0 {
+            h[0][ido - 1] = 2.0 * c[0][ido - 1];
+            h[1][ido - 1] = -2.0 * c[1][0];
         }
-    }
-    if ido <= 2 {
-        return;
-    }
-    for k in 0..l1 {
-        for i in (2..ido).step_by(2) {
+        let mut i = 2;
+        while i < ido {
             let ic = ido - i;
-            let (x, y) = (cc[cci(i - 1, 0, k)], cc[cci(ic - 1, 1, k)]);
-            ch[chi(i - 1, k, 0)] = x + y;
+            let (x, y) = (c[0][i - 1], c[1][ic - 1]);
+            h[0][i - 1] = x + y;
             let tr2 = x - y;
-            let (x, y) = (cc[cci(i, 0, k)], cc[cci(ic, 1, k)]);
+            let (x, y) = (c[0][i], c[1][ic]);
             let ti2 = x + y;
-            ch[chi(i, k, 0)] = x - y;
+            h[0][i] = x - y;
             let (a, b) = mulpm(wa[i - 2], wa[i - 1], ti2, tr2);
-            ch[chi(i, k, 1)] = a;
-            ch[chi(i - 1, k, 1)] = b;
+            h[1][i] = a;
+            h[1][i - 1] = b;
+            i += 2;
         }
     }
 }
@@ -287,41 +352,37 @@ fn radb3(l1: usize, ido: usize, wa: &[f64], cc: &[f64], ch: &mut [f64]) {
     const IP: usize = 3;
     const TAUR: f64 = -0.5;
     const TAUI: f64 = 0.866_025_403_784_438_6;
-    let cci = |a: usize, b: usize, c: usize| a + ido * (b + IP * c);
-    let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
-    let w = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let w = rows::<{ IP - 1 }>(wa, 0, ido - 1);
+    let mut planes = planes::<IP>(ch, l1, ido);
     for k in 0..l1 {
-        let tr2 = 2.0 * cc[cci(ido - 1, 1, k)];
-        let cr2 = cc[cci(0, 0, k)] + TAUR * tr2;
-        ch[chi(0, k, 0)] = cc[cci(0, 0, k)] + tr2;
-        let ci3 = 2.0 * TAUI * cc[cci(0, 2, k)];
-        ch[chi(0, k, 2)] = cr2 + ci3;
-        ch[chi(0, k, 1)] = cr2 - ci3;
-    }
-    if ido == 1 {
-        return;
-    }
-    for k in 0..l1 {
-        let (mut i, mut ic) = (2, ido - 2);
+        let c = rows::<IP>(cc, ido * IP * k, ido);
+        let h = plane_rows(&mut planes, k, ido);
+        let tr2 = 2.0 * c[1][ido - 1];
+        let cr2 = c[0][0] + TAUR * tr2;
+        h[0][0] = c[0][0] + tr2;
+        let ci3 = 2.0 * TAUI * c[2][0];
+        h[2][0] = cr2 + ci3;
+        h[1][0] = cr2 - ci3;
+        let mut i = 2;
         while i < ido {
-            let tr2 = cc[cci(i - 1, 2, k)] + cc[cci(ic - 1, 1, k)];
-            let ti2 = cc[cci(i, 2, k)] - cc[cci(ic, 1, k)];
-            let cr2 = cc[cci(i - 1, 0, k)] + TAUR * tr2;
-            let ci2 = cc[cci(i, 0, k)] + TAUR * ti2;
-            ch[chi(i - 1, k, 0)] = cc[cci(i - 1, 0, k)] + tr2;
-            ch[chi(i, k, 0)] = cc[cci(i, 0, k)] + ti2;
-            let cr3 = TAUI * (cc[cci(i - 1, 2, k)] - cc[cci(ic - 1, 1, k)]);
-            let ci3 = TAUI * (cc[cci(i, 2, k)] + cc[cci(ic, 1, k)]);
+            let ic = ido - i;
+            let tr2 = c[2][i - 1] + c[1][ic - 1];
+            let ti2 = c[2][i] - c[1][ic];
+            let cr2 = c[0][i - 1] + TAUR * tr2;
+            let ci2 = c[0][i] + TAUR * ti2;
+            h[0][i - 1] = c[0][i - 1] + tr2;
+            h[0][i] = c[0][i] + ti2;
+            let cr3 = TAUI * (c[2][i - 1] - c[1][ic - 1]);
+            let ci3 = TAUI * (c[2][i] + c[1][ic]);
             let (dr3, dr2) = (cr2 + ci3, cr2 - ci3);
             let (di2, di3) = (ci2 + cr3, ci2 - cr3);
-            let (a, b) = mulpm(w(0, i - 2), w(0, i - 1), di2, dr2);
-            ch[chi(i, k, 1)] = a;
-            ch[chi(i - 1, k, 1)] = b;
-            let (a, b) = mulpm(w(1, i - 2), w(1, i - 1), di3, dr3);
-            ch[chi(i, k, 2)] = a;
-            ch[chi(i - 1, k, 2)] = b;
+            let (a, b) = mulpm(w[0][i - 2], w[0][i - 1], di2, dr2);
+            h[1][i] = a;
+            h[1][i - 1] = b;
+            let (a, b) = mulpm(w[1][i - 2], w[1][i - 1], di3, dr3);
+            h[2][i] = a;
+            h[2][i - 1] = b;
             i += 2;
-            ic = ic.wrapping_sub(2);
         }
     }
 }
@@ -329,56 +390,52 @@ fn radb3(l1: usize, ido: usize, wa: &[f64], cc: &[f64], ch: &mut [f64]) {
 fn radb4(l1: usize, ido: usize, wa: &[f64], cc: &[f64], ch: &mut [f64]) {
     const IP: usize = 4;
     const SQRT2: f64 = std::f64::consts::SQRT_2;
-    let cci = |a: usize, b: usize, c: usize| a + ido * (b + IP * c);
-    let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
-    let w = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let w = rows::<{ IP - 1 }>(wa, 0, ido - 1);
+    let mut planes = planes::<IP>(ch, l1, ido);
     for k in 0..l1 {
-        let (x, y) = (cc[cci(0, 0, k)], cc[cci(ido - 1, 3, k)]);
+        let c = rows::<IP>(cc, ido * IP * k, ido);
+        let h = plane_rows(&mut planes, k, ido);
+        let (x, y) = (c[0][0], c[3][ido - 1]);
         let (tr2, tr1) = (x + y, x - y);
-        let tr3 = 2.0 * cc[cci(ido - 1, 1, k)];
-        let tr4 = 2.0 * cc[cci(0, 2, k)];
-        ch[chi(0, k, 0)] = tr2 + tr3;
-        ch[chi(0, k, 2)] = tr2 - tr3;
-        ch[chi(0, k, 3)] = tr1 + tr4;
-        ch[chi(0, k, 1)] = tr1 - tr4;
-    }
-    if ido & 1 == 0 {
-        for k in 0..l1 {
-            let (x, y) = (cc[cci(0, 3, k)], cc[cci(0, 1, k)]);
+        let tr3 = 2.0 * c[1][ido - 1];
+        let tr4 = 2.0 * c[2][0];
+        h[0][0] = tr2 + tr3;
+        h[2][0] = tr2 - tr3;
+        h[3][0] = tr1 + tr4;
+        h[1][0] = tr1 - tr4;
+        if ido & 1 == 0 {
+            let (x, y) = (c[3][0], c[1][0]);
             let (ti1, ti2) = (x + y, x - y);
-            let (x, y) = (cc[cci(ido - 1, 0, k)], cc[cci(ido - 1, 2, k)]);
+            let (x, y) = (c[0][ido - 1], c[2][ido - 1]);
             let (tr2, tr1) = (x + y, x - y);
-            ch[chi(ido - 1, k, 0)] = tr2 + tr2;
-            ch[chi(ido - 1, k, 1)] = SQRT2 * (tr1 - ti1);
-            ch[chi(ido - 1, k, 2)] = ti2 + ti2;
-            ch[chi(ido - 1, k, 3)] = -SQRT2 * (tr1 + ti1);
+            h[0][ido - 1] = tr2 + tr2;
+            h[1][ido - 1] = SQRT2 * (tr1 - ti1);
+            h[2][ido - 1] = ti2 + ti2;
+            h[3][ido - 1] = -SQRT2 * (tr1 + ti1);
         }
-    }
-    if ido <= 2 {
-        return;
-    }
-    for k in 0..l1 {
-        for i in (2..ido).step_by(2) {
+        let mut i = 2;
+        while i < ido {
             let ic = ido - i;
-            let (x, y) = (cc[cci(i - 1, 0, k)], cc[cci(ic - 1, 3, k)]);
+            let (x, y) = (c[0][i - 1], c[3][ic - 1]);
             let (tr2, tr1) = (x + y, x - y);
-            let (x, y) = (cc[cci(i, 0, k)], cc[cci(ic, 3, k)]);
+            let (x, y) = (c[0][i], c[3][ic]);
             let (ti1, ti2) = (x + y, x - y);
-            let (x, y) = (cc[cci(i, 2, k)], cc[cci(ic, 1, k)]);
+            let (x, y) = (c[2][i], c[1][ic]);
             let (tr4, ti3) = (x + y, x - y);
-            let (x, y) = (cc[cci(i - 1, 2, k)], cc[cci(ic - 1, 1, k)]);
+            let (x, y) = (c[2][i - 1], c[1][ic - 1]);
             let (tr3, ti4) = (x + y, x - y);
-            ch[chi(i - 1, k, 0)] = tr2 + tr3;
+            h[0][i - 1] = tr2 + tr3;
             let cr3 = tr2 - tr3;
-            ch[chi(i, k, 0)] = ti2 + ti3;
+            h[0][i] = ti2 + ti3;
             let ci3 = ti2 - ti3;
             let (cr4, cr2) = (tr1 + tr4, tr1 - tr4);
             let (ci2, ci4) = (ti1 + ti4, ti1 - ti4);
             for (x, ci, cr) in [(0, ci2, cr2), (1, ci3, cr3), (2, ci4, cr4)] {
-                let (a, b) = mulpm(w(x, i - 2), w(x, i - 1), ci, cr);
-                ch[chi(i, k, x + 1)] = a;
-                ch[chi(i - 1, k, x + 1)] = b;
+                let (a, b) = mulpm(w[x][i - 2], w[x][i - 1], ci, cr);
+                h[x + 1][i] = a;
+                h[x + 1][i - 1] = b;
             }
+            i += 2;
         }
     }
 }
@@ -389,41 +446,38 @@ fn radb5(l1: usize, ido: usize, wa: &[f64], cc: &[f64], ch: &mut [f64]) {
     const TI11: f64 = 0.951_056_516_295_153_5;
     const TR12: f64 = -0.809_016_994_374_947_5;
     const TI12: f64 = 0.587_785_252_292_473_1;
-    let cci = |a: usize, b: usize, c: usize| a + ido * (b + IP * c);
-    let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
-    let w = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let w = rows::<{ IP - 1 }>(wa, 0, ido - 1);
+    let mut planes = planes::<IP>(ch, l1, ido);
     for k in 0..l1 {
-        let ti5 = cc[cci(0, 2, k)] + cc[cci(0, 2, k)];
-        let ti4 = cc[cci(0, 4, k)] + cc[cci(0, 4, k)];
-        let tr2 = cc[cci(ido - 1, 1, k)] + cc[cci(ido - 1, 1, k)];
-        let tr3 = cc[cci(ido - 1, 3, k)] + cc[cci(ido - 1, 3, k)];
-        let c0 = cc[cci(0, 0, k)];
-        ch[chi(0, k, 0)] = c0 + tr2 + tr3;
+        let c = rows::<IP>(cc, ido * IP * k, ido);
+        let h = plane_rows(&mut planes, k, ido);
+        let ti5 = c[2][0] + c[2][0];
+        let ti4 = c[4][0] + c[4][0];
+        let tr2 = c[1][ido - 1] + c[1][ido - 1];
+        let tr3 = c[3][ido - 1] + c[3][ido - 1];
+        let c0 = c[0][0];
+        h[0][0] = c0 + tr2 + tr3;
         let cr2 = c0 + TR11 * tr2 + TR12 * tr3;
         let cr3 = c0 + TR12 * tr2 + TR11 * tr3;
         let (ci5, ci4) = mulpm(ti5, ti4, TI11, TI12);
-        ch[chi(0, k, 4)] = cr2 + ci5;
-        ch[chi(0, k, 1)] = cr2 - ci5;
-        ch[chi(0, k, 3)] = cr3 + ci4;
-        ch[chi(0, k, 2)] = cr3 - ci4;
-    }
-    if ido == 1 {
-        return;
-    }
-    for k in 0..l1 {
-        let (mut i, mut ic) = (2, ido - 2);
+        h[4][0] = cr2 + ci5;
+        h[1][0] = cr2 - ci5;
+        h[3][0] = cr3 + ci4;
+        h[2][0] = cr3 - ci4;
+        let mut i = 2;
         while i < ido {
-            let (x, y) = (cc[cci(i - 1, 2, k)], cc[cci(ic - 1, 1, k)]);
+            let ic = ido - i;
+            let (x, y) = (c[2][i - 1], c[1][ic - 1]);
             let (tr2, tr5) = (x + y, x - y);
-            let (x, y) = (cc[cci(i, 2, k)], cc[cci(ic, 1, k)]);
+            let (x, y) = (c[2][i], c[1][ic]);
             let (ti5, ti2) = (x + y, x - y);
-            let (x, y) = (cc[cci(i - 1, 4, k)], cc[cci(ic - 1, 3, k)]);
+            let (x, y) = (c[4][i - 1], c[3][ic - 1]);
             let (tr3, tr4) = (x + y, x - y);
-            let (x, y) = (cc[cci(i, 4, k)], cc[cci(ic, 3, k)]);
+            let (x, y) = (c[4][i], c[3][ic]);
             let (ti4, ti3) = (x + y, x - y);
-            let (c0r, c0i) = (cc[cci(i - 1, 0, k)], cc[cci(i, 0, k)]);
-            ch[chi(i - 1, k, 0)] = c0r + tr2 + tr3;
-            ch[chi(i, k, 0)] = c0i + ti2 + ti3;
+            let (c0r, c0i) = (c[0][i - 1], c[0][i]);
+            h[0][i - 1] = c0r + tr2 + tr3;
+            h[0][i] = c0i + ti2 + ti3;
             let cr2 = c0r + TR11 * tr2 + TR12 * tr3;
             let ci2 = c0i + TR11 * ti2 + TR12 * ti3;
             let cr3 = c0r + TR12 * tr2 + TR11 * tr3;
@@ -435,12 +489,11 @@ fn radb5(l1: usize, ido: usize, wa: &[f64], cc: &[f64], ch: &mut [f64]) {
             let (dr5, dr2) = (cr2 + ci5, cr2 - ci5);
             let (di2, di5) = (ci2 + cr5, ci2 - cr5);
             for (x, di, dr) in [(0, di2, dr2), (1, di3, dr3), (2, di4, dr4), (3, di5, dr5)] {
-                let (a, b) = mulpm(w(x, i - 2), w(x, i - 1), di, dr);
-                ch[chi(i, k, x + 1)] = a;
-                ch[chi(i - 1, k, x + 1)] = b;
+                let (a, b) = mulpm(w[x][i - 2], w[x][i - 1], di, dr);
+                h[x + 1][i] = a;
+                h[x + 1][i - 1] = b;
             }
             i += 2;
-            ic = ic.wrapping_sub(2);
         }
     }
 }
@@ -457,48 +510,47 @@ fn radbg(
 ) {
     let ipph = ip.div_ceil(2);
     let idl1 = ido * l1;
-    let cci = |a: usize, b: usize, c: usize| a + ido * (b + ip * c);
-    let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
-
+    // Block `k` of the input in `cc` has `ip` rows.
     for k in 0..l1 {
-        for i in 0..ido {
-            ch[chi(i, k, 0)] = cc[cci(i, 0, k)];
-        }
+        row_mut(ch, ido * k, ido).copy_from_slice(row(cc, ido * ip * k, ido));
     }
     for j in 1..ipph {
         let jc = ip - j;
         let j2 = 2 * j - 1;
+        let (lower, upper) = ch.split_at_mut(idl1 * jc);
         for k in 0..l1 {
-            ch[chi(0, k, j)] = 2.0 * cc[cci(ido - 1, j2, k)];
-            ch[chi(0, k, jc)] = 2.0 * cc[cci(0, j2 + 1, k)];
-        }
-    }
-    if ido != 1 {
-        for j in 1..ipph {
-            let jc = ip - j;
-            let j2 = 2 * j - 1;
-            for k in 0..l1 {
-                let (mut i, mut ic) = (1, ido - 3);
-                while i <= ido - 2 {
-                    let (a, b) = (cc[cci(i, j2 + 1, k)], cc[cci(ic, j2, k)]);
-                    ch[chi(i, k, j)] = a + b;
-                    ch[chi(i, k, jc)] = a - b;
-                    let (a, b) = (cc[cci(i + 1, j2 + 1, k)], cc[cci(ic + 1, j2, k)]);
-                    ch[chi(i + 1, k, j)] = a - b;
-                    ch[chi(i + 1, k, jc)] = a + b;
-                    i += 2;
-                    ic = ic.wrapping_sub(2);
-                }
+            let [x, y] = rows::<2>(cc, ido * (j2 + ip * k), ido);
+            let hj = row_mut(lower, ido * (k + l1 * j), ido);
+            let hjc = row_mut(upper, ido * k, ido);
+            hj[0] = 2.0 * x[ido - 1];
+            hjc[0] = 2.0 * y[0];
+            let mut i = 1;
+            while i + 1 < ido {
+                let ic = ido - 2 - i;
+                let (a, b) = (y[i], x[ic]);
+                hj[i] = a + b;
+                hjc[i] = a - b;
+                let (a, b) = (y[i + 1], x[ic + 1]);
+                hj[i + 1] = a - b;
+                hjc[i + 1] = a + b;
+                i += 2;
             }
         }
     }
+
+    // From here, `cc` has planes of `idl1` values, as `ch` has.
+    let plane = |x: usize| row(ch, idl1 * x, idl1);
     for l in 1..ipph {
         let lc = ip - l;
+        let (lower, upper) = cc.split_at_mut(idl1 * lc);
+        let cl = row_mut(lower, idl1 * l, idl1);
+        let clc = row_mut(upper, 0, idl1);
+        let (p0, p1, p2) = (plane(0), plane(1), plane(2));
+        let (q1, q2) = (plane(ip - 1), plane(ip - 2));
+        let ([r1, i1], [r2, i2]) = (pair(csarr, 2 * l), pair(csarr, 4 * l));
         for ik in 0..idl1 {
-            cc[ik + idl1 * l] =
-                ch[ik] + csarr[2 * l] * ch[ik + idl1] + csarr[4 * l] * ch[ik + idl1 * 2];
-            cc[ik + idl1 * lc] = csarr[2 * l + 1] * ch[ik + idl1 * (ip - 1)]
-                + csarr[4 * l + 1] * ch[ik + idl1 * (ip - 2)];
+            cl[ik] = p0[ik] + r1 * p1[ik] + r2 * p2[ik];
+            clc[ik] = i1 * q1[ik] + i2 * q2[ik];
         }
         let mut iang = 2 * l;
         let mut next = || {
@@ -506,7 +558,8 @@ fn radbg(
             if iang > ip {
                 iang -= ip;
             }
-            (csarr[2 * iang], csarr[2 * iang + 1])
+            let [r, i] = pair(csarr, 2 * iang);
+            (r, i)
         };
         let (mut j, mut jc) = (3, ip - 3);
         while j + 3 < ipph {
@@ -514,11 +567,11 @@ fn radbg(
             let (ar2, ai2) = next();
             let (ar3, ai3) = next();
             let (ar4, ai4) = next();
+            let (p1, p2, p3, p4) = (plane(j), plane(j + 1), plane(j + 2), plane(j + 3));
+            let (q1, q2, q3, q4) = (plane(jc), plane(jc - 1), plane(jc - 2), plane(jc - 3));
             for ik in 0..idl1 {
-                let c = |x: usize| ch[ik + idl1 * x];
-                cc[ik + idl1 * l] += ar1 * c(j) + ar2 * c(j + 1) + ar3 * c(j + 2) + ar4 * c(j + 3);
-                cc[ik + idl1 * lc] +=
-                    ai1 * c(jc) + ai2 * c(jc - 1) + ai3 * c(jc - 2) + ai4 * c(jc - 3);
+                cl[ik] += ar1 * p1[ik] + ar2 * p2[ik] + ar3 * p3[ik] + ar4 * p4[ik];
+                clc[ik] += ai1 * q1[ik] + ai2 * q2[ik] + ai3 * q3[ik] + ai4 * q4[ik];
             }
             j += 4;
             jc -= 4;
@@ -526,62 +579,67 @@ fn radbg(
         while j + 1 < ipph {
             let (ar1, ai1) = next();
             let (ar2, ai2) = next();
+            let (p1, p2) = (plane(j), plane(j + 1));
+            let (q1, q2) = (plane(jc), plane(jc - 1));
             for ik in 0..idl1 {
-                let c = |x: usize| ch[ik + idl1 * x];
-                cc[ik + idl1 * l] += ar1 * c(j) + ar2 * c(j + 1);
-                cc[ik + idl1 * lc] += ai1 * c(jc) + ai2 * c(jc - 1);
+                cl[ik] += ar1 * p1[ik] + ar2 * p2[ik];
+                clc[ik] += ai1 * q1[ik] + ai2 * q2[ik];
             }
             j += 2;
             jc -= 2;
         }
         while j < ipph {
             let (war, wai) = next();
+            let (p, q) = (plane(j), plane(jc));
             for ik in 0..idl1 {
-                cc[ik + idl1 * l] += war * ch[ik + idl1 * j];
-                cc[ik + idl1 * lc] += wai * ch[ik + idl1 * jc];
+                cl[ik] += war * p[ik];
+                clc[ik] += wai * q[ik];
             }
             j += 1;
             jc -= 1;
         }
     }
+
+    let (first, rest) = ch.split_at_mut(idl1);
     for j in 1..ipph {
-        for ik in 0..idl1 {
-            ch[ik] += ch[ik + idl1 * j];
+        let p = row(rest, idl1 * (j - 1), idl1);
+        for (value, &other) in first.iter_mut().zip(p) {
+            *value += other;
         }
     }
     for j in 1..ipph {
         let jc = ip - j;
+        let (lower, upper) = ch.split_at_mut(idl1 * jc);
         for k in 0..l1 {
-            let (a, b) = (cc[chi(0, k, j)], cc[chi(0, k, jc)]);
-            ch[chi(0, k, jc)] = a + b;
-            ch[chi(0, k, j)] = a - b;
-        }
-    }
-    if ido == 1 {
-        return;
-    }
-    for j in 1..ipph {
-        let jc = ip - j;
-        for k in 0..l1 {
-            for i in (1..ido - 1).step_by(2) {
-                let (a, b) = (cc[chi(i, k, j)], cc[chi(i + 1, k, jc)]);
-                ch[chi(i, k, j)] = a - b;
-                ch[chi(i, k, jc)] = a + b;
-                let (a, b) = (cc[chi(i + 1, k, j)], cc[chi(i, k, jc)]);
-                ch[chi(i + 1, k, j)] = a + b;
-                ch[chi(i + 1, k, jc)] = a - b;
+            let cj = row(cc, ido * (k + l1 * j), ido);
+            let cjc = row(cc, ido * (k + l1 * jc), ido);
+            let hj = row_mut(lower, ido * (k + l1 * j), ido);
+            let hjc = row_mut(upper, ido * k, ido);
+            let (a, b) = (cj[0], cjc[0]);
+            hjc[0] = a + b;
+            hj[0] = a - b;
+            let mut i = 1;
+            while i + 1 < ido {
+                let (a, b) = (cj[i], cjc[i + 1]);
+                hj[i] = a - b;
+                hjc[i] = a + b;
+                let (a, b) = (cj[i + 1], cjc[i]);
+                hj[i + 1] = a + b;
+                hjc[i + 1] = a - b;
+                i += 2;
             }
         }
     }
     for j in 1..ip {
-        let is = (j - 1) * (ido - 1);
+        let w = row(wa, (j - 1) * (ido - 1), ido - 1);
         for k in 0..l1 {
-            let mut idij = is;
-            for i in (1..ido - 1).step_by(2) {
-                let (t1, t2) = (ch[chi(i, k, j)], ch[chi(i + 1, k, j)]);
-                ch[chi(i, k, j)] = wa[idij] * t1 - wa[idij + 1] * t2;
-                ch[chi(i + 1, k, j)] = wa[idij] * t2 + wa[idij + 1] * t1;
-                idij += 2;
+            let h = row_mut(ch, ido * (k + l1 * j), ido);
+            let mut i = 1;
+            while i + 1 < ido {
+                let (t1, t2) = (h[i], h[i + 1]);
+                h[i] = w[i - 1] * t1 - w[i] * t2;
+                h[i + 1] = w[i - 1] * t2 + w[i] * t1;
+                i += 2;
             }
         }
     }
