@@ -28,7 +28,22 @@ from ._reader import (
     open_archive,
 )
 
+from ._writer import (
+    PreparedArchive,
+    WriteEntry,
+    create_archive,
+    create_archive_file,
+    create_archive_stream,
+    prepare_archive,
+)
+
 __all__ = [
+    "PreparedArchive",
+    "WriteEntry",
+    "create_archive",
+    "create_archive_file",
+    "create_archive_stream",
+    "prepare_archive",
     "ArchiveEntry",
     "ArchiveError",
     "ArchiveFormat",

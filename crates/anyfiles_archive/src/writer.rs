@@ -5,7 +5,8 @@ use crate::{Entry, Error, Format, Kind, Limits, Result, TextEncoding};
 use flate2::write::GzEncoder;
 
 /// ZIP comments can be arbitrary bytes or encoded text.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(untagged)]
 pub enum Comment {
     /// Encode this text with the selected ZIP encoding.
     Text(String),
@@ -59,13 +60,15 @@ impl CreateOptions {
 }
 
 /// Metadata for an entry to write. The caller supplies its data as a reader.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WriteEntry {
     /// Name in the output archive.
     pub name: String,
     /// Entry type.
     pub kind: Kind,
     /// Expected length of a regular file, when known.
+    #[serde(default, deserialize_with = "optional_size")]
     pub size: Option<u64>,
     /// Unix permissions.
     pub mode: Option<u32>,
@@ -302,7 +305,7 @@ fn tar_member(
     let mut staged;
     let (size, mut input): (u64, Box<dyn Read + '_>) = match entry.size {
         None => {
-            staged = tempfile::tempfile()?;
+            staged = crate::temporary_file()?;
             let n = copy_checked(data, &mut staged, limit, None)?;
             staged.rewind()?;
             (n, Box::new(staged))
@@ -364,6 +367,15 @@ fn tar_member(
         link_target: entry.target,
         zip: None,
     })
+}
+
+fn optional_size<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<u64>, D::Error> {
+    use serde::Deserialize;
+    Option::<String>::deserialize(d)?
+        .map(|s| s.parse().map_err(serde::de::Error::custom))
+        .transpose()
 }
 
 #[cfg(test)]

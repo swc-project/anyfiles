@@ -89,6 +89,8 @@ function normalize(error, path) {
   return error
 }
 
+const indexedChunks = new WeakMap()
+
 function openResult(native) {
   const [format, entryCount, comment, raw] = JSON.parse(native.infoSync())
   const rawComment = raw === null ? null : Buffer.from(raw)
@@ -153,6 +155,16 @@ function openResult(native) {
     closeSync: close,
     async close() { close() },
   }
+  indexedChunks.set(reader, function *(key) {
+    const member = handle().memberSync(index(key), 0n, undefined, false)
+    try {
+      for (;;) {
+        const chunk = member.chunkSync()
+        if (!chunk.length) return
+        yield chunk
+      }
+    } finally { member.closeSync() }
+  })
   return Object.freeze(reader)
 }
 
@@ -201,4 +213,4 @@ async function openArchive(source, opts = {}) {
   } catch (error) { throw normalize(error, path) }
 }
 
-module.exports = { openArchive, openArchiveSync }
+module.exports = { openArchive, openArchiveSync, indexedChunks, configureScratch, metadata, options, normalize, failure, bytes, uint }

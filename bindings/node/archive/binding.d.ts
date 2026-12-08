@@ -29,6 +29,14 @@ export declare class NativeReader {
   member(index: number, start: bigint, end: bigint | undefined | null, follow: boolean): Promise<NativeMember>
 }
 
+export declare class NativeWriter {
+  closeSync(): void
+  entrySync(meta?: string | undefined | null): void
+  dataSync(data?: Uint8Array | undefined | null): void
+  eventSync(): NativeEvent
+  event(): Promise<NativeEvent>
+}
+
 export declare class RangeOperation {
   respondSync(data: Uint8Array): void
   nextSync(): RangeEvent
@@ -86,11 +94,19 @@ export declare function detectPrefixLenSync(data: Uint8Array): number
  */
 export declare function detectSync(data: Uint8Array): DetectedFormat | null
 
+export interface NativeEvent {
+  kind: string
+  bytes?: Buffer
+  metadata?: string
+}
+
 export declare function openPositionedSync(size: bigint, options: string): RangeOperation
 
 export declare function openReader(data: Uint8Array | undefined | null, path: string | undefined | null, options: string): Promise<NativeReader>
 
 export declare function openReaderSync(data: Uint8Array | undefined | null, path: string | undefined | null, options: string): NativeReader
+
+export declare function plannedLengthSync(options: string, entries: string): bigint | null
 
 export declare function positionedChunkSync(m: NativeMember): RangeOperation
 
@@ -107,6 +123,8 @@ export interface RangeEvent {
   member?: NativeMember
   bytes?: Buffer
 }
+
+export declare function startWriterSync(options: string): NativeWriter
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>

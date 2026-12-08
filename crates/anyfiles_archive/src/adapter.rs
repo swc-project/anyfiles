@@ -1,7 +1,9 @@
 //! Shared option decoding and metadata for the two language bindings.
 //! Payloads travel through readers and writers separately from their metadata.
 
-use crate::{Archive, Error, Format, Limits, OpenOptions, Result, TextEncoding};
+use crate::{
+    Archive, Comment, CreateOptions, Error, Format, Limits, OpenOptions, Result, TextEncoding,
+};
 use serde::Deserialize;
 
 /// Decode one option or metadata record at the language boundary.
@@ -74,4 +76,189 @@ pub(crate) fn read_size<'de, D: serde::Deserializer<'de>>(
     String::deserialize(d)?
         .parse()
         .map_err(serde::de::Error::custom)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriterOptions {
+    format: Format,
+    level: Option<u32>,
+    comment: Option<Comment>,
+    encoding: Option<String>,
+    zip64: Option<String>,
+    zip_data_descriptors: Option<String>,
+    reproducible: Option<bool>,
+    limits: Option<Limits>,
+}
+/// Decode a set of writer options.
+pub fn create_options(text: &str) -> Result<CreateOptions> {
+    let args: WriterOptions = decode(text)?;
+    Ok(CreateOptions {
+        format: args.format,
+        level: args.level.unwrap_or(6),
+        limits: args.limits.unwrap_or_default(),
+        comment: args.comment,
+        encoding: TextEncoding::for_label(args.encoding.as_deref().unwrap_or("utf-8"))?,
+        force_zip64: variant(args.zip64.as_deref(), "auto", "always")?,
+        no_descriptors: variant(args.zip_data_descriptors.as_deref(), "auto", "never")?,
+        reproducible: args.reproducible.unwrap_or(false),
+    })
+}
+use std::io::{self, Read, Write};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+
+use crate::{ArchiveWriter, Entry, WriteEntry};
+
+/// The next operation required to advance a sequential writer.
+pub enum WriterEvent {
+    /// Ask the producer for the next member.
+    Entry,
+    /// Ask for the current member's next chunk.
+    Data,
+    /// Deliver encoded output to the consumer.
+    Output(Vec<u8>),
+    /// Deliver final metadata before pulling another entry.
+    Completed(Box<Entry>),
+    /// End of output.
+    Done,
+}
+
+enum Command {
+    Entry(Box<WriteEntry>),
+    Data(Vec<u8>),
+    End,
+}
+type Events = SyncSender<Result<WriterEvent>>;
+fn closed() -> Error {
+    Error::new("CLOSED", "archive writer is closed")
+}
+struct Sink(Events);
+impl Write for Sink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let n = buf.len().min(64 * 1024);
+        self.0
+            .send(Ok(WriterEvent::Output(buf[..n].to_owned())))
+            .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+struct Input<'a> {
+    commands: &'a Receiver<Command>,
+    events: &'a Events,
+    pending: io::Cursor<Vec<u8>>,
+    done: bool,
+}
+impl Read for Input<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        while !self.done && !buf.is_empty() {
+            let n = self.pending.read(buf)?;
+            if n != 0 {
+                return Ok(n);
+            }
+            self.events
+                .send(Ok(WriterEvent::Data))
+                .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+            match self.commands.recv() {
+                Ok(Command::Data(b)) => self.pending = io::Cursor::new(b),
+                Ok(Command::End) => self.done = true,
+                _ => return Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+            }
+        }
+        Ok(0)
+    }
+}
+
+/// Feed a native writer from a language iterator without collecting its inputs or output.
+/// Dropping the session drops both channels, canceling an outstanding read or write.
+pub struct WriterSession {
+    commands: SyncSender<Command>,
+    events: Receiver<Result<WriterEvent>>,
+    awaiting: Option<bool>,
+}
+impl WriterSession {
+    /// Start a writer with bounded hand-off queues.
+    pub fn new(options: CreateOptions) -> Result<Self> {
+        let (tx, rx) = mpsc::sync_channel(0);
+        let (events, output) = mpsc::sync_channel(0);
+        std::thread::Builder::new()
+            .name("archive-writer".into())
+            .spawn(move || {
+                let run = || -> Result<()> {
+                    let mut writer = ArchiveWriter::new(Sink(events.clone()), options)?;
+                    loop {
+                        events.send(Ok(WriterEvent::Entry)).map_err(|_| closed())?;
+                        let spec = match rx.recv() {
+                            Ok(Command::Entry(spec)) => spec,
+                            Ok(Command::End) => break,
+                            _ => return Err(closed()),
+                        };
+                        let input = Input {
+                            commands: &rx,
+                            events: &events,
+                            pending: io::Cursor::new(Vec::new()),
+                            done: false,
+                        };
+                        let value = writer.append(*spec, input)?;
+                        events
+                            .send(Ok(WriterEvent::Completed(Box::new(value))))
+                            .map_err(|_| closed())?;
+                    }
+                    writer.finish()?;
+                    events.send(Ok(WriterEvent::Done)).map_err(|_| closed())?;
+                    Ok(())
+                };
+                if let Err(e) = run() {
+                    let _ = events.send(Err(e));
+                }
+            })?;
+        Ok(Self {
+            commands: tx,
+            events: output,
+            awaiting: None,
+        })
+    }
+    /// Receive output, completion metadata, or a request for input.
+    pub fn event(&mut self) -> Result<WriterEvent> {
+        if self.awaiting.is_some() {
+            return Err(Error::new("ERR_INVALID_ARG_VALUE", "writer needs input"));
+        }
+        let value = self.events.recv().map_err(|_| closed())??;
+        self.awaiting = match value {
+            WriterEvent::Entry => Some(true),
+            WriterEvent::Data => Some(false),
+            _ => None,
+        };
+        Ok(value)
+    }
+    fn send(&mut self, c: Command, entry: bool) -> Result<()> {
+        if self.awaiting != Some(entry) {
+            return Err(Error::new(
+                "ERR_INVALID_ARG_VALUE",
+                "unexpected writer input",
+            ));
+        }
+        self.awaiting = None;
+        self.commands.send(c).map_err(|_| closed())
+    }
+    /// Supply the requested entry, or finish the archive.
+    pub fn entry(&mut self, entry: Option<WriteEntry>) -> Result<()> {
+        self.send(
+            entry.map_or(Command::End, |e| Command::Entry(Box::new(e))),
+            true,
+        )
+    }
+    /// Supply the requested bytes, or finish the current member.
+    pub fn data(&mut self, data: Option<Vec<u8>>) -> Result<()> {
+        self.send(data.map_or(Command::End, Command::Data), false)
+    }
+}
+
+/// Return an exact stored ZIP length if all payload sizes are known.
+pub fn planned_length(options: &str, entries: &str) -> Result<Option<u64>> {
+    crate::zip_writer::planned_length(&create_options(options)?, decode(entries)?)
 }

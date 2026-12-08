@@ -24,3 +24,12 @@ module.exports.supportedFormats = binding.supportedFormats
 const { openArchive, openArchiveSync } = require('./reader.js')
 module.exports.openArchive = openArchive
 module.exports.openArchiveSync = openArchiveSync
+
+const writer = require('./writer.js')
+module.exports.createArchive = writer.createArchive
+module.exports.createArchiveSync = writer.createArchiveSync
+module.exports.createArchiveFile = writer.createArchiveFile
+module.exports.createArchiveFileSync = writer.createArchiveFileSync
+module.exports.createArchiveStream = writer.createArchiveStream
+module.exports.createArchiveStreamSync = writer.createArchiveStreamSync
+module.exports.prepareArchive = writer.prepareArchive

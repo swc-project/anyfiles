@@ -231,6 +231,90 @@ impl NativeMember {
     }
 }
 
+use core::adapter::{WriterEvent, WriterSession};
+#[napi(object)]
+pub struct NativeEvent {
+    pub kind: String,
+    pub bytes: Option<Buffer>,
+    pub metadata: Option<String>,
+}
+fn event(writer: &Mutex<WriterSession>) -> core::Result<NativeEvent> {
+    let mut bytes = None;
+    let mut metadata = None;
+    let kind = match lock(writer)?.event()? {
+        WriterEvent::Entry => "entry",
+        WriterEvent::Data => "data",
+        WriterEvent::Output(data) => {
+            bytes = Some(data.into());
+            "output"
+        }
+        WriterEvent::Completed(e) => {
+            metadata = Some(adapter::encode(&e)?);
+            "completed"
+        }
+        WriterEvent::Done => "done",
+    };
+    Ok(NativeEvent {
+        kind: kind.into(),
+        bytes,
+        metadata,
+    })
+}
+#[napi]
+pub struct NativeWriter(Option<Arc<Mutex<WriterSession>>>);
+impl NativeWriter {
+    fn session(&self) -> core::Result<&Arc<Mutex<WriterSession>>> {
+        self.0
+            .as_ref()
+            .ok_or_else(|| fail("CLOSED", "archive writer is closed"))
+    }
+}
+#[napi(catch_unwind)]
+pub fn start_writer_sync(env: Env, options: String) -> Result<NativeWriter> {
+    adapter::create_options(&options)
+        .and_then(WriterSession::new)
+        .map(|w| NativeWriter(Some(Arc::new(Mutex::new(w)))))
+        .map_err(|e| js_error(&env, e))
+}
+#[napi]
+impl NativeWriter {
+    #[napi(catch_unwind)]
+    pub fn close_sync(&mut self) {
+        self.0.take();
+    }
+    #[napi(catch_unwind)]
+    pub fn entry_sync(&self, env: Env, meta: Option<String>) -> Result<()> {
+        let run =
+            || lock(self.session()?)?.entry(meta.as_deref().map(adapter::decode).transpose()?);
+        run().map_err(|e| js_error(&env, e))
+    }
+    #[napi(catch_unwind)]
+    pub fn data_sync(&self, env: Env, data: Option<&[u8]>) -> Result<()> {
+        self.session()
+            .and_then(|w| lock(w))
+            .and_then(|mut w| w.data(data.map(<[u8]>::to_vec)))
+            .map_err(|e| js_error(&env, e))
+    }
+    #[napi(catch_unwind)]
+    pub fn event_sync(&self, env: Env) -> Result<NativeEvent> {
+        self.session()
+            .and_then(|w| event(w))
+            .map_err(|e| js_error(&env, e))
+    }
+    #[napi(catch_unwind, ts_return_type = "Promise<NativeEvent>")]
+    pub fn event(&self, env: Env) -> Result<AsyncTask<PanicSafe>> {
+        let w = self.session().map_err(|e| js_error(&env, e))?.clone();
+        Ok(work(move || event(&w)))
+    }
+}
+
+#[napi(catch_unwind)]
+pub fn planned_length_sync(env: Env, options: String, entries: String) -> Result<Option<BigInt>> {
+    adapter::planned_length(&options, &entries)
+        .map(|n| n.map(BigInt::from))
+        .map_err(|e| js_error(&env, e))
+}
+
 /// Pass a host-created private directory to WASI before processing archives.
 #[napi(catch_unwind)]
 pub fn configure_scratch_sync(_env: Env, _path: String) -> Result<()> {

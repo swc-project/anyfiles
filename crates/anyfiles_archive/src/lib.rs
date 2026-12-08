@@ -238,6 +238,12 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
+        if error.get_ref().is_some_and(|cause| cause.is::<Error>()) {
+            return *error
+                .into_inner()
+                .and_then(|e| e.downcast::<Error>().ok())
+                .expect("checked archive error type");
+        }
         Self {
             code: "ERR_IO",
             message: error.to_string(),
@@ -276,4 +282,14 @@ fn scratch_directory() -> io::Result<&'static std::path::PathBuf> {
             "WASI temporary directory is not configured",
         )
     })
+}
+pub(crate) fn temporary_file() -> io::Result<std::fs::File> {
+    #[cfg(target_os = "wasi")]
+    {
+        tempfile::tempfile_in(scratch_directory()?)
+    }
+    #[cfg(not(target_os = "wasi"))]
+    {
+        tempfile::tempfile()
+    }
 }

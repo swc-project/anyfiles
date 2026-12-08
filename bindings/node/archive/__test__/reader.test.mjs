@@ -27,6 +27,48 @@ test('limits, unsupported data and source errors reach the caller', async () => 
   await assert.rejects(openArchive(source()), error => error === reason)
 })
 
+test('streams archives to and from each writer, with accurate stored ZIP lengths', async () => {
+  const { createArchive, createArchiveSync, prepareArchive } = await import('../index.js')
+  for (const format of ['zip', 'tar', 'tar.gz']) {
+    const entries = [{ name: 'a', data: Buffer.from('abc') }, { name: 'a', data: Buffer.from('last') }]
+    const opts = { format, level: 0, reproducible: true }
+    const encoded = createArchiveSync(entries, opts)
+    assert.deepEqual(await createArchive(entries, opts), encoded)
+    const prepared = await prepareArchive(entries, opts)
+    assert.equal(prepared.contentLength, format === 'zip' ? BigInt(encoded.length) : null)
+    assert.deepEqual(Buffer.from(await new Response(await prepared.stream()).arrayBuffer()), encoded)
+    const r = openArchiveSync(encoded)
+    try {
+      assert.equal(r.readSync('a').toString(), 'last')
+      assert.equal(r.readSync(0).toString(), 'abc')
+    } finally { r.closeSync() }
+  }
+})
+
+test('publishes directory inputs and preserves the destination on writer failure', async () => {
+  const { mkdtemp, mkdir, readFile, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { createArchiveFile } = await import('../index.js')
+  const root = await mkdtemp(join(tmpdir(), 'archive-writer-test-'))
+  try {
+    const dir = join(root, 'src')
+    await mkdir(dir)
+    await writeFile(join(dir, 'member'), 'payload')
+    const dest = join(root, 'release.zip')
+    const entries = [{ name: '.', path: dir }, { name: 'manifest', produce: async sink => { sink.end('ok') } }]
+    await createArchiveFile(dest, entries, { format: 'zip' })
+    const r = await openArchive(dest)
+    try {
+      assert.equal((await r.read('member')).toString(), 'payload')
+      assert.equal((await r.read('manifest')).toString(), 'ok')
+    } finally { await r.close() }
+    const before = await readFile(dest)
+    await assert.rejects(createArchiveFile(dest, [{ name: 'bad', size: 1n, data: Buffer.alloc(4) }], { format: 'tar' }))
+    assert.deepEqual(await readFile(dest), before)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 test('keeps a path-backed member readable across asynchronous operations', async t => {
   const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')

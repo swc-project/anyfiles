@@ -93,7 +93,7 @@ impl Archive {
         if format == Format::TarGz {
             let mut decoder = MultiGzDecoder::new(source.range(0..source.len));
             #[cfg(not(target_os = "wasi"))]
-            let mut file = tempfile::tempfile()?;
+            let mut file = crate::temporary_file()?;
             #[cfg(target_os = "wasi")]
             let mut file = tempfile::NamedTempFile::new_in(crate::scratch_directory()?)?;
             let staging_limit = options.limits.expanded_tar_bytes();

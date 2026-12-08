@@ -119,3 +119,55 @@ export interface ArchiveReader {
 }
 export type ArchiveErrorCode = 'UNSUPPORTED_FORMAT' | 'UNSUPPORTED_FEATURE' | 'INVALID_ARCHIVE' | 'INTEGRITY' | 'LIMIT_EXCEEDED' | 'ENTRY_NOT_FOUND' | 'WRONG_ENTRY_KIND' | 'UNSAFE_PATH' | 'CLOSED'
 export interface ArchiveError extends Error { code: ArchiveErrorCode, index?: number, entryName?: string }
+
+export interface EntryMetadata {
+  mode?: number
+  mtime?: Date
+  comment?: string | Uint8Array
+  dosAttributes?: number
+  level?: number
+  compression?: 'store' | 'deflate'
+}
+export type TreeFilter = (name: string, kind: EntryKind) => boolean
+export type WriteEntry = EntryMetadata & (
+  | { name?: string, from: ArchiveReader, key: EntryKey }
+  | { name: string, data: Uint8Array | ArchiveChunks, size?: bigint }
+  | { name: string, produce: (sink: import('node:stream').Writable) => Promise<void>, size?: bigint }
+  | { name: string, path: ArchivePath, recursive?: boolean, followLinks?: boolean, filter?: TreeFilter }
+  | { name: string, kind: 'directory' }
+  | { name: string, kind: 'symlink' | 'hardlink', target: string }
+)
+export type SyncWriteEntry = Exclude<WriteEntry, { data: unknown } | { from: unknown } | { produce: unknown }> |
+  (EntryMetadata & { name?: string, from: ArchiveReader, key: EntryKey }) |
+  (EntryMetadata & { name: string, produce: (sink: { write(chunk: Uint8Array): void }) => void, size?: bigint }) |
+  (EntryMetadata & { name: string, data: Uint8Array, size?: bigint })
+export interface CreateOptions {
+  format: ArchiveFormat
+  level?: number
+  comment?: string | Uint8Array
+  tarEncoding?: string
+  zipEncoding?: string
+  onProgress?: (name: string, consumed: bigint, size: bigint | null) => void
+  onEntry?: (entry: ArchiveEntry) => void
+  reproducible?: boolean
+  limits?: ArchiveLimits
+  zip64?: 'auto' | 'always'
+  zipDataDescriptors?: 'auto' | 'never'
+}
+export type ArchiveEntries = Iterable<WriteEntry> | AsyncIterable<WriteEntry>
+/** Return a complete archive in memory. */
+export function createArchive(entries: ArchiveEntries, options: CreateOptions): Promise<Buffer>
+export function createArchiveSync(entries: Iterable<SyncWriteEntry>, options: CreateOptions): Buffer
+/** Publish to a file only after the writer finishes. */
+export function createArchiveFile(path: ArchivePath, entries: ArchiveEntries, options: CreateOptions & { exclusive?: boolean }): Promise<void>
+export function createArchiveFileSync(path: ArchivePath, entries: Iterable<SyncWriteEntry>, options: CreateOptions & { exclusive?: boolean }): void
+/** Produce archive bytes with downstream backpressure. */
+export function createArchiveStream(entries: ArchiveEntries, options: CreateOptions): Promise<ReadableStream<Uint8Array>>
+export function createArchiveStreamSync(entries: Iterable<SyncWriteEntry>, options: CreateOptions): IterableIterator<Uint8Array>
+/** Inspect the layout before streaming a fixed entry list. */
+export interface PreparedArchive {
+  readonly contentLength: bigint | null
+  readonly lastModified: Date | null
+  stream(): Promise<ReadableStream<Uint8Array>>
+}
+export function prepareArchive(entries: ArchiveEntries, options: CreateOptions): Promise<PreparedArchive>
