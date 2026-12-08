@@ -7,3 +7,11 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 version = "0.2.4"
+
+[dependencies]
+anyfiles = { workspace = true }
+brotli = { workspace = true }
+fontoxide-ttlib = { workspace = true }
+
+[dev-dependencies]
+font-test-data = { workspace = true }
