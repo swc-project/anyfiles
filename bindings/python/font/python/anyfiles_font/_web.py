@@ -245,29 +245,73 @@ _CHILDREN = {
     (FontCoverage, "variations"): VariationCoverage,
 }
 
-def _call(operation, source, options, record=None):
-    if not isinstance(source, (FontFile, str, os.PathLike)):
-        view = memoryview(source)
-        if view.nbytes > 256 * 1024 * 1024:
-            raise FontLimitError("font exceeds the size limit")
-        if not isinstance(source, bytes):
-            source = view.tobytes()
-    elif isinstance(source, os.PathLike):
-        source = os.fspath(source)
-        if not isinstance(source, str):
+def _source(source, operation):
+    if isinstance(source, FontFile):
+        if operation == "open":
+            raise TypeError("open_font expects font bytes or a local path")
+        return source
+    if isinstance(source, (str, os.PathLike)):
+        path = os.fspath(source)
+        if not isinstance(path, str):
             raise TypeError("font paths must be strings")
+        return path
+    view = memoryview(source)
+    if view.nbytes > 256 * 1024 * 1024:
+        raise FontLimitError("font exceeds the size limit")
+    return source if isinstance(source, bytes) else view.tobytes()
+
+
+def _axes(value):
+    if not isinstance(value, Mapping):
+        raise TypeError("axes must be a mapping of axis tags to coordinates")
+    axes = {}
+    for tag, setting in value.items():
+        if not isinstance(tag, str):
+            raise TypeError("axis tags must be strings")
+        if isinstance(setting, Mapping):
+            coords = dict(setting)
+            if any(key not in {"min", "default", "max"} for key in coords):
+                raise ValueError("unknown axis range property")
+            values = coords.values()
+            axes[tag] = coords
+        else:
+            values = (setting,)
+            axes[tag] = setting
+        if any(type(n) not in (float, int) for n in values):
+            raise TypeError("axis coordinates must be numbers")
+    return axes
+
+
+def _sequence(key, value):
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise TypeError(f"{key} must be a sequence")
+    if key == "ranges":
+        pairs = []
+        for pair in value:
+            if isinstance(pair, (str, bytes)) or not isinstance(pair, Sequence):
+                raise TypeError("a Unicode range must be a pair of integers")
+            if len(pair) != 2:
+                raise ValueError("a Unicode range must have two endpoints")
+            if any(type(n) is not int for n in pair):
+                raise TypeError("range endpoints must be integers")
+            pairs.append(list(pair))
+        return pairs
+    expected = int if key in {"glyph_ids", "name_ids", "name_language_ids"} else str
+    if any(not isinstance(item, expected) or isinstance(item, bool) for item in value):
+        raise TypeError(f"{key} must contain {expected.__name__} values")
+    return list(value)
+
+
+def _call(operation, source, options, record=None):
+    source = _source(source, operation)
     opts = {}
     for key, value in options.items():
         if key == "source" or value is None:
             continue
         if key == "axes":
-            value = {tag: dict(axis) if isinstance(axis, Mapping) else axis for tag, axis in value.items()}
+            value = _axes(value)
         elif key in _SEQUENCES:
-            if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
-                raise TypeError(f"{key} must be a sequence")
-            value = list(value)
-            if key == "ranges":
-                value = [list(pair) for pair in value]
+            value = _sequence(key, value)
         if key in _FLAGS and not isinstance(value, bool):
             raise TypeError(f"{key} must be a boolean")
         if key in _STRINGS and not isinstance(value, str):
@@ -276,7 +320,8 @@ def _call(operation, source, options, record=None):
             raise TypeError("face must be a string or integer")
         first, *rest = key.split("_")
         opts[first + "".join(word.title() for word in rest)] = value
-    result = process_font(source, json.dumps({"operation": operation, "options": opts}, allow_nan=False))
+    request = json.dumps({"operation": operation, "options": opts}, allow_nan=False)
+    result = process_font(source, request)
     if record is None:
         return result
     data = json.loads(result)

@@ -80,8 +80,8 @@ function prepare(source, operation, options) {
 
 function decode(result) {
   if (typeof result !== 'string') return result
-  return JSON.parse(result, (key, value, context) => {
-    if (key === 'created' || key === 'modified') return BigInt(context.source)
+  return JSON.parse(result, function (key, value, context) {
+    if ((key === 'created' || key === 'modified') && typeof value === 'number') return BigInt(context.source)
     return value
   })
 }

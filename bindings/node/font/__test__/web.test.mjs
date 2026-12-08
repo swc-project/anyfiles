@@ -33,3 +33,14 @@ test('report argument and font errors through both entry points', async () => {
   assert.throws(() => subsetFontSync(fixture, { text: '\ud800' }), { code: 'ERR_INVALID_ARG_VALUE' })
   await assert.rejects(subsetFont(fixture, { text: 'A', features: ['bad'] }), { code: 'ERR_INVALID_ARG_VALUE' })
 })
+
+
+test('read an alternate collection member from an independently encoded WOFF2', async () => {
+  const input = new URL('../../../../crates/anyfiles_font/tests/fixtures/pair.woff2', import.meta.url)
+  const file = await openFont(input)
+  const info = await readFontInfo(file, { face: 'AnyfilesTest-Second' })
+  assert.equal(info.format, 'woff2')
+  assert.deepEqual(info.tables, [...info.tables].sort())
+  const bytes = convertFontSync(file, { format: 'sfnt', face: 1 })
+  assert.equal((await listFontFaces(bytes)).length, 1)
+})

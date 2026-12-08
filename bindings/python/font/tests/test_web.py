@@ -35,3 +35,16 @@ def test_error_types():
     with pytest.raises(FileNotFoundError) as exc:
         font.open_font(FIXTURE.with_suffix(".missing"))
     assert exc.value.filename == str(FIXTURE.with_suffix(".missing"))
+
+
+def test_collection_member_and_option_types():
+    file = font.open_font(FIXTURE.with_name("pair.woff2"))
+    info = font.read_font_info(file, face="AnyfilesTest-Second")
+    assert info.format == "woff2"
+    assert info.tables == tuple(sorted(info.tables))
+    one = font.convert_font(file, face=1, format="sfnt")
+    assert len(font.list_font_faces(one)) == 1
+    with pytest.raises(TypeError):
+        font.subset_font(file, glyph_ids=[False])
+    with pytest.raises(TypeError):
+        font.subset_font(file, text="A", axes=[])

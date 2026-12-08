@@ -5,8 +5,11 @@ use std::path::PathBuf;
 
 /// Input owned by an operation, safe to move to a worker.
 pub enum Source {
+    /// A local file to read on the worker.
     Path(PathBuf),
+    /// An immutable copy of the input byte view.
     Bytes(Arc<[u8]>),
+    /// A previously opened snapshot.
     File(FontFile),
 }
 
@@ -31,16 +34,19 @@ impl Source {
     deny_unknown_fields
 )]
 pub enum Request {
+    /// Create a reusable snapshot.
     Open {},
-    Faces {
-        language: Option<String>,
-    },
+    /// List the available faces.
+    Faces { language: Option<String> },
+    /// Read one face’s metadata.
     Info(FontInfoOptions),
+    /// Read the nominal cmap and variation sequences.
     Coverage {
         face: Option<FaceSelector>,
         #[serde(default)]
         cmap: CmapPolicy,
     },
+    /// Read original glyph identities and advances.
     Glyphs {
         face: Option<FaceSelector>,
         #[serde(default)]
@@ -49,17 +55,22 @@ pub enum Request {
         #[serde(default)]
         resolve_variations: bool,
     },
+    /// Repackage complete faces.
     Convert {
         face: Option<FaceSelector>,
         format: OutputFormat,
     },
+    /// Build a single-face subset.
     Subset(Box<SubsetOptions>),
 }
 
 /// A binding operation returns a shared snapshot, a binary font, or inspection records.
 pub enum Response {
+    /// A previously opened snapshot.
     File(FontFile),
+    /// Independently owned output bytes.
     Bytes(Vec<u8>),
+    /// Serialized inspection records with lossless integer timestamps.
     Records(String),
 }
 

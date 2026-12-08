@@ -331,6 +331,23 @@ outline, layout closure, Unicode mirroring, variation sequences and naming
 records. Use `dropTables` (`drop_tables`) to explicitly discard an optional
 table that the subsetter cannot remap.
 
+The following options have the same meaning in both bindings.
+
+| Node.js | Python | Default behavior |
+| --- | --- | --- |
+| `retainGlyphIds` | `retain_glyph_ids` | Compact the retained glyph IDs. |
+| `retainGlyphNames` | `retain_glyph_names` | Omit optional glyph names. |
+| `notdefOutline` | `notdef_outline` | Keep glyph zero with an empty outline. |
+| `hinting` | `hinting` | Keep hinting instructions. |
+| `layoutClosure` | `layout_closure` | Include glyphs reachable through retained substitutions. |
+| `bidiClosure` | `bidi_closure` | Include available mirrored characters. |
+| `allVariationSequences` | `all_variation_sequences` | A text subset retains a variation sequence when it selects the base and selector. |
+| `nameIds` | `name_ids` | Keep IDs 0–6, 13, 14 and required references. |
+| `nameLanguageIds` | `name_language_ids` | Accept names in every source language. |
+| `legacyNames` | `legacy_names` | Accept both Unicode and legacy naming records. |
+| `updateInstanceNames` | `update_instance_names` | Keep source-style names. Enable this to update names from STAT after instancing. |
+| `downgradeCff2` | `downgrade_cff2` | Keep CFF2 outlines. Enable this to write CFF1 when all axes are pinned. |
+
 ### Errors
 
 Node.js rejects an asynchronous call or throws from its synchronous form.
