@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyfiles_archive::{self as core, Archive, MemberReader, Source, adapter};
-use pyo3::exceptions::PyValueError;
+use core::adapter::{WriterEvent, WriterSession};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyModule};
 
@@ -140,10 +141,66 @@ impl NativeMember {
         Ok(PyBytes::new(py, &bytes))
     }
 }
+fn locked<T>(state: &Mutex<T>) -> PyResult<std::sync::MutexGuard<'_, T>> {
+    state
+        .lock()
+        .map_err(|_| PyRuntimeError::new_err("archive operation interrupted"))
+}
+
+type WriterReply<'py> = (&'static str, Option<Bound<'py, PyBytes>>, Option<String>);
+
+#[pyclass(frozen, module = "anyfiles_archive._native")]
+struct NativeWriter(Mutex<WriterSession>);
+#[pymethods]
+impl NativeWriter {
+    #[new]
+    fn new(py: Python<'_>, options: &str) -> PyResult<Self> {
+        adapter::create_options(options)
+            .and_then(WriterSession::new)
+            .map(|w| Self(Mutex::new(w)))
+            .map_err(|e| error(py, e))
+    }
+    #[pyo3(signature=(metadata))]
+    fn entry(&self, py: Python<'_>, metadata: Option<&str>) -> PyResult<()> {
+        let meta = metadata
+            .map(adapter::decode)
+            .transpose()
+            .map_err(|e| error(py, e))?;
+        locked(&self.0)?.entry(meta).map_err(|e| error(py, e))
+    }
+    #[pyo3(signature=(data))]
+    fn data(&self, py: Python<'_>, data: Option<&[u8]>) -> PyResult<()> {
+        locked(&self.0)?
+            .data(data.map(<[u8]>::to_vec))
+            .map_err(|e| error(py, e))
+    }
+    fn event<'py>(&self, py: Python<'py>) -> PyResult<WriterReply<'py>> {
+        let event = py
+            .detach(|| -> PyResult<_> { Ok(locked(&self.0)?.event()) })?
+            .map_err(|e| error(py, e))?;
+        Ok(match event {
+            WriterEvent::Entry => ("entry", None, None),
+            WriterEvent::Data => ("data", None, None),
+            WriterEvent::Output(b) => ("output", Some(PyBytes::new(py, &b)), None),
+            WriterEvent::Completed(e) => (
+                "completed",
+                None,
+                Some(adapter::encode(&e).map_err(|e| error(py, e))?),
+            ),
+            WriterEvent::Done => ("done", None, None),
+        })
+    }
+}
+#[pyfunction]
+fn planned_length(py: Python<'_>, options: &str, entries: &str) -> PyResult<Option<u64>> {
+    adapter::planned_length(options, entries).map_err(|e| error(py, e))
+}
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ArchiveError", m.py().get_type::<ArchiveError>())?;
     m.add_function(wrap_pyfunction!(open_reader, m)?)?;
     m.add_class::<NativeReader>()?;
+    m.add_function(wrap_pyfunction!(planned_length, m)?)?;
+    m.add_class::<NativeWriter>()?;
     m.add_class::<NativeMember>()?;
     Ok(())
 }

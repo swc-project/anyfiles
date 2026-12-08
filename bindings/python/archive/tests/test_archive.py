@@ -263,3 +263,37 @@ def test_indexed_tar_and_input_limit():
         with pytest.raises(ArchiveError) as exc:
             open_archive(sink.getvalue(), limits=ArchiveLimits(max_entries=1))
         assert exc.value.code == "LIMIT_EXCEEDED"
+
+
+def test_writer_interoperability_and_prepared_length(tmp_path):
+    import tarfile
+    import zipfile
+    from anyfiles_archive import WriteEntry, create_archive_file, prepare_archive
+
+    (tmp_path / "a").write_bytes(b"body")
+    items = [WriteEntry("a", path=tmp_path / "a"), WriteEntry("extra", produce=lambda f: f.write(b"!"), size=1)]
+    for fmt in ["zip", "tar", "tar.gz"]:
+        target = tmp_path / ("archive." + fmt)
+        opts = dict(format=fmt, level=0, reproducible=True)
+        create_archive_file(target, items, **opts)
+        if fmt == "zip":
+            with zipfile.ZipFile(target) as z:
+                assert z.read("a") == b"body"
+                assert z.read("extra") == b"!"
+        else:
+            with tarfile.open(target) as tar:
+                assert tar.extractfile("a").read() == b"body"
+                assert tar.extractfile("extra").read() == b"!"
+        prepared = prepare_archive(items, **opts)
+        assert prepared.content_length == (target.stat().st_size if fmt == "zip" else None)
+        assert b"".join(prepared.stream()) == target.read_bytes()
+
+
+def test_archive_file_inside_source_directory(tmp_path):
+    from zipfile import ZipFile
+    from anyfiles_archive import WriteEntry, create_archive_file
+    (tmp_path / "doc").write_bytes(b"hello")
+    output = tmp_path / "bundle.zip"
+    create_archive_file(output, [WriteEntry(".", path=tmp_path)], format="zip")
+    with ZipFile(output) as archive:
+        assert archive.namelist() == ["doc"]

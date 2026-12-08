@@ -141,62 +141,9 @@ impl<W: Write> ZipWriter<W> {
         input: &mut impl Read,
         limit: u64,
     ) -> Result<Entry> {
-        let level = entry.level.unwrap_or(options.level);
-        let method = entry
-            .method
-            .unwrap_or(if level == 0 || entry.kind != Kind::File {
-                0
-            } else {
-                8
-            });
-        if level > 9
-            || !matches!(method, 0 | 8)
-            || (method == 0 && entry.level.is_some_and(|n| n != 0))
-        {
-            return Err(Error::new(
-                "ERR_INVALID_ARG_VALUE",
-                "invalid ZIP method or compression level",
-            ));
-        }
-        if entry.kind == Kind::Hardlink {
-            return Err(Error::new("UNSUPPORTED_FEATURE", "hardlinks require tar"));
-        }
-        let name = options.encoding.encode(&entry.name)?;
-        let mut flags = if matches!(options.encoding, TextEncoding::Utf8) {
-            0x0800
-        } else {
-            0
-        };
-        let mut fields = Vec::new();
-        if flags == 0 && !entry.name.is_ascii() {
-            unicode_extra(&mut fields, 0x7075, &entry.name, &name)?
-        }
-        let comment = entry
-            .comment
-            .as_ref()
-            .map(|v| v.bytes(options.encoding))
-            .transpose()?
-            .unwrap_or_default();
-        if flags == 0
-            && let Some(Comment::Text(text)) = &entry.comment
-            && !text.is_ascii()
-        {
-            unicode_extra(&mut fields, 0x6375, text, &comment)?
-        }
-        short(comment.len())?;
-        let seconds = entry.mtime.unwrap_or(315532800000).div_euclid(1000);
-        if let Ok(ts) = i32::try_from(seconds) {
-            let mut time = vec![1];
-            time.extend(ts.to_le_bytes());
-            extra(&mut fields, 0x5455, &time)?;
-        }
-        let dt = UtcDateTime::from_unix(seconds.clamp(315532800, 4354819199));
-        let file_type = match entry.kind {
-            Kind::File => 0o100000,
-            Kind::Symlink => 0o120000,
-            Kind::Directory => 0o040000,
-            _ => return Err(Error::invalid("unsupported ZIP file type")),
-        };
+        let (mut record, level, descriptor) = record(options, &entry, self.output.count)?;
+        let method = record.method;
+        let large = record.large;
         let link = entry.target.as_deref().unwrap_or("").as_bytes();
         let mut link_reader = link;
         let (data, size): (&mut dyn Read, Option<u64>) = if entry.kind == Kind::Symlink {
@@ -207,33 +154,6 @@ impl<W: Write> ZipWriter<W> {
         if size.is_some_and(|n| n > limit) {
             return Err(Error::limit());
         }
-        // Reserve room for incompressible DEFLATE overhead near the ZIP32 boundary.
-        let large = options.force_zip64
-            || size.is_none_or(|s| {
-                s.saturating_add(if method == 8 { s / 1000 + 128 } else { 0 })
-                    >= u64::from(u32::MAX)
-            });
-        let descriptor = !options.no_descriptors && entry.kind != Kind::Directory;
-        if descriptor {
-            flags |= 8
-        }
-        let mut record = Record {
-            name,
-            comment: comment.clone(),
-            extra: fields,
-            mode: file_type | entry.mode.unwrap_or(0o644),
-            dos: entry
-                .dos_attributes
-                .unwrap_or(if entry.kind == Kind::Directory { 16 } else { 0 }),
-            time: DosDateTime::from(&dt),
-            method,
-            flags,
-            offset: self.output.count,
-            size: 0,
-            compressed: 0,
-            crc: 0,
-            large,
-        };
         if descriptor || (entry.kind == Kind::Directory && method == 0) {
             self.output.write_all(&record.header(false)?)?;
             let start = self.output.count;
@@ -256,7 +176,7 @@ impl<W: Write> ZipWriter<W> {
             }
         } else {
             let mut spool = Output {
-                inner: tempfile::tempfile()?,
+                inner: crate::temporary_file()?,
                 count: 0,
                 limit: options.limits.max_input_bytes - self.output.count,
             };
@@ -290,8 +210,8 @@ impl<W: Write> ZipWriter<W> {
                 crc32: record.crc,
                 encrypted: false,
                 dos_attributes: record.dos,
-                comment: options.encoding.comment(&comment),
-                raw_comment: comment,
+                comment: options.encoding.comment(&record.comment),
+                raw_comment: record.comment,
             }),
         })
     }
@@ -336,6 +256,176 @@ impl<W: Write> ZipWriter<W> {
         self.output.write_all(&end)?;
         Ok(self.output.inner)
     }
+}
+
+fn record(options: &CreateOptions, entry: &WriteEntry, offset: u64) -> Result<(Record, u32, bool)> {
+    let level = entry.level.unwrap_or(options.level);
+    let method = entry
+        .method
+        .unwrap_or(if level == 0 || entry.kind != Kind::File {
+            0
+        } else {
+            8
+        });
+    if level > 9 || !matches!(method, 0 | 8) || (method == 0 && entry.level.is_some_and(|n| n != 0))
+    {
+        return Err(Error::new(
+            "ERR_INVALID_ARG_VALUE",
+            "invalid ZIP method or compression level",
+        ));
+    }
+    if entry.kind == Kind::Hardlink {
+        return Err(Error::new("UNSUPPORTED_FEATURE", "hardlinks require tar"));
+    }
+    let name = options.encoding.encode(&entry.name)?;
+    let mut flags = if matches!(options.encoding, TextEncoding::Utf8) {
+        0x0800
+    } else {
+        0
+    };
+    let mut fields = Vec::new();
+    if flags == 0 && !entry.name.is_ascii() {
+        unicode_extra(&mut fields, 0x7075, &entry.name, &name)?
+    }
+    let comment = entry
+        .comment
+        .as_ref()
+        .map(|v| v.bytes(options.encoding))
+        .transpose()?
+        .unwrap_or_default();
+    if flags == 0
+        && let Some(Comment::Text(text)) = &entry.comment
+        && !text.is_ascii()
+    {
+        unicode_extra(&mut fields, 0x6375, text, &comment)?
+    }
+    short(comment.len())?;
+    let seconds = entry.mtime.unwrap_or(315532800000).div_euclid(1000);
+    if let Ok(ts) = i32::try_from(seconds) {
+        let mut time = vec![1];
+        time.extend(ts.to_le_bytes());
+        extra(&mut fields, 0x5455, &time)?;
+    }
+    let dt = UtcDateTime::from_unix(seconds.clamp(315532800, 4354819199));
+    let file_type = match entry.kind {
+        Kind::File => 0o100000,
+        Kind::Symlink => 0o120000,
+        Kind::Directory => 0o040000,
+        _ => return Err(Error::invalid("unsupported ZIP file type")),
+    };
+
+    // Reserve room for incompressible DEFLATE overhead near the ZIP32 boundary.
+    let size = match entry.kind {
+        Kind::Symlink => entry.target.as_ref().map(|t| t.len() as u64),
+        Kind::Directory => Some(0),
+        _ => entry.size,
+    };
+    let large = options.force_zip64
+        || size.is_none_or(|s| {
+            s.saturating_add(if method == 8 { s / 1000 + 128 } else { 0 }) >= u64::from(u32::MAX)
+        });
+    let descriptor = !options.no_descriptors && entry.kind != Kind::Directory;
+    if descriptor {
+        flags |= 8
+    }
+    let record = Record {
+        name,
+        comment: comment.clone(),
+        extra: fields,
+        mode: file_type | entry.mode.unwrap_or(0o644),
+        dos: entry
+            .dos_attributes
+            .unwrap_or(if entry.kind == Kind::Directory { 16 } else { 0 }),
+        time: DosDateTime::from(&dt),
+        method,
+        flags,
+        offset,
+        size: 0,
+        compressed: 0,
+        crc: 0,
+        large,
+    };
+    Ok((record, level, descriptor))
+}
+
+/// Compute the stored ZIP length using the same encoded headers as the writer.
+pub(crate) fn planned_length(
+    options: &CreateOptions,
+    entries: Vec<WriteEntry>,
+) -> Result<Option<u64>> {
+    if options.format != crate::Format::Zip {
+        return Ok(None);
+    }
+    let (mut offset, mut directory, mut total) = (0u64, 0u64, 0u64);
+    let count = entries.len() as u64;
+    if count > options.limits.max_entries {
+        return Err(Error::limit());
+    }
+    for mut entry in entries {
+        crate::writer::validate_name(&entry.name)?;
+        if entry.kind == Kind::Directory && !entry.name.ends_with('/') {
+            entry.name.push('/')
+        }
+        if options.reproducible {
+            entry.mtime = Some(315532800000)
+        }
+        let (mut rec, _, descriptor) = record(options, &entry, offset)?;
+        if rec.method != 0 {
+            return Ok(None);
+        }
+        let size = match entry.kind {
+            Kind::File => match entry.size {
+                Some(n) => n,
+                None => return Ok(None),
+            },
+            Kind::Symlink => entry
+                .target
+                .as_ref()
+                .ok_or_else(|| Error::invalid("missing symlink target"))?
+                .len() as u64,
+            _ => 0,
+        };
+        total = total.checked_add(size).ok_or_else(Error::limit)?;
+        if size > options.limits.max_entry_bytes || total > options.limits.max_total_bytes {
+            return Err(Error::limit());
+        }
+        rec.size = size;
+        rec.compressed = size;
+        let header = rec.header(false)?.len() as u64;
+        let trailer = if !descriptor {
+            0
+        } else if rec.large {
+            24
+        } else {
+            16
+        };
+        offset = offset
+            .checked_add(header + trailer)
+            .and_then(|n| n.checked_add(size))
+            .ok_or_else(Error::limit)?;
+        directory = directory
+            .checked_add(rec.header(true)?.len() as u64)
+            .ok_or_else(Error::limit)?;
+    }
+    let large = options.force_zip64
+        || count >= u16::MAX.into()
+        || directory >= u32::MAX.into()
+        || offset >= u32::MAX.into();
+    let comment = options
+        .comment
+        .as_ref()
+        .map(|c| c.bytes(options.encoding))
+        .transpose()?
+        .unwrap_or_default();
+    let tail = 22 + u64::from(short(comment.len())?) + if large { 76 } else { 0 };
+    let length = offset
+        .checked_add(directory)
+        .and_then(|n| n.checked_add(tail))
+        .ok_or_else(Error::limit)?;
+    if length > options.limits.max_input_bytes {
+        return Err(Error::limit());
+    }
+    Ok(Some(length))
 }
 
 struct CheckedInput<'a> {
