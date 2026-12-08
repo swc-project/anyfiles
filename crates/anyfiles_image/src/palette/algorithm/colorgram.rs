@@ -9,6 +9,7 @@
 //! top two bits are the same for every r, g, and b.
 
 use super::BuildInput;
+use super::exact::sort_by_population;
 use crate::error::ImageError;
 use crate::palette::color::{Color, PaletteColor};
 
@@ -73,7 +74,7 @@ pub(crate) fn build(input: &BuildInput<'_>) -> Result<Vec<PaletteColor>, ImageEr
         .collect();
     // A stable sort keeps the bucket order of equal counts, as the stable
     // sorts of colorgram.py and colorgram.js.
-    colors.sort_by_key(|a| std::cmp::Reverse(a.population));
+    sort_by_population(&mut colors);
     colors.truncate(usize::try_from(input.colors).unwrap_or(usize::MAX));
     Ok(colors)
 }

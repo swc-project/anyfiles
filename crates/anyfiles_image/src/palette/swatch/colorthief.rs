@@ -7,7 +7,6 @@ use super::{Swatch, SwatchRole, SwatchSource, Swatches};
 use crate::error::ImageError;
 use crate::palette::algorithm::oklch::{relative_luminance, srgb_to_oklch_f64};
 use crate::palette::color::hsl;
-use std::cmp::Ordering;
 
 /// The OKLCH target of a role.
 struct Target {
@@ -108,19 +107,19 @@ fn score(color: &Candidate, target: &Target, max_population: f64) -> f64 {
     l_dist * WEIGHT_L + c_dist * WEIGHT_C + pop * WEIGHT_POP
 }
 
-/// Returns the index of the color with the greatest score that `skip`
-/// accepts, and the score. The first color wins a tie. Returns `None` when no
-/// color can fill the role.
+/// Returns the index of the color with the greatest score that is not marked
+/// in `used`, and the score. The first color wins a tie. Returns `None` when
+/// no color can fill the role.
 fn best(
     candidates: &[Candidate],
     target: &Target,
     max_population: f64,
-    skip: impl Fn(usize) -> bool,
+    used: Option<&[bool]>,
 ) -> Option<(usize, f64)> {
     let mut found = None;
     let mut best_score = f64::NEG_INFINITY;
     for (index, candidate) in candidates.iter().enumerate() {
-        if skip(index) {
+        if used.is_some_and(|flags| flags.get(index).copied().unwrap_or(true)) {
             continue;
         }
         let s = score(candidate, target, max_population);
@@ -151,16 +150,21 @@ pub(crate) fn select(palette: &[SwatchSource]) -> Result<Swatches, ImageError> {
         .fold(1.0_f64, |max, color| max.max(color.population));
 
     // The best color of each role, in the order of the targets.
-    let mut assignments: Vec<(&Target, usize, f64)> = TARGETS
-        .iter()
-        .filter_map(|target| {
-            best(&candidates, target, max_population, |_| false)
-                .map(|(index, s)| (target, index, s))
-        })
-        .collect();
-    // A stable sort by descending score: the role with the higher score
-    // keeps a color that two roles chose.
-    assignments.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(Ordering::Equal));
+    let mut assignments: Vec<(&Target, usize, f64)> = Vec::with_capacity(TARGETS.len());
+    for target in &TARGETS {
+        if let Some((index, s)) = best(&candidates, target, max_population, None) {
+            assignments.push((target, index, s));
+        }
+    }
+    // A stable sort by descending score (at most 6 items): the role with the
+    // higher score keeps a color that two roles chose.
+    for i in 1..assignments.len() {
+        let mut j = i;
+        while j > 0 && assignments[j].2 > assignments[j - 1].2 {
+            assignments.swap(j - 1, j);
+            j -= 1;
+        }
+    }
 
     // Each palette entry fills one role at most.
     let mut used = vec![false; palette.len()];
@@ -168,10 +172,7 @@ pub(crate) fn select(palette: &[SwatchSource]) -> Result<Swatches, ImageError> {
     for (target, index, _) in assignments {
         let index = if used.get(index).copied().unwrap_or(true) {
             // The next best unused color.
-            best(&candidates, target, max_population, |i| {
-                used.get(i).copied().unwrap_or(true)
-            })
-            .map(|(index, _)| index)
+            best(&candidates, target, max_population, Some(&used)).map(|(index, _)| index)
         } else {
             Some(index)
         };

@@ -1,7 +1,9 @@
 //! The functions of the palette API: presets, `extract_palette`,
 //! `extract_swatches`, `apply_palette`, and `quantize`.
 
-use super::algorithm::exact::{KeyMap, rgba_key};
+use super::algorithm::exact::{
+    KeyMap, rgba_key, sort_by_population as sort_palette_by_population, stable_sort_u32,
+};
 use super::algorithm::{self, BuildInput, MmcqColorSpace, MmcqVariant, PaletteAlgorithm, pillow};
 use super::color::{Color, PaletteColor};
 use super::distance::ColorDistance;
@@ -501,11 +503,11 @@ fn load_all<'a>(
             "images must have at least one image",
         ));
     }
-    images
-        .iter()
-        .enumerate()
-        .map(|(index, image)| load(*image, options).map_err(|error| error.in_image(index)))
-        .collect()
+    let mut loaded = Vec::with_capacity(images.len());
+    for (index, &image) in images.iter().enumerate() {
+        loaded.push(load(image, options).map_err(|error| error.in_image(index))?);
+    }
+    Ok(loaded)
 }
 
 /// The default algorithm and `alpha` of the preset 'pillow'.
@@ -721,16 +723,13 @@ fn sample_images(
     options: &SampleOptions,
 ) -> Result<Vec<ImageSamples>, ImageError> {
     let filters = Filters::of(options);
-    loaded
-        .iter()
-        .enumerate()
-        .map(|(index, image)| {
-            let prepared =
-                prepare(image.image(), options).map_err(|error| error.in_image(index))?;
-            let selected = select(&prepared, options.step, &filters);
-            Ok(ImageSamples { prepared, selected })
-        })
-        .collect()
+    let mut samples = Vec::with_capacity(loaded.len());
+    for (index, image) in loaded.iter().enumerate() {
+        let prepared = prepare(image.image(), options).map_err(|error| error.in_image(index))?;
+        let selected = select(&prepared, options.step, &filters);
+        samples.push(ImageSamples { prepared, selected });
+    }
+    Ok(samples)
 }
 
 /// Returns the samples with alpha 255 when the palette has no alpha.
@@ -835,7 +834,7 @@ fn build_palette(
 /// first, with a stable sort.
 fn sort_by_population(palette: &mut [PaletteColor], fixed: usize) {
     if let Some(rest) = palette.get_mut(fixed..) {
-        rest.sort_by_key(|color| std::cmp::Reverse(color.population));
+        sort_palette_by_population(rest);
     }
 }
 
@@ -1215,10 +1214,10 @@ fn check_quality(quality: &QualityOptions) -> Result<(), ImageError> {
 /// the order of first appearance. Returns `None` when there are more than
 /// `limit`.
 fn distinct_colors(pixels: &[Color], fixed: &[Color], limit: usize) -> Option<Vec<Color>> {
-    let mut seen: KeyMap<u32, ()> = KeyMap::default();
+    let mut seen: KeyMap<u32, u32> = KeyMap::default();
     let mut colors = Vec::new();
     for pixel in pixels {
-        if fixed.contains(pixel) || seen.insert(rgba_key(*pixel), ()).is_some() {
+        if fixed.contains(pixel) || seen.insert(rgba_key(*pixel), 0).is_some() {
             continue;
         }
         colors.push(*pixel);
@@ -1403,10 +1402,11 @@ pub fn quantize(
                 palette.len(),
             ),
         };
-        let mut order: Vec<usize> = (0..palette.len()).collect();
+        let mut order: Vec<u32> = (0..palette.len()).map(|i| i as u32).collect();
         if let Some(rest) = order.get_mut(fixed..) {
-            rest.sort_by(|a, b| {
-                let key = |i: usize| {
+            stable_sort_u32(rest, &mut |a, b| {
+                let key = |i: u32| {
+                    let i = i as usize;
                     let transparent = sort == QuantizeSort::TransparentFirst
                         && palette.get(i).is_some_and(|color| color.color.a < 255);
                     (
@@ -1414,14 +1414,14 @@ pub fn quantize(
                         std::cmp::Reverse(counts.get(i).copied().unwrap_or(0)),
                     )
                 };
-                key(*a).cmp(&key(*b))
+                key(a).cmp(&key(b))
             });
         }
         let mut new_index = vec![0u32; palette.len()];
-        for (new, old) in order.iter().enumerate() {
-            new_index[*old] = new as u32;
+        for (new, &old) in order.iter().enumerate() {
+            new_index[old as usize] = new as u32;
         }
-        palette = order.iter().map(|old| palette[*old]).collect();
+        palette = order.iter().map(|&old| palette[old as usize]).collect();
         if let Some(indices) = &mut indices {
             for index in indices.iter_mut() {
                 *index = new_index.get(*index as usize).copied().unwrap_or(0);

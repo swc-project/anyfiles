@@ -8,6 +8,7 @@
 use std::cmp::Ordering;
 
 use super::BuildInput;
+use super::exact::stable_sort_u32;
 use crate::palette::color::{Color, PaletteColor};
 use crate::palette::distance::ColorDistance;
 
@@ -22,10 +23,13 @@ pub(crate) const HUE_GROUPS: u32 = 10;
 pub(crate) fn sort(colors: &mut Vec<Color>) {
     // The comparator of image-q is a consistent order of three keys, and V8
     // sorts stably, so a stable sort by the keys gives the same order.
-    let mut keyed: Vec<(SortKey, Color)> = colors.iter().map(|&c| (SortKey::of(c), c)).collect();
-    keyed.sort_by(|a, b| a.0.cmp(&b.0));
-    colors.clear();
-    colors.extend(keyed.into_iter().map(|(_, c)| c));
+    let keys: Vec<SortKey> = colors.iter().map(|&c| SortKey::of(c)).collect();
+    let mut order: Vec<u32> = (0..colors.len()).map(|i| i as u32).collect();
+    stable_sort_u32(&mut order, &mut |a, b| {
+        keys[a as usize].cmp(&keys[b as usize])
+    });
+    let reordered: Vec<Color> = order.into_iter().map(|i| colors[i as usize]).collect();
+    *colors = reordered;
 }
 
 /// The keys of the comparator of `Palette.sort()`.
@@ -233,12 +237,16 @@ impl Nearest {
                 }
             }
         }
-        let mut sorted: Vec<(f64, usize)> = palette
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p[axis], i))
+        let mut order: Vec<u32> = (0..palette.len()).map(|i| i as u32).collect();
+        stable_sort_u32(&mut order, &mut |a, b| {
+            palette[a as usize][axis]
+                .total_cmp(&palette[b as usize][axis])
+                .then(a.cmp(&b))
+        });
+        let sorted: Vec<(f64, usize)> = order
+            .into_iter()
+            .map(|i| (palette[i as usize][axis], i as usize))
             .collect();
-        sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         Self {
             distance,
             palette,

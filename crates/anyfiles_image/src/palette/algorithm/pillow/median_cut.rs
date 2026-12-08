@@ -12,7 +12,7 @@
 
 use super::hash::{MIN_LENGTH, pixel_hash, resize};
 use super::kmeans::Searcher;
-use crate::palette::algorithm::exact::{Distinct, KeyMap, rgb_key};
+use crate::palette::algorithm::exact::{Distinct, KeyMap, rgb_key, stable_sort_u32};
 use crate::palette::color::Color;
 
 /// `MAX_HASH_ENTRIES`.
@@ -44,9 +44,9 @@ fn pixel_hash_entries(distinct: &Distinct) -> (u32, Vec<Entry>, KeyMap<u32, u32>
     // of the table.
     let mut scale = 0;
     let mut length = MIN_LENGTH;
-    let mut keys: KeyMap<u32, ()> = KeyMap::default();
+    let mut keys: KeyMap<u32, u32> = KeyMap::default();
     for &color in &distinct.colors {
-        if keys.insert(key(scaled(color, scale)), ()).is_none() {
+        if keys.insert(key(scaled(color, scale)), 0).is_none() {
             let count = u32::try_from(keys.len()).unwrap_or(u32::MAX);
             length = resize(length, count);
         }
@@ -57,9 +57,8 @@ fn pixel_hash_entries(distinct: &Distinct) -> (u32, Vec<Entry>, KeyMap<u32, u32>
                 .keys()
                 .map(|&k| {
                     let [_, r, g, b] = k.to_be_bytes();
-                    key([r >> 1, g >> 1, b >> 1])
+                    (key([r >> 1, g >> 1, b >> 1]), 0)
                 })
-                .map(|k| (k, ()))
                 .collect();
         }
     }
@@ -84,9 +83,10 @@ fn pixel_hash_entries(distinct: &Distinct) -> (u32, Vec<Entry>, KeyMap<u32, u32>
         pixel_hash(r, g, b)
     };
     let mut order: Vec<u32> = (0..entries.len()).map(|i| i as u32).collect();
-    order.sort_by_key(|&i| {
-        let h = entries.get(i as usize).map_or(0, hash);
-        std::cmp::Reverse((h % length, h))
+    stable_sort_u32(&mut order, &mut |a, b| {
+        let ha = entries.get(a as usize).map_or(0, hash);
+        let hb = entries.get(b as usize).map_or(0, hash);
+        (hb % length, hb).cmp(&(ha % length, ha))
     });
     let mut sorted: Vec<Entry> = Vec::with_capacity(entries.len());
     let mut taken: Vec<Option<Entry>> = entries.into_iter().map(Some).collect();

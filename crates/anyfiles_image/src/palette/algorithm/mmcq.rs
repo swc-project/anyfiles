@@ -66,33 +66,25 @@ pub(crate) fn build(
             ),
         });
     }
-    let pixels = || input.images.iter().flat_map(|image| image.pixels.iter());
-    if pixels().next().is_none() {
+    if input.images.iter().all(|image| image.pixels.is_empty()) {
         return Ok(Vec::new());
     }
     // `colors` is at most 256, so the cast is exact.
     let max_colors = colors as usize;
 
     if variant == MmcqVariant::Colorthief
-        && let Some(palette) = distinct_colors(pixels(), max_colors)
+        && let Some(palette) = distinct_colors(input.images, max_colors)
     {
         return Ok(palette);
     }
 
     let rules = Rules::of(variant);
-    let boxes = if color_space == MmcqColorSpace::Oklch {
-        quantize(
-            pixels().map(|&pixel| oklch_scaled(pixel)),
-            max_colors,
-            &rules,
-        )
-    } else {
-        quantize(
-            pixels().map(|pixel| [pixel.r, pixel.g, pixel.b].map(i32::from)),
-            max_colors,
-            &rules,
-        )
-    };
+    let boxes = quantize(
+        input.images,
+        color_space == MmcqColorSpace::Oklch,
+        max_colors,
+        &rules,
+    );
 
     Ok(boxes
         .into_iter()
@@ -116,33 +108,35 @@ pub(crate) fn build(
 /// The short cut of the colorthief 3.5 pipeline and quantize 1.4.0: with
 /// `max_colors` or fewer distinct r, g, b values, returns them in the order
 /// of first appearance with their counts. Returns `None` when there are more.
-fn distinct_colors<'a>(
-    pixels: impl Iterator<Item = &'a Color>,
+fn distinct_colors(
+    images: &[crate::palette::sample::Sample],
     max_colors: usize,
 ) -> Option<Vec<PaletteColor>> {
     let mut index: KeyMap<u32, u32> = KeyMap::default();
     index.reserve(max_colors + 1);
     let mut palette: Vec<PaletteColor> = Vec::with_capacity(max_colors);
     let mut last: Option<(u32, usize)> = None;
-    for pixel in pixels {
-        let key = u32::from_be_bytes([0, pixel.r, pixel.g, pixel.b]);
-        let slot = match last {
-            Some((last_key, slot)) if last_key == key => slot,
-            _ => match index.get(&key) {
-                Some(&slot) => slot as usize,
-                None => {
-                    if palette.len() == max_colors {
-                        return None;
+    for image in images {
+        for pixel in &image.pixels {
+            let key = u32::from_be_bytes([0, pixel.r, pixel.g, pixel.b]);
+            let slot = match last {
+                Some((last_key, slot)) if last_key == key => slot,
+                _ => match index.get(&key) {
+                    Some(&slot) => slot as usize,
+                    None => {
+                        if palette.len() == max_colors {
+                            return None;
+                        }
+                        index.insert(key, u32::try_from(palette.len()).ok()?);
+                        palette.push(PaletteColor::new(pixel.opaque(), 0));
+                        palette.len() - 1
                     }
-                    index.insert(key, u32::try_from(palette.len()).ok()?);
-                    palette.push(PaletteColor::new(pixel.opaque(), 0));
-                    palette.len() - 1
-                }
-            },
-        };
-        last = Some((key, slot));
-        if let Some(color) = palette.get_mut(slot) {
-            color.population += 1;
+                },
+            };
+            last = Some((key, slot));
+            if let Some(color) = palette.get_mut(slot) {
+                color.population += 1;
+            }
         }
     }
     Some(palette)
@@ -447,12 +441,12 @@ impl PQueue {
 
     fn pop(&mut self) -> Option<VBox> {
         if !self.sorted {
-            match self.order {
-                Order::Count => self.contents.sort_by_key(|vbox| vbox.count),
-                Order::CountVolume => self
-                    .contents
-                    .sort_by_key(|vbox| i128::from(vbox.count) * i128::from(vbox.volume)),
-            }
+            let order = self.order;
+            self.contents.sort_by(|a, b| match order {
+                Order::Count => a.count.cmp(&b.count),
+                Order::CountVolume => (i128::from(a.count) * i128::from(a.volume))
+                    .cmp(&(i128::from(b.count) * i128::from(b.volume))),
+            });
             self.sorted = true;
         }
         self.contents.pop()
@@ -466,7 +460,8 @@ impl PQueue {
 /// Runs MMCQ on the pixels. Returns the color and the count of each box, in
 /// the order of the variant.
 fn quantize(
-    pixels: impl Iterator<Item = [i32; 3]>,
+    images: &[crate::palette::sample::Sample],
+    oklch: bool,
     max_colors: usize,
     rules: &Rules,
 ) -> Vec<([i32; 3], u64)> {
@@ -474,23 +469,30 @@ fn quantize(
     let mut counts = vec![0_u64; HISTO_SIZE];
     let mut min = [1_000_000_i32; 3];
     let mut max = [0_i32; 3];
-    for pixel in pixels {
-        let cell = pixel.map(|v| v >> RSHIFT);
-        let index = (cell[0] << (2 * SIGBITS)) + (cell[1] << SIGBITS) + cell[2];
-        if let Some(count) = usize::try_from(index).ok().and_then(|i| counts.get_mut(i)) {
-            *count += 1;
-        }
-        for axis in 0..3 {
-            let v = cell[axis];
-            if rules.else_if_bounds {
-                if v < min[axis] {
-                    min[axis] = v;
-                } else if v > max[axis] {
-                    max[axis] = v;
-                }
+    for image in images {
+        for &pixel in &image.pixels {
+            let values = if oklch {
+                oklch_scaled(pixel)
             } else {
-                min[axis] = min[axis].min(v);
-                max[axis] = max[axis].max(v);
+                [pixel.r, pixel.g, pixel.b].map(i32::from)
+            };
+            let cell = values.map(|v| v >> RSHIFT);
+            let index = (cell[0] << (2 * SIGBITS)) + (cell[1] << SIGBITS) + cell[2];
+            if let Some(count) = usize::try_from(index).ok().and_then(|i| counts.get_mut(i)) {
+                *count += 1;
+            }
+            for axis in 0..3 {
+                let v = cell[axis];
+                if rules.else_if_bounds {
+                    if v < min[axis] {
+                        min[axis] = v;
+                    } else if v > max[axis] {
+                        max[axis] = v;
+                    }
+                } else {
+                    min[axis] = min[axis].min(v);
+                    max[axis] = max[axis].max(v);
+                }
             }
         }
     }

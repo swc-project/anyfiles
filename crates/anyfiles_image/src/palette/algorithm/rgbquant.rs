@@ -11,7 +11,7 @@
 //! also its numeric place), and the stable sort by count keeps that order
 //! for equal counts.
 
-use super::exact::KeyMap;
+use super::exact::{CellGrid, CellGridBuilder, KeyMap, stable_sort_u32};
 use super::imageq_sort::{HUE_GROUPS, finish, hue_group, pack, rgb2hsl, unpack};
 use super::{BuildInput, RgbQuantHistogram};
 use crate::error::ImageError;
@@ -104,9 +104,15 @@ fn reduce(idxi32: &[u32], colors: usize, input: &BuildInput<'_>) -> Vec<Color> {
     // Add back the removed colors of the last pass with the largest
     // distances.
     if pal_len < colors {
-        removed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        for &(index, _) in removed.iter().take(colors - pal_len) {
-            used[index] = true;
+        let mut order: Vec<u32> = (0..removed.len()).map(|i| i as u32).collect();
+        stable_sort_u32(&mut order, &mut |a, b| {
+            removed[b as usize]
+                .1
+                .partial_cmp(&removed[a as usize].1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for &pos in order.iter().take(colors - pal_len) {
+            used[removed[pos as usize].0] = true;
         }
     }
     // Remove the unused colors: each is replaced by the last color.
@@ -136,10 +142,7 @@ struct Grid {
     /// The cell size of each channel, or 0 for a channel that the grid does
     /// not split.
     size: [u32; 4],
-    /// The index range in `indices` of each cell.
-    cells: KeyMap<u64, (usize, usize)>,
-    /// The indices of the used colors, sorted by cell.
-    indices: Vec<usize>,
+    cells: CellGrid,
 }
 
 impl Grid {
@@ -175,25 +178,17 @@ impl Grid {
         if size == [0; 4] {
             return None;
         }
-        let mut keyed: Vec<(u64, usize)> = points
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| used[i])
-            .map(|(i, p)| (Self::key(Self::cell(&size, p)), i))
-            .collect();
-        keyed.sort_unstable();
-        let mut cells = KeyMap::default();
-        let mut start = 0;
-        for end in 1..=keyed.len() {
-            if end == keyed.len() || keyed[end].0 != keyed[start].0 {
-                cells.insert(keyed[start].0, (start, end));
-                start = end;
+        let mut builder = CellGridBuilder::with_capacity(points.len());
+        let mut items = Vec::with_capacity(points.len());
+        for (i, p) in points.iter().enumerate() {
+            if used[i] {
+                builder.push(Self::key(Self::cell(&size, p)));
+                items.push(i as u32);
             }
         }
         Some(Self {
             size,
-            cells,
-            indices: keyed.into_iter().map(|(_, i)| i).collect(),
+            cells: builder.finish(Some(&items)),
         })
     }
 
@@ -224,11 +219,12 @@ impl Grid {
                 valid &= value >= 0;
                 cell[c] = value.max(0) as u32;
             }
-            if valid && let Some(&(start, end)) = self.cells.get(&Self::key(cell)) {
+            if valid && let Some(pos) = self.cells.get(Self::key(cell)) {
+                let (start, end) = self.cells.ranges[pos];
                 out.extend(
-                    self.indices[start..end]
+                    self.cells.members[start as usize..end as usize]
                         .iter()
-                        .copied()
+                        .map(|&j| j as usize)
                         .filter(|&j| j > i && used[j]),
                 );
             }
@@ -298,11 +294,12 @@ impl HueStatistics {
         self.cols[group].push(i32);
     }
 
-    fn inject_into_dictionary(&self, histogram: &mut KeyMap<u32, u64>) {
+    fn inject_into_dictionary(&self, histogram: &mut KeyMap<u32, u32>) {
         for (num, cols) in self.num.iter().zip(&self.cols) {
             if *num <= self.min_cols {
                 for &col in cols {
-                    *histogram.entry(col).or_insert(0) += 1;
+                    let count = histogram.entry(col).or_insert(0);
+                    *count = count.saturating_add(1);
                 }
             }
         }
@@ -313,11 +310,11 @@ impl HueStatistics {
     /// color is added unless it was injected before, even when the array
     /// has it as a string.
     fn inject_into_array(&self, array: &mut Vec<u32>) {
-        let mut injected: KeyMap<u32, ()> = KeyMap::default();
+        let mut injected: KeyMap<u32, u32> = KeyMap::default();
         for (num, cols) in self.num.iter().zip(&self.cols) {
             if *num <= self.min_cols {
                 for &col in cols {
-                    if injected.insert(col, ()).is_none() {
+                    if injected.insert(col, 0).is_none() {
                         array.push(col);
                     }
                 }
@@ -330,7 +327,7 @@ impl HueStatistics {
 struct ColorHistogram {
     method: RgbQuantHistogram,
     hue_stats: HueStatistics,
-    histogram: KeyMap<u32, u64>,
+    histogram: KeyMap<u32, u32>,
     init_colors: usize,
 }
 
@@ -352,7 +349,8 @@ impl ColorHistogram {
                 for &pixel in &image.pixels {
                     let col = pack(pixel);
                     self.hue_stats.check(col);
-                    *self.histogram.entry(col).or_insert(0) += 1;
+                    let count = self.histogram.entry(col).or_insert(0);
+                    *count = count.saturating_add(1);
                 }
             }
             RgbQuantHistogram::MinPop => self.color_stats_2d(image),
@@ -366,7 +364,9 @@ impl ColorHistogram {
         let width = image.width;
         let height = image.height;
         let area = f64::from(BOX_SIZE * BOX_SIZE);
-        let mut local: KeyMap<u32, u64> = KeyMap::default();
+        // Each box has at most `BOX_SIZE * BOX_SIZE = 4096` pixels, so `u32`
+        // holds every local count.
+        let mut local: KeyMap<u32, u32> = KeyMap::default();
         for (x, y, w, h) in boxes(width, height) {
             let mut effc = ((f64::from(w) * f64::from(h)) / area).round() * BOX_PIXELS;
             if effc < 2.0 {
@@ -382,10 +382,10 @@ impl ColorHistogram {
                     let col = pack(pixel);
                     self.hue_stats.check(col);
                     if let Some(count) = self.histogram.get_mut(&col) {
-                        *count += 1;
+                        *count = count.saturating_add(1);
                     } else if let Some(count) = local.get_mut(&col) {
                         *count += 1;
-                        if *count as f64 >= effc {
+                        if f64::from(*count) >= effc {
                             self.histogram.insert(col, *count);
                         }
                     } else {
@@ -399,7 +399,7 @@ impl ColorHistogram {
 
     /// `getImportanceSortedColorsIDXI32`.
     fn importance_sorted_colors(&self) -> Vec<u32> {
-        let mut sorted: Vec<(u32, u64)> = self.histogram.iter().map(|(&k, &v)| (k, v)).collect();
+        let mut sorted: Vec<(u32, u32)> = self.histogram.iter().map(|(&k, &v)| (k, v)).collect();
         // Descending count, then the key order of `Object.keys`.
         sorted.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         if sorted.is_empty() {

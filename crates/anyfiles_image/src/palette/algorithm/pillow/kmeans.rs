@@ -8,6 +8,7 @@
 //! functions here work on the distinct colors with their counts. The result
 //! is the same as Pillow's loop over the pixels.
 
+use crate::palette::algorithm::exact::stable_sort_u32;
 use crate::palette::color::Color;
 
 /// `_DISTSQR`: the squared distance of r, g, and b.
@@ -68,7 +69,11 @@ impl Searcher {
             order.extend((0..n).map(|j| j as u32));
             let row = dist.get(i * n..(i + 1) * n).unwrap_or(&[]);
             if let Some(slice) = order.get_mut(start..) {
-                slice.sort_by_key(|&j| (row.get(j as usize).copied().unwrap_or(0), j));
+                stable_sort_u32(slice, &mut |a, b| {
+                    let da = row.get(a as usize).copied().unwrap_or(0);
+                    let db = row.get(b as usize).copied().unwrap_or(0);
+                    (da, a).cmp(&(db, b))
+                });
             }
         }
         Self::Tables { n, dist, order }
@@ -79,7 +84,11 @@ impl Searcher {
     /// radius is large.
     pub(super) fn fresh(palette: &[Color]) -> Self {
         let mut sorted: Vec<u32> = (0..palette.len()).map(|i| i as u32).collect();
-        sorted.sort_by_key(|&i| palette.get(i as usize).map_or(0, |c| c.r));
+        stable_sort_u32(&mut sorted, &mut |a, b| {
+            let ra = palette.get(a as usize).map_or(0, |c| c.r);
+            let rb = palette.get(b as usize).map_or(0, |c| c.r);
+            ra.cmp(&rb)
+        });
         Self::Sorted(sorted)
     }
 
