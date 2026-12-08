@@ -287,6 +287,59 @@ test('detectStream reads only the prefix that the families need', async () => {
   assert.equal(all.counter.chunks, Math.ceil((ID3_LEN + 4096) / 1000))
 })
 
+test('detectStream releases the lock of a ReadableStream', async () => {
+  // The returned stream reads the input to its end.
+  const input = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1]))
+      controller.close()
+    },
+  })
+  const { stream } = await detectStream(input)
+  assert.deepEqual(await readAll(stream), Buffer.from([1]))
+  assert.equal(input.locked, false)
+  await input.cancel()
+
+  // The returned stream reads the end of the input after the prefix.
+  const chunks = [PNG, new Uint8Array(5000), new Uint8Array([2])]
+  const long = new ReadableStream({
+    pull(controller) {
+      if (chunks.length > 0) controller.enqueue(chunks.shift())
+      else controller.close()
+    },
+  })
+  const result = await detectStream(long, { families: ['image'] })
+  assert.equal(result.result?.format, 'png')
+  assert.equal(long.locked, true)
+  assert.equal((await readAll(result.stream)).length, PNG.length + 5001)
+  assert.equal(long.locked, false)
+
+  // The returned stream is canceled before the input ends.
+  let canceled = false
+  const endless = new ReadableStream({
+    pull(controller) {
+      controller.enqueue(new Uint8Array(1024))
+    },
+    cancel() {
+      canceled = true
+    },
+  })
+  const { stream: replay } = await detectStream(endless)
+  await replay.cancel()
+  assert.equal(canceled, true)
+  assert.equal(endless.locked, false)
+  await endless.cancel()
+
+  // An input with a chunk that is not a Uint8Array.
+  const bad = new ReadableStream({
+    start(controller) {
+      controller.enqueue('text')
+    },
+  })
+  await assert.rejects(detectStream(bad), { code: 'ERR_INVALID_ARG_TYPE' })
+  assert.equal(bad.locked, false)
+})
+
 test('detectStream keeps the bytes of a Buffer that the input reuses', async () => {
   // `Buffer#slice` gives a view of the same memory, not a copy.
   async function* reused() {

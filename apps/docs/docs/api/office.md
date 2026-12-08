@@ -143,7 +143,9 @@ for, or until the input ends. Then it calls `detect`. The returned `stream`
 gives all of the bytes of the input, including the bytes that the function
 read, so use the returned stream and not the input stream. The input can be a
 web `ReadableStream` or an async iterable, for example a Node.js `Readable`.
-Each chunk must be a `Uint8Array`, for example a `Buffer`.
+Each chunk must be a `Uint8Array`, for example a `Buffer`. When the returned
+stream ends or is canceled, the function releases its lock on an input
+`ReadableStream`.
 
 ### Python
 

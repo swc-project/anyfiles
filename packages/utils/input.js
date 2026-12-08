@@ -48,12 +48,23 @@ function fileFunction(fn, binding) {
 
 // Returns an object that reads the chunks of a ReadableStream or of an async
 // iterable, for example a Node.js Readable.
+//
+// `release` releases the lock of the reader of a ReadableStream, so that the
+// caller can use the stream again, for example to cancel it. `cancel` also
+// releases the lock. Call `release` only when no read is pending.
 function chunkReader(stream) {
   if (stream !== null && typeof stream === 'object' && typeof stream.getReader === 'function') {
     const reader = stream.getReader()
     return {
       next: () => reader.read(),
-      cancel: (reason) => reader.cancel(reason),
+      cancel: async (reason) => {
+        try {
+          await reader.cancel(reason)
+        } finally {
+          reader.releaseLock()
+        }
+      },
+      release: () => reader.releaseLock(),
     }
   }
   if (stream !== null && typeof stream === 'object' && typeof stream[Symbol.asyncIterator] === 'function') {
@@ -63,6 +74,7 @@ function chunkReader(stream) {
       cancel: async (reason) => {
         if (typeof iterator.return === 'function') await iterator.return(reason)
       },
+      release: () => {},
     }
   }
   throw invalidType('"stream" argument', 'a ReadableStream or an async iterable', stream)
@@ -124,8 +136,15 @@ function prepend(prefix, reader, done) {
         controller.close()
         return
       }
-      const next = await reader.next()
+      let next
+      try {
+        next = await reader.next()
+      } catch (error) {
+        reader.release()
+        throw error
+      }
       if (next.done) {
+        reader.release()
         controller.close()
       } else {
         controller.enqueue(next.value)
@@ -143,7 +162,12 @@ function prepend(prefix, reader, done) {
 function streamFunction(prefixLen, detect) {
   return async function streamFunction(stream) {
     const reader = chunkReader(stream)
-    const { prefix, done } = await readPrefix(reader, prefixLen)
+    const { prefix, done } = await readPrefix(reader, prefixLen).catch((error) => {
+      reader.release()
+      throw error
+    })
+    // The input ended: the returned stream does not read it again.
+    if (done) reader.release()
     return { result: detect(prefix), stream: prepend(prefix, reader, done) }
   }
 }
