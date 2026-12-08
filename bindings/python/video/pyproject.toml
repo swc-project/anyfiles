@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "anyfiles-video"
-description = "Video format detection for Python, written in Rust: MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, and MPEG streams"
+description = "Fast video metadata for Python, written in Rust: MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, and MPEG streams, as ffprobe reports them"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
