@@ -204,17 +204,18 @@ Git LFS stores binary sample files, for example test fixtures.
 - When an AI model writes or changes the content of a commit, end the
   commit message with one `Co-Authored-By:` Git trailer for each such model.
   This applies to every AI agent and harness, for example Claude Code,
-  Codex, and Gemini CLI. Give the exact model name and version that ran, not only the
-  product or harness name, and the no-reply email address of the model
-  provider: `noreply@anthropic.com` for Anthropic, `noreply@openai.com` for
+  Codex, and Antigravity. Give the exact model name and version that ran,
+  not only the product or harness name, and the no-reply email address of
+  the model provider: `noreply@anthropic.com` for Anthropic, `noreply@openai.com` for
   OpenAI, and
   `176961590+gemini-code-assist[bot]@users.noreply.github.com` for Google.
   Google has no official no-reply address, so use the GitHub address of the
   `gemini-code-assist[bot]` account. An OpenAI model that runs in Codex adds
-  `(Codex)` after the model name. For example:
+  `(Codex)` after the model name, and a Google model that runs in
+  Antigravity adds `(Antigravity)`. For example:
   - `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
   - `Co-Authored-By: GPT-6.2 Sol (Codex) <noreply@openai.com>`
-  - `Co-Authored-By: Gemini 3 Pro <176961590+gemini-code-assist[bot]@users.noreply.github.com>`
+  - `Co-Authored-By: Gemini 4 Neon (Antigravity) <176961590+gemini-code-assist[bot]@users.noreply.github.com>`
 
   Add a trailer only for a model that wrote or changed the commit content,
   not for a model that only reviewed or read the change. When a session
