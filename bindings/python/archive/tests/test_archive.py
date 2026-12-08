@@ -287,3 +287,13 @@ def test_writer_interoperability_and_prepared_length(tmp_path):
         prepared = prepare_archive(items, **opts)
         assert prepared.content_length == (target.stat().st_size if fmt == "zip" else None)
         assert b"".join(prepared.stream()) == target.read_bytes()
+
+
+def test_archive_file_inside_source_directory(tmp_path):
+    from zipfile import ZipFile
+    from anyfiles_archive import WriteEntry, create_archive_file
+    (tmp_path / "doc").write_bytes(b"hello")
+    output = tmp_path / "bundle.zip"
+    create_archive_file(output, [WriteEntry(".", path=tmp_path)], format="zip")
+    with ZipFile(output) as archive:
+        assert archive.namelist() == ["doc"]

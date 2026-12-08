@@ -54,9 +54,11 @@ class WriteEntry:
             raise ValueError("mtime must include a timezone")
 
 
-def _tree(entry, hardlinks, parents):
+def _tree(entry, hardlinks, parents, excluded):
     path = Path(entry.path)
     info = path.stat() if entry.follow_links else path.lstat()
+    if excluded is not None and os.path.samestat(info, excluded):
+        return
     mode = info.st_mode
     if stat.S_ISDIR(mode):
         kind = "directory"
@@ -93,7 +95,7 @@ def _tree(entry, hardlinks, parents):
             for child in sorted(path.iterdir(), key=lambda p: p.name):
                 name = child.name if entry.name == "." else entry.name.rstrip("/") + "/" + child.name
                 yield from _tree(WriteEntry(name, path=child, filter=entry.filter,
-                                            follow_links=entry.follow_links), hardlinks, parents | {ident})
+                                            follow_links=entry.follow_links), hardlinks, parents | {ident}, excluded)
 
 
 @dataclass
@@ -110,11 +112,11 @@ class _PathData:
             yield from iter(lambda: file.read(65536), b"")
 
 
-def _expand(entries, fmt):
+def _expand(entries, fmt, excluded=None):
     hardlinks = None if fmt == "zip" else {}
     for spec in entries:
         if spec.path is not None:
-            yield from _tree(spec, hardlinks, set())
+            yield from _tree(spec, hardlinks, set(), excluded)
         elif spec.source_reader is not None:
             reader = spec.source_reader
             index = reader._index(reader._handle(), spec.key)
@@ -248,9 +250,16 @@ def create_archive_stream(entries: Iterable[WriteEntry], *, format: ArchiveForma
                           on_entry: Callable[[ArchiveEntry], None] | None = None, limits: ArchiveLimits | None = None,
                           zip64: str = "auto", zip_data_descriptors: str = "auto") -> Iterator[bytes]:
     """Produce archive bytes as the consumer advances."""
+    return _stream(entries, None, format=format, level=level, comment=comment, reproducible=reproducible,
+                   tar_encoding=tar_encoding, zip_encoding=zip_encoding, on_progress=on_progress, on_entry=on_entry,
+                   limits=limits, zip64=zip64, zip_data_descriptors=zip_data_descriptors)
+
+
+def _stream(entries, excluded, *, format, level=6, comment=None, reproducible=False, tar_encoding="utf-8",
+            zip_encoding="utf-8", on_progress=None, on_entry=None, limits=None, zip64="auto", zip_data_descriptors="auto"):
     limits = limits or ArchiveLimits()
     opts = _settings(format, level, comment, tar_encoding, zip_encoding, reproducible, limits, zip64, zip_data_descriptors)
-    return _generate(_expand(entries, format), opts, limits, on_progress, on_entry)
+    return _generate(_expand(entries, format, excluded), opts, limits, on_progress, on_entry)
 
 
 def create_archive(entries: Iterable[WriteEntry], **options) -> bytes:
@@ -264,7 +273,7 @@ def create_archive_file(path: ArchivePath, entries: Iterable[WriteEntry], *, exc
     dest = Path(path)
     with NamedTemporaryFile(dir=dest.parent, prefix=".anyfiles-", delete=False) as staged:
         try:
-            with closing(create_archive_stream(entries, **options)) as chunks:
+            with closing(_stream(entries, os.fstat(staged.fileno()), **options)) as chunks:
                 for chunk in chunks:
                     staged.write(chunk)
             staged.close()

@@ -45,6 +45,9 @@ function *walk(entry, path, state, parents) {
   const { sync, hardlinks } = state
   const statFn = entry.followLinks ? 'stat' : 'lstat'
   const info = yield sync ? fs[statFn + 'Sync'](path, { bigint: true }) : fsp[statFn](path, { bigint: true })
+  if (state.excluded && info.isDirectory() && (info.ino !== 0n
+    ? info.dev === state.excluded.dev && info.ino === state.excluded.ino
+    : (yield sync ? fs.realpathSync(path) : fsp.realpath(path)) === state.excluded.path)) return
   const kind = info.isDirectory() ? 'directory' : info.isFile() ? 'file' : info.isSymbolicLink() ? 'symlink' : 'other'
   if (entry.filter && !entry.filter(entry.name, kind)) return
   const id = String(info.dev) + '/' + info.ino
@@ -75,7 +78,7 @@ function *walk(entry, path, state, parents) {
   } else throw failure('UNSUPPORTED_FEATURE', 'unsupported filesystem entry')
 }
 
-function *expand(entries, opts, sync) {
+function *expand(entries, opts, sync, excluded) {
   const hardlinks = opts.format === 'zip' ? null : new Map()
   const iterator = !sync && entries[Symbol.asyncIterator] ? entries[Symbol.asyncIterator]() : entries[Symbol.iterator]()
   try {
@@ -87,7 +90,7 @@ function *expand(entries, opts, sync) {
         throw new TypeError('supply exactly one archive entry source')
       }
       if (entry.path !== undefined) {
-        yield *walk(entry, toPath(entry.path), { sync, hardlinks }, new Set())
+        yield *walk(entry, toPath(entry.path), { sync, hardlinks, excluded }, new Set())
       } else if (entry.from) {
         const list = yield sync ? entry.from.entriesSync() : entry.from.entries()
         const item = typeof entry.key === 'number' ? list[entry.key] : list.findLast(e => e.name === entry.key)
@@ -283,7 +286,10 @@ function createArchiveFileSync(destination, entries, opts) {
     const path = join(directory, 'output')
     const fd = fs.openSync(path, 'wx', 0o600)
     try {
-      for (const data of createArchiveStreamSync(entries, opts)) {
+      const excluded = fs.statSync(directory, { bigint: true })
+      if (!excluded.ino) excluded.path = fs.realpathSync(directory)
+      const expanded = expand(capture(entries), opts, true, excluded)
+      for (const data of driveSync(encode(null, opts, true, expanded))) {
         let offset = 0
         while (offset < data.length) offset += fs.writeSync(fd, data, offset, data.length - offset)
       }
@@ -300,7 +306,12 @@ async function createArchiveFile(destination, entries, opts) {
   try {
     const path = join(directory, 'output')
     const file = await fsp.open(path, 'wx', 0o600)
-    try { await file.writeFile(drive(encode(captured, opts, false))) } finally { await file.close() }
+    try {
+      const excluded = await fsp.stat(directory, { bigint: true })
+      if (!excluded.ino) excluded.path = await fsp.realpath(directory)
+      const expanded = expand(captured, opts, false, excluded)
+      await file.writeFile(drive(encode(null, opts, false, expanded)))
+    } finally { await file.close() }
     if (opts.exclusive) await fsp.link(path, dest)
     else await fsp.rename(path, dest)
   } finally { await fsp.rm(directory, { recursive: true, force: true }) }

@@ -84,3 +84,21 @@ test('keeps a path-backed member readable across asynchronous operations', async
     assert.equal(await new Response(member).text(), 'contents')
   } finally { await reader.close() }
 })
+
+
+test('file writers omit their own staging directory during recursive traversal', async t => {
+  const { createArchiveFile, createArchiveFileSync } = await import('../index.js')
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  for (const write of [createArchiveFile, createArchiveFileSync]) {
+    const dir = await mkdtemp(join(tmpdir(), 'archive-tree-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    await writeFile(join(dir, 'doc'), 'hello')
+    const path = join(dir, 'bundle.zip')
+    await write(path, [{ name: '.', path: dir }], { format: 'zip' })
+    const archive = await openArchive(path)
+    try { assert.deepEqual((await archive.entries()).map(e => e.name), ['doc']) }
+    finally { await archive.close() }
+  }
+})
