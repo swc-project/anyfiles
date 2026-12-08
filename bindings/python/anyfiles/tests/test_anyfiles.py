@@ -48,6 +48,7 @@ def test_detects_pdf() -> None:
 def test_detects_a_format_of_each_family() -> None:
     samples = [
         ("font", "woff2", b"wOF2OTTO"),
+        ("archive", "gzip", b"\x1f\x8b\x08\0"),
         ("office", "rtf", b"{\\rtf1\\ansi"),
         ("image", "jpeg", b"\xff\xd8\xff\xe0\0\x10JFIF\0"),
     ]
@@ -110,6 +111,7 @@ def test_lists_the_formats_of_every_family() -> None:
         "video",
         "audio",
         "font",
+        "archive",
         "pdf",
         "office",
     ]

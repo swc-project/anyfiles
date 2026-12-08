@@ -1,0 +1,65 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "anyfiles-archive"
+description = "Archive and compression format detection for Python, written in Rust: ZIP, tar, gzip, bzip2, XZ, Zstandard, LZ4, 7z, and RAR"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+keywords = [
+    "archive",
+    "compression",
+    "zip",
+    "tar",
+    "gzip",
+    "mime-type",
+    "format-detection",
+    "rust",
+]
+dynamic = ["version"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Free Threading :: 3 - Stable",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: System :: Archiving",
+    "Topic :: System :: Archiving :: Compression",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://anyfiles.swc.rs"
+Documentation = "https://anyfiles.swc.rs/api/archive"
+Repository = "https://github.com/swc-project/anyfiles"
+Issues = "https://github.com/swc-project/anyfiles/issues"
+
+[tool.maturin]
+# The native extension module is private. The public API of the package is
+# `python/anyfiles_archive/__init__.py`.
+python-source = "python"
+module-name = "anyfiles_archive._native"
+# Keep the bytecode of local test runs out of the wheels and sdists.
+exclude = ["python/**/__pycache__/**"]
+
+[tool.uv]
+# Rebuild the extension when Rust sources change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "src/**/*.rs" },
+    { file = "../../../Cargo.toml" },
+    { file = "../../../crates/**/*.rs" },
+]

@@ -1,7 +1,7 @@
 """Detect the format of any file that anyfiles supports.
 
 `detect` tries the detection of each format family (image, video, audio,
-font, pdf, office) and returns the first match. See
+font, archive, pdf, office) and returns the first match. See
 https://anyfiles.swc.rs/api/anyfiles for the API reference.
 """
 
@@ -19,7 +19,7 @@ from ._native import (
 )
 
 # The name of a format family.
-Family = Literal["image", "audio", "video", "font", "pdf", "office"]
+Family = Literal["image", "audio", "video", "font", "archive", "pdf", "office"]
 
 __all__ = [
     "SUPPORTED_FORMATS",

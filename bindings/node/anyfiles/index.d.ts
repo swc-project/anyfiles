@@ -5,7 +5,7 @@
 import type { ReadableStream } from 'node:stream/web'
 
 /** A format family. */
-export type Family = 'image' | 'audio' | 'video' | 'font' | 'pdf' | 'office'
+export type Family = 'image' | 'audio' | 'video' | 'font' | 'archive' | 'pdf' | 'office'
 
 /** A file format identified by `detect`, with its family. */
 export interface DetectedFile {
@@ -34,9 +34,9 @@ export interface DetectOptions {
 
 /**
  * Identifies the format of `data` from its leading bytes, on the thread pool.
- * Tries the families in the order image, video, audio, font, pdf, office, and
- * returns the first match. Copies only the leading bytes that the families
- * need, so the caller can change `data` after the call.
+ * Tries the families in the order image, video, audio, font, archive, pdf,
+ * office, and returns the first match. Copies only the leading bytes that the
+ * families need, so the caller can change `data` after the call.
  *
  * Returns `null` when the format is not recognized.
  */

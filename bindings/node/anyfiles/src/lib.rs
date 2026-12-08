@@ -53,8 +53,8 @@ fn parse_families(names: Option<Vec<String>>) -> Result<Vec<Family>> {
 }
 
 /// Identifies the format of `data` from its leading bytes. Tries the
-/// families in the order image, video, audio, font, pdf, office, and returns
-/// the first match.
+/// families in the order image, video, audio, font, archive, pdf, office,
+/// and returns the first match.
 ///
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.
@@ -83,9 +83,9 @@ impl Task for DetectTask {
 }
 
 /// Identifies the format of `data` from its leading bytes, on the thread
-/// pool. Tries the families in the order image, video, audio, font, pdf,
-/// office, and returns the first match. Copies only the leading bytes that
-/// the families need, so the caller can change `data` after the call.
+/// pool. Tries the families in the order image, video, audio, font, archive,
+/// pdf, office, and returns the first match. Copies only the leading bytes
+/// that the families need, so the caller can change `data` after the call.
 ///
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.

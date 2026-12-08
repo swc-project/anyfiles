@@ -336,7 +336,7 @@ describe('planPublish and tag lifecycle', () => {
     const components = discoverComponents()
     assert.deepEqual(
       [...components.keys()].sort(),
-      ['anyfiles', 'audio', 'font', 'image', 'office', 'pdf', 'utils', 'video'],
+      ['anyfiles', 'archive', 'audio', 'font', 'image', 'office', 'pdf', 'utils', 'video'],
     )
   })
 })

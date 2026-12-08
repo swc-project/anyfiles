@@ -52,7 +52,9 @@ fn zip_archive(entries: &[(&[u8], &[u8])]) -> Vec<u8> {
 }
 
 static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
-    use anyfiles::{AudioFormat, FontFormat, ImageFormat, OfficeFormat, PdfFormat, VideoFormat};
+    use anyfiles::{
+        ArchiveFormat, AudioFormat, FontFormat, ImageFormat, OfficeFormat, PdfFormat, VideoFormat,
+    };
 
     let sample = |name, data, expected| Sample {
         name,
@@ -76,6 +78,14 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
         (b"mimetype", b"application/vnd.oasis.opendocument.text"),
         (b"content.xml", b"<office:document-content/>"),
     ]);
+    let zip = zip_archive(&[
+        (b"README.md", b"# Project"),
+        (b"src/main.rs", b"fn main() {}"),
+        (b"Cargo.toml", b"[package]"),
+    ]);
+    let mut tar = vec![0u8; 4096];
+    tar[..9].copy_from_slice(b"README.md");
+    tar[257..265].copy_from_slice(b"ustar\x0000");
     let mut mp3_sync = Vec::with_capacity(4096);
     // Two consecutive MPEG-1 Layer III 128 kbit/s 44.1 kHz frames (417 bytes each).
     for _ in 0..4 {
@@ -151,6 +161,13 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
             Some(Format::Font(FontFormat::Woff2)),
         ),
         sample(
+            "gzip",
+            padded(b"\x1f\x8b\x08\0\0\0\0\0\0\x03"),
+            Some(Format::Archive(ArchiveFormat::Gzip)),
+        ),
+        sample("zip", zip, Some(Format::Archive(ArchiveFormat::Zip))),
+        sample("tar", tar, Some(Format::Archive(ArchiveFormat::Tar))),
+        sample(
             "pdf",
             padded(b"%PDF-1.7\n"),
             Some(Format::Pdf(PdfFormat::Pdf)),
@@ -211,6 +228,12 @@ fn detect_audio_family(sample: &Sample) -> Option<Format> {
 #[divan::bench(args = find_samples(&["mp4", "webm", "mpeg_ts", "unknown"]))]
 fn detect_video_family(sample: &Sample) -> Option<Format> {
     Family::Video.detect(black_box(&sample.data))
+}
+
+/// Detects the format with the archive family only.
+#[divan::bench(args = find_samples(&["gzip", "zip", "tar", "docx", "unknown"]))]
+fn detect_archive_family(sample: &Sample) -> Option<Format> {
+    Family::Archive.detect(black_box(&sample.data))
 }
 
 /// Detects the format with the office family only.

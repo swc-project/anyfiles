@@ -282,6 +282,28 @@ importers:
         specifier: 'catalog:'
         version: 2.0.0-beta.3
 
+  bindings/node/archive:
+    dependencies:
+      '@swc/anyfiles-utils':
+        specifier: workspace:*
+        version: link:../../../packages/utils
+    devDependencies:
+      '@emnapi/core':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+      '@emnapi/runtime':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+      '@napi-rs/cli':
+        specifier: 'catalog:'
+        version: 3.11.1(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@18.19.130)(emnapi@2.0.0-beta.3)
+      '@napi-rs/wasm-runtime':
+        specifier: 'catalog:'
+        version: 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
+      emnapi:
+        specifier: 'catalog:'
+        version: 2.0.0-beta.3
+
   bindings/node/audio:
     dependencies:
       '@swc/anyfiles-utils':
@@ -430,6 +452,8 @@ importers:
         version: 2.0.0-beta.3
 
   bindings/python/anyfiles: {}
+
+  bindings/python/archive: {}
 
   bindings/python/audio: {}
 

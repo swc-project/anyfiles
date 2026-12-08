@@ -11,9 +11,9 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
 
 /**
  * Identifies the format of `data` from its leading bytes, on the thread
- * pool. Tries the families in the order image, video, audio, font, pdf,
- * office, and returns the first match. Copies only the leading bytes that
- * the families need, so the caller can change `data` after the call.
+ * pool. Tries the families in the order image, video, audio, font, archive,
+ * pdf, office, and returns the first match. Copies only the leading bytes
+ * that the families need, so the caller can change `data` after the call.
  *
  * `families` limits the detection to these families. Returns `null` when
  * the format is not recognized.
@@ -65,8 +65,8 @@ export declare function detectPrefixLenSync(data: Uint8Array, families?: Array<s
 
 /**
  * Identifies the format of `data` from its leading bytes. Tries the
- * families in the order image, video, audio, font, pdf, office, and returns
- * the first match.
+ * families in the order image, video, audio, font, archive, pdf, office,
+ * and returns the first match.
  *
  * `families` limits the detection to these families. Returns `null` when
  * the format is not recognized.

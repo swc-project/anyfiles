@@ -1,0 +1,22 @@
+[package]
+name = "anyfiles_archive_python"
+description = "Python binding for the archive family of anyfiles"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version = "0.0.0"
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+test = false
+
+[dependencies]
+anyfiles = { workspace = true }
+anyfiles_malloc = { workspace = true }
+pyo3 = { workspace = true }
+
+[build-dependencies]
+pyo3-build-config = { workspace = true }
