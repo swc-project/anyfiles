@@ -1,8 +1,7 @@
 //! Global memory allocator of the anyfiles bindings and benchmarks.
 //!
-//! This crate sets [mimalloc](https://github.com/microsoft/mimalloc) as the
-//! global allocator, with the same settings as swc-next. On WebAssembly, the
-//! default allocator of Rust stays.
+//! This crate sets [mimalloc](https://github.com/microsoft/mimalloc) v3 as the
+//! global allocator. On WebAssembly, the default allocator of Rust stays.
 //!
 //! A crate links this crate only when its code refers to it. Put this line in
 //! each binding crate and each benchmark file:

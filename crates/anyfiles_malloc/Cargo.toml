@@ -11,13 +11,13 @@ version.workspace = true
 [lib]
 doctest = false
 
-# The same allocator settings as swc-next: mimalloc v2 on every target except
+# mimalloc v3, the default of the mimalloc crate, on every target except
 # WebAssembly, where the default allocator of Rust stays.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-mimalloc = { workspace = true, features = ["v2"] }
+mimalloc = { workspace = true }
 
 # A Node.js addon or a Python extension module is a shared library that the
 # process loads at runtime. On musl, mimalloc must then use the dynamic TLS
 # model.
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = { workspace = true, features = ["v2", "local_dynamic_tls"] }
+mimalloc = { workspace = true, features = ["local_dynamic_tls"] }
