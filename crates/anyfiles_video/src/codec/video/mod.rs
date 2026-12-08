@@ -62,6 +62,8 @@ pub(crate) struct VideoState {
     pub(crate) b_pictures: bool,
     /// The state of the H.264 parser.
     pub(crate) h264: Option<Box<h264::Context>>,
+    /// The state of the HEVC parser.
+    pub(crate) hevc: Option<Box<hevc::Context>>,
 }
 
 /// Calls the function `$f` of the module of the codec of `$stream`, or
