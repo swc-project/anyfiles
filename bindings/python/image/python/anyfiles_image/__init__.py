@@ -3091,7 +3091,8 @@ def decode_file(
     png: PngDecodeOptions | None = None,
 ) -> DecodedImage:
     """Decodes the image in the file at `path`. Reads the whole file only when
-    the format has a decoder and is in `formats`.
+    the format has a decoder and is in `formats`, and the image has no more
+    pixels than `max_pixels`.
     """
     options = _build_decode_options(formats, max_pixels, orientation, pixel_format, png)
     raw = _invoke(_OP_DECODE_FILE, (path, options))
