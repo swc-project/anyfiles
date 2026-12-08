@@ -109,13 +109,31 @@ impl TextEncoding {
                 })
                 .collect(),
             Self::Other(e) => {
-                let (bytes, _, failed) = e.encode(text);
-                if failed {
+                let (bytes, effective, failed) = e.encode(text);
+                if failed || effective != e {
                     Err(invalid())
                 } else {
                     Ok(bytes.into_owned())
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_substitute_output_encodings() {
+        for label in ["utf-16le", "utf-16be"] {
+            assert_eq!(
+                TextEncoding::for_label(label)
+                    .unwrap()
+                    .encode("test")
+                    .unwrap_err()
+                    .code,
+                "ERR_INVALID_ARG_VALUE"
+            );
         }
     }
 }
