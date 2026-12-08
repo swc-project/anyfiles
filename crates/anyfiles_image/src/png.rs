@@ -674,7 +674,8 @@ fn pack_indices(indices: &[u8], width: usize, bits: u8) -> Vec<u8> {
 fn scan_rgba_properties(rgba: &[u8]) -> (bool, bool) {
     let pixels = rgba.as_chunks::<4>().0;
     let (blocks, rest) = pixels.as_chunks::<64>();
-    let (mut opaque, mut grayscale) = scan_rgba_blocks(blocks);
+    let (mut opaque, mut grayscale) =
+        dispatch!(Level::new(), simd => scan_rgba_blocks(simd, blocks));
     for &[r, g, b, a] in rest {
         opaque &= a == 255;
         grayscale &= r == g && g == b;
@@ -682,7 +683,10 @@ fn scan_rgba_properties(rgba: &[u8]) -> (bool, bool) {
     (opaque, grayscale)
 }
 
-fn scan_rgba_blocks(blocks: &[[[u8; 4]; 64]]) -> (bool, bool) {
+/// The block loop of [`scan_rgba_properties`]. `dispatch!` compiles it for
+/// each SIMD level of the CPU.
+#[inline(always)]
+fn scan_rgba_blocks<S: Simd>(_simd: S, blocks: &[[[u8; 4]; 64]]) -> (bool, bool) {
     let mut opaque = true;
     let mut grayscale = true;
     for block in blocks {
@@ -721,6 +725,15 @@ fn pack_rgba(rgba: &[u8], target: PackTarget) -> Vec<u8> {
         PackTarget::Rgb => 3,
     };
     let mut out = vec![0u8; rgba.len() / 4 * samples];
+    dispatch!(Level::new(), simd => pack_rgba_with(simd, rgba, target, &mut out));
+    out
+}
+
+/// The loops of [`pack_rgba`]. `dispatch!` compiles them for each SIMD level
+/// of the CPU. All operations are on integers, so each level gives the same
+/// bytes.
+#[inline(always)]
+fn pack_rgba_with<S: Simd>(_simd: S, rgba: &[u8], target: PackTarget, out: &mut [u8]) {
     let pixels = rgba.as_chunks::<4>().0;
     match target {
         PackTarget::GrayCopy => {
@@ -744,7 +757,6 @@ fn pack_rgba(rgba: &[u8], target: PackTarget) -> Vec<u8> {
             }
         }
     }
-    out
 }
 
 /// Returns the colors of `rgba` in the order of their first pixel and the
