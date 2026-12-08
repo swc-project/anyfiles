@@ -28,22 +28,31 @@ fn parse_format(data: &[u8]) -> Option<Format> {
         bits_per_sample: reader.u16_le().unwrap_or(0),
     };
     // WAVE_FORMAT_EXTENSIBLE: the valid bits, the channel mask, and a
-    // subformat GUID that starts with the format tag.
+    // subformat GUID. A GUID that starts with a format tag and ends with the
+    // bytes of `KSDATAFORMAT_SUBTYPE_PCM` gives that tag. Another GUID, for
+    // example an IEC 61937 subtype, keeps the tag 0xfffe, which has no codec.
     if format.tag == 0xfffe
-        && let Some((valid_bits, tag)) = (|| {
+        && let Some((valid_bits, guid)) = (|| {
             reader.skip(2)?;
             let valid_bits = reader.u16_le()?;
             reader.skip(4)?;
-            Some((valid_bits, reader.u16_le()?))
+            Some((valid_bits, reader.array::<16>()?))
         })()
+        && guid[2..] == SUBTYPE_GUID_TAIL
     {
-        format.tag = tag;
+        format.tag = u16::from_le_bytes([guid[0], guid[1]]);
         if valid_bits > 0 {
             format.bits_per_sample = valid_bits;
         }
     }
     Some(format)
 }
+
+/// The bytes of a `WAVE_FORMAT_EXTENSIBLE` subformat GUID
+/// `0000xxxx-0000-0010-8000-00AA00389B71` after the format tag `xxxx`.
+const SUBTYPE_GUID_TAIL: [u8; 14] = [
+    0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
+];
 
 fn codec(tag: u16) -> Option<Codec> {
     match tag {
@@ -245,20 +254,31 @@ mod tests {
         assert_eq!(info.tag_blocks[0].entries[0].values, ["Wave title"]);
     }
 
-    #[test]
-    fn reads_extensible_and_streamed_files() {
+    /// A `WAVE_FORMAT_EXTENSIBLE` `fmt ` chunk with the subformat `guid`.
+    fn extensible_fmt(rate: u32, align: u16, bits: u16, valid_bits: u16, guid: &[u8]) -> Vec<u8> {
         let mut body = 0xfffeu16.to_le_bytes().to_vec();
         body.extend(1u16.to_le_bytes());
-        body.extend(48_000u32.to_le_bytes());
-        body.extend((48_000u32 * 3).to_le_bytes());
-        body.extend(3u16.to_le_bytes());
-        body.extend(24u16.to_le_bytes());
+        body.extend(rate.to_le_bytes());
+        body.extend((rate * u32::from(align)).to_le_bytes());
+        body.extend(align.to_le_bytes());
+        body.extend(bits.to_le_bytes());
         body.extend(22u16.to_le_bytes());
-        body.extend(20u16.to_le_bytes());
+        body.extend(valid_bits.to_le_bytes());
         body.extend(4u32.to_le_bytes());
-        body.extend(3u16.to_le_bytes());
-        body.extend([0; 14]);
-        let mut data = file(&[chunk(b"fmt ", &body)]);
+        body.extend(guid);
+        chunk(b"fmt ", &body)
+    }
+
+    /// The subformat GUID `0000xxxx-0000-0010-8000-00AA00389B71` of `tag`.
+    fn subtype_guid(tag: u16) -> Vec<u8> {
+        let mut guid = tag.to_le_bytes().to_vec();
+        guid.extend(SUBTYPE_GUID_TAIL);
+        guid
+    }
+
+    #[test]
+    fn reads_extensible_and_streamed_files() {
+        let mut data = file(&[extensible_fmt(48_000, 3, 24, 20, &subtype_guid(3))]);
         // A data chunk with an unknown size.
         data.extend(b"data\xff\xff\xff\xff");
         data.extend([0; 48_000 * 3 / 2]);
@@ -307,6 +327,42 @@ mod tests {
         assert_eq!(info.format, AudioFormat::Wav);
         assert_eq!(info.duration, Some(1.0));
         assert_eq!(info.tags[&TagKey::Title], ["Leading"]);
+    }
+
+    #[test]
+    fn ignores_unknown_extensible_subformats() {
+        // KSDATAFORMAT_SUBTYPE_IEC61937_AAC, 00000006-0CEA-0010-8000-00AA00389B71,
+        // and KSDATAFORMAT_SUBTYPE_IEC61937_MPEG1, with 0x0003 as the first
+        // word. They start with the tags of A-law and of float PCM.
+        let iec61937 = |tag: u16| {
+            let mut guid = subtype_guid(tag);
+            guid[4..6].copy_from_slice(&0x0ceau16.to_le_bytes());
+            guid
+        };
+        // A GUID that starts with a tag and has a different tail.
+        let mut other = vec![0; 16];
+        other[0] = 3;
+        for guid in [iec61937(6), iec61937(3), other] {
+            let data = file(&[
+                extensible_fmt(48_000, 4, 16, 16, &guid),
+                chunk(b"fact", &120u32.to_le_bytes()),
+                chunk(b"data", &[0; 4096]),
+            ]);
+            let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+            assert_eq!(info.codec, None, "{guid:x?}");
+            assert_eq!(info.bits_per_sample, None);
+            // The frames come from the fact chunk, not from the block
+            // alignment (4096 / 4 = 1024).
+            assert_eq!(info.sample_frames, Some(120));
+            assert_eq!(info.duration, Some(120.0 / 48_000.0));
+        }
+
+        // The classic tag 0x0003 is still float PCM.
+        let data = file(&[fmt(3, 1, 8000, 32), chunk(b"data", &[0; 32_000])]);
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.codec, Some(Codec::PcmFloat));
+        assert_eq!(info.bits_per_sample, Some(32));
+        assert_eq!(info.duration, Some(1.0));
     }
 
     #[test]
