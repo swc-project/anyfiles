@@ -4,7 +4,7 @@
 //! sequence values, the sample aspect ratio, and the closed captions, and
 //! the parser (`mpegvideo_parser.c`) for the field order and `repeat_pict`.
 
-use super::mpeg12_color as color;
+use super::color;
 use crate::codec::{CodecConfig, CodecState, ParsedPacket};
 use crate::codecs;
 use crate::info::{ChromaSubsampling, ColorRange, FieldOrder, Rational, Stream};

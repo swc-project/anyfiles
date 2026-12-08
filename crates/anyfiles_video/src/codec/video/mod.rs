@@ -27,7 +27,6 @@ mod dovi;
 mod h264;
 mod hevc;
 mod mpeg12;
-mod mpeg12_color;
 mod mpeg4;
 mod nal;
 pub(crate) mod sei;

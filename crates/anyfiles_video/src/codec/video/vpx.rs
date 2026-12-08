@@ -14,7 +14,7 @@
 //! size as `ff_isom_get_vpcc_features` computes it without a frame rate,
 //! which is also the level that FFmpeg writes in `vpcC`.
 
-use super::mpeg12_color as color;
+use super::color;
 use crate::codec::{CodecConfig, CodecState, ParsedPacket};
 use crate::info::{ChromaSubsampling, ColorRange, Stream};
 use crate::input::{BitReader, Reader};

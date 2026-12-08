@@ -9,8 +9,8 @@
 //! `profile_and_level_indication`, and only in an ISO BMFF file: the
 //! WebCodecs registry has no MPEG-4 Part 2 form.
 
+use super::color;
 use super::mpeg12::start_codes;
-use super::mpeg12_color as color;
 use crate::codec::{CodecConfig, CodecState, ParsedPacket};
 use crate::info::{ChromaSubsampling, ColorRange, Rational, Stream};
 use crate::input::BitReader;

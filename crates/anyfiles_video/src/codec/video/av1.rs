@@ -13,7 +13,7 @@
 //! header, for example `av01.0.04M.10.0.110.09.16.09.0`. A stream that
 //! signals no color description writes 2 (unspecified) in the long form.
 
-use super::mpeg12_color as color;
+use super::color;
 use super::t35;
 use crate::codec::{CodecConfig, CodecState, ParsedPacket};
 use crate::info::{
