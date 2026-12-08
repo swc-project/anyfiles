@@ -1,44 +1,25 @@
 name: Publish
 
-# Bumps the version, then builds the Node.js and Python packages of every
-# format family and publishes them to npm and PyPI with trusted publishing
-# (OIDC). No registry token is stored in the repository.
+# Builds the Node.js and Python packages of every format family and publishes
+# them to npm and PyPI with trusted publishing (OIDC). No registry token is
+# stored in the repository.
 #
-# - workflow_dispatch on main: select `major`, `minor`, or `patch` in the
-#   `bump` input. The `version` job runs .github/scripts/bump-version.mjs,
-#   commits the new version to main, and pushes the tag `v<version>`. The
-#   other jobs build and publish that commit. A version that is already
-#   published is skipped. If main changed after the run started, the push
-#   fails and nothing is published: run the workflow again. On another
-#   branch, the workflow does not push, and only builds and packs, as for
-#   pull_request.
-# - pull_request: bump the version in the checkout to test the script, and
-#   build and pack everything, but do not push or publish. This checks
+# - workflow_dispatch on main: build and publish the versions in the package
+#   manifests. A version that is already published is skipped. On another
+#   branch, the workflow only builds and packs, as for pull_request. The
+#   Release workflow (release.yml) runs this workflow after it commits a new
+#   version to main.
+# - pull_request: build and pack everything, but do not publish. This checks
 #   changes to the release pipeline before they are merged.
-#
-# The `version` job pushes to main with a token of the GitHub App in
-# `vars.BOT_APP_CLIENT_ID` and `secrets.BOT_APP_PRIVATE_KEY`. The app must be
-# a bypass actor of the rulesets that protect main.
 #
 # npm and PyPI trust this file by its name, `publish.yml`. If you rename it,
 # update the trusted publisher of each package.
 
 on:
   workflow_dispatch:
-    inputs:
-      bump:
-        description: The part of the version to increase
-        type: choice
-        required: true
-        default: patch
-        options:
-          - patch
-          - minor
-          - major
   pull_request:
     paths:
       - .github/release-build.env
-      - .github/scripts/bump-version.mjs
       - .github/workflows/publish.yml
       - bindings/node/*/package.json
       - bindings/python/*/pyproject.toml
@@ -61,77 +42,8 @@ defaults:
     shell: bash
 
 jobs:
-  version:
-    name: Bump the version (${{ inputs.bump || 'patch' }})
-    runs-on: ubuntu-latest
-    outputs:
-      # The commit that the other jobs build and publish.
-      ref: ${{ steps.push.outputs.sha || github.sha }}
-    env:
-      BUMP: ${{ inputs.bump || 'patch' }}
-      PUSH: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-    steps:
-      - uses: actions/create-github-app-token@v3
-        id: bot-token
-        if: env.PUSH == 'true'
-        with:
-          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-          permission-contents: write
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.23.0
-      - name: Install the Rust toolchain
-        run: rustup toolchain install
-      - name: Bump the version
-        id: bump
-        run: |
-          node .github/scripts/bump-version.mjs "$BUMP"
-          cargo update --workspace
-          git diff --stat
-      - name: Check that the tag does not exist
-        env:
-          VERSION: ${{ steps.bump.outputs.version }}
-        run: |
-          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
-            echo "::error::The tag v$VERSION already exists"
-            exit 1
-          fi
-      - name: Commit and push the version
-        id: push
-        if: env.PUSH == 'true'
-        env:
-          APP_SLUG: ${{ steps.bot-token.outputs.app-slug }}
-          GH_TOKEN: ${{ steps.bot-token.outputs.token }}
-          PREVIOUS: ${{ steps.bump.outputs.previous }}
-          VERSION: ${{ steps.bump.outputs.version }}
-        run: |
-          # The `ID+login` noreply address makes GitHub show the app as the
-          # author of the commit.
-          bot_login="${APP_SLUG}[bot]"
-          bot_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
-          git config user.name "$bot_login"
-          git config user.email "${bot_id}+${bot_login}@users.noreply.github.com"
-
-          git commit --all \
-            -m "chore: bump the package versions to $VERSION" \
-            -m "Bump the packages from $PREVIOUS to $VERSION ($BUMP) for a release. The Publish workflow made this commit."
-          git tag "v$VERSION"
-
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          # The push fails when main changed after the run started. --atomic
-          # pushes the commit and the tag together, or neither.
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
-            push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
   node-build:
     name: Node.js build (${{ matrix.target }})
-    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -180,8 +92,6 @@ jobs:
     runs-on: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.version.outputs.ref }}
       # The release builds compile the standard library with the settings in
       # release-build.env. See the comments in that file.
       - name: Use the release build environment
@@ -228,7 +138,7 @@ jobs:
 
   node-publish:
     name: Node.js publish
-    needs: [version, node-build]
+    needs: node-build
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -236,8 +146,6 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.version.outputs.ref }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -330,7 +238,6 @@ jobs:
 
   python-build:
     name: Python build (${{ matrix.target }})
-    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -360,8 +267,6 @@ jobs:
     runs-on: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.version.outputs.ref }}
       # The release builds compile the standard library with the settings in
       # release-build.env. See the comments in that file.
       - name: Use the release build environment
@@ -410,12 +315,9 @@ jobs:
 
   python-sdist:
     name: Python sdist
-    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.version.outputs.ref }}
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Build the source distributions
         run: |

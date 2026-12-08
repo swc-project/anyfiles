@@ -1,5 +1,5 @@
-// Bumps the version of the binding packages. The Publish workflow
-// (.github/workflows/publish.yml) uses this script.
+// Bumps the version of the binding packages. The Release workflow
+// (.github/workflows/release.yml) uses this script.
 //
 //   node bump-version.mjs <major|minor|patch>
 //
