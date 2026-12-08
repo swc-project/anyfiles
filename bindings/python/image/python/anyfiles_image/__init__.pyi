@@ -1,5 +1,6 @@
 import os
 from typing import (
+    Any,
     BinaryIO,
     Final,
     Iterator,
@@ -187,6 +188,21 @@ class RawImage:
     @property
     def data(self) -> bytes:
         """The pixel data."""
+
+    @staticmethod
+    def from_array(array: Buffer) -> RawImage:
+        """Makes a raw image from an array of `uint8` pixels, for example a
+        NumPy array. The shape is `(height, width)` or `(height, width, 1)`
+        for gray, `(height, width, 2)` for gray and alpha,
+        `(height, width, 3)` for RGB, or `(height, width, 4)` for RGBA. A
+        missing alpha is 255. The array can be non-contiguous. The function
+        copies the pixels.
+        """
+
+    def __array__(self, dtype: Any = None, copy: bool | None = None) -> Any:
+        """Returns the pixels as a NumPy array with the shape
+        `(height, width, 4)` and the type `uint8`. Without a copy, the array
+        is read-only and shares the memory of `data`."""
 
 class ImageInfo:
     """The header and the metadata of an encoded image."""
@@ -483,9 +499,10 @@ def decode_file(
     pixels than `max_pixels`.
     """
 
-def encode(image: RawImage | IndexedImage, options: EncodeOptions) -> bytes:
+def encode(image: RawImage | IndexedImage | Buffer, options: EncodeOptions) -> bytes:
     """Encodes a raw image or an indexed image in the format that `options`
-    selects."""
+    selects. An array of pixels, for example a NumPy array, is a raw image as
+    `RawImage.from_array` makes it."""
 
 def compare_images(
     a: RawImage | Buffer,
@@ -508,7 +525,7 @@ def compare_images(
 ) -> CompareResult:
     """Compares two images pixel by pixel with the algorithm of pixelmatch.
 
-    Each input is a `RawImage` or an encoded file.
+    Each input is a `RawImage`, an array of pixels, or an encoded file.
     """
 
 @final
@@ -532,7 +549,7 @@ def ssim(
 ) -> SsimResult:
     """Calculates the structural similarity (SSIM) of two images.
 
-    Each input is a `RawImage` or an encoded file. The images must have the
+    Each input is a `RawImage`, an array of pixels, or an encoded file. The images must have the
     same size, and each side must be 11 pixels or more.
     """
 
@@ -562,7 +579,8 @@ def resize(
     decode: DecodeOptions | None = None,
     output: EncodeOptions,
 ) -> bytes:
-    """Resizes an image that is a `RawImage` or an encoded file.
+    """Resizes an image that is a `RawImage`, an array of pixels, or an encoded
+    file.
 
     Set `width`, `height`, or both. When only one is set, the other keeps the
     aspect ratio. An image that already has the target size gives a copy of
@@ -586,8 +604,8 @@ def crop(
     decode: DecodeOptions | None = None,
     output: EncodeOptions,
 ) -> bytes:
-    """Copies the pixels in `rect` to a new image. The input is a `RawImage` or
-    an encoded file.
+    """Copies the pixels in `rect` to a new image. The input is a `RawImage`,
+    an array of pixels, or an encoded file.
 
     `rect` must be inside the image, and its width and height must be 1 or
     more. The result of `alpha_bounds` is a valid `rect`. Returns a
@@ -603,7 +621,7 @@ def alpha_bounds(
     """Returns the smallest rectangle that contains every pixel whose alpha is
     `min_alpha` or more. Returns `None` when there is no such pixel.
 
-    The input is a `RawImage` or an encoded file.
+    The input is a `RawImage`, an array of pixels, or an encoded file.
     """
 
 HashAlgorithm = Literal[
@@ -687,6 +705,18 @@ class ImageHash:
     def distance(self, other: ImageHash | str) -> int:
         """Returns the number of bits that differ from `other`."""
 
+    @staticmethod
+    def from_array(bits: Buffer, *, algorithm: HashAlgorithm | None = None) -> ImageHash:
+        """Makes a hash from a matrix of bits, for example the NumPy array
+        `hash` of an imagehash `ImageHash`. `bits` has 2 dimensions, the rows
+        and the columns, and the type `bool` or `uint8` with the values 0
+        and 1."""
+
+    def __array__(self, dtype: Any = None, copy: bool | None = None) -> Any:
+        """Returns the bits as a NumPy array with the shape `(rows, columns)`
+        and the type `bool`, the same array as `hash` of an imagehash
+        `ImageHash`. The array is a new array each time."""
+
     def __sub__(self, other: ImageHash | str) -> int: ...
     def __eq__(self, other: object) -> bool: ...
     def __hash__(self) -> int: ...
@@ -708,7 +738,7 @@ def hash_image(
     """Computes the perceptual hash of an image with the algorithm of
     imagehash, or several hashes with `hashes`.
 
-    The input is a `RawImage` or an encoded file.
+    The input is a `RawImage`, an array of pixels, or an encoded file.
     """
 @overload
 def hash_image(
@@ -1109,12 +1139,12 @@ def extract_palette(
 ) -> list[PaletteColor]:
     """Builds a palette from one image or from several images.
 
-    Each input is a `RawImage` or an encoded file; an object with the buffer
-    protocol is one encoded file, not a sequence. A `str` or `PathLike`
-    raises `TypeError` that suggests `Path(p).read_bytes()`. A file object
-    raises `TypeError` that suggests `f.read()` or `buf.getbuffer()`. A
-    buffer with `ndim >= 2` (for example a NumPy image) raises the decode
-    error with a hint to use `RawImage(width, height, array)`. `region` is `Rect(x, y, width, height)`;
+    Each input is a `RawImage`, an array of pixels, or an encoded file; an
+    object with the buffer protocol is one input, not a sequence. A buffer
+    with `ndim >= 2`, for example a NumPy image, is an array of pixels, as
+    `RawImage.from_array` reads it. A `str` or `PathLike` raises `TypeError`
+    that suggests `Path(p).read_bytes()`. A file object raises `TypeError`
+    that suggests `f.read()` or `buf.getbuffer()`. `region` is `Rect(x, y, width, height)`;
     for a Pillow box use `Rect(l, t, r - l, b - t)`. `Rect` takes integers;
     for fractions use `region_fraction`.
 
@@ -1328,6 +1358,10 @@ class IndexedImage:
     @property
     def quality(self) -> float | None:
         """The quality when `quantize` had `quality_min` or `quality_target`, otherwise None."""
+    def __array__(self, dtype: Any = None, copy: bool | None = None) -> Any:
+        """Returns the palette indices as a NumPy array with the shape
+        `(height, width)` and the type `uint8`. Without a copy, the array is
+        read-only and shares the memory of `data`."""
     def __reduce__(self) -> tuple[object, ...]:
         """Pickling and copying keep the pixels, the palette with its
         populations, and `quality`, so a result can come back from a process
@@ -1371,7 +1405,8 @@ def apply_palette(
     output: Literal["indexed"] | None = None,
 ) -> IndexedImage:
     """Maps each pixel of an image to a color of `palette`, and keeps the
-    order of `palette`. The input is a raw image or an encoded file.
+    order of `palette`. The input is a raw image, an array of pixels, or an
+    encoded file.
     `palette` has 1 or more colors, and 256 or fewer for "indexed" output and
     indexed PNG files. Returns an `IndexedImage`, a `RawImage` for "raw", or
     `bytes` for encode options; a PNG file is indexed in palette order unless
