@@ -15,6 +15,8 @@ fontoxide-misc = { workspace = true }
 fontoxide-encodings = { workspace = true }
 anyfiles = { workspace = true }
 brotli = { workspace = true }
+fontoxide-subset = { workspace = true }
+fontoxide-varlib = { workspace = true }
 fontoxide-ttlib = { workspace = true }
 
 [dev-dependencies]

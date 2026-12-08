@@ -85,7 +85,7 @@ impl Mapping {
             symbol,
         })
     }
-    fn id(&self, cp: u32) -> Option<u32> {
+    pub(super) fn id(&self, cp: u32) -> Option<u32> {
         self.nominal
             .get(&cp)
             .or_else(|| {

@@ -7,10 +7,12 @@ mod glyphs;
 mod layout;
 mod metadata;
 mod records;
+mod subset;
 mod woff2;
 pub use glyphs::CmapPolicy;
 pub use metadata::FontInfoOptions;
 pub use records::*;
+pub use subset::{AxisSetting, Missing, SubsetOptions};
 
 use std::{
     collections::BTreeSet,
@@ -79,7 +81,8 @@ impl From<fontoxide_ttlib::Error> for Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// The requested container for a conversion.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
     /// Standalone SFNT, or TTC for a whole collection.
     Sfnt,
