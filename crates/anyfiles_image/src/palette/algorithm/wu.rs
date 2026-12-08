@@ -102,26 +102,30 @@ impl Moments {
     ///
     /// Each moment uses the same operations in the same order as image-q.
     /// The cells are read once for all the moments.
+    #[inline(never)]
     fn volume_float(&self, c: &Cube) -> [f64; 6] {
-        let m = |a, r, g, b| self.cell(a, r, g, b);
-        let cells = [
-            m(c.a1, c.r1, c.g1, c.b1),
-            m(c.a1, c.r1, c.g0, c.b1),
-            m(c.a1, c.r0, c.g1, c.b1),
-            m(c.a1, c.r0, c.g0, c.b1),
-            m(c.a0, c.r1, c.g1, c.b1),
-            m(c.a0, c.r1, c.g0, c.b1),
-            m(c.a0, c.r0, c.g1, c.b1),
-            m(c.a0, c.r0, c.g0, c.b1),
-            m(c.a1, c.r1, c.g1, c.b0),
-            m(c.a0, c.r1, c.g1, c.b0),
-            m(c.a1, c.r1, c.g0, c.b0),
-            m(c.a0, c.r1, c.g0, c.b0),
-            m(c.a1, c.r0, c.g1, c.b0),
-            m(c.a0, c.r0, c.g1, c.b0),
-            m(c.a1, c.r0, c.g0, c.b0),
-            m(c.a0, c.r0, c.g0, c.b0),
+        let coords = [
+            (c.a1, c.r1, c.g1, c.b1),
+            (c.a1, c.r1, c.g0, c.b1),
+            (c.a1, c.r0, c.g1, c.b1),
+            (c.a1, c.r0, c.g0, c.b1),
+            (c.a0, c.r1, c.g1, c.b1),
+            (c.a0, c.r1, c.g0, c.b1),
+            (c.a0, c.r0, c.g1, c.b1),
+            (c.a0, c.r0, c.g0, c.b1),
+            (c.a1, c.r1, c.g1, c.b0),
+            (c.a0, c.r1, c.g1, c.b0),
+            (c.a1, c.r1, c.g0, c.b0),
+            (c.a0, c.r1, c.g0, c.b0),
+            (c.a1, c.r0, c.g1, c.b0),
+            (c.a0, c.r0, c.g1, c.b0),
+            (c.a1, c.r0, c.g0, c.b0),
+            (c.a0, c.r0, c.g0, c.b0),
         ];
+        let mut cells = [[0.0; 6]; 16];
+        for (slot, (a, r, g, b)) in cells.iter_mut().zip(coords) {
+            *slot = self.cell(a, r, g, b);
+        }
         std::array::from_fn(|k| {
             let v = |i: usize| cells[i][k];
             v(0) - v(1) - v(2) + v(3) - v(4) + v(5) + v(6)

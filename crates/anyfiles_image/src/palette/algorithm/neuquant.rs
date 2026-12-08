@@ -160,74 +160,64 @@ impl Network {
     /// `calculateNormalized(neuron, point) * multiplier`, truncated by
     /// `NeuQuant`.
     fn fill_distances(&mut self, point: &[f64; 4]) {
-        if self.float {
-            self.fill_distances_with::<true>(point);
-        } else {
-            self.fill_distances_with::<false>(point);
-        }
-    }
-
-    /// [`Self::fill_distances`] for `NeuQuantFloat` (`FLOAT`) or `NeuQuant`.
-    /// Only this hot loop has a copy for each; the rest of the network
-    /// checks `float` at run time.
-    fn fill_distances_with<const FLOAT: bool>(&mut self, point: &[f64; 4]) {
         let p = point.map(|v| v / 8.0);
         let max = self.max_distance;
         let [r, g, b, a] = &self.channels;
         let dist = &mut self.dist[..];
-        let terms = match self.distance {
-            ColorDistance::Euclidean => Some(([1.0; 4], true)),
-            ColorDistance::EuclideanBt709 => Some(([0.2126, 0.7152, 0.0722, 1.0], true)),
-            ColorDistance::EuclideanBt709NoAlpha => Some(([0.2126, 0.7152, 0.0722, 0.0], true)),
-            ColorDistance::Manhattan => Some(([1.0; 4], false)),
-            ColorDistance::ManhattanBt709 => Some(([0.2126, 0.7152, 0.0722, 1.0], false)),
-            ColorDistance::ManhattanNommyde => Some(([0.4984, 0.8625, 0.2979, 1.0], false)),
-            _ => None,
-        };
+        let terms = self.distance.linear_weights();
         match terms {
             // The same formulas as `ColorDistance::raw`, in loops that the
-            // compiler can vectorize. The value is from 0 to about 8200, so
-            // `floor_small` truncates as `| 0` does.
+            // compiler can vectorize.
             Some((k, true)) => {
-                for i in 0..dist
+                let len = dist
                     .len()
                     .min(r.len())
                     .min(g.len())
                     .min(b.len())
-                    .min(a.len())
-                {
+                    .min(a.len());
+                for i in 0..len {
                     let dr = p[0] - r[i] / 8.0;
                     let dg = p[1] - g[i] / 8.0;
                     let db = p[2] - b[i] / 8.0;
                     let da = p[3] - a[i] / 8.0;
                     let raw =
                         (k[0] * dr * dr + k[1] * dg * dg + k[2] * db * db + k[3] * da * da).sqrt();
-                    let v = raw / max * MULTIPLIER;
-                    dist[i] = if FLOAT { v } else { floor_small(v) };
+                    dist[i] = raw / max * MULTIPLIER;
                 }
             }
             Some((k, false)) => {
-                for i in 0..dist
+                let len = dist
                     .len()
                     .min(r.len())
                     .min(g.len())
                     .min(b.len())
-                    .min(a.len())
-                {
+                    .min(a.len());
+                for i in 0..len {
                     let dr = (p[0] - r[i] / 8.0).abs();
                     let dg = (p[1] - g[i] / 8.0).abs();
                     let db = (p[2] - b[i] / 8.0).abs();
                     let da = (p[3] - a[i] / 8.0).abs();
                     let raw = k[0] * dr + k[1] * dg + k[2] * db + k[3] * da;
-                    let v = raw / max * MULTIPLIER;
-                    dist[i] = if FLOAT { v } else { floor_small(v) };
+                    dist[i] = raw / max * MULTIPLIER;
                 }
             }
             None => {
                 for (i, out) in dist.iter_mut().enumerate() {
                     let n = [r[i], g[i], b[i], a[i]].map(|v| v / 8.0);
-                    let v = self.distance.raw(n, p) / max * MULTIPLIER;
-                    *out = if FLOAT { v } else { f64::from(to_int32(v)) };
+                    *out = self.distance.raw(n, p) / max * MULTIPLIER;
+                }
+            }
+        }
+        if !self.float {
+            if terms.is_some() {
+                // The value is from 0 to about 8200, so `floor_small` truncates
+                // as `| 0` does.
+                for d in dist {
+                    *d = floor_small(*d);
+                }
+            } else {
+                for d in dist {
+                    *d = f64::from(to_int32(*d));
                 }
             }
         }
