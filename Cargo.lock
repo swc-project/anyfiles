@@ -355,6 +355,7 @@ dependencies = [
  "anyfiles",
  "anyfiles_malloc",
  "anyfiles_napi",
+ "anyfiles_video",
  "napi",
  "napi-build",
  "napi-derive",
