@@ -10,6 +10,10 @@ import {
 
 const repository = 'https://github.com/swc-project/anyfiles'
 const siteOrigin = 'https://anyfiles.swc.rs'
+const ogImageOrigin =
+  process.env.CF_PAGES_BRANCH !== 'main' && process.env.CF_PAGES_URL
+    ? new URL(process.env.CF_PAGES_URL).origin
+    : siteOrigin
 const title = 'anyfiles'
 const description =
   'High-performance processing for the file formats of the web, written in Rust and published for Node.js and Python.'
@@ -31,7 +35,7 @@ export default defineConfig({
       'meta',
       {
         property: 'og:image',
-        content: `${siteOrigin}/${ogImagePath(route.routePath)}`,
+        content: `${ogImageOrigin}/${ogImagePath(route.routePath)}`,
       },
     ],
     ['meta', { property: 'og:image:width', content: String(OG_IMAGE_WIDTH) }],
