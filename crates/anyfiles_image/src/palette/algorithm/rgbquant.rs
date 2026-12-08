@@ -11,8 +11,7 @@
 //! also its numeric place), and the stable sort by count keeps that order
 //! for equal counts.
 
-use std::collections::{HashMap, HashSet};
-
+use super::exact::KeyMap;
 use super::imageq_sort::{HUE_GROUPS, finish, hue_group, pack, rgb2hsl, unpack};
 use super::{BuildInput, RgbQuantHistogram};
 use crate::error::ImageError;
@@ -138,7 +137,7 @@ struct Grid {
     /// not split.
     size: [u32; 4],
     /// The index range in `indices` of each cell.
-    cells: HashMap<u64, (usize, usize)>,
+    cells: KeyMap<u64, (usize, usize)>,
     /// The indices of the used colors, sorted by cell.
     indices: Vec<usize>,
 }
@@ -183,7 +182,7 @@ impl Grid {
             .map(|(i, p)| (Self::key(Self::cell(&size, p)), i))
             .collect();
         keyed.sort_unstable();
-        let mut cells = HashMap::new();
+        let mut cells = KeyMap::default();
         let mut start = 0;
         for end in 1..=keyed.len() {
             if end == keyed.len() || keyed[end].0 != keyed[start].0 {
@@ -299,7 +298,7 @@ impl HueStatistics {
         self.cols[group].push(i32);
     }
 
-    fn inject_into_dictionary(&self, histogram: &mut HashMap<u32, u64>) {
+    fn inject_into_dictionary(&self, histogram: &mut KeyMap<u32, u64>) {
         for (num, cols) in self.num.iter().zip(&self.cols) {
             if *num <= self.min_cols {
                 for &col in cols {
@@ -314,11 +313,11 @@ impl HueStatistics {
     /// color is added unless it was injected before, even when the array
     /// has it as a string.
     fn inject_into_array(&self, array: &mut Vec<u32>) {
-        let mut injected = HashSet::new();
+        let mut injected: KeyMap<u32, ()> = KeyMap::default();
         for (num, cols) in self.num.iter().zip(&self.cols) {
             if *num <= self.min_cols {
                 for &col in cols {
-                    if injected.insert(col) {
+                    if injected.insert(col, ()).is_none() {
                         array.push(col);
                     }
                 }
@@ -331,7 +330,7 @@ impl HueStatistics {
 struct ColorHistogram {
     method: RgbQuantHistogram,
     hue_stats: HueStatistics,
-    histogram: HashMap<u32, u64>,
+    histogram: KeyMap<u32, u64>,
     init_colors: usize,
 }
 
@@ -342,7 +341,7 @@ impl ColorHistogram {
         Self {
             method,
             hue_stats: HueStatistics::new(min_hue_cols),
-            histogram: HashMap::new(),
+            histogram: KeyMap::default(),
             init_colors: min_hue_cols as usize,
         }
     }
@@ -367,7 +366,7 @@ impl ColorHistogram {
         let width = image.width;
         let height = image.height;
         let area = f64::from(BOX_SIZE * BOX_SIZE);
-        let mut local: HashMap<u32, u64> = HashMap::new();
+        let mut local: KeyMap<u32, u64> = KeyMap::default();
         for (x, y, w, h) in boxes(width, height) {
             let mut effc = ((f64::from(w) * f64::from(h)) / area).round() * BOX_PIXELS;
             if effc < 2.0 {

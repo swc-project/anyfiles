@@ -1,6 +1,7 @@
 //! The functions of the palette API: presets, `extract_palette`,
 //! `extract_swatches`, `apply_palette`, and `quantize`.
 
+use super::algorithm::exact::{KeyMap, rgba_key};
 use super::algorithm::{self, BuildInput, MmcqColorSpace, MmcqVariant, PaletteAlgorithm, pillow};
 use super::color::{Color, PaletteColor};
 use super::distance::ColorDistance;
@@ -1214,10 +1215,10 @@ fn check_quality(quality: &QualityOptions) -> Result<(), ImageError> {
 /// the order of first appearance. Returns `None` when there are more than
 /// `limit`.
 fn distinct_colors(pixels: &[Color], fixed: &[Color], limit: usize) -> Option<Vec<Color>> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: KeyMap<u32, ()> = KeyMap::default();
     let mut colors = Vec::new();
     for pixel in pixels {
-        if fixed.contains(pixel) || !seen.insert(*pixel) {
+        if fixed.contains(pixel) || seen.insert(rgba_key(*pixel), ()).is_some() {
             continue;
         }
         colors.push(*pixel);

@@ -13,7 +13,7 @@
 //! same, and the cost is about linear.
 
 use super::BuildInput;
-use super::exact::{Distinct, KeyMap};
+use super::exact::{Distinct, KeyMap, pixels_of};
 use crate::error::ImageError;
 use crate::palette::color::PaletteColor;
 
@@ -144,8 +144,7 @@ pub(crate) fn build(
     input: &BuildInput<'_>,
     tolerance: f64,
 ) -> Result<Vec<PaletteColor>, ImageError> {
-    let pixels = input.images.iter().flat_map(|image| image.pixels.iter());
-    let distinct = Distinct::rgb(pixels, false);
+    let distinct = Distinct::rgb(&pixels_of(input.images), false);
     let mut colors: Vec<PaletteColor> = distinct
         .colors
         .iter()
@@ -429,12 +428,13 @@ mod tests {
         let images = [image("P1")];
         for tolerance in [1e-12, 0.5, 3.0, 12.0, 100.0, 1e9] {
             let result = run(&images, u32::MAX, tolerance);
-            let mut colors: Vec<PaletteColor> = Distinct::rgb(images[0].pixels.iter(), false)
-                .colors
-                .iter()
-                .zip(Distinct::rgb(images[0].pixels.iter(), false).counts)
-                .map(|(&c, n)| PaletteColor::new(c, n))
-                .collect();
+            let mut colors: Vec<PaletteColor> =
+                Distinct::rgb(&[images[0].pixels.as_slice()], false)
+                    .colors
+                    .iter()
+                    .zip(Distinct::rgb(&[images[0].pixels.as_slice()], false).counts)
+                    .map(|(&c, n)| PaletteColor::new(c, n))
+                    .collect();
             colors.sort_by_key(|a| std::cmp::Reverse(a.population));
             let linear = linear_table();
             let labs: Vec<_> = colors

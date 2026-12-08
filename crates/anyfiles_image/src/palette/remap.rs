@@ -5,9 +5,7 @@
 
 //! Maps pixels to the colors of a palette, with or without dithering.
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
-
+use super::algorithm::exact::KeyMap;
 use super::color::Color;
 use super::distance::{ColorDistance, Lab, lab_of, to_int32};
 use super::fdlibm;
@@ -266,26 +264,6 @@ fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError>
     Ok(())
 }
 
-/// A hasher for the `u32` keys of the cache: a multiplication and a fold.
-#[derive(Default)]
-struct KeyHasher(u64);
-
-impl Hasher for KeyHasher {
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> 32)
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u32(u32::from(*byte) ^ (self.0 as u32));
-        }
-    }
-
-    fn write_u32(&mut self, value: u32) {
-        self.0 = u64::from(value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    }
-}
-
 /// Finds the nearest palette color, as image-q `Palette.getNearestColor`,
 /// with a cache by the exact RGBA value. image-q caches by the same key.
 struct Searcher {
@@ -295,7 +273,7 @@ struct Searcher {
     labs: Vec<Lab>,
     /// The chromas of `labs`.
     chromas: Vec<f64>,
-    cache: HashMap<u32, u32, BuildHasherDefault<KeyHasher>>,
+    cache: KeyMap<u32, u32>,
     /// The index that the last call of `nearest` returned.
     last: usize,
 }
@@ -314,7 +292,7 @@ impl Searcher {
             colors,
             labs,
             chromas,
-            cache: HashMap::default(),
+            cache: KeyMap::default(),
             last: 0,
         }
     }

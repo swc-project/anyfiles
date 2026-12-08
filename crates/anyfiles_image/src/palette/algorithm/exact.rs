@@ -3,8 +3,10 @@
 
 //! The exact colors, as Pillow `getcolors`, sorted by count.
 //!
-//! The module also holds the fast map of color keys that the Pillow,
-//! extcolors, and exact algorithms share.
+//! The module also holds the fast map of color keys that the other palette
+//! code shares. The `u32` keys of [`KeyMap`] also share one copy of the hash
+//! map code, so prefer `KeyMap<u32, u32>`, `KeyMap<u32, u64>`, and
+//! `KeyMap<u32, ()>` to other maps.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -12,6 +14,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use super::BuildInput;
 use crate::error::ImageError;
 use crate::palette::color::{Color, PaletteColor};
+use crate::palette::sample::Sample;
 
 /// A fast hasher for integer keys. The keys are colors that the caller
 /// packs into integers, so a multiply and a fold give enough spread.
@@ -64,41 +67,45 @@ pub(crate) struct Distinct {
 }
 
 impl Distinct {
-    /// Counts the distinct colors of `pixels`. `key` gives the identity of a
-    /// pixel, and `color` the color that represents it. With `keep_index`,
+    /// Counts the distinct colors of the pixels of `images`, one image after
+    /// the other. With `alpha`, a color is r, g, b, and a; otherwise r, g,
+    /// and b, and each color has alpha 255. With `keep_index`,
     /// [`Self::of_pixel`] holds the index of each pixel.
-    pub(crate) fn count<'a>(
-        pixels: impl Iterator<Item = &'a Color>,
-        key: impl Fn(Color) -> u32,
-        color: impl Fn(Color) -> Color,
-        keep_index: bool,
-    ) -> Self {
+    ///
+    /// The function is not generic, so each caller shares one copy of the
+    /// loop and of the hash map code.
+    #[inline(never)]
+    pub(crate) fn count(images: &[&[Color]], alpha: bool, keep_index: bool) -> Self {
+        // `rgb_key` is `rgba_key` without the alpha byte.
+        let shift = if alpha { 0 } else { 8 };
         let mut map: KeyMap<u32, u32> = KeyMap::default();
         let mut colors = Vec::new();
         let mut counts: Vec<u64> = Vec::new();
         let mut of_pixel = Vec::new();
         // The index of the previous pixel. Runs of equal pixels skip the map.
         let mut last: Option<(u32, u32)> = None;
-        for &pixel in pixels {
-            let k = key(pixel);
-            let index = match last {
-                Some((last_key, index)) if last_key == k => index,
-                _ => {
-                    let next = u32::try_from(colors.len()).unwrap_or(u32::MAX);
-                    let index = *map.entry(k).or_insert(next);
-                    if index == next {
-                        colors.push(color(pixel));
-                        counts.push(0);
+        for image in images {
+            for &pixel in *image {
+                let k = rgba_key(pixel) >> shift;
+                let index = match last {
+                    Some((last_key, index)) if last_key == k => index,
+                    _ => {
+                        let next = u32::try_from(colors.len()).unwrap_or(u32::MAX);
+                        let index = *map.entry(k).or_insert(next);
+                        if index == next {
+                            colors.push(if alpha { pixel } else { pixel.opaque() });
+                            counts.push(0);
+                        }
+                        last = Some((k, index));
+                        index
                     }
-                    last = Some((k, index));
-                    index
+                };
+                if let Some(count) = counts.get_mut(index as usize) {
+                    *count += 1;
                 }
-            };
-            if let Some(count) = counts.get_mut(index as usize) {
-                *count += 1;
-            }
-            if keep_index {
-                of_pixel.push(index);
+                if keep_index {
+                    of_pixel.push(index);
+                }
             }
         }
         Self {
@@ -108,11 +115,16 @@ impl Distinct {
         }
     }
 
-    /// Counts the distinct r, g, and b values of `pixels`. Each color has
-    /// alpha 255.
-    pub(crate) fn rgb<'a>(pixels: impl Iterator<Item = &'a Color>, keep_index: bool) -> Self {
-        Self::count(pixels, rgb_key, Color::opaque, keep_index)
+    /// Counts the distinct r, g, and b values of the pixels of `images`.
+    /// Each color has alpha 255.
+    pub(crate) fn rgb(images: &[&[Color]], keep_index: bool) -> Self {
+        Self::count(images, false, keep_index)
     }
+}
+
+/// Returns the pixels of each sample.
+pub(crate) fn pixels_of(images: &[Sample]) -> Vec<&[Color]> {
+    images.iter().map(|image| image.pixels.as_slice()).collect()
 }
 
 /// Builds the palette: the distinct colors of the samples of every image
@@ -120,12 +132,7 @@ impl Distinct {
 /// first-seen order. With alpha, the colors are r, g, b, and a; otherwise
 /// r, g, and b with alpha 255. Returns at most `input.colors` colors.
 pub(crate) fn build(input: &BuildInput<'_>) -> Result<Vec<PaletteColor>, ImageError> {
-    let pixels = input.images.iter().flat_map(|image| image.pixels.iter());
-    let distinct = if input.alpha {
-        Distinct::count(pixels, rgba_key, |color| color, false)
-    } else {
-        Distinct::rgb(pixels, false)
-    };
+    let distinct = Distinct::count(&pixels_of(input.images), input.alpha, false);
     let mut colors: Vec<PaletteColor> = distinct
         .colors
         .iter()
