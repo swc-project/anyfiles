@@ -27,6 +27,7 @@ mod dovi;
 mod h264;
 mod hevc;
 mod mpeg12;
+mod mpeg12_color;
 mod mpeg4;
 mod nal;
 pub(crate) mod sei;
@@ -66,6 +67,8 @@ pub(crate) struct VideoState {
     pub(crate) hevc: Option<Box<hevc::Context>>,
     /// The state of the VVC parser.
     pub(crate) vvc: Option<Box<vvc::Context>>,
+    /// The state of the MPEG-1/2 video parser.
+    pub(crate) mpeg12: mpeg12::Mpeg12State,
 }
 
 /// Calls the function `$f` of the module of the codec of `$stream`, or
