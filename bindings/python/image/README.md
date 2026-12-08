@@ -75,15 +75,15 @@ give the full results and the conditions.
 
 | Task                                           | Other package                      | anyfiles-image |
 | ---------------------------------------------- | ---------------------------------- | -------------- |
-| Compare two decoded images, with a diff image  | pixelmatch-py: 1619 ms             | 3.0 ms         |
-| Decode two PNG files, compare, encode the diff | pixelmatch-py and Pillow: 1645 ms  | 16.9 ms        |
-| SSIM of two decoded RGBA images                | scikit-image (on the luma): 165 ms | 4.7 ms         |
-| Decode a PNG file to RGBA                      | Pillow: 15.6 ms                    | 5.5 ms         |
-| phash of a PNG file, with the decode           | imagehash and Pillow: 46.9 ms      | 16.5 ms        |
+| Compare two decoded images, with a diff image  | pixelmatch-py: 1630 ms             | 0.74 ms        |
+| Decode two PNG files, compare, encode the diff | pixelmatch-py and Pillow: 1638 ms  | 12.4 ms        |
+| SSIM of two decoded RGBA images                | scikit-image (on the luma): 163 ms | 2.9 ms         |
+| Decode a PNG file to RGBA                      | Pillow: 10.2 ms                    | 2.6 ms         |
+| phash of a PNG file, with the decode           | imagehash and Pillow: 47.0 ms      | 15.2 ms        |
 
 `compare_images` and `ssim` use all CPU cores. With one thread, the first
-comparison takes 4.4 ms and the SSIM takes 30.4 ms. With a JPEG file, `phash`
-takes 8.0 ms, and imagehash with Pillow takes 11.9 ms.
+comparison takes 2.6 ms and the SSIM takes 16.6 ms. With a JPEG file, `phash`
+takes 7.9 ms, and imagehash with Pillow takes 11.9 ms.
 
 ## Documentation
 

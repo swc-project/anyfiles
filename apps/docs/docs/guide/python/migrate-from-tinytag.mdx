@@ -10,7 +10,7 @@ duration of audio files in pure Python. `read_audio_info_file` of
   depth, the bitrate, the tags, and the pictures. It does not decode the
   audio.
 - It releases the GIL while it reads, so threads read files in parallel. In
-  the [measurement below](#performance), 4 threads read 7.5 to 10 times more
+  the [measurement below](#performance), 4 threads read 7 to 11 times more
   files per second than 4 threads of tinytag.
 - It reads only the byte ranges that it needs, for example the headers and
   the tags.
@@ -166,7 +166,7 @@ every file, except the file with keyed MP4 metadata.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Python 3.12, `anyfiles-audio` 0.2.2, tinytag 2.3.2, and
+threads) with Python 3.12, `anyfiles-audio` 0.2.4, tinytag 2.3.2, and
 mutagen 1.48.1. The inputs were the 22 sample files of
 [Differences in the results](#differences-in-the-results), from 1 KB to
 600 KB, in the page cache. Each value is the median of five runs of the mean
@@ -185,31 +185,31 @@ in the repository.
     {
       label: 'One thread, without pictures',
       bars: [
-        { label: 'TinyTag.get', value: 70.6, digits: 1 },
-        { label: 'read_audio_info_file, pictures="none"', value: 17.0, digits: 1, highlight: true },
+        { label: 'TinyTag.get', value: 74.9, digits: 1 },
+        { label: 'read_audio_info_file, pictures="none"', value: 12.2, digits: 1, highlight: true },
       ],
     },
     {
       label: 'One thread, with picture data',
       bars: [
-        { label: 'TinyTag.get, image=True', value: 88.5, digits: 1 },
-        { label: 'mutagen.File', value: 287.0, digits: 1 },
-        { label: 'read_audio_info_file, pictures="data"', value: 36.8, digits: 1, highlight: true },
+        { label: 'TinyTag.get, image=True', value: 93.6, digits: 1 },
+        { label: 'mutagen.File', value: 290.3, digits: 1 },
+        { label: 'read_audio_info_file, pictures="data"', value: 31.7, digits: 1, highlight: true },
       ],
     },
     {
       label: '4 threads, without pictures',
       bars: [
-        { label: 'TinyTag.get', value: 109.6, digits: 1 },
-        { label: 'read_audio_info_file, pictures="none"', value: 11.3, digits: 1, highlight: true },
+        { label: 'TinyTag.get', value: 105.3, digits: 1 },
+        { label: 'read_audio_info_file, pictures="none"', value: 9.7, digits: 1, highlight: true },
       ],
     },
     {
       label: '4 threads, with picture data',
       bars: [
-        { label: 'TinyTag.get, image=True', value: 135.7, digits: 1 },
-        { label: 'mutagen.File', value: 401.4, digits: 1 },
-        { label: 'read_audio_info_file, pictures="data"', value: 18.0, digits: 1, highlight: true },
+        { label: 'TinyTag.get, image=True', value: 134.9, digits: 1 },
+        { label: 'mutagen.File', value: 403.3, digits: 1 },
+        { label: 'read_audio_info_file, pictures="data"', value: 19.0, digits: 1, highlight: true },
       ],
     },
   ]}
@@ -218,8 +218,8 @@ in the repository.
 tinytag holds the GIL. With 4 threads, it took more time for each file than
 with one thread.
 
-With the default `pictures="info"`, the mean time was 20.4 µs with one
-thread and 11.6 µs with 4 threads. With `"info"`, the function does not read
+With the default `pictures="info"`, the mean time was 15.3 µs with one
+thread and 9.8 µs with 4 threads. With `"info"`, the function does not read
 the picture data.
 
 These numbers are from small sample files. Measure with your own files.

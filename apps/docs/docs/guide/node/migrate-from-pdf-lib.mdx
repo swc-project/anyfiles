@@ -18,7 +18,7 @@ functions of `@swc/anyfiles-pdf` do the same work in native code:
   1.17.1 cannot decrypt a file.
 - The asynchronous functions run on the libuv thread pool, so they do not
   block the event loop.
-- In the [measurement below](#performance), each operation took 3 to 7
+- In the [measurement below](#performance), each operation took 3 to 9
   times less time than with pdf-lib.
 
 See the [PDF API reference](../../api/pdf) for the full API. If you use
@@ -645,7 +645,7 @@ index of the input that caused the error.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F) with
-Node.js 24.22, `@swc/anyfiles-pdf` 0.2.2, and pdf-lib 1.17.1. The inputs
+Node.js 24.22, `@swc/anyfiles-pdf` 0.2.4, and pdf-lib 1.17.1. The inputs
 were the book *Pro Git* (501 pages, 18 MB, with 123 outline items) and a
 paper with 14 pages (1 MB), as buffers in memory. The pdf-lib code is the
 code of this guide. The calls of `@swc/anyfiles-pdf` used the synchronous
@@ -661,36 +661,36 @@ in the repository.
     {
       label: 'Read the page count and the page sizes of the book',
       bars: [
-        { label: 'pdf-lib', value: 61.0 },
-        { label: 'readPdfInfo', value: 8.7, highlight: true },
+        { label: 'pdf-lib', value: 60.5 },
+        { label: 'readPdfInfo', value: 7.4, highlight: true },
       ],
     },
     {
       label: 'Merge the book and the paper',
       bars: [
-        { label: 'pdf-lib', value: 194.9 },
-        { label: 'mergePdfs', value: 59.5, highlight: true },
+        { label: 'pdf-lib', value: 191.0 },
+        { label: 'mergePdfs', value: 53.3, highlight: true },
       ],
     },
     {
       label: 'Copy the first 10 pages of the book to a new file',
       bars: [
-        { label: 'pdf-lib', value: 64.6 },
-        { label: 'selectPages', value: 11.2, highlight: true },
+        { label: 'pdf-lib', value: 65.0 },
+        { label: 'selectPages', value: 9.9, highlight: true },
       ],
     },
     {
       label: 'Split the paper into 14 files',
       bars: [
-        { label: 'pdf-lib', value: 54.5 },
-        { label: 'splitPdf', value: 7.7, highlight: true },
+        { label: 'pdf-lib', value: 54.2 },
+        { label: 'splitPdf', value: 6.2, highlight: true },
       ],
     },
     {
       label: 'Rotate all pages of the book by 90 degrees',
       bars: [
-        { label: 'pdf-lib', value: 132.3 },
-        { label: 'rotatePages', value: 43.1, highlight: true },
+        { label: 'pdf-lib', value: 133.8 },
+        { label: 'rotatePages', value: 39.5, highlight: true },
       ],
     },
   ]}
@@ -699,7 +699,7 @@ in the repository.
 The output of `mergePdfs` had the 123 outline items of the book. The output
 of pdf-lib had no outline. `selectPages` keeps the document-level data of
 the input. `mergePdfs([{ data, pages: { end: 10 } }])` makes a new
-document, as pdf-lib does. It took 11.5 ms.
+document, as pdf-lib does. It took 9.9 ms.
 
 The functions use one thread for each call. The asynchronous forms run on
 the libuv thread pool, so several calls can run at the same time. pdf-lib

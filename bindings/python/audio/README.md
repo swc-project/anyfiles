@@ -52,10 +52,10 @@ gives the full conditions.
 
 | Task                              | tinytag  | mutagen  | anyfiles-audio |
 | --------------------------------- | -------- | -------- | -------------- |
-| One thread, without pictures      | 70.6 µs  |          | 17.0 µs        |
-| One thread, with the picture data | 88.5 µs  | 287.0 µs | 36.8 µs        |
-| 4 threads, without pictures       | 109.6 µs |          | 11.3 µs        |
-| 4 threads, with the picture data  | 135.7 µs | 401.4 µs | 18.0 µs        |
+| One thread, without pictures      | 74.9 µs  |          | 12.2 µs        |
+| One thread, with the picture data | 93.6 µs  | 290.3 µs | 31.7 µs        |
+| 4 threads, without pictures       | 105.3 µs |          | 9.7 µs         |
+| 4 threads, with the picture data  | 134.9 µs | 403.3 µs | 19.0 µs        |
 
 ## Documentation
 
