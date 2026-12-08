@@ -14,7 +14,32 @@ from ._native import (
     supported_formats,
 )
 
+from ._reader import (
+    ArchiveEntry,
+    ArchiveError,
+    ArchiveFormat,
+    ArchiveLimits,
+    ArchivePath,
+    ArchiveReader,
+    ArchiveSource,
+    EntryKey,
+    EntryKind,
+    RangeSource,
+    open_archive,
+)
+
 __all__ = [
+    "ArchiveEntry",
+    "ArchiveError",
+    "ArchiveFormat",
+    "ArchiveLimits",
+    "ArchivePath",
+    "ArchiveReader",
+    "ArchiveSource",
+    "EntryKey",
+    "EntryKind",
+    "RangeSource",
+    "open_archive",
     "DetectedFormat",
     "detect",
     "detect_file",

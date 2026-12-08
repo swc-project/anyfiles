@@ -20,3 +20,7 @@ module.exports.detectFileSync = fileFunctionSync(binding.detectFileSync, binding
 module.exports.detectPrefixLenSync = binding.detectPrefixLenSync
 module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, binding.detectSync)
 module.exports.supportedFormats = binding.supportedFormats
+
+const { openArchive, openArchiveSync } = require('./reader.js')
+module.exports.openArchive = openArchive
+module.exports.openArchiveSync = openArchiveSync

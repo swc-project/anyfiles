@@ -2,6 +2,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod adapter;
 mod encoding;
 mod reader;
 mod tar_index;
@@ -13,16 +14,20 @@ pub use writer::{ArchiveWriter, Comment, CreateOptions, WriteEntry};
 use std::io;
 
 pub use encoding::TextEncoding;
+/// A thread-safe source of positional reads for a binding or file adapter.
+pub use rawzip::ReaderAt;
 pub use reader::{Archive, MemberReader, Source};
 
 /// A container format the processing functions can open and create.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Format {
     /// A ZIP archive.
     Zip,
     /// A tar archive.
     Tar,
     /// A gzip-compressed tar archive.
+    #[serde(rename = "tar.gz")]
     TarGz,
 }
 
@@ -51,15 +56,19 @@ impl Format {
 }
 
 /// Resource limits for a single operation, in bytes except for the entry count.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Limits {
     /// Maximum number of members including duplicates and directories.
     pub max_entries: u64,
     /// Maximum encoded archive size.
+    #[serde(deserialize_with = "adapter::read_size")]
     pub max_input_bytes: u64,
     /// Maximum uncompressed size of one member.
+    #[serde(deserialize_with = "adapter::read_size")]
     pub max_entry_bytes: u64,
     /// Maximum aggregate uncompressed size.
+    #[serde(deserialize_with = "adapter::read_size")]
     pub max_total_bytes: u64,
 }
 
@@ -119,7 +128,8 @@ impl Default for OpenOptions {
 }
 
 /// Type of an archive member.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// Ordinary file.
     File,
@@ -147,11 +157,12 @@ impl Kind {
 }
 
 /// ZIP-specific metadata stored in the central directory.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ZipMetadata {
     /// Compression method number, including unknown methods.
     pub method: u16,
     /// Size of the compressed data.
+    #[serde(serialize_with = "adapter::string_size")]
     pub compressed_size: u64,
     /// CRC of the original bytes.
     pub crc32: u32,
@@ -166,13 +177,14 @@ pub struct ZipMetadata {
 }
 
 /// Metadata of a single member in archive order.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     /// Name as stored, after decoding.
     pub name: String,
     /// Member type.
     pub kind: Kind,
     /// Logical size in bytes.
+    #[serde(serialize_with = "adapter::string_size")]
     pub size: u64,
     /// Unix permission bits when present.
     pub mode: Option<u32>,
@@ -242,3 +254,26 @@ impl From<rawzip::Error> for Error {
 
 /// Result of an archive operation.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Configure private temporary storage on hosts where WASI has no default temporary path.
+#[cfg(target_os = "wasi")]
+pub fn set_scratch_directory(path: &std::path::Path) -> Result<()> {
+    if !path.is_absolute() {
+        return Err(Error::invalid("scratch directory must be absolute"));
+    }
+    let _ = SCRATCH_DIRECTORY.set(path.to_owned());
+    Ok(())
+}
+
+#[cfg(target_os = "wasi")]
+static SCRATCH_DIRECTORY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "wasi")]
+fn scratch_directory() -> io::Result<&'static std::path::PathBuf> {
+    SCRATCH_DIRECTORY.get().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "WASI temporary directory is not configured",
+        )
+    })
+}

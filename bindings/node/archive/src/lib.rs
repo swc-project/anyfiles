@@ -2,6 +2,9 @@
 
 #![deny(clippy::all)]
 
+pub mod positioned;
+pub mod processing;
+
 use std::io;
 
 use anyfiles::archive::ArchiveFormat;

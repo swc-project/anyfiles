@@ -14,10 +14,11 @@ doctest = false
 test = false
 
 [dependencies]
+anyfiles_archive = { workspace = true }
 anyfiles = { workspace = true }
 anyfiles_malloc = { workspace = true }
 anyfiles_napi = { workspace = true }
-napi = { workspace = true }
+napi = { workspace = true, features = ["napi6"] }
 napi-derive = { workspace = true }
 
 [build-dependencies]

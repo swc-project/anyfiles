@@ -7,8 +7,7 @@ RAR. A ZIP-based office document, for example a DOCX file, is not a ZIP
 archive for this package. Use
 [`anyfiles-office`](https://pypi.org/project/anyfiles-office/) to identify it.
 
-Today the package only identifies formats. More archive processing will come
-later.
+Use `open_archive` to list and read ZIP, tar, and tar.gz members.
 
 ## Install
 
