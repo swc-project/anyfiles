@@ -24,6 +24,34 @@ options as `PngEncodeOptions(...)`, PNG decode options as
 `DecodeOptions(...)`, not as dictionaries. To migrate from pixelmatch-py,
 read [Migrate from pixelmatch-py](../python/migrate-from-pixelmatch-py).
 
+## Before you migrate
+
+`@swc/anyfiles-image` does not do all of the tasks of pngjs and pixelmatch.
+Keep them for these tasks:
+
+- **Browsers.** pixelmatch runs in browsers. `@swc/anyfiles-image` is a
+  package for Node.js.
+- **Streams.** The stream API of pngjs (`parse`, `pack`, and the events),
+  `bitblt`, and `adjustGamma` have no replacement.
+- **16-bit output.** `skipRescale` of `PNG.sync.read` and `bitDepth: 16` of
+  `PNG.sync.write` have no replacement.
+- **Input that is not RGBA.** `inputColorType` and `inputHasAlpha` of
+  `PNG.sync.write` have no replacement.
+- **Metadata on write.** pngjs writes the `gAMA` chunk of `png.gamma`.
+  `encode` writes no metadata.
+- **Other options of pngjs.** `deflateChunkSize`, `deflateFactory`, the
+  `fill` option of `new PNG()`, and `png.palette` have no replacement.
+- **The command line.** The `pixelmatch` command-line tool has no
+  replacement.
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-image
+```
+
+`@swc/anyfiles-image` requires Node.js 18 or later.
+
 ## Compare two PNG files
 
 With pngjs and pixelmatch:
@@ -116,20 +144,6 @@ pixelmatch draws only the pixels that differ when `diffMask` is set, and
 keeps the other bytes of the output buffer. `diffImage` is transparent at
 these pixels, so a program that fills the output first, for example with a
 copy of the first image, must draw the diff image over that copy itself.
-
-These features of pngjs have no replacement:
-
-- The stream API (`parse`, `pack`, and the events), `bitblt`, and
-  `adjustGamma`.
-- 16-bit output: `skipRescale` of `PNG.sync.read` and `bitDepth: 16` of
-  `PNG.sync.write`.
-- Input that is not RGBA: `inputColorType` and `inputHasAlpha` of
-  `PNG.sync.write`.
-- Metadata on write: pngjs writes the `gAMA` chunk of `png.gamma`. `encode`
-  writes no metadata.
-- `deflateChunkSize`, `deflateFactory`, the `fill` option of `new PNG()`,
-  and `png.palette`.
-- The `pixelmatch` command-line tool.
 
 `png.depth` maps to `info.bitDepth`, and `png.colorType` (a number) maps to
 `info.colorType` (a name, for example `'rgba'`).

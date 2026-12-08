@@ -33,6 +33,24 @@ See [`ssim`](../../api/image#ssim) in the image API reference for the full
 API. To migrate from ssim.js in Node.js, read
 [Migrate from ssim.js](../node/migrate-from-ssim-js).
 
+## Before you migrate
+
+`ssim` does not do all of the tasks of `structural_similarity`. Keep
+scikit-image for these tasks:
+
+- **Other settings.** The window, the covariance, the data range, `K1`, and
+  `K2` of `ssim` are fixed. See [Settings](#settings).
+- **The gradient.** `gradient=True` has no replacement.
+- **The SSIM of each color channel.** `ssim` calculates the SSIM of the
+  luma. `channel_axis` has no replacement. See
+  [Color and alpha](#color-and-alpha).
+- **Samples that are not 8-bit.** `ssim` accepts only 8-bit samples. See
+  [Compare NumPy arrays](#compare-numpy-arrays).
+
+`ssim` decodes only PNG and JPEG files. It does not accept a NumPy array
+directly. For arrays and for other formats, see
+[Compare NumPy arrays](#compare-numpy-arrays).
+
 Install the package:
 
 ```sh
