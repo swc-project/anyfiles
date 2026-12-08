@@ -172,4 +172,4 @@ function streamFunction(prefixLen, detect) {
   }
 }
 
-module.exports = { fileFunction, fileFunctionSync, streamFunction, toPath }
+module.exports = { chunkReader, fileFunction, fileFunctionSync, streamFunction, toPath }
