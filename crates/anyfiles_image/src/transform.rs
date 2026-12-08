@@ -468,48 +468,73 @@ pub fn crop(image: RawImageRef<'_>, rect: Rect) -> Result<RawImage, ImageError> 
 pub fn alpha_bounds(image: RawImageRef<'_>, min_alpha: u8) -> Option<Rect> {
     let PixelFormat::Rgba8 = image.pixel_format();
     let width = image.width() as usize;
-    let rows: Vec<&[[u8; 4]]> = image
-        .data()
-        .as_chunks::<4>()
-        .0
-        .chunks_exact(width)
-        .collect();
-    dispatch!(Level::new(), simd => alpha_bounds_with(simd, &rows, min_alpha))
+    let height = image.height() as usize;
+    let pixels = image.data().as_chunks::<4>().0;
+    dispatch!(Level::new(), simd => alpha_bounds_with(simd, pixels, width, height, min_alpha))
 }
 
 /// The code of [`alpha_bounds`]. `dispatch!` compiles it for each SIMD level
 /// of the CPU.
+///
+/// Each of [`last_alpha`] and [`first_alpha`] appears once in the body so
+/// every SIMD level compiles only one copy of each vectorized scanner.
 #[inline(always)]
-fn alpha_bounds_with<S: Simd>(_simd: S, rows: &[&[[u8; 4]]], min_alpha: u8) -> Option<Rect> {
-    let top = rows
-        .iter()
-        .position(|row| first_alpha(row, min_alpha).is_some())?;
-    let bottom = rows
-        .iter()
-        .rposition(|row| first_alpha(row, min_alpha).is_some())?;
-    let mut left = first_alpha(rows[top], min_alpha)?;
-    let mut right = last_alpha(rows[top], min_alpha)?;
-    // The other rows can only move the edges outward, so check only the
-    // pixels outside the current edges.
-    for row in &rows[top + 1..=bottom] {
-        if let Some(x) = first_alpha(&row[..left], min_alpha) {
-            left = x;
-        }
-        if let Some(x) = last_alpha(&row[right + 1..], min_alpha) {
-            right += 1 + x;
+fn alpha_bounds_with<S: Simd>(
+    _simd: S,
+    pixels: &[[u8; 4]],
+    width: usize,
+    height: usize,
+    min_alpha: u8,
+) -> Option<Rect> {
+    // Pass 1 (bottom-up): find the bottom row and tighten the exclusive right
+    // edge. Before `bottom` is found, `right == 0`, so `&row[right..]` scans
+    // the full row.
+    let mut bottom = None;
+    let mut right = 0usize;
+    for y in (0..height).rev() {
+        let row = &pixels[y * width..(y + 1) * width];
+        if let Some(dx) = last_alpha(&row[right..], min_alpha) {
+            if bottom.is_none() {
+                bottom = Some(y);
+            }
+            right += dx + 1;
+            if right == width {
+                break;
+            }
         }
     }
+    let bottom = bottom?;
+
+    // Pass 2 (top-down through `bottom`): find the top row and tighten the
+    // left edge. Every matching pixel has `x < right`, so starting at
+    // `left = right` covers all matching pixels on the top row.
+    let mut top = None;
+    let mut left = right;
+    for y in 0..=bottom {
+        let row = &pixels[y * width..(y + 1) * width];
+        if let Some(x) = first_alpha(&row[..left], min_alpha) {
+            if top.is_none() {
+                top = Some(y);
+            }
+            left = x;
+            if left == 0 {
+                break;
+            }
+        }
+    }
+    let top = top?;
+
     Some(Rect {
         x: left as u32,
         y: top as u32,
-        width: (right - left + 1) as u32,
+        width: (right - left) as u32,
         height: (bottom - top + 1) as u32,
     })
 }
 
 /// The number of pixels that [`first_alpha`] and [`last_alpha`] check in one
-/// step.
-const ALPHA_BLOCK: usize = 32;
+/// step (64 bytes: one cache line, one AVX-512 vector, two AVX2 vectors).
+const ALPHA_BLOCK: usize = 16;
 
 /// Returns the largest alpha of `pixels`. The loop has no early exit, so the
 /// compiler vectorizes it.
