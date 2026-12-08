@@ -245,8 +245,15 @@ Git LFS stores binary sample files, for example test fixtures.
     manifest version consistency. CI runs this check on every pull request.
 - CI (`.github/workflows/CI.yml`) runs the Rust checks on Linux, the Node.js
   and Python tests on Linux, macOS, and Windows, the Node.js WebAssembly
-  tests on Linux, the docs build, and the changeset check. The `CI Done` job
-  fails when any of these jobs does not succeed.
+  tests on Linux, the docs build, and the changeset check. For a pull
+  request, the `Changes` job runs `.github/scripts/ci-changes.mjs`, which
+  uses `cargo mono changed` to select the jobs and packages that the change
+  affects. The other jobs skip the packages that the change does not affect.
+  A push to `main` tests everything. When you add a file that more than one
+  package reads, for example a shared lock file or configuration file, add
+  it to the script. The `CI Done` job fails when the `Changes` job does not
+  succeed, or when a job fails or is cancelled. A skipped job does not fail
+  it.
 - The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the Rust
   benchmarks on CodSpeed for each push to `main` and for each pull request
   that changes Rust code. CodSpeed comments on the pull request with the
