@@ -257,13 +257,16 @@ pub(crate) fn read_decode_header(
     data: &[u8],
     options: &DecodeOptions,
 ) -> Result<ImageInfo, ImageError> {
-    select_format(data, options.formats.as_deref(), Operation::Decode)?;
-    let info = read_info(
-        data,
-        &ReadInfoOptions {
-            formats: options.formats.clone(),
-        },
-    )?;
+    let format = select_format(data, options.formats.as_deref(), Operation::Decode)?;
+    let info = match format {
+        ImageFormat::Png => crate::png::read_header(data, options.png.check_crc),
+        _ => read_info(
+            data,
+            &ReadInfoOptions {
+                formats: options.formats.clone(),
+            },
+        ),
+    }?;
     if u64::from(info.width) * u64::from(info.height) > options.max_pixels {
         return Err(ImageError::Limit {
             format: info.format,
