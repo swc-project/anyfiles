@@ -315,99 +315,124 @@ fn dwt_rows_8_inner(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn zeros_alloc_error(len: usize) -> ImageError {
+    ImageError::invalid_image(format!(
+        "cannot allocate {} bytes for the wavelet transform of whash",
+        len.saturating_mul(size_of::<f64>())
+    ))
+}
+
 /// Makes a vector of `len` zeros. Returns an error, and does not abort, when
 /// the memory is not available. An array of `whash` at the image scale 4096
 /// has 128 MiB.
 pub(crate) fn zeros(len: usize) -> Result<Vec<f64>, ImageError> {
     let mut data = Vec::new();
-    data.try_reserve_exact(len).map_err(|_| {
-        ImageError::invalid_image(format!(
-            "cannot allocate {} bytes for the wavelet transform of whash",
-            len.saturating_mul(size_of::<f64>())
-        ))
-    })?;
+    data.try_reserve_exact(len)
+        .map_err(|_| zeros_alloc_error(len))?;
     data.resize(len, 0.0);
     Ok(data)
 }
 
-/// `dwt_axis`: one filter of the decomposition along an axis (0: the
-/// columns, 1: the rows).
-fn dwt_axis(array: &Array2, filter: &[f64], axis: usize) -> Result<Array2, ImageError> {
-    let level = Level::new();
-    if axis == 1 {
-        let out_cols = (array.columns + filter.len() - 1) / 2;
-        let mut data = zeros(array.rows * out_cols)?;
-        if let Ok(w) = <[f64; 2]>::try_from(filter) {
-            if array.columns.is_multiple_of(2) {
-                dispatch!(level, simd => dwt_rows_2_even(simd, &array.data, w, &mut data));
-            } else {
-                dwt_rows_2_odd(&array.data, array.columns, out_cols, w, &mut data);
-            }
-        } else {
-            let plan = Plan::downsample(array.columns, filter);
-            let inner_end = array.columns / 2;
-            if let Ok(w) = <[f64; 8]>::try_from(filter)
-                && inner_end > 3
-            {
-                dwt_rows_8_inner(&array.data, array.columns, out_cols, w, &mut data);
-                for (input, output) in array
-                    .data
-                    .chunks_exact(array.columns)
-                    .zip(data.chunks_exact_mut(out_cols))
-                {
-                    plan.apply_range(input, output, 0..3);
-                    plan.apply_range(input, output, inner_end..out_cols);
-                }
-            } else {
-                for (input, output) in array
-                    .data
-                    .chunks_exact(array.columns)
-                    .zip(data.chunks_exact_mut(out_cols))
-                {
-                    plan.apply_range(input, output, 0..out_cols);
-                }
-            }
-        }
-        Ok(Array2 {
-            rows: array.rows,
-            columns: out_cols,
-            data,
-        })
+/// Applies a 2-tap downsampling filter along rows (`axis == 1`).
+fn dwt_rows_2(array: &Array2, w: [f64; 2]) -> Result<Array2, ImageError> {
+    let out_cols = array.columns.div_ceil(2);
+    let mut data = zeros(array.rows * out_cols)?;
+    if array.columns.is_multiple_of(2) {
+        dispatch!(Level::new(), simd => dwt_rows_2_even(simd, &array.data, w, &mut data));
     } else {
-        let out_rows = (array.rows + filter.len() - 1) / 2;
-        let mut data = zeros(out_rows * array.columns)?;
-        if let Ok(w) = <[f64; 2]>::try_from(filter) {
-            let pairs = array.rows / 2;
-            let (pair_out, tail_out) = data.split_at_mut(pairs * array.columns);
-            dispatch!(level, simd => dwt_cols_2_pairs(
-                simd,
-                &array.data,
-                array.columns,
-                w,
-                pair_out,
-            ));
-            if !tail_out.is_empty() {
-                let last =
-                    &array.data[(array.rows - 1) * array.columns..array.rows * array.columns];
-                for (out, &a) in tail_out.iter_mut().zip(last) {
-                    *out = (0.0 + w[0] * a) + w[1] * a;
-                }
-            }
-        } else {
-            let plan = Plan::downsample(array.rows, filter);
-            dispatch!(level, simd => plan.apply_columns(
-                simd,
-                &array.data,
-                array.columns,
-                &mut data,
-            ));
-        }
-        Ok(Array2 {
-            rows: out_rows,
-            columns: array.columns,
-            data,
-        })
+        dwt_rows_2_odd(&array.data, array.columns, out_cols, w, &mut data);
     }
+    Ok(Array2 {
+        rows: array.rows,
+        columns: out_cols,
+        data,
+    })
+}
+
+/// Applies a 2-tap downsampling filter along columns (`axis == 0`).
+fn dwt_cols_2(array: &Array2, w: [f64; 2]) -> Result<Array2, ImageError> {
+    let out_rows = array.rows.div_ceil(2);
+    let mut data = zeros(out_rows * array.columns)?;
+    let pairs = array.rows / 2;
+    let (pair_out, tail_out) = data.split_at_mut(pairs * array.columns);
+    dispatch!(Level::new(), simd => dwt_cols_2_pairs(
+        simd,
+        &array.data,
+        array.columns,
+        w,
+        pair_out,
+    ));
+    if !tail_out.is_empty() {
+        let last = &array.data[(array.rows - 1) * array.columns..array.rows * array.columns];
+        for (out, &a) in tail_out.iter_mut().zip(last) {
+            *out = (0.0 + w[0] * a) + w[1] * a;
+        }
+    }
+    Ok(Array2 {
+        rows: out_rows,
+        columns: array.columns,
+        data,
+    })
+}
+
+/// One filter of the decomposition along the rows (`axis == 1`).
+fn dwt_rows(array: &Array2, filter: &[f64]) -> Result<Array2, ImageError> {
+    if let Ok(w) = <[f64; 2]>::try_from(filter) {
+        return dwt_rows_2(array, w);
+    }
+    let out_cols = (array.columns + filter.len() - 1) / 2;
+    let mut data = zeros(array.rows * out_cols)?;
+    let plan = Plan::downsample(array.columns, filter);
+    let inner_end = array.columns / 2;
+    if let Ok(w) = <[f64; 8]>::try_from(filter)
+        && inner_end > 3
+    {
+        dwt_rows_8_inner(&array.data, array.columns, out_cols, w, &mut data);
+        for (input, output) in array
+            .data
+            .chunks_exact(array.columns)
+            .zip(data.chunks_exact_mut(out_cols))
+        {
+            plan.apply_range(input, output, 0..3);
+            plan.apply_range(input, output, inner_end..out_cols);
+        }
+    } else {
+        for (input, output) in array
+            .data
+            .chunks_exact(array.columns)
+            .zip(data.chunks_exact_mut(out_cols))
+        {
+            plan.apply_range(input, output, 0..out_cols);
+        }
+    }
+    Ok(Array2 {
+        rows: array.rows,
+        columns: out_cols,
+        data,
+    })
+}
+
+/// One filter of the decomposition along the columns (`axis == 0`).
+fn dwt_cols(array: &Array2, filter: &[f64]) -> Result<Array2, ImageError> {
+    if let Ok(w) = <[f64; 2]>::try_from(filter) {
+        return dwt_cols_2(array, w);
+    }
+    let out_rows = (array.rows + filter.len() - 1) / 2;
+    let mut data = zeros(out_rows * array.columns)?;
+    let plan = Plan::downsample(array.rows, filter);
+    dispatch!(Level::new(), simd => plan.apply_columns(
+        simd,
+        &array.data,
+        array.columns,
+        &mut data,
+    ));
+    Ok(Array2 {
+        rows: out_rows,
+        columns: array.columns,
+        data,
+    })
 }
 
 /// `idwt_axis` of the Haar wavelet: the sum of the reconstructions of `lo`
@@ -479,7 +504,7 @@ pub(crate) fn approximation(
     let lo = wavelet.dec_lo();
     let mut a = data;
     for _ in 0..level {
-        a = dwt_axis(&dwt_axis(&a, lo, 0)?, lo, 1)?;
+        a = dwt_rows(&dwt_cols(&a, lo)?, lo)?;
     }
     Ok(a)
 }
@@ -498,13 +523,13 @@ pub(crate) fn remove_haar_ll(data: Array2, level: u32) -> Result<Array2, ImageEr
     let mut a = data;
     let mut details = Vec::with_capacity(level as usize);
     for _ in 0..level {
-        let lo0 = dwt_axis(&a, &HAAR_LO, 0)?;
-        let hi0 = dwt_axis(&a, &HAAR_DEC_HI, 0)?;
-        let aa = dwt_axis(&lo0, &HAAR_LO, 1)?;
+        let lo0 = dwt_cols_2(&a, HAAR_LO)?;
+        let hi0 = dwt_cols_2(&a, HAAR_DEC_HI)?;
+        let aa = dwt_rows_2(&lo0, HAAR_LO)?;
         details.push(Details {
-            ad: dwt_axis(&lo0, &HAAR_DEC_HI, 1)?,
-            da: dwt_axis(&hi0, &HAAR_LO, 1)?,
-            dd: dwt_axis(&hi0, &HAAR_DEC_HI, 1)?,
+            ad: dwt_rows_2(&lo0, HAAR_DEC_HI)?,
+            da: dwt_rows_2(&hi0, HAAR_LO)?,
+            dd: dwt_rows_2(&hi0, HAAR_DEC_HI)?,
         });
         a = aa;
     }
@@ -669,8 +694,8 @@ mod tests {
                     columns: 1,
                     data: input.clone(),
                 };
-                let row_dwt = dwt_axis(&row_arr, filter, 1).unwrap();
-                let col_dwt = dwt_axis(&col_arr, filter, 0).unwrap();
+                let row_dwt = dwt_rows(&row_arr, filter).unwrap();
+                let col_dwt = dwt_cols(&col_arr, filter).unwrap();
                 for (a, b) in expected
                     .iter()
                     .zip(&line)

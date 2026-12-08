@@ -573,7 +573,7 @@ impl<'a> Images<'a> {
     }
 
     fn hash(&mut self, plan: &Plan, algorithm: HashAlgorithm) -> Result<ImageHash, ImageError> {
-        Ok(match *plan {
+        let (rows, columns, bits) = match *plan {
             Plan::Average { hash_size } => {
                 let n = hash_size as usize;
                 let pixels = &self.resized(n, n).data;
@@ -583,7 +583,7 @@ impl<'a> Images<'a> {
                 // mean cannot round to an integer that it is not, so the
                 // comparison in integers gives the same bits.
                 let bits: Vec<bool> = pixels.iter().map(|&p| u64::from(p) * count > sum).collect();
-                ImageHash::from_bits(algorithm, n, n, &bits)
+                (n, n, bits)
             }
             Plan::Difference {
                 hash_size,
@@ -602,7 +602,7 @@ impl<'a> Images<'a> {
                         })
                         .collect()
                 };
-                ImageHash::from_bits(algorithm, n, n, &bits)
+                (n, n, bits)
             }
             Plan::Perceptual {
                 hash_size,
@@ -616,7 +616,7 @@ impl<'a> Images<'a> {
                 } else {
                     perceptual(pixels, size, n)
                 };
-                ImageHash::from_bits(algorithm, n, n, &bits)
+                (n, n, bits)
             }
             Plan::Wavelet {
                 hash_size,
@@ -631,12 +631,11 @@ impl<'a> Images<'a> {
                         let natural = 1u32 << (31 - shorter.leading_zeros());
                         let scale = natural.max(hash_size);
                         if scale > MAX_HASH_IMAGE_SIZE {
-                            return Err(ImageError::invalid_argument(format!(
-                                "the image scale of whash for this {}x{} image is {scale}, \
-                                 which is more than {MAX_HASH_IMAGE_SIZE}; set the image scale",
+                            return Err(whash_scale_error(
                                 self.image.width(),
-                                self.image.height()
-                            )));
+                                self.image.height(),
+                                scale,
+                            ));
                         }
                         scale
                     }
@@ -657,7 +656,7 @@ impl<'a> Images<'a> {
                 let low = wavelet::approximation(data, wavelet, ll_max_level - level)?;
                 let median = numpy::median(&low.data);
                 let bits: Vec<bool> = low.data.iter().map(|&value| value > median).collect();
-                ImageHash::from_bits(algorithm, low.rows, low.columns, &bits)
+                (low.rows, low.columns, bits)
             }
             Plan::Color { bin_bits } => {
                 if self.color.is_none() {
@@ -666,10 +665,20 @@ impl<'a> Images<'a> {
                     self.color = Some(counts);
                 }
                 let bits = self.color.as_ref().expect("counted above").bits(bin_bits);
-                ImageHash::from_bits(algorithm, 14, bin_bits as usize, &bits)
+                (14, bin_bits as usize, bits)
             }
-        })
+        };
+        Ok(ImageHash::from_bits(algorithm, rows, columns, &bits))
     }
+}
+
+#[cold]
+#[inline(never)]
+fn whash_scale_error(width: u32, height: u32, scale: u32) -> ImageError {
+    ImageError::invalid_argument(format!(
+        "the image scale of whash for this {width}x{height} image is {scale}, \
+         which is more than {MAX_HASH_IMAGE_SIZE}; set the image scale"
+    ))
 }
 
 /// `phash`: `scipy.fftpack.dct` along the columns, then along the rows, and
@@ -864,13 +873,15 @@ impl ColorCounts {
         let max_value = 1u64 << bin_bits;
         let scaled = |fraction: f64| ((fraction * max_value as f64) as u64).min(max_value - 1);
         let c = self.colors.max(1);
-        let mut values = vec![
-            scaled(self.black as f64 / pixels),
-            scaled(self.gray as f64 / pixels),
-        ];
-        for count in self.faint.iter().chain(&self.bright) {
+        let mut values = [0u64; 14];
+        values[0] = scaled(self.black as f64 / pixels);
+        values[1] = scaled(self.gray as f64 / pixels);
+        for (slot, count) in values[2..]
+            .iter_mut()
+            .zip(self.faint.iter().chain(&self.bright))
+        {
             let value = ((count * max_value) as f64 / c as f64) as u64;
-            values.push(value.min(max_value - 1));
+            *slot = value.min(max_value - 1);
         }
         let mut bits = Vec::with_capacity(14 * bin_bits as usize);
         for value in values {
