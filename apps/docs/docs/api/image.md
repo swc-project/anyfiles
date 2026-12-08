@@ -786,7 +786,9 @@ takes the same [decode options](#decode-options).
 
 The function reads the leading bytes of the file first. When the format is
 not recognized, has no decoder, or is not in `formats`, the function fails
-with `ERR_UNSUPPORTED_FORMAT` and does not read the rest of the file.
+with `ERR_UNSUPPORTED_FORMAT` and does not read the rest of the file. Then it
+reads the headers. When the image has more pixels than `maxPixels`, the
+function fails with `ERR_IMAGE_LIMIT` and does not read the rest of the file.
 Otherwise, it reads the whole file into native memory and decodes it. In
 Node.js, the file does not go through a `Buffer`, and the asynchronous form
 reads and decodes the file on the libuv thread pool.

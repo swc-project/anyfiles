@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
@@ -238,6 +238,13 @@ test('detectFile reports a directory', { skip: process.platform === 'win32' }, a
   assert.throws(() => detectFileSync(dir), { code: 'EISDIR' })
 })
 
+test('detectFile reports a loop of symbolic links', { skip: process.platform === 'win32' }, async () => {
+  const loop = join(dir, 'loop')
+  symlinkSync(loop, loop)
+  await assert.rejects(detectFile(loop), { code: 'ELOOP', path: loop })
+  assert.throws(() => detectFileSync(loop), { code: 'ELOOP', path: loop })
+})
+
 // Gives `data` in chunks of `size` bytes, and counts the chunks that it gave.
 function chunked(data, size) {
   const counter = { chunks: 0 }
@@ -331,6 +338,20 @@ test('detectStream releases the lock of a ReadableStream', async () => {
   })
   await assert.rejects(detectStream(bad), { code: 'ERR_INVALID_ARG_TYPE' })
   assert.equal(bad.locked, false)
+})
+
+test('detectStream keeps the bytes of a Buffer that the input reuses', async () => {
+  // `Buffer#slice` gives a view of the same memory, not a copy.
+  async function* reused() {
+    const buffer = Buffer.alloc(2)
+    buffer.write('AB')
+    yield buffer
+    buffer.write('CD')
+    yield buffer
+  }
+  const { result, stream } = await detectStream(reused())
+  assert.equal(result, null)
+  assert.deepEqual(await readAll(stream), Buffer.from('ABCD'))
 })
 
 test('detectStream accepts a ReadableStream and rejects bad input', async () => {

@@ -55,6 +55,7 @@ version = "0.2.4"
 dependencies = [
  "anyfiles_malloc",
  "codspeed-divan-compat",
+ "libc",
 ]
 
 [[package]]

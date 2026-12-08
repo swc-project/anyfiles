@@ -173,4 +173,40 @@ mod tests {
         );
         assert!(source.end() <= 64, "{}", source.end());
     }
+
+    #[test]
+    fn decode_source_checks_the_pixel_limit_before_the_whole_read() {
+        let image = RawImage::new(3, 2, PixelFormat::Rgba8, vec![7; 24]).unwrap();
+        for options in [
+            EncodeOptions::Png(png::PngEncodeOptions::default()),
+            EncodeOptions::Jpeg(jpeg::JpegEncodeOptions::default()),
+        ] {
+            let data = encode(image.as_ref(), &options).unwrap();
+            // The bytes of the file, and zeros to 64 MiB.
+            let mut source = CountingSource::new(ZeroPadded {
+                prefix: data.clone(),
+                len: 64 << 20,
+            });
+            let limited = DecodeOptions {
+                max_pixels: 5,
+                ..DecodeOptions::default()
+            };
+            let result = decode_source(&mut source, &limited).unwrap();
+            assert_eq!(result, decode(&data, &limited));
+            assert!(
+                matches!(result, Err(ImageError::Limit { max_pixels: 5, .. })),
+                "{result:?}"
+            );
+            assert!(source.end() <= data.len() as u64, "{}", source.end());
+
+            // An image in the limit gives the result of `decode`.
+            let in_limit = DecodeOptions {
+                max_pixels: 6,
+                ..DecodeOptions::default()
+            };
+            let result = decode_source(&mut data.as_slice(), &in_limit).unwrap();
+            assert_eq!(result, decode(&data, &in_limit));
+            assert!(result.is_ok());
+        }
+    }
 }

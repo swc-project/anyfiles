@@ -135,14 +135,17 @@ impl RawImage {
     }
 
     /// Makes an image with all bytes set to zero (transparent black for
-    /// `Rgba8`).
+    /// `Rgba8`). Returns an error, and does not abort, when the memory is not
+    /// available.
     pub fn zeroed(width: u32, height: u32, pixel_format: PixelFormat) -> Result<Self, ImageError> {
         let len = data_len(width, height, pixel_format)?;
+        let mut data = alloc_data(width, height, pixel_format)?;
+        data.resize(len, 0);
         Ok(Self {
             width,
             height,
             pixel_format,
-            data: vec![0; len],
+            data,
         })
     }
 
@@ -278,6 +281,25 @@ mod tests {
         ));
         assert!(matches!(
             RawImage::zeroed(MAX_DIMENSION + 1, 1, PixelFormat::Rgba8),
+            Err(ImageError::InvalidImage { .. })
+        ));
+    }
+
+    #[test]
+    fn makes_zeroed_images() {
+        let image = RawImage::zeroed(3, 2, PixelFormat::Rgba8).unwrap();
+        assert_eq!(
+            image.dimensions(),
+            Dimensions {
+                width: 3,
+                height: 2
+            }
+        );
+        assert_eq!(image.data(), &[0; 24]);
+        // The memory cannot be allocated: the size is larger than
+        // `isize::MAX` bytes.
+        assert!(matches!(
+            RawImage::zeroed(MAX_DIMENSION, MAX_DIMENSION, PixelFormat::Rgba8),
             Err(ImageError::InvalidImage { .. })
         ));
     }
