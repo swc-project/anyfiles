@@ -472,8 +472,14 @@ export function getRemoteTags(root, remote = 'origin') {
   return tags
 }
 
-export function findLatestReleaseCommit(root, maxCommits = 50) {
-  const output = runGit(root, ['log', '-n', String(maxCommits), '--first-parent', '--format=%H%x1f%B%x1e'])
+export function findLatestReleaseCommit(root) {
+  const output = runGit(root, [
+    'log',
+    '--first-parent',
+    '--extended-regexp',
+    `--grep=^${RELEASE_TAG_TRAILER}:[[:space:]]*[a-z][a-z0-9-]*@v[0-9]+\\.[0-9]+\\.[0-9]+[[:space:]]*$`,
+    '--format=%H%x1f%B%x1e',
+  ])
   for (const record of output.split('\x1e')) {
     const trimmed = record.trim()
     if (!trimmed) {
@@ -513,7 +519,7 @@ export function verifyReleaseCommitVersions(root, sha, releaseTags, components) 
   }
 }
 
-export function planPublish(root = DEFAULT_ROOT, { dryRun = false, remote = 'origin', maxCommits = 50 } = {}) {
+export function planPublish(root = DEFAULT_ROOT, { dryRun = false, remote = 'origin' } = {}) {
   const components = discoverComponents(root)
 
   if (dryRun) {
@@ -544,7 +550,7 @@ export function planPublish(root = DEFAULT_ROOT, { dryRun = false, remote = 'ori
     }
   }
 
-  const releaseCommit = findLatestReleaseCommit(root, maxCommits)
+  const releaseCommit = findLatestReleaseCommit(root)
   if (!releaseCommit) {
     return {
       publish: false,
@@ -628,8 +634,8 @@ export function planPublish(root = DEFAULT_ROOT, { dryRun = false, remote = 'ori
   }
 }
 
-export function checkNoPendingUntaggedRelease(root, remote = 'origin', maxCommits = 50) {
-  const releaseCommit = findLatestReleaseCommit(root, maxCommits)
+export function checkNoPendingUntaggedRelease(root, remote = 'origin') {
+  const releaseCommit = findLatestReleaseCommit(root)
   if (!releaseCommit) {
     return
   }

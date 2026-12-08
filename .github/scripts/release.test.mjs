@@ -295,6 +295,43 @@ describe('planPublish and tag lifecycle', () => {
     }
   })
 
+  it('finds a pending release commit beyond 50 newer first-parent commits', () => {
+    const root = createFixtureWorkspace()
+    let bareOrigin
+    try {
+      bareOrigin = initGitWithOrigin(root)
+
+      writeFixtureFile(root, '.changeset/audio-fix.md', '---\naudio: patch\n---\n\nFix audio.\n')
+      git(root, ['add', '-A'])
+      git(root, ['commit', '-m', 'fix(audio): parser'])
+
+      const relPlan = planRelease(root)
+      applyRelease(root, relPlan)
+      git(root, ['add', '-A'])
+      git(root, ['commit', '-m', formatCommitMessage(relPlan.releases)])
+      const releaseSha = git(root, ['rev-parse', 'HEAD'])
+
+      for (let i = 1; i <= 55; i++) {
+        git(root, ['commit', '--allow-empty', '-m', `chore: follow-up commit ${i}`])
+      }
+      git(root, ['push', 'origin', 'main'])
+
+      assert.throws(() => checkNoPendingUntaggedRelease(root), /still has untagged releases \(audio@v0\.2\.5\)/)
+
+      const pubPlan = planPublish(root)
+      assert.equal(pubPlan.publish, true)
+      assert.equal(pubPlan.releaseSha, releaseSha)
+      assert.deepEqual(pubPlan.nodeBindings, ['audio'])
+      assert.deepEqual(pubPlan.pythonBindings, ['audio'])
+      assert.deepEqual(pubPlan.tags, ['audio@v0.2.5'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+      if (bareOrigin) {
+        rmSync(bareOrigin, { recursive: true, force: true })
+      }
+    }
+  })
+
   it('discovers all repository components cleanly', () => {
     const components = discoverComponents()
     assert.deepEqual(
