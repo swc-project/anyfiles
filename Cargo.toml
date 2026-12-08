@@ -30,6 +30,7 @@ version = "0.2.4"
 [workspace.dependencies]
 anyfiles = { path = "crates/anyfiles" }
 anyfiles_audio = { path = "crates/anyfiles_audio" }
+anyfiles_font = { path = "crates/anyfiles_font" }
 anyfiles_image = { path = "crates/anyfiles_image" }
 anyfiles_malloc = { path = "crates/anyfiles_malloc" }
 anyfiles_napi = { path = "crates/anyfiles_napi" }
@@ -41,6 +42,7 @@ crc32fast = "1.5.6"
 # layer runs them as normal Divan benchmarks.
 divan = { package = "codspeed-divan-compat", version = "6.1.0" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
 read-fonts = "0.47.0"
 fontoxide-misc = "0.2.0"
 fontoxide-encodings = "0.2.0"

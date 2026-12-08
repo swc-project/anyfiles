@@ -1,0 +1,37 @@
+from pathlib import Path
+
+import pytest
+import anyfiles_font as font
+
+FIXTURE = Path(__file__).resolve().parents[4] / "crates/anyfiles_font/tests/fixtures/web.ttf"
+
+
+def test_subset_from_snapshot():
+    source = bytearray(FIXTURE.read_bytes())
+    file = font.open_font(memoryview(source))
+    source[:] = bytes(len(source))
+    face, = font.list_font_faces(file)
+    assert face.postscript_name == "AnyfilesTest-Regular"
+    info = font.read_font_info(file, face=face.postscript_name)
+    assert info.created == 3800000000
+    assert info.num_glyphs == 3
+    with pytest.raises(AttributeError):
+        info.num_glyphs = 2
+    glyphs = font.read_font_glyphs(file, text="한한?")
+    assert tuple(g.id for g in glyphs) == (2, 2, None)
+    result = font.subset_font(file, text="한", format="woff2")
+    assert isinstance(result, bytes)
+    assert font.read_font_coverage(result).ranges == ((0xD55C, 0xD55C),)
+    assert font.convert_font(FIXTURE, format="woff")[:4] == b"wOFF"
+
+
+def test_error_types():
+    with pytest.raises(font.FontParseError):
+        font.read_font_info(b"")
+    with pytest.raises(font.FontFaceError):
+        font.read_font_info(FIXTURE, face=1)
+    with pytest.raises(ValueError):
+        font.subset_font(FIXTURE, text="A", features=["bad"])
+    with pytest.raises(FileNotFoundError) as exc:
+        font.open_font(FIXTURE.with_suffix(".missing"))
+    assert exc.value.filename == str(FIXTURE.with_suffix(".missing"))

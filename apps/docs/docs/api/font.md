@@ -1,6 +1,6 @@
 # Font
 
-The font family identifies font formats from the leading bytes of a file.
+Inspect, convert, and subset fonts for web delivery, or identify a format from its leading bytes.
 
 | Language | Package              | Module               |
 | -------- | -------------------- | -------------------- |
@@ -233,3 +233,108 @@ import anyfiles_font
 anyfiles_font.supported_formats()
 # => ['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot']
 ```
+
+## Web font processing
+
+Use these operations with TrueType, OpenType, TTC, WOFF, and WOFF2 files.
+EOT supports format detection. Each processing operation accepts a local
+path, bytes, or a snapshot created by the package. Node.js also accepts file
+URLs. A snapshot holds the original bytes and can serve multiple requests
+after the source file or buffer changes.
+
+| Operation | Node.js | Python |
+| --- | --- | --- |
+| Open a snapshot | `openFont` | `open_font` |
+| List faces in collection order | `listFontFaces` | `list_font_faces` |
+| Read names, metrics, axes, palettes and layout | `readFontInfo` | `read_font_info` |
+| Read inclusive Unicode ranges and variation sequences | `readFontCoverage` | `read_font_coverage` |
+| Look up nominal glyph IDs, names and advances | `readFontGlyphs` | `read_font_glyphs` |
+| Repackage a font or extract a collection member | `convertFont` | `convert_font` |
+| Build a standalone subset | `subsetFont` | `subset_font` |
+
+Each Node.js operation returns a promise. Append `Sync` to run it on the
+calling thread. Python runs the native font operation with the GIL released.
+Conversion and subsetting return a Node.js `Buffer` or Python `bytes`.
+
+### Node.js
+
+```js
+import { writeFile } from 'node:fs/promises'
+import {
+  openFont, listFontFaces, readFontInfo, readFontCoverage, readFontGlyphs,
+  convertFont, subsetFont,
+} from '@swc/anyfiles-font'
+
+const font = await openFont('NotoSansCJK.ttc')
+const faces = await listFontFaces(font, { language: 'ko' })
+const face = faces.find(f => f.postscriptName === 'NotoSansCJKkr-Regular')?.index
+if (face === undefined) throw new Error('Korean face missing')
+const info = await readFontInfo(font, { face, language: 'ko' })
+const coverage = await readFontCoverage(font, { face })
+const glyphs = await readFontGlyphs(font, { face, text: '한글' })
+await writeFile('full.otf', await convertFont(font, { face, format: 'sfnt' }))
+await writeFile('subset.woff2', await subsetFont(font, { face, text: '한글', format: 'woff2' }))
+```
+
+### Python
+
+```python
+from pathlib import Path
+import anyfiles_font as fonts
+
+font = fonts.open_font("NotoSansCJK.ttc")
+faces = fonts.list_font_faces(font, language="ko")
+face = next(f.index for f in faces if f.postscript_name == "NotoSansCJKkr-Regular")
+info = fonts.read_font_info(font, face=face, language="ko")
+coverage = fonts.read_font_coverage(font, face=face)
+glyphs = fonts.read_font_glyphs(font, face=face, text="한글")
+Path("full.otf").write_bytes(fonts.convert_font(font, face=face, format="sfnt"))
+Path("subset.woff2").write_bytes(fonts.subset_font(font, face=face, text="한글", format="woff2"))
+```
+
+### Face and character selection
+
+Metadata, coverage, glyph reads and subsets default to face zero. Select a face
+by its zero-based index or exact PostScript name. Conversion preserves a whole
+collection when you omit the face. Use `sfnt` or `woff2` to package all faces.
+Choose a face for WOFF1. SFNT output preserves the outline format.
+
+Use `language` for display names. Raw name records retain their platform,
+encoding, language and name IDs. Metrics and glyph advances use design units.
+Use `includePalettes` (`include_palettes`) to read packed RGBA colors and labels.
+Use `featureScript` and `featureLanguage` (`feature_script` and `feature_language`)
+to select the layout feature summary.
+
+Coverage uses the preferred Unicode cmap by default. Use `cmap="harfbuzz"` for
+Windows symbol mappings or `"legacy"` for a Macintosh fallback. Glyph queries
+with text return one result per scalar in input order. Set `resolveVariations`
+(`resolve_variations`) to resolve a base and selector together. Omit text to
+enumerate the original glyphs, including unmapped ones.
+
+### Subset options
+
+Supply text, inclusive Unicode ranges, original glyph IDs, or glyph names.
+Multiple selectors take their union. Select all glyphs with `allGlyphs`
+(`all_glyphs`) for instancing. An explicit empty selector produces the minimal
+subset. Missing characters are ignored by default. Unknown glyph IDs and names
+raise an error. Use `missingUnicode` and `missingGlyph` (`missing_unicode` and
+`missing_glyph`) to set either policy to `ignore` or `error`.
+
+The output defaults to the source wrapper. Set `format` to `sfnt`, `woff`, or
+`woff2` to choose another. Use `features` and `scripts` to restrict the layout
+tables. An empty list removes all features or scripts. Use `axes` to pin an
+axis to a number or restrict its range with `min`, `default`, and `max`.
+Coordinates clamp to the source axis bounds. Pin every axis to emit a static font.
+
+The retention options cover glyph IDs, glyph names, hinting, the missing glyph's
+outline, layout closure, Unicode mirroring, variation sequences and naming
+records. Use `dropTables` (`drop_tables`) to explicitly discard an optional
+table that the subsetter cannot remap.
+
+### Errors
+
+Node.js rejects an asynchronous call or throws from its synchronous form.
+Font errors have the codes `ERR_FONT_PARSE`, `ERR_FONT_FACE`,
+`ERR_FONT_UNSUPPORTED`, and `ERR_FONT_LIMIT`. Python exposes
+`FontParseError`, `FontFaceError`, `UnsupportedFontError`, and `FontLimitError`
+under the common `FontError` base. File errors include the source path.

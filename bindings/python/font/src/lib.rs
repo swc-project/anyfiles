@@ -1,5 +1,7 @@
 //! Python binding for the font family of `anyfiles`.
 
+mod processing;
+
 use std::io;
 use std::path::PathBuf;
 
@@ -168,6 +170,7 @@ fn read_prefix(f: &Bound<'_, PyAny>, prefix_len: impl Fn(&[u8]) -> usize) -> PyR
 
 #[pymodule(name = "_native")]
 fn anyfiles_font_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    processing::register(m)?;
     m.add_class::<DetectedFormat>()?;
     m.add_function(wrap_pyfunction!(detect, m)?)?;
     m.add_function(wrap_pyfunction!(detect_file, m)?)?;
