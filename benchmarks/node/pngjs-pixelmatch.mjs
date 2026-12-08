@@ -15,6 +15,10 @@ const FILE_B = PNG.sync.write(PNG.sync.read(readInput('screenshot-b.png')))
 const A = PNG.sync.read(FILE_A)
 const B = PNG.sync.read(FILE_B)
 const { width, height } = A
+// encodeSync 0.2.3 reads the result of PNG.sync.read as an indexed image,
+// because it has `palette: false`. Give it a plain raw image. See
+// https://github.com/swc-project/anyfiles-issues/issues/5.
+const RAW_A = { width, height, data: A.data }
 
 const ANYFILES = {
   'compare raw': () => compareImagesSync(A, B, { threshold: 0.1, diff: 'raw' }),
@@ -66,7 +70,7 @@ report(
   "Encode PNG ('balanced')",
   measure({
     pngjs: () => PNG.sync.write(A),
-    '@swc/anyfiles-image': () => encodeSync(A, { format: 'png', compression: 'balanced' }),
+    '@swc/anyfiles-image': () => encodeSync(RAW_A, { format: 'png', compression: 'balanced' }),
   }),
 )
 
@@ -87,7 +91,7 @@ report('Decode two files, compare, encode the diff', {
 })
 
 // A file from the encoder of @swc/anyfiles-image, decoded by both packages.
-const balanced = encodeSync(A, { format: 'png', compression: 'balanced' })
+const balanced = encodeSync(RAW_A, { format: 'png', compression: 'balanced' })
 report(
   "Decode the file of compression: 'balanced'",
   measure({
@@ -111,7 +115,7 @@ const pngjsOptions = {
   'pngjs deflateLevel: 9, deflateStrategy: 0': { deflateLevel: 9, deflateStrategy: 0 },
 }
 const cases = {
-  ...Object.fromEntries(Object.entries(encoders).map(([name, o]) => [name, () => encodeSync(A, o)])),
+  ...Object.fromEntries(Object.entries(encoders).map(([name, o]) => [name, () => encodeSync(RAW_A, o)])),
   ...Object.fromEntries(Object.entries(pngjsOptions).map(([name, o]) => [name, () => PNG.sync.write(A, o)])),
 }
 const times = measure(cases)
