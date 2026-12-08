@@ -5,7 +5,7 @@
 //! The default swatch generator of node-vibrant 4.0.4.
 
 use super::{Swatch, SwatchSource, SwatchTargets, Swatches};
-use crate::error::ImageError;
+use crate::error::{Float, ImageError};
 
 /// The default targets of node-vibrant 4.
 pub(crate) const DEFAULT_TARGETS: SwatchTargets = SwatchTargets {
@@ -100,14 +100,15 @@ pub(crate) fn validate(palette: &[SwatchSource]) -> Result<(), ImageError> {
         for (name, value) in [("r", source.r), ("g", source.g), ("b", source.b)] {
             if !(value.is_finite() && (0.0..=255.0).contains(&value)) {
                 return Err(ImageError::invalid_argument(format!(
-                    "palette[{index}].{name} must be a finite number from 0 to 255, got {value}"
+                    "palette[{index}].{name} must be a finite number from 0 to 255, got {}",
+                    Float(value)
                 )));
             }
         }
         if !(source.population.is_finite() && source.population >= 0.0) {
             return Err(ImageError::invalid_argument(format!(
                 "palette[{index}].population must be a finite number of 0 or more, got {}",
-                source.population
+                Float(source.population)
             )));
         }
     }

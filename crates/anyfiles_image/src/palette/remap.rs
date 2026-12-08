@@ -12,7 +12,7 @@ use super::color::Color;
 use super::distance::{ColorDistance, Lab, lab_of, to_int32};
 use super::fdlibm;
 use super::sample::Sample;
-use crate::error::ImageError;
+use crate::error::{Float, ImageError};
 
 /// The dithering kernel. The kernels and the defaults are those of image-q 4.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -242,13 +242,13 @@ fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError>
     if !(0.0..=1.0).contains(&dither.strength) {
         return Err(ImageError::invalid_argument(format!(
             "strength must be from 0 to 1, not {}",
-            dither.strength
+            Float(dither.strength)
         )));
     }
     if !(0.0..=1.0).contains(&dither.min_distance) {
         return Err(ImageError::invalid_argument(format!(
             "minDistance must be from 0 to 1, not {}",
-            dither.min_distance
+            Float(dither.min_distance)
         )));
     }
     if dither.queue_size < 2 {
@@ -260,7 +260,7 @@ fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError>
     if dither.propagation.is_nan() || dither.propagation < 0.0 {
         return Err(ImageError::invalid_argument(format!(
             "propagation must be 0 or more, not {}",
-            dither.propagation
+            Float(dither.propagation)
         )));
     }
     Ok(())
