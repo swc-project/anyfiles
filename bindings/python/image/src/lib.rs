@@ -117,6 +117,15 @@ fn set_attr(obj: &Bound<'_, PyAny>, name: &str, value: Py<PyAny>) -> PyResult<()
     obj.setattr(name, value)
 }
 
+#[cold]
+#[inline(never)]
+fn lookup_type<'py>(py: Python<'py>, module: &str, name: &str) -> PyResult<Bound<'py, PyType>> {
+    py.import(module)?
+        .getattr(name)?
+        .cast_into::<PyType>()
+        .map_err(PyErr::from)
+}
+
 /// Converts an error of the family crate to a Python exception.
 #[cold]
 #[inline(never)]
@@ -134,11 +143,7 @@ fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
         _ => None,
     };
     let class = match class_name {
-        Some(name) => match py
-            .import("anyfiles_image")
-            .and_then(|module| module.getattr(name))
-            .and_then(|obj| obj.cast::<PyType>().cloned().map_err(PyErr::from))
-        {
+        Some(name) => match lookup_type(py, "anyfiles_image", name) {
             Ok(class) => class,
             Err(other) => return other,
         },
@@ -191,25 +196,24 @@ fn to_py_err(py: Python<'_>, error: ImageError) -> PyErr {
     }
 }
 
-/// Returns the `OSError` subclass for an I/O error of `kind`. The classes
-/// are the classes of `impl From<io::Error> for PyErr` in PyO3.
-fn os_error_class(py: Python<'_>, kind: io::ErrorKind) -> Bound<'_, PyType> {
-    use pyo3::exceptions as e;
+/// Returns the built-in `OSError` subclass name for an I/O error of `kind`.
+/// The classes match `impl From<io::Error> for PyErr` in PyO3.
+fn os_error_name(kind: io::ErrorKind) -> &'static str {
     match kind {
-        io::ErrorKind::BrokenPipe => py.get_type::<e::PyBrokenPipeError>(),
-        io::ErrorKind::ConnectionRefused => py.get_type::<e::PyConnectionRefusedError>(),
-        io::ErrorKind::ConnectionAborted => py.get_type::<e::PyConnectionAbortedError>(),
-        io::ErrorKind::ConnectionReset => py.get_type::<e::PyConnectionResetError>(),
-        io::ErrorKind::Interrupted => py.get_type::<e::PyInterruptedError>(),
-        io::ErrorKind::NotFound => py.get_type::<e::PyFileNotFoundError>(),
-        io::ErrorKind::PermissionDenied => py.get_type::<e::PyPermissionError>(),
-        io::ErrorKind::AlreadyExists => py.get_type::<e::PyFileExistsError>(),
-        io::ErrorKind::WouldBlock => py.get_type::<e::PyBlockingIOError>(),
-        io::ErrorKind::TimedOut => py.get_type::<e::PyTimeoutError>(),
-        io::ErrorKind::OutOfMemory => py.get_type::<e::PyMemoryError>(),
-        io::ErrorKind::IsADirectory => py.get_type::<e::PyIsADirectoryError>(),
-        io::ErrorKind::NotADirectory => py.get_type::<e::PyNotADirectoryError>(),
-        _ => py.get_type::<e::PyOSError>(),
+        io::ErrorKind::BrokenPipe => "BrokenPipeError",
+        io::ErrorKind::ConnectionRefused => "ConnectionRefusedError",
+        io::ErrorKind::ConnectionAborted => "ConnectionAbortedError",
+        io::ErrorKind::ConnectionReset => "ConnectionResetError",
+        io::ErrorKind::Interrupted => "InterruptedError",
+        io::ErrorKind::NotFound => "FileNotFoundError",
+        io::ErrorKind::PermissionDenied => "PermissionError",
+        io::ErrorKind::AlreadyExists => "FileExistsError",
+        io::ErrorKind::WouldBlock => "BlockingIOError",
+        io::ErrorKind::TimedOut => "TimeoutError",
+        io::ErrorKind::OutOfMemory => "MemoryError",
+        io::ErrorKind::IsADirectory => "IsADirectoryError",
+        io::ErrorKind::NotADirectory => "NotADirectoryError",
+        _ => "OSError",
     }
 }
 
@@ -219,36 +223,35 @@ fn os_error_class(py: Python<'_>, kind: io::ErrorKind) -> Bound<'_, PyType> {
 #[inline(never)]
 fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
     let py = path.py();
-    let class = os_error_class(py, error.kind());
-    let message = error.to_string();
-    let build = || -> PyResult<Bound<'_, PyAny>> {
-        let items: Vec<Py<PyAny>> = match error.raw_os_error() {
-            Some(code) => {
-                let suffix = format!(" (os error {code})");
-                let strerror = message.strip_suffix(&suffix).unwrap_or(&message);
-                if cfg!(windows) {
-                    // Python finds `errno` from the Windows error code.
-                    vec![
-                        py.None(),
-                        py_str(py, strerror),
-                        path.clone().unbind(),
-                        py_i32(py, code),
-                    ]
-                } else {
-                    vec![
-                        py_i32(py, code),
-                        py_str(py, strerror),
-                        path.clone().unbind(),
-                    ]
-                }
-            }
-            None => vec![py_str(py, &message), path.clone().unbind()],
-        };
-        let args = PyTuple::new(py, &items)?;
-        class.call1(&args)
+    let class = match lookup_type(py, "builtins", os_error_name(error.kind())) {
+        Ok(class) => class,
+        Err(other) => return other,
     };
-    match build() {
-        Ok(value) => PyErr::from_value(value),
+    let message = error.to_string();
+    let mut args = TupleBuilder::with_capacity(py, 4);
+    match error.raw_os_error() {
+        Some(code) => {
+            let suffix = format!(" (os error {code})");
+            let strerror = message.strip_suffix(&suffix).unwrap_or(&message);
+            if cfg!(windows) {
+                // Python finds `errno` from the Windows error code.
+                args.push_none();
+                args.push_str(strerror);
+                args.push(path.clone().unbind());
+                args.push(py_i32(py, code));
+            } else {
+                args.push(py_i32(py, code));
+                args.push_str(strerror);
+                args.push(path.clone().unbind());
+            }
+        }
+        None => {
+            args.push_str(&message);
+            args.push(path.clone().unbind());
+        }
+    }
+    match args.finish() {
+        Ok(args) => PyErr::from_type(class, args),
         Err(other) => other,
     }
 }
@@ -258,7 +261,7 @@ fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
 // ---------------------------------------------------------------------------
 
 #[inline(never)]
-fn py_tuple(py: Python<'_>, items: &[Py<PyAny>]) -> PyResult<Py<PyAny>> {
+fn py_tuple(py: Python<'_>, items: Vec<Py<PyAny>>) -> PyResult<Py<PyAny>> {
     Ok(PyTuple::new(py, items)?.into_any().unbind())
 }
 
@@ -327,16 +330,8 @@ impl<'py> TupleBuilder<'py> {
     }
 
     #[inline(never)]
-    pub(crate) fn push_opt(&mut self, value: Option<Py<PyAny>>) {
-        match value {
-            Some(value) => self.push(value),
-            None => self.push_none(),
-        }
-    }
-
-    #[inline(never)]
     pub(crate) fn finish(self) -> PyResult<Py<PyAny>> {
-        py_tuple(self.py, &self.items)
+        py_tuple(self.py, self.items)
     }
 }
 
@@ -393,6 +388,17 @@ fn raw_image_to_py(py: Python<'_>, image: anyfiles_image::RawImage) -> PyResult<
     t.push_u32(image.height());
     t.push_bytes(image.data());
     t.finish()
+}
+
+#[inline(never)]
+fn opt_raw_image_to_py(
+    py: Python<'_>,
+    image: Option<anyfiles_image::RawImage>,
+) -> PyResult<Py<PyAny>> {
+    match image {
+        Some(image) => raw_image_to_py(py, image),
+        None => Ok(py.None()),
+    }
 }
 
 #[inline(never)]
@@ -520,97 +526,203 @@ fn extract_f64(val: Borrowed<'_, '_, PyAny>) -> PyResult<f64> {
     val.extract()
 }
 
-#[inline(never)]
-pub(crate) fn arg_u64(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<u64> {
-    extract_u64(arg(args, index)?)
+/// Reads items from a Python tuple while keeping the first error sticky until
+/// [`check`] or [`finish`], avoiding per-field `?` branches and unwind drop glue.
+pub(crate) struct TupleArgs<'a, 'py> {
+    tuple: &'a Bound<'py, PyTuple>,
+    err: Option<PyErr>,
 }
 
-#[inline(never)]
-pub(crate) fn arg_u32(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<u32> {
-    extract_u32(arg(args, index)?)
-}
-
-#[inline(never)]
-pub(crate) fn arg_opt_u32(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<Option<u32>> {
-    let val = arg(args, index)?;
-    if val.is_none() {
-        return Ok(None);
+impl<'a, 'py> TupleArgs<'a, 'py> {
+    #[inline]
+    pub(crate) fn new(tuple: &'a Bound<'py, PyTuple>) -> Self {
+        Self { tuple, err: None }
     }
-    Ok(Some(extract_u32(val)?))
-}
 
-#[inline(never)]
-pub(crate) fn arg_opt_u8(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<Option<u8>> {
-    // `__init__.py` checks the range.
-    Ok(arg_opt_u32(args, index)?.map(|value| value as u8))
-}
-
-#[inline(never)]
-pub(crate) fn arg_bool(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<bool> {
-    extract_bool(arg(args, index)?)
-}
-
-#[inline(never)]
-pub(crate) fn arg_opt_bool(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<Option<bool>> {
-    let val = arg(args, index)?;
-    if val.is_none() {
-        return Ok(None);
+    #[inline(never)]
+    pub(crate) fn fail(&mut self, err: PyErr) {
+        if self.err.is_none() {
+            self.err = Some(err);
+        }
     }
-    Ok(Some(extract_bool(val)?))
-}
 
-#[inline(never)]
-pub(crate) fn arg_f64(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<f64> {
-    extract_f64(arg(args, index)?)
-}
-
-#[inline(never)]
-pub(crate) fn arg_opt_f64(args: &Bound<'_, PyTuple>, index: usize) -> PyResult<Option<f64>> {
-    let val = arg(args, index)?;
-    if val.is_none() {
-        return Ok(None);
+    #[inline]
+    fn capture<T>(&mut self, result: PyResult<T>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(err) => {
+                self.fail(err);
+                None
+            }
+        }
     }
-    Ok(Some(extract_f64(val)?))
+
+    #[inline(never)]
+    pub(crate) fn item(&mut self, index: usize) -> Option<Borrowed<'a, 'py, PyAny>> {
+        if self.err.is_some() {
+            return None;
+        }
+        self.capture(self.tuple.get_borrowed_item(index))
+    }
+
+    #[inline(never)]
+    pub(crate) fn opt_item(&mut self, index: usize) -> Option<Borrowed<'a, 'py, PyAny>> {
+        let val = self.item(index)?;
+        if val.is_none() { None } else { Some(val) }
+    }
+
+    #[inline(never)]
+    pub(crate) fn u64(&mut self, index: usize) -> u64 {
+        let Some(val) = self.item(index) else {
+            return 0;
+        };
+        self.capture(extract_u64(val)).unwrap_or(0)
+    }
+
+    #[inline(never)]
+    pub(crate) fn u32(&mut self, index: usize) -> u32 {
+        let Some(val) = self.item(index) else {
+            return 0;
+        };
+        self.capture(extract_u32(val)).unwrap_or(0)
+    }
+
+    #[inline(never)]
+    pub(crate) fn opt_u32(&mut self, index: usize) -> Option<u32> {
+        let val = self.opt_item(index)?;
+        self.capture(extract_u32(val))
+    }
+
+    #[inline(never)]
+    pub(crate) fn opt_u8(&mut self, index: usize) -> Option<u8> {
+        // `__init__.py` checks the range.
+        self.opt_u32(index).map(|value| value as u8)
+    }
+
+    #[inline(never)]
+    pub(crate) fn bool(&mut self, index: usize) -> bool {
+        let Some(val) = self.item(index) else {
+            return false;
+        };
+        self.capture(extract_bool(val)).unwrap_or(false)
+    }
+
+    #[inline(never)]
+    pub(crate) fn opt_bool(&mut self, index: usize) -> Option<bool> {
+        let val = self.opt_item(index)?;
+        self.capture(extract_bool(val))
+    }
+
+    #[inline(never)]
+    pub(crate) fn f64(&mut self, index: usize) -> f64 {
+        let Some(val) = self.item(index) else {
+            return 0.0;
+        };
+        self.capture(extract_f64(val)).unwrap_or(0.0)
+    }
+
+    #[inline(never)]
+    pub(crate) fn opt_f64(&mut self, index: usize) -> Option<f64> {
+        let val = self.opt_item(index)?;
+        self.capture(extract_f64(val))
+    }
+
+    #[inline(never)]
+    pub(crate) fn bytes(&mut self, index: usize) -> Option<Borrowed<'a, 'py, PyBytes>> {
+        let val = self.item(index)?;
+        self.capture(as_bytes(val))
+    }
+
+    #[inline(never)]
+    pub(crate) fn opt_bytes(&mut self, index: usize) -> Option<Borrowed<'a, 'py, PyBytes>> {
+        let val = self.opt_item(index)?;
+        self.capture(as_bytes(val))
+    }
+
+    #[inline(never)]
+    pub(crate) fn opt_tuple(&mut self, index: usize) -> Option<Borrowed<'a, 'py, PyTuple>> {
+        let val = self.opt_item(index)?;
+        self.capture(as_tuple(val))
+    }
+
+    #[inline(never)]
+    fn enum_idx(&mut self, len: usize, index: usize) -> usize {
+        let idx = self.u32(index) as usize;
+        if self.err.is_some() {
+            return 0;
+        }
+        if idx < len {
+            idx
+        } else {
+            self.fail(value_error("invalid option code"));
+            0
+        }
+    }
+
+    #[inline(never)]
+    fn opt_enum_idx(&mut self, len: usize, index: usize) -> Option<usize> {
+        let code = self.opt_u32(index)? as usize;
+        if code < len {
+            Some(code)
+        } else {
+            self.fail(value_error("invalid option code"));
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn enum_val<T: Copy>(&mut self, all: &[T], index: usize) -> T {
+        all[self.enum_idx(all.len(), index)]
+    }
+
+    #[inline]
+    pub(crate) fn opt_enum<T: Copy>(&mut self, all: &[T], index: usize) -> Option<T> {
+        self.opt_enum_idx(all.len(), index).map(|idx| all[idx])
+    }
+
+    #[inline(never)]
+    pub(crate) fn check(self) -> PyResult<()> {
+        match self.err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn finish<T>(self, value: T) -> PyResult<T> {
+        self.check()?;
+        Ok(value)
+    }
 }
 
+#[cold]
 #[inline(never)]
-pub(crate) fn arg_bytes<'a, 'py>(
-    args: &'a Bound<'py, PyTuple>,
-    index: usize,
-) -> PyResult<Borrowed<'a, 'py, PyBytes>> {
-    as_bytes(arg(args, index)?)
+fn checked_none() -> ! {
+    unreachable!("TupleArgs::check succeeded")
 }
 
-#[inline(never)]
-fn enum_index(len: usize, index: u32) -> PyResult<usize> {
-    let idx = index as usize;
-    if idx < len {
-        Ok(idx)
-    } else {
-        Err(value_error("invalid option code"))
+#[inline]
+pub(crate) fn take<T>(value: Option<T>) -> T {
+    match value {
+        Some(value) => value,
+        None => checked_none(),
     }
 }
 
 #[inline(never)]
-fn arg_enum_idx(args: &Bound<'_, PyTuple>, index: usize, len: usize) -> PyResult<usize> {
-    enum_index(len, arg_u32(args, index)?)
+fn extract_path(val: Borrowed<'_, '_, PyAny>) -> PyResult<PathBuf> {
+    val.extract()
 }
 
 #[inline(never)]
-fn arg_opt_enum_idx(
+pub(crate) fn arg_opt_enum_idx(
     args: &Bound<'_, PyTuple>,
     index: usize,
     len: usize,
 ) -> PyResult<Option<usize>> {
-    match arg_opt_u32(args, index)? {
-        Some(code) => Ok(Some(enum_index(len, code)?)),
-        None => Ok(None),
-    }
-}
-
-#[inline]
-pub(crate) fn arg_enum<T: Copy>(all: &[T], args: &Bound<'_, PyTuple>, index: usize) -> PyResult<T> {
-    Ok(all[arg_enum_idx(args, index, all.len())?])
+    let mut r = TupleArgs::new(args);
+    let idx = r.opt_enum_idx(len, index);
+    r.finish(idx)
 }
 
 #[inline]
@@ -623,13 +735,19 @@ pub(crate) fn arg_opt_enum<T: Copy>(
 }
 
 #[inline(never)]
+pub(crate) fn arg_bytes<'a, 'py>(
+    args: &'a Bound<'py, PyTuple>,
+    index: usize,
+) -> PyResult<Borrowed<'a, 'py, PyBytes>> {
+    as_bytes(arg(args, index)?)
+}
+
+#[inline(never)]
 fn parse_color_tuple(val: Borrowed<'_, '_, PyAny>) -> PyResult<[u8; 3]> {
     let tuple = as_tuple(val)?;
-    Ok([
-        arg_u32(&tuple, 0)? as u8,
-        arg_u32(&tuple, 1)? as u8,
-        arg_u32(&tuple, 2)? as u8,
-    ])
+    let mut r = TupleArgs::new(&tuple);
+    let rgb = [r.u32(0) as u8, r.u32(1) as u8, r.u32(2) as u8];
+    r.finish(rgb)
 }
 
 #[inline(never)]
@@ -646,11 +764,12 @@ fn parse_formats(val: Borrowed<'_, '_, PyAny>) -> PyResult<Option<Vec<ImageForma
         return Ok(None);
     }
     let list = as_tuple(val)?;
+    let mut r = TupleArgs::new(&list);
     let mut out = Vec::with_capacity(list.len());
     for i in 0..list.len() {
-        out.push(arg_enum(ImageFormat::ALL, &list, i)?);
+        out.push(r.enum_val(ImageFormat::ALL, i));
     }
-    Ok(Some(out))
+    r.finish(Some(out))
 }
 
 #[inline(never)]
@@ -662,15 +781,18 @@ pub(crate) fn decode_options_from(
         return Ok(options);
     }
     let tuple = as_tuple(val)?;
-    options.max_pixels = arg_u64(&tuple, 1)?;
+    let mut r = TupleArgs::new(&tuple);
+    let formats = r.item(0);
+    options.max_pixels = r.u64(1);
     // None, which a palette preset can read as "ignore", is "apply" here.
-    if let Some(orientation) = arg_opt_enum(Orientation::ALL, &tuple, 2)? {
+    if let Some(orientation) = r.opt_enum(Orientation::ALL, 2) {
         options.orientation = orientation;
     }
     let mut png = CorePngDecodeOptions::default();
-    png.check_crc = arg_bool(&tuple, 3)?;
+    png.check_crc = r.bool(3);
     options.png = png;
-    options.formats = parse_formats(arg(&tuple, 0)?)?;
+    r.check()?;
+    options.formats = parse_formats(take(formats))?;
     Ok(options)
 }
 
@@ -679,25 +801,33 @@ pub(crate) fn encode_options_from(
     val: Borrowed<'_, '_, PyAny>,
 ) -> PyResult<anyfiles_image::EncodeOptions> {
     let tuple = as_tuple(val)?;
-    match arg_u32(&tuple, 0)? {
+    let mut r = TupleArgs::new(&tuple);
+    match r.u32(0) {
         0 => {
             let mut options = CorePngEncodeOptions::default();
-            options.color_type = arg_opt_enum(PngEncodeColorType::ALL, &tuple, 1)?;
-            options.compression = arg_enum(PngCompression::ALL, &tuple, 2)?;
-            options.filter = arg_opt_enum(PngFilter::ALL, &tuple, 3)?;
-            options.background = parse_opt_color(arg(&tuple, 4)?)?;
+            options.color_type = r.opt_enum(PngEncodeColorType::ALL, 1);
+            options.compression = r.enum_val(PngCompression::ALL, 2);
+            options.filter = r.opt_enum(PngFilter::ALL, 3);
+            let bg = r.item(4);
+            r.check()?;
+            options.background = parse_opt_color(take(bg))?;
             Ok(anyfiles_image::EncodeOptions::Png(options))
         }
         1 => {
             let mut options = CoreJpegEncodeOptions::default();
-            options.quality = arg_u32(&tuple, 1)? as u8;
-            options.progressive = arg_bool(&tuple, 2)?;
-            options.chroma_subsampling = arg_enum(JpegChromaSubsampling::ALL, &tuple, 3)?;
-            options.color_type = arg_enum(JpegEncodeColorType::ALL, &tuple, 4)?;
-            options.background = parse_opt_color(arg(&tuple, 5)?)?;
+            options.quality = r.u32(1) as u8;
+            options.progressive = r.bool(2);
+            options.chroma_subsampling = r.enum_val(JpegChromaSubsampling::ALL, 3);
+            options.color_type = r.enum_val(JpegEncodeColorType::ALL, 4);
+            let bg = r.item(5);
+            r.check()?;
+            options.background = parse_opt_color(take(bg))?;
             Ok(anyfiles_image::EncodeOptions::Jpeg(options))
         }
-        _ => Err(value_error("invalid encode options")),
+        _ => {
+            r.check()?;
+            Err(value_error("invalid encode options"))
+        }
     }
 }
 
@@ -736,11 +866,12 @@ impl<'py> Input<'py> {
             return Ok(Self::Encoded(bytes.to_owned()));
         }
         let tuple = as_tuple(val)?;
-        Ok(Self::Raw(
-            arg_u32(&tuple, 0)?,
-            arg_u32(&tuple, 1)?,
-            arg_bytes(&tuple, 2)?.to_owned(),
-        ))
+        let mut r = TupleArgs::new(&tuple);
+        let width = r.u32(0);
+        let height = r.u32(1);
+        let data = r.bytes(2);
+        r.check()?;
+        Ok(Self::Raw(width, height, take(data).to_owned()))
     }
 
     pub(crate) fn core(&self) -> ImageInput<'_> {
@@ -806,21 +937,11 @@ fn transform_image(
 fn compare_result_to_py(
     py: Python<'_>,
     result: anyfiles_image::compare::CompareResult,
-    diff_image: Option<Py<PyAny>>,
-    diff_encoded: Option<Py<PyAny>>,
+    diff_image: Py<PyAny>,
+    diff_encoded: Py<PyAny>,
     decoded_a: Option<anyfiles_image::RawImage>,
     decoded_b: Option<anyfiles_image::RawImage>,
 ) -> PyResult<Py<PyAny>> {
-    let bounds = result
-        .diff_bounds
-        .map(|rect| rect_to_py(py, rect))
-        .transpose()?;
-    let dec_a = decoded_a
-        .map(|image| raw_image_to_py(py, image))
-        .transpose()?;
-    let dec_b = decoded_b
-        .map(|image| raw_image_to_py(py, image))
-        .transpose()?;
     let mut t = TupleBuilder::with_capacity(py, 10);
     t.push_u32(result.width);
     t.push_u32(result.height);
@@ -830,42 +951,51 @@ fn compare_result_to_py(
         Some(value) => t.push_u64(value),
         None => t.push_none(),
     }
-    t.push_opt(bounds);
-    t.push_opt(diff_image);
-    t.push_opt(diff_encoded);
-    t.push_opt(dec_a);
-    t.push_opt(dec_b);
+    t.push(match result.diff_bounds {
+        Some(rect) => rect_to_py(py, rect)?,
+        None => py.None(),
+    });
+    t.push(diff_image);
+    t.push(diff_encoded);
+    t.push(opt_raw_image_to_py(py, decoded_a)?);
+    t.push(opt_raw_image_to_py(py, decoded_b)?);
     t.finish()
 }
 
 #[inline(never)]
 fn compare_images_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+    let mut r = TupleArgs::new(args);
+    let a_arg = r.item(0);
+    let b_arg = r.item(1);
     let mut compare = anyfiles_image::compare::CompareOptions::default();
-    compare.algorithm = arg_enum(Algorithm::ALL, args, 2)?;
-    compare.threshold = arg_f64(args, 3)?;
-    compare.include_aa = arg_bool(args, 4)?;
-    compare.alpha = arg_f64(args, 5)?;
-    compare.aa_color = parse_color_tuple(arg(args, 6)?)?;
-    compare.diff_color = parse_color_tuple(arg(args, 7)?)?;
-    compare.diff_color_alt = parse_opt_color(arg(args, 8)?)?;
-    compare.diff_mask = arg_bool(args, 9)?;
-    compare.checkerboard = arg_bool(args, 10)?;
-    compare.window_size = arg_opt_u32(args, 11)?;
-    let mask_arg = arg(args, 12)?;
-    let ignore_mask = if mask_arg.is_none() {
-        None
-    } else {
-        Some(as_bytes(mask_arg)?)
-    };
+    compare.algorithm = r.enum_val(Algorithm::ALL, 2);
+    compare.threshold = r.f64(3);
+    compare.include_aa = r.bool(4);
+    compare.alpha = r.f64(5);
+    let aa_color = r.item(6);
+    let diff_color = r.item(7);
+    let diff_color_alt = r.item(8);
+    compare.diff_mask = r.bool(9);
+    compare.checkerboard = r.bool(10);
+    compare.window_size = r.opt_u32(11);
+    let ignore_mask = r.opt_bytes(12);
+    let decode_arg = r.item(13);
+    let diff_arg = r.item(14);
+    let decoded = r.bool(15);
+    r.check()?;
+
+    compare.aa_color = parse_color_tuple(take(aa_color))?;
+    compare.diff_color = parse_color_tuple(take(diff_color))?;
+    compare.diff_color_alt = parse_opt_color(take(diff_color_alt))?;
     compare.ignore_mask = ignore_mask.as_ref().map(|mask| mask.as_bytes());
 
     let mut options = CompareImagesOptions::default();
     options.compare = compare;
-    options.diff = diff_output_from(arg(args, 14)?)?;
-    options.decoded = arg_bool(args, 15)?;
-    options.decode = decode_options_from(arg(args, 13)?)?;
-    let in_a = Input::from_py(arg(args, 0)?)?;
-    let in_b = Input::from_py(arg(args, 1)?)?;
+    options.diff = diff_output_from(take(diff_arg))?;
+    options.decoded = decoded;
+    options.decode = decode_options_from(take(decode_arg))?;
+    let in_a = Input::from_py(take(a_arg))?;
+    let in_b = Input::from_py(take(b_arg))?;
     let (a, b) = (in_a.core(), in_b.core());
     if let DiffOutput::Raw = options.diff {
         let (a, b) = py
@@ -893,8 +1023,8 @@ fn compare_images_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<P
         return compare_result_to_py(
             py,
             result,
-            Some(diff_image),
-            None,
+            diff_image,
+            py.None(),
             take_decoded(a),
             take_decoded(b),
         );
@@ -910,10 +1040,11 @@ fn compare_images_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<P
     } = py
         .detach(|| anyfiles_image::compare::compare_images(a, b, &options))
         .map_err(|error| to_py_err(py, error))?;
-    let diff_image = diff_image
-        .map(|image| raw_image_to_py(py, image))
-        .transpose()?;
-    let diff_encoded = diff_encoded.map(|data| py_bytes(py, &data));
+    let diff_image = opt_raw_image_to_py(py, diff_image)?;
+    let diff_encoded = match diff_encoded {
+        Some(data) => py_bytes(py, &data),
+        None => py.None(),
+    };
     compare_result_to_py(py, result, diff_image, diff_encoded, decoded_a, decoded_b)
 }
 
@@ -929,11 +1060,14 @@ impl HashOperand {
             return Ok(Self::Hex(hex.to_str()?.to_owned()));
         }
         let tuple = as_tuple(val)?;
-        let rows = arg_u32(&tuple, 0)?;
-        let columns = arg_u32(&tuple, 1)?;
-        let hex_obj = arg(&tuple, 2)?;
+        let mut r = TupleArgs::new(&tuple);
+        let rows = r.u32(0);
+        let columns = r.u32(1);
+        let hex_obj = r.item(2);
+        let algorithm = r.opt_enum(HashAlgorithm::ALL, 3);
+        r.check()?;
+        let hex_obj = take(hex_obj);
         let hex = as_str(&hex_obj)?;
-        let algorithm = arg_opt_enum(HashAlgorithm::ALL, &tuple, 3)?;
         let hash = CoreImageHash::from_hex(hex, Some(rows), Some(columns), algorithm)
             .map_err(|error| to_py_err(py, error))?;
         Ok(Self::Hash(hash))
@@ -946,14 +1080,16 @@ fn hash_image_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny
     let mut options = Vec::with_capacity(specs_tuple.len());
     for i in 0..specs_tuple.len() {
         let tuple = as_tuple(arg(&specs_tuple, i)?)?;
-        let algorithm = arg_enum(HashAlgorithm::ALL, &tuple, 0)?;
+        let mut r = TupleArgs::new(&tuple);
+        let algorithm = r.enum_val(HashAlgorithm::ALL, 0);
         let mut spec = HashOptions::new(algorithm);
-        spec.hash_size = arg_opt_u32(&tuple, 1)?;
-        spec.high_freq_factor = arg_opt_u32(&tuple, 2)?;
-        spec.image_scale = arg_opt_u32(&tuple, 3)?;
-        spec.wavelet = arg_opt_enum(Wavelet::ALL, &tuple, 4)?;
-        spec.remove_max_haar_ll = arg_opt_bool(&tuple, 5)?;
-        spec.bin_bits = arg_opt_u32(&tuple, 6)?;
+        spec.hash_size = r.opt_u32(1);
+        spec.high_freq_factor = r.opt_u32(2);
+        spec.image_scale = r.opt_u32(3);
+        spec.wavelet = r.opt_enum(Wavelet::ALL, 4);
+        spec.remove_max_haar_ll = r.opt_bool(5);
+        spec.bin_bits = r.opt_u32(6);
+        r.check()?;
         spec.check().map_err(|error| to_py_err(py, error))?;
         options.push(spec);
     }
@@ -969,10 +1105,45 @@ fn hash_image_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny
     out.finish()
 }
 
+#[inline(never)]
+fn transform_op(py: Python<'_>, args: &Bound<'_, PyTuple>, is_crop: bool) -> PyResult<Py<PyAny>> {
+    let mut r = TupleArgs::new(args);
+    let image_arg = r.item(0);
+    let decode_arg = r.item(5);
+    let output_arg = r.item(6);
+    if is_crop {
+        let rect = anyfiles_image::Rect {
+            x: r.u32(1),
+            y: r.u32(2),
+            width: r.u32(3),
+            height: r.u32(4),
+        };
+        r.check()?;
+        let output = image_output_from(take(output_arg))?;
+        transform_image(py, take(image_arg), take(decode_arg), output, &|image| {
+            anyfiles_image::crop(image, rect)
+        })
+    } else {
+        let mut options = anyfiles_image::ResizeOptions::new(r.opt_u32(1), r.opt_u32(2));
+        options.fit = r.enum_val(ResizeFit::ALL, 3);
+        options.filter = r.enum_val(ResizeFilter::ALL, 4);
+        r.check()?;
+        let output = image_output_from(take(output_arg))?;
+        transform_image(py, take(image_arg), take(decode_arg), output, &|image| {
+            anyfiles_image::resize(image, &options)
+        })
+    }
+}
+
 #[pyfunction]
 #[pyo3(signature = (*call_args))]
 fn invoke(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
-    let op = arg_u32(call_args, 0)?;
+    invoke_inner(py, call_args)
+}
+
+#[inline(never)]
+fn invoke_inner(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+    let op = extract_u32(arg(call_args, 0)?)?;
     let args = as_tuple(arg(call_args, 1)?)?;
     match op {
         OP_DETECT => {
@@ -988,7 +1159,7 @@ fn invoke(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>>
         }
         OP_DETECT_FILE => {
             let path = arg(&args, 0)?;
-            let file: PathBuf = path.extract()?;
+            let file = extract_path(path)?;
             let format = py
                 .detach(|| anyfiles::image::detect_file(&file))
                 .map_err(|error| io_error(error, &path))?;
@@ -1022,7 +1193,7 @@ fn invoke(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>>
             let path = arg(&args, 0)?;
             let mut options = anyfiles_image::ReadInfoOptions::default();
             options.formats = parse_formats(arg(&args, 1)?)?;
-            let file: PathBuf = path.extract()?;
+            let file = extract_path(path)?;
             let info = py
                 .detach(|| anyfiles_image::read_info_file(&file, &options))
                 .map_err(|error| io_error(error, &path))?
@@ -1041,7 +1212,7 @@ fn invoke(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>>
         OP_DECODE_FILE => {
             let path = arg(&args, 0)?;
             let options = decode_options_from(arg(&args, 1)?)?;
-            let file: PathBuf = path.extract()?;
+            let file = extract_path(path)?;
             let decoded = py
                 .detach(|| anyfiles_image::decode_file(&file, &options))
                 .map_err(|error| io_error(error, &path))?
@@ -1050,10 +1221,13 @@ fn invoke(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>>
         }
         OP_ENCODE => {
             let raw_tuple = as_tuple(arg(&args, 0)?)?;
-            let width = arg_u32(&raw_tuple, 0)?;
-            let height = arg_u32(&raw_tuple, 1)?;
-            let data = arg_bytes(&raw_tuple, 2)?;
+            let mut rr = TupleArgs::new(&raw_tuple);
+            let width = rr.u32(0);
+            let height = rr.u32(1);
+            let data = rr.bytes(2);
+            rr.check()?;
             let options = encode_options_from(arg(&args, 1)?)?;
+            let data = take(data);
             let raw = raw_ref(width, height, data.as_bytes());
             let encoded = py
                 .detach(|| anyfiles_image::encode(raw, &options))
@@ -1063,7 +1237,7 @@ fn invoke(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>>
         OP_COMPARE_IMAGES => compare_images_op(py, &args),
         OP_SSIM => {
             let mut options = anyfiles_image::ssim::SsimOptions::default();
-            options.map = arg_bool(&args, 2)?;
+            options.map = extract_bool(arg(&args, 2)?)?;
             options.decode = decode_options_from(arg(&args, 3)?)?;
             let a = Input::from_py(arg(&args, 0)?)?;
             let b = Input::from_py(arg(&args, 1)?)?;
@@ -1071,39 +1245,14 @@ fn invoke(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>>
             let result = py
                 .detach(|| anyfiles_image::ssim::ssim_images(a, b, &options))
                 .map_err(|error| to_py_err(py, error))?;
-            let map = result
-                .map
-                .map(|image| raw_image_to_py(py, image))
-                .transpose()?;
             let mut out = TupleBuilder::with_capacity(py, 2);
             out.push_f64(result.ssim);
-            out.push_opt(map);
+            out.push(opt_raw_image_to_py(py, result.map)?);
             out.finish()
         }
-        OP_RESIZE => {
-            let mut options =
-                anyfiles_image::ResizeOptions::new(arg_opt_u32(&args, 1)?, arg_opt_u32(&args, 2)?);
-            options.fit = arg_enum(ResizeFit::ALL, &args, 3)?;
-            options.filter = arg_enum(ResizeFilter::ALL, &args, 4)?;
-            let output = image_output_from(arg(&args, 6)?)?;
-            transform_image(py, arg(&args, 0)?, arg(&args, 5)?, output, &|image| {
-                anyfiles_image::resize(image, &options)
-            })
-        }
-        OP_CROP => {
-            let rect = anyfiles_image::Rect {
-                x: arg_u32(&args, 1)?,
-                y: arg_u32(&args, 2)?,
-                width: arg_u32(&args, 3)?,
-                height: arg_u32(&args, 4)?,
-            };
-            let output = image_output_from(arg(&args, 6)?)?;
-            transform_image(py, arg(&args, 0)?, arg(&args, 5)?, output, &|image| {
-                anyfiles_image::crop(image, rect)
-            })
-        }
+        OP_RESIZE | OP_CROP => transform_op(py, &args, op == OP_CROP),
         OP_ALPHA_BOUNDS => {
-            let min_alpha = arg_u32(&args, 1)? as u8;
+            let min_alpha = extract_u32(arg(&args, 1)?)? as u8;
             let mut rect = None;
             with_loaded(py, arg(&args, 0)?, arg(&args, 2)?, &mut |image| {
                 rect = anyfiles_image::alpha_bounds(image, min_alpha);
@@ -1116,11 +1265,14 @@ fn invoke(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>>
         }
         OP_HASH_IMAGE => hash_image_op(py, &args),
         OP_HASH_FROM_HEX => {
-            let hex_obj = arg(&args, 0)?;
+            let mut r = TupleArgs::new(&args);
+            let hex_obj = r.item(0);
+            let rows = r.opt_u32(1);
+            let columns = r.opt_u32(2);
+            let algorithm = r.opt_enum(HashAlgorithm::ALL, 3);
+            r.check()?;
+            let hex_obj = take(hex_obj);
             let hex = as_str(&hex_obj)?;
-            let rows = arg_opt_u32(&args, 1)?;
-            let columns = arg_opt_u32(&args, 2)?;
-            let algorithm = arg_opt_enum(HashAlgorithm::ALL, &args, 3)?;
             let hash = CoreImageHash::from_hex(hex, rows, columns, algorithm)
                 .map_err(|error| to_py_err(py, error))?;
             hash_to_py(py, &hash)

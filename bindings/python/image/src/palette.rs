@@ -16,10 +16,9 @@ use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
 use crate::{
-    Input, TupleBuilder, arg, arg_bool, arg_bytes, arg_enum, arg_f64, arg_opt_bool, arg_opt_enum,
-    arg_opt_f64, arg_opt_u8, arg_opt_u32, arg_u32, arg_u64, as_bytes, as_tuple,
-    decode_options_from, encode_options_from, extract_u64, py_bytes, raw_image_to_py, raw_ref,
-    to_py_err, value_error,
+    Input, TupleArgs, TupleBuilder, arg, arg_opt_enum, as_bytes, as_tuple, decode_options_from,
+    encode_options_from, extract_u64, py_bytes, raw_image_to_py, raw_ref, take, to_py_err,
+    value_error,
 };
 
 const OP_EXTRACT_PALETTE: u32 = 17;
@@ -119,25 +118,26 @@ fn algorithm_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<Option<PaletteAlgori
         return Ok(None);
     }
     let t = as_tuple(val)?;
-    Ok(Some(match arg_u32(&t, 0)? {
+    let mut r = TupleArgs::new(&t);
+    let alg = match r.u32(0) {
         0 => PaletteAlgorithm::Wu {
-            bits: arg_u32(&t, 1)? as u8,
+            bits: r.u32(1) as u8,
         },
         1 => PaletteAlgorithm::Mmcq {
-            variant: arg_enum(MmcqVariant::ALL, &t, 1)?,
-            color_space: arg_enum(COLOR_SPACES, &t, 2)?,
+            variant: r.enum_val(MmcqVariant::ALL, 1),
+            color_space: r.enum_val(COLOR_SPACES, 2),
         },
         2 => PaletteAlgorithm::NeuQuant,
         3 => PaletteAlgorithm::NeuQuantFloat,
         4 => PaletteAlgorithm::RgbQuant {
-            histogram: arg_enum(HISTOGRAMS, &t, 1)?,
+            histogram: r.enum_val(HISTOGRAMS, 1),
         },
         5 => PaletteAlgorithm::Pnn(PnnOptions {
-            bins: arg_enum(PNN_BINS, &t, 1)?,
-            sqrt: arg_bool(&t, 2)?,
-            one_bit_alpha: arg_opt_u8(&t, 3)?,
-            clear_alpha_threshold: arg_u32(&t, 4)? as u8,
-            clear_alpha_color: arg_u32(&t, 5)? as u8,
+            bins: r.enum_val(PNN_BINS, 1),
+            sqrt: r.bool(2),
+            one_bit_alpha: r.opt_u8(3),
+            clear_alpha_threshold: r.u32(4) as u8,
+            clear_alpha_color: r.u32(5) as u8,
         }),
         6 => PaletteAlgorithm::MedianCut,
         7 => PaletteAlgorithm::MaxCoverage,
@@ -145,10 +145,14 @@ fn algorithm_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<Option<PaletteAlgori
         9 => PaletteAlgorithm::Exact,
         10 => PaletteAlgorithm::Colorgram,
         11 => PaletteAlgorithm::Extcolors {
-            tolerance: arg_f64(&t, 1)?,
+            tolerance: r.f64(1),
         },
-        _ => return Err(value_error("invalid option code")),
-    }))
+        _ => {
+            r.check()?;
+            return Err(value_error("invalid option code"));
+        }
+    };
+    r.finish(Some(alg))
 }
 
 /// Extracts the posterize options: None or `(rgb, alpha, one_bit_alpha)`.
@@ -158,11 +162,13 @@ fn posterize_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<Option<Posterize>> {
         return Ok(None);
     }
     let t = as_tuple(val)?;
-    Ok(Some(Posterize {
-        rgb: arg_u32(&t, 0)? as u8,
-        alpha: arg_u32(&t, 1)? as u8,
-        one_bit_alpha: arg_opt_u8(&t, 2)?,
-    }))
+    let mut r = TupleArgs::new(&t);
+    let posterize = Posterize {
+        rgb: r.u32(0) as u8,
+        alpha: r.u32(1) as u8,
+        one_bit_alpha: r.opt_u8(2),
+    };
+    r.finish(Some(posterize))
 }
 
 /// Extracts the dither options: None, or the kernel code and the options.
@@ -172,14 +178,15 @@ fn dither_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<Option<DitherOptions>> 
         return Ok(None);
     }
     let t = as_tuple(val)?;
-    let mut options = DitherOptions::kernel(arg_enum(DitherKernel::ALL, &t, 0)?);
-    options.strength = arg_f64(&t, 1)?;
-    options.serpentine = arg_bool(&t, 2)?;
-    options.min_distance = arg_f64(&t, 3)?;
-    options.gimp_error = arg_bool(&t, 4)?;
-    options.queue_size = arg_u32(&t, 5)?;
-    options.propagation = arg_f64(&t, 6)?;
-    Ok(Some(options))
+    let mut r = TupleArgs::new(&t);
+    let mut options = DitherOptions::kernel(r.enum_val(DitherKernel::ALL, 0));
+    options.strength = r.f64(1);
+    options.serpentine = r.bool(2);
+    options.min_distance = r.f64(3);
+    options.gimp_error = r.bool(4);
+    options.queue_size = r.u32(5);
+    options.propagation = r.f64(6);
+    r.finish(Some(options))
 }
 
 /// Extracts the decode options with the orientation that the caller set.
@@ -198,38 +205,51 @@ fn palette_decode_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<PaletteDecode> 
 #[inline(never)]
 fn sample_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<SampleSettings> {
     let t = as_tuple(val)?;
-    let region = arg(&t, 0)?;
-    let region = if region.is_none() {
-        None
-    } else {
-        let r = as_tuple(region)?;
-        Some(if arg_bool(&r, 0)? {
-            Region::Fraction(FractionRect {
-                x: arg_f64(&r, 1)?,
-                y: arg_f64(&r, 2)?,
-                width: arg_f64(&r, 3)?,
-                height: arg_f64(&r, 4)?,
-            })
-        } else {
-            Region::Pixels(anyfiles_image::Rect {
-                x: arg_u32(&r, 1)?,
-                y: arg_u32(&r, 2)?,
-                width: arg_u32(&r, 3)?,
-                height: arg_u32(&r, 4)?,
-            })
-        })
+    let mut r = TupleArgs::new(&t);
+    let region_arg = r.opt_tuple(0);
+    let downscale = r.opt_f64(1);
+    let max_dimension = r.opt_u32(2);
+    let posterize_arg = r.item(3);
+    let clear_transparent = r.opt_bool(4);
+    let step = r.opt_u32(5);
+    let min_alpha = r.opt_u32(6).map(|value| value as u16);
+    let white_threshold = r.opt_u8(7);
+    let black_threshold = r.opt_u8(8);
+    let min_saturation = r.opt_f64(9);
+    r.check()?;
+    let region = match region_arg {
+        None => None,
+        Some(region_tuple) => {
+            let mut rr = TupleArgs::new(&region_tuple);
+            let region = if rr.bool(0) {
+                Region::Fraction(FractionRect {
+                    x: rr.f64(1),
+                    y: rr.f64(2),
+                    width: rr.f64(3),
+                    height: rr.f64(4),
+                })
+            } else {
+                Region::Pixels(anyfiles_image::Rect {
+                    x: rr.u32(1),
+                    y: rr.u32(2),
+                    width: rr.u32(3),
+                    height: rr.u32(4),
+                })
+            };
+            rr.finish(Some(region))?
+        }
     };
     Ok(SampleSettings {
         region,
-        downscale: arg_opt_f64(&t, 1)?,
-        max_dimension: arg_opt_u32(&t, 2)?,
-        posterize: posterize_from(arg(&t, 3)?)?,
-        clear_transparent: arg_opt_bool(&t, 4)?,
-        step: arg_opt_u32(&t, 5)?,
-        min_alpha: arg_opt_u32(&t, 6)?.map(|value| value as u16),
-        white_threshold: arg_opt_u8(&t, 7)?,
-        black_threshold: arg_opt_u8(&t, 8)?,
-        min_saturation: arg_opt_f64(&t, 9)?,
+        downscale,
+        max_dimension,
+        posterize: posterize_from(take(posterize_arg))?,
+        clear_transparent,
+        step,
+        min_alpha,
+        white_threshold,
+        black_threshold,
+        min_saturation,
     })
 }
 
@@ -238,25 +258,27 @@ fn sample_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<SampleSettings> {
 #[inline(never)]
 fn palette_options_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<PaletteOptions> {
     let t = as_tuple(val)?;
-    let preset = arg_opt_enum(Preset::ALL, &t, 0)?;
-    let colors = arg_opt_u32(&t, 1)?;
-    let alpha = arg_opt_bool(&t, 3)?;
-    let distance = arg_opt_enum(ColorDistance::ALL, &t, 4)?;
-    let kmeans = arg_opt_u32(&t, 6)?;
-    let algorithm = algorithm_from(arg(&t, 2)?)?;
-    let sample = sample_from(arg(&t, 7)?)?;
-    let fixed_colors = colors_from(arg(&t, 5)?)?;
-    let decode = palette_decode_from(arg(&t, 8)?)?;
+    let mut r = TupleArgs::new(&t);
+    let preset = r.opt_enum(Preset::ALL, 0);
+    let colors = r.opt_u32(1);
+    let alg_arg = r.item(2);
+    let alpha = r.opt_bool(3);
+    let distance = r.opt_enum(ColorDistance::ALL, 4);
+    let fixed_arg = r.item(5);
+    let kmeans = r.opt_u32(6);
+    let sample_arg = r.item(7);
+    let decode_arg = r.item(8);
+    r.check()?;
     Ok(PaletteOptions {
         preset,
         colors,
-        algorithm,
+        algorithm: algorithm_from(take(alg_arg))?,
         alpha,
         distance,
-        fixed_colors,
+        fixed_colors: colors_from(take(fixed_arg))?,
         kmeans,
-        sample,
-        decode,
+        sample: sample_from(take(sample_arg))?,
+        decode: palette_decode_from(take(decode_arg))?,
         ..PaletteOptions::default()
     })
 }
@@ -278,14 +300,17 @@ fn output_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<PaletteOutput> {
 #[inline(never)]
 fn generator_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<SwatchGenerator> {
     let t = as_tuple(val)?;
-    if arg_u32(&t, 0)? == 1 {
+    let mut r = TupleArgs::new(&t);
+    let code = r.u32(0);
+    let targets = if code == 1 { None } else { r.opt_tuple(1) };
+    r.check()?;
+    if code == 1 {
         return Ok(SwatchGenerator::Colorthief3);
     }
-    let targets = arg(&t, 1)?;
-    if targets.is_none() {
+    let Some(v) = targets else {
         return Ok(SwatchGenerator::default());
-    }
-    let v = as_tuple(targets)?;
+    };
+    let mut vr = TupleArgs::new(&v);
     let mut core = SwatchTargets::default();
     let fields = [
         &mut core.target_dark_luma,
@@ -304,9 +329,9 @@ fn generator_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<SwatchGenerator> {
         &mut core.weight_population,
     ];
     for (index, field) in fields.into_iter().enumerate() {
-        *field = arg_f64(&v, index)?;
+        *field = vr.f64(index);
     }
-    Ok(SwatchGenerator::NodeVibrant(core))
+    vr.finish(SwatchGenerator::NodeVibrant(core))
 }
 
 // ---------------------------------------------------------------------------
@@ -316,10 +341,10 @@ fn generator_from(val: Borrowed<'_, '_, PyAny>) -> PyResult<SwatchGenerator> {
 /// Builds `(palette_data, populations)` as Python objects.
 #[inline(never)]
 fn palette_parts(py: Python<'_>, colors: &[PaletteColor]) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
-    let mut data = Vec::with_capacity(colors.len() * 4);
+    let mut data = vec![0u8; colors.len() * 4];
     let mut populations = TupleBuilder::with_capacity(py, colors.len());
-    for color in colors {
-        data.extend_from_slice(&color.color.to_rgba());
+    for (dst, color) in data.as_chunks_mut::<4>().0.iter_mut().zip(colors) {
+        *dst = color.color.to_rgba();
         populations.push_u64(color.population);
     }
     Ok((py_bytes(py, &data), populations.finish()?))
@@ -407,19 +432,26 @@ fn palette_err(py: Python<'_>, error: ImageError, list: bool) -> PyErr {
 
 #[inline(never)]
 fn extract_op(py: Python<'_>, args: &Bound<'_, PyTuple>, swatches: bool) -> PyResult<Py<PyAny>> {
-    let sort = arg_opt_enum(PALETTE_SORTS, args, 2)?;
-    let fallback = arg_opt_enum(FALLBACKS, args, 3)?;
-    let list = arg_bool(args, 4)?;
-    let generator = if swatches {
-        Some(generator_from(arg(args, 5)?)?)
-    } else {
-        None
+    let mut r = TupleArgs::new(args);
+    let inputs_arg = r.item(0);
+    let options_arg = r.item(1);
+    let sort = r.opt_enum(PALETTE_SORTS, 2);
+    let fallback = r.opt_enum(FALLBACKS, 3);
+    let list = r.bool(4);
+    let gen_arg = if swatches { r.item(5) } else { None };
+    r.check()?;
+    let generator = match gen_arg {
+        Some(val) => Some(generator_from(val)?),
+        None => None,
     };
-    let mut options = palette_options_from(arg(args, 1)?)?;
+    let mut options = palette_options_from(take(options_arg))?;
     options.sort = sort;
     options.fallback = fallback;
-    let inputs = palette_inputs(arg(args, 0)?)?;
-    let images: Vec<PaletteImage<'_>> = inputs.iter().map(PaletteInput::core).collect();
+    let inputs = palette_inputs(take(inputs_arg))?;
+    let mut images = Vec::with_capacity(inputs.len());
+    for input in &inputs {
+        images.push(input.core());
+    }
     if let Some(generator) = generator {
         let swatch_options = SwatchOptions {
             palette: options,
@@ -441,15 +473,17 @@ fn select_swatches_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<
     let populations = as_tuple(arg(args, 1)?)?;
     let generator = generator_from(arg(args, 2)?)?;
     let colors = colors_from(arg(args, 0)?)?;
+    let mut pr = TupleArgs::new(&populations);
     let mut sources = Vec::with_capacity(colors.len());
     for (index, color) in colors.iter().enumerate() {
         sources.push(SwatchSource {
             r: f64::from(color.r),
             g: f64::from(color.g),
             b: f64::from(color.b),
-            population: arg_u64(&populations, index)? as f64,
+            population: pr.u64(index) as f64,
         });
     }
+    pr.check()?;
     let swatches = py
         .detach(|| core::select_swatches(&sources, &generator))
         .map_err(|error| to_py_err(py, error))?;
@@ -458,24 +492,28 @@ fn select_swatches_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<
 
 #[inline(never)]
 fn apply_palette_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
-    let preset = arg_opt_enum(Preset::ALL, args, 2)?;
-    let dither = dither_from(arg(args, 3)?)?;
-    let distance = arg_opt_enum(ColorDistance::ALL, args, 4)?;
-    let clear_transparent = arg_opt_bool(args, 5)?;
-    let posterize = posterize_from(arg(args, 6)?)?;
-    let output = output_from(arg(args, 8)?)?;
-    let decode = palette_decode_from(arg(args, 7)?)?;
-    let palette = colors_from(arg(args, 1)?)?;
-    let input = PaletteInput::from_py(arg(args, 0)?)?;
+    let mut r = TupleArgs::new(args);
+    let input_arg = r.item(0);
+    let palette_arg = r.item(1);
+    let preset = r.opt_enum(Preset::ALL, 2);
+    let dither_arg = r.item(3);
+    let distance = r.opt_enum(ColorDistance::ALL, 4);
+    let clear_transparent = r.opt_bool(5);
+    let posterize_arg = r.item(6);
+    let decode_arg = r.item(7);
+    let output_arg = r.item(8);
+    r.check()?;
     let options = ApplyPaletteOptions {
         preset,
-        dither,
+        dither: dither_from(take(dither_arg))?,
         distance,
         clear_transparent,
-        posterize,
-        decode,
-        output,
+        posterize: posterize_from(take(posterize_arg))?,
+        decode: palette_decode_from(take(decode_arg))?,
+        output: output_from(take(output_arg))?,
     };
+    let palette = colors_from(take(palette_arg))?;
+    let input = PaletteInput::from_py(take(input_arg))?;
     let image = input.core();
     let result = py
         .detach(|| core::apply_palette(image, &palette, &options))
@@ -485,30 +523,35 @@ fn apply_palette_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<Py
 
 #[inline(never)]
 fn quantize_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
-    let sort = arg_opt_enum(QUANTIZE_SORTS, args, 2)?;
-    let mapping = arg_opt_enum(MAPPINGS, args, 3)?;
-    let quality = arg(args, 4)?;
-    let quality = if quality.is_none() {
-        None
-    } else {
-        let quality = as_tuple(quality)?;
-        Some(QualityOptions {
-            min: arg_f64(&quality, 0)?,
-            target: arg_f64(&quality, 1)?,
-        })
+    let mut r = TupleArgs::new(args);
+    let input_arg = r.item(0);
+    let palette_arg = r.item(1);
+    let sort = r.opt_enum(QUANTIZE_SORTS, 2);
+    let mapping = r.opt_enum(MAPPINGS, 3);
+    let quality_arg = r.opt_tuple(4);
+    let dither_arg = r.item(5);
+    let output_arg = r.item(6);
+    r.check()?;
+    let quality = match quality_arg {
+        None => None,
+        Some(quality_tuple) => {
+            let mut qr = TupleArgs::new(&quality_tuple);
+            let q = QualityOptions {
+                min: qr.f64(0),
+                target: qr.f64(1),
+            };
+            qr.finish(Some(q))?
+        }
     };
-    let dither = dither_from(arg(args, 5)?)?;
-    let output = output_from(arg(args, 6)?)?;
-    let palette = palette_options_from(arg(args, 1)?)?;
-    let input = PaletteInput::from_py(arg(args, 0)?)?;
     let options = QuantizeOptions {
-        palette,
+        palette: palette_options_from(take(palette_arg))?,
         sort,
         mapping,
         quality,
-        dither,
-        output,
+        dither: dither_from(take(dither_arg))?,
+        output: output_from(take(output_arg))?,
     };
+    let input = PaletteInput::from_py(take(input_arg))?;
     let image = input.core();
     let result = py
         .detach(|| core::quantize(image, &options))
@@ -529,18 +572,25 @@ enum IndexedOutput {
 #[inline(never)]
 fn indexed_op(py: Python<'_>, op: u32, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
     let image = as_tuple(arg(args, 0)?)?;
-    let (width, height) = (arg_u32(&image, 0)?, arg_u32(&image, 1)?);
-    let data = arg_bytes(&image, 2)?;
+    let mut ir = TupleArgs::new(&image);
+    let width = ir.u32(0);
+    let height = ir.u32(1);
+    let data = ir.bytes(2);
+    let palette_arg = ir.item(3);
+    ir.check()?;
+    let data = take(data);
     let data = data.as_bytes();
-    let palette = colors_from(arg(&image, 3)?)?;
+    let palette = colors_from(take(palette_arg))?;
     let mut order = Vec::new();
     let mut encode = None;
     if op == OP_REMAP_PALETTE {
         let order_tuple = as_tuple(arg(args, 1)?)?;
+        let mut or = TupleArgs::new(&order_tuple);
         order.reserve(order_tuple.len());
         for index in 0..order_tuple.len() {
-            order.push(arg_u32(&order_tuple, index)?);
+            order.push(or.u32(index));
         }
+        or.check()?;
     } else if op == OP_ENCODE_INDEXED {
         encode = Some(encode_options_from(arg(args, 1)?)?);
     }
