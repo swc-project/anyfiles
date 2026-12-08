@@ -29,6 +29,14 @@ export declare class NativeReader {
   member(index: number, start: bigint, end: bigint | undefined | null, follow: boolean): Promise<NativeMember>
 }
 
+export declare class NativeScan {
+  closeSync(): void
+  requestSync(chunk: boolean): void
+  dataSync(bytes: Uint8Array): void
+  eventSync(): NativeScanEvent
+  event(): Promise<NativeScanEvent>
+}
+
 export declare class NativeWriter {
   closeSync(): void
   entrySync(meta?: string | undefined | null): void
@@ -100,6 +108,14 @@ export interface NativeEvent {
   metadata?: string
 }
 
+export interface NativeScanEvent {
+  kind: string
+  offset?: bigint
+  length: number
+  metadata?: string
+  bytes?: Buffer
+}
+
 export declare function openPositionedSync(size: bigint, options: string): RangeOperation
 
 export declare function openReader(data: Uint8Array | undefined | null, path: string | undefined | null, options: string): Promise<NativeReader>
@@ -123,6 +139,8 @@ export interface RangeEvent {
   member?: NativeMember
   bytes?: Buffer
 }
+
+export declare function startScanSync(size: bigint | undefined | null, options: string): NativeScan
 
 export declare function startWriterSync(options: string): NativeWriter
 

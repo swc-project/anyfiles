@@ -16,7 +16,7 @@ pyo3::create_exception!(
     PyValueError,
     "An archive processing error."
 );
-fn error(py: Python<'_>, e: core::Error) -> PyErr {
+pub(super) fn error(py: Python<'_>, e: core::Error) -> PyErr {
     if let Some(io) = e.io {
         return PyErr::from(io);
     }

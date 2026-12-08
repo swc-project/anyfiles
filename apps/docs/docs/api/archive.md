@@ -334,3 +334,42 @@ create_archive_file("release.zip", [
 Use `create_archive` to return bytes or `create_archive_stream` for an
 iterator of byte chunks. `prepare_archive` exposes its planned length as
 `content_length` and its one-shot output through `stream()`.
+
+## Scan entries in archive order
+
+Use a cursor to process one member at a time. ZIP reads its directory on
+demand and exposes the total entry count. A nonseekable ZIP input needs
+temporary storage. For tar and tar.gz, a cursor can yield the first member
+before the transport reaches EOF. The count is unknown for these formats.
+
+### Node.js
+
+```js
+import { scanArchive } from '@swc/anyfiles-archive'
+
+const cursor = await scanArchive(source)
+for await (const entry of cursor) {
+  if (entry.name === 'manifest.json' && entry.kind === 'file') {
+    console.log(await new Response(await entry.stream()).json())
+    break
+  }
+}
+```
+
+A synchronous cursor returned by `scanArchiveSync` exposes the current
+member through `entry.chunksSync()`. Advancing the cursor expires that stream.
+Breaking either loop closes the cursor.
+
+### Python
+
+```python
+import json
+from anyfiles_archive import scan_archive
+
+with scan_archive(source) as cursor:
+    for entry in cursor:
+        if entry.name == "manifest.json" and entry.kind == "file":
+            with entry.stream() as member:
+                print(json.load(member))
+            break
+```

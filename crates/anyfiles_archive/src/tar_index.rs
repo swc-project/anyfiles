@@ -36,6 +36,17 @@ fn field_size(fields: &Fields, key: &str) -> Result<Option<u64>> {
 
 pub(crate) fn index(archive: &mut Archive) -> Result<()> {
     let src = archive.source.clone();
+    visit(&src, &archive.options().clone(), |entry, loc, _| {
+        archive.push(entry, loc)
+    })
+}
+
+pub(crate) fn visit(
+    src: &crate::Source,
+    options: &crate::OpenOptions,
+    mut emit: impl FnMut(Entry, Location, u64) -> Result<()>,
+) -> Result<()> {
+    let mut index = 0;
     let mut offset = 0;
     let mut global_mtime = None;
     let mut global_binary = false;
@@ -46,7 +57,7 @@ pub(crate) fn index(archive: &mut Archive) -> Result<()> {
     let mut extensions_size = 0u64;
     loop {
         let mut bytes = [0u8; 512];
-        if offset == src.len && !archive.entries.is_empty() && extensions_size == 0 {
+        if offset == src.len && index != 0 && extensions_size == 0 {
             break;
         }
         if src.len.saturating_sub(offset) < 512 {
@@ -56,13 +67,24 @@ pub(crate) fn index(archive: &mut Archive) -> Result<()> {
                 Error::invalid("truncated tar header")
             });
         }
-        src.at(offset, &mut bytes)?;
+        if src.len == u64::MAX {
+            let n = src.reader.read_at(&mut bytes[..1], offset)?;
+            if n == 0 && index != 0 && extensions_size == 0 {
+                break;
+            }
+            if n == 0 {
+                return Err(Error::new("UNSUPPORTED_FORMAT", "input is not tar"));
+            }
+            src.reader.read_exact_at(&mut bytes[1..], offset + 1)?;
+        } else {
+            src.at(offset, &mut bytes)?;
+        }
         offset += 512;
         if bytes == [0; 512] {
             if extensions_size != 0 {
                 return Err(Error::invalid("missing member after tar extension"));
             }
-            if archive.entries.is_empty() {
+            if index == 0 {
                 let mut end = [0; 512];
                 src.at(offset, &mut end)?;
                 if end != [0; 512] {
@@ -87,7 +109,7 @@ pub(crate) fn index(archive: &mut Archive) -> Result<()> {
             extensions_size = extensions_size
                 .checked_add(stored)
                 .ok_or_else(Error::limit)?;
-            if extensions_size > archive.options().limits.max_entry_bytes.min(16 << 20) {
+            if extensions_size > options.limits.max_entry_bytes.min(16 << 20) {
                 return Err(Error::limit());
             }
             let stop = offset
@@ -156,7 +178,7 @@ pub(crate) fn index(archive: &mut Archive) -> Result<()> {
             continue;
         }
         let fields = std::mem::take(&mut local);
-        let enc = archive.options().tar_encoding;
+        let enc = options.tar_encoding;
         let pax_enc = if fields
             .get("hdrcharset")
             .map_or(global_binary, |s| s == b"BINARY")
@@ -255,7 +277,7 @@ pub(crate) fn index(archive: &mut Archive) -> Result<()> {
                 .ok()
                 .and_then(|s| i64::try_from(s).ok()?.checked_mul(1000)),
         };
-        archive.push(
+        emit(
             Entry {
                 name,
                 kind,
@@ -266,7 +288,9 @@ pub(crate) fn index(archive: &mut Archive) -> Result<()> {
                 zip: None,
             },
             location,
+            index,
         )?;
+        index += 1;
         extensions_size = 0;
         longname = None;
         longlink = None;

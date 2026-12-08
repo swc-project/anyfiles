@@ -108,6 +108,29 @@ test('preserves the error thrown by a range source', async () => {
   await assert.rejects(openArchive({ size: 4096n, async readAt() { throw reason } }), e => e === reason)
 })
 
+test('a forward tar scan reads the first member before transport EOF', async () => {
+  const { createArchiveSync, scanArchive, scanArchiveSync } = await import('../index.js')
+  const tar = createArchiveSync([{ name: 'a', data: Buffer.from('first') }, { name: 'b', data: Buffer.alloc(90000) }], { format: 'tar' })
+  let pulledTail = false
+  let cancelled = false
+  async function *transport() {
+    try { yield tar.subarray(0, 517); pulledTail = true; yield tar.subarray(517) } finally { cancelled = true }
+  }
+  const cursor = await scanArchive(transport())
+  assert.equal(cursor.entryCount, null)
+  const { value } = await cursor.next()
+  assert.equal(value.name, 'a')
+  assert.equal(await new Response(await value.stream()).text(), 'first')
+  assert.equal(pulledTail, false)
+  await cursor.return()
+  assert.equal(cancelled, true)
+  const zip = scanArchiveSync(fixture)
+  assert.equal(zip.entryCount, 1)
+  const member = zip.next().value
+  assert.equal(Buffer.concat([...member.chunksSync()]).toString(), 'contents')
+  assert.equal(zip.next().done, true)
+})
+
 test('keeps a path-backed member readable across asynchronous operations', async t => {
   const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')

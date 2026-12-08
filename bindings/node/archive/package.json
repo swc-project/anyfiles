@@ -13,6 +13,7 @@
   "files": [
     "index.js",
     "reader.js",
+    "scan.js",
     "positioned.js",
     "writer.js",
     "index.d.ts",
