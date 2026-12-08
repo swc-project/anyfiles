@@ -498,7 +498,34 @@ fn radb5(l1: usize, ido: usize, wa: &[f64], cc: &[f64], ch: &mut [f64]) {
     }
 }
 
+#[inline(never)]
+fn add_plane_group(
+    cl: &mut [f64],
+    clc: &mut [f64],
+    ch: &[f64],
+    idl1: usize,
+    j: usize,
+    jc: usize,
+    factors: &[(f64, f64)],
+) {
+    let (ar0, ai0) = factors[0];
+    let p0 = row(ch, idl1 * j, idl1);
+    let q0 = row(ch, idl1 * jc, idl1);
+    for ik in 0..idl1 {
+        let mut dr = ar0 * p0[ik];
+        let mut di = ai0 * q0[ik];
+        for (offset, &(ar, ai)) in factors.iter().enumerate().skip(1) {
+            dr += ar * ch[idl1 * (j + offset) + ik];
+            di += ai * ch[idl1 * (jc - offset) + ik];
+        }
+        cl[ik] += dr;
+        clc[ik] += di;
+    }
+}
+
 /// The generic pass for an odd prime factor `ip` over 5.
+#[cold]
+#[inline(never)]
 fn radbg(
     l1: usize,
     ido: usize,
@@ -562,41 +589,22 @@ fn radbg(
             (r, i)
         };
         let (mut j, mut jc) = (3, ip - 3);
-        while j + 3 < ipph {
-            let (ar1, ai1) = next();
-            let (ar2, ai2) = next();
-            let (ar3, ai3) = next();
-            let (ar4, ai4) = next();
-            let (p1, p2, p3, p4) = (plane(j), plane(j + 1), plane(j + 2), plane(j + 3));
-            let (q1, q2, q3, q4) = (plane(jc), plane(jc - 1), plane(jc - 2), plane(jc - 3));
-            for ik in 0..idl1 {
-                cl[ik] += ar1 * p1[ik] + ar2 * p2[ik] + ar3 * p3[ik] + ar4 * p4[ik];
-                clc[ik] += ai1 * q1[ik] + ai2 * q2[ik] + ai3 * q3[ik] + ai4 * q4[ik];
-            }
-            j += 4;
-            jc -= 4;
-        }
-        while j + 1 < ipph {
-            let (ar1, ai1) = next();
-            let (ar2, ai2) = next();
-            let (p1, p2) = (plane(j), plane(j + 1));
-            let (q1, q2) = (plane(jc), plane(jc - 1));
-            for ik in 0..idl1 {
-                cl[ik] += ar1 * p1[ik] + ar2 * p2[ik];
-                clc[ik] += ai1 * q1[ik] + ai2 * q2[ik];
-            }
-            j += 2;
-            jc -= 2;
-        }
         while j < ipph {
-            let (war, wai) = next();
-            let (p, q) = (plane(j), plane(jc));
-            for ik in 0..idl1 {
-                cl[ik] += war * p[ik];
-                clc[ik] += wai * q[ik];
+            let rem = ipph - j;
+            let step = if rem >= 4 {
+                4
+            } else if rem >= 2 {
+                2
+            } else {
+                1
+            };
+            let mut factors = [(0.0, 0.0); 4];
+            for slot in &mut factors[..step] {
+                *slot = next();
             }
-            j += 1;
-            jc -= 1;
+            add_plane_group(cl, clc, ch, idl1, j, jc, &factors[..step]);
+            j += step;
+            jc -= step;
         }
     }
 

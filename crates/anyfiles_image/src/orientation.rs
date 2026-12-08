@@ -115,31 +115,10 @@ fn flip_vertical(data: &mut [u8], row_bytes: usize, height: usize) {
     }
 }
 
-/// Reverses each `stride`-pixel row of `pixels` in place in 8-pixel blocks so
-/// the compiler vectorizes the swaps.
+/// Reverses each `stride`-pixel row of `pixels` in place.
 fn reverse_rows(pixels: &mut [[u8; 4]], stride: usize) {
-    const BLOCK: usize = 8;
     for row in pixels.chunks_exact_mut(stride) {
-        let len = row.len();
-        let pairs = len / (2 * BLOCK);
-        for i in 0..pairs {
-            let left_start = i * BLOCK;
-            let right_start = len - (i + 1) * BLOCK;
-            let (head, tail) = row.split_at_mut(right_start);
-            let left = &mut head[left_start..left_start + BLOCK];
-            let right = &mut tail[..BLOCK];
-            let mut a = [[0u8; 4]; BLOCK];
-            let mut b = [[0u8; 4]; BLOCK];
-            for j in 0..BLOCK {
-                a[j] = right[BLOCK - 1 - j];
-                b[j] = left[BLOCK - 1 - j];
-            }
-            left.copy_from_slice(&a);
-            right.copy_from_slice(&b);
-        }
-        let mid_start = pairs * BLOCK;
-        let mid_end = len - mid_start;
-        row[mid_start..mid_end].reverse();
+        row.reverse();
     }
 }
 
