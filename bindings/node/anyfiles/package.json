@@ -1,6 +1,6 @@
 {
   "name": "@swc/anyfiles",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Detects the format of any file that anyfiles supports, for Node.js",
   "license": "Apache-2.0",
   "repository": {
