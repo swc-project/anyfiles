@@ -5,7 +5,10 @@
 mod encoding;
 mod reader;
 mod tar_index;
+mod writer;
 mod zip_index;
+mod zip_writer;
+pub use writer::{ArchiveWriter, Comment, CreateOptions, WriteEntry};
 
 use std::io;
 

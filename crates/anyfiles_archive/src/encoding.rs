@@ -78,3 +78,62 @@ impl TextEncoding {
         }
     }
 }
+
+impl TextEncoding {
+    /// Encode text without silently replacing unrepresentable characters.
+    pub fn encode(self, text: &str) -> Result<Vec<u8>> {
+        let invalid = || {
+            Error::new(
+                "ERR_INVALID_ARG_VALUE",
+                "text cannot be represented in the selected encoding",
+            )
+        };
+        match self {
+            Self::Utf8 => Ok(text.as_bytes().to_vec()),
+            Self::Latin1 => text
+                .chars()
+                .map(|c| u8::try_from(u32::from(c)).map_err(|_| invalid()))
+                .collect(),
+            Self::Cp437 => text
+                .chars()
+                .map(|c| {
+                    if c.is_ascii() {
+                        Ok(c as u8)
+                    } else {
+                        CP437
+                            .iter()
+                            .position(|v| *v == c)
+                            .map(|n| (n + 128) as u8)
+                            .ok_or_else(invalid)
+                    }
+                })
+                .collect(),
+            Self::Other(e) => {
+                let (bytes, effective, failed) = e.encode(text);
+                if failed || effective != e {
+                    Err(invalid())
+                } else {
+                    Ok(bytes.into_owned())
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_substitute_output_encodings() {
+        for label in ["utf-16le", "utf-16be"] {
+            assert_eq!(
+                TextEncoding::for_label(label)
+                    .unwrap()
+                    .encode("test")
+                    .unwrap_err()
+                    .code,
+                "ERR_INVALID_ARG_VALUE"
+            );
+        }
+    }
+}
