@@ -568,9 +568,15 @@ fn to_rgba8_with<S: Simd>(_simd: S, src: &[u8], samples: usize, out: &mut [u8]) 
 /// pngjs does for grayscale and truecolor images. Only these pixels have an
 /// alpha of 0 in an image without an alpha channel.
 fn clear_transparent(rgba: &mut [u8]) {
+    // Work on whole 32-bit pixels, so that the compiler loads full vectors
+    // and needs no shuffles. A pixel with an alpha of 0 becomes 0. The loop
+    // stays at the baseline SIMD level: with AVX2, the compiler writes the
+    // pixels with masked stores, which are slower on some CPUs than this
+    // loop with SSE2.
     for pixel in rgba.as_chunks_mut::<4>().0 {
-        let mask = u8::from(pixel[3] != 0).wrapping_neg();
-        *pixel = [pixel[0] & mask, pixel[1] & mask, pixel[2] & mask, pixel[3]];
+        let value = u32::from_le_bytes(*pixel);
+        let mask = 0u32.wrapping_sub(u32::from(value >> 24 != 0));
+        *pixel = (value & mask).to_le_bytes();
     }
 }
 
@@ -1195,6 +1201,25 @@ mod tests {
             let expected = (f64::from(value) * 255.0 / 65535.0 + 0.5).floor() as u8;
             let [high, low] = value.to_be_bytes();
             assert_eq!(scale_16(high, low), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn clears_the_color_of_transparent_pixels() {
+        // Every alpha, with colors that are not 0.
+        let rgba: Vec<u8> = (0..=255u8)
+            .flat_map(|alpha| [alpha ^ 0x5a, 255 - alpha, alpha | 1, alpha])
+            .collect();
+        let mut cleared = rgba.clone();
+        clear_transparent(&mut cleared);
+        for (pixel, cleared) in rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(cleared.as_chunks::<4>().0)
+        {
+            let expected = if pixel[3] == 0 { [0; 4] } else { *pixel };
+            assert_eq!(*cleared, expected, "{pixel:?}");
         }
     }
 
