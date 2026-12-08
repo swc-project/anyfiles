@@ -22,3 +22,6 @@ fontoxide-ttlib = { workspace = true }
 
 [dev-dependencies]
 font-test-data = { workspace = true }
+
+[lints]
+workspace = true

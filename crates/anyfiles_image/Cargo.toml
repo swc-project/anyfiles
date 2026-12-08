@@ -25,3 +25,6 @@ divan = { workspace = true }
 [[bench]]
 name = "image"
 harness = false
+
+[lints]
+workspace = true

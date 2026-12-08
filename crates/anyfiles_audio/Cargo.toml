@@ -19,3 +19,6 @@ divan = { workspace = true }
 [[bench]]
 name = "audio"
 harness = false
+
+[lints]
+workspace = true
