@@ -289,6 +289,8 @@ the repository stores no registry token.
 
 The release builds compile the standard library from source without its
 `backtrace` feature, which makes each native module about 200 KiB smaller.
+They also remove the file, line, and column of the panic locations, so a
+panic message shows `<redacted>:0:0` as its location.
 [`.github/release-build.env`](.github/release-build.env) holds the settings.
 The Publish and Binary size workflows read this file. Panics still unwind,
 so a panic in a binding is still a JavaScript error or a Python
