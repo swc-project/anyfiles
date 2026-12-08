@@ -115,7 +115,11 @@ Copy the structure of an existing family, for example image. Then:
 
 1. Add the binding crates to `members` and the family crate to
    `[workspace.dependencies]` in the root `Cargo.toml`. The `crates/*` glob
-   already includes the family crate.
+   already includes the family crate. Set an explicit initial `version` (for
+   example `"0.1.0"`) in `bindings/node/<family>/package.json`,
+   `bindings/node/<family>/Cargo.toml`, `bindings/python/<family>/Cargo.toml`,
+   and `crates/anyfiles_<family>/Cargo.toml` instead of
+   `version.workspace = true`, so the family can be versioned independently.
 2. Use the package names `@swc/anyfiles-<family>` (Node.js),
    `@swc/anyfiles-<family>-python` (private Turborepo package), and
    `anyfiles-<family>` (PyPI).
@@ -197,10 +201,52 @@ Git LFS stores binary sample files, for example test fixtures.
   for commit messages and PR titles, for example `fix(ci): ...` or
   `refactor: ...`.
 - Keep one logical change in each commit.
-- CI (`.github/workflows/CI.yml`) runs the Rust checks on Linux and the Node.js
-  and Python tests on Linux, macOS, and Windows. It also runs the Node.js
-  tests with the WebAssembly modules on Linux. The `CI Done` job fails when
-  any of these jobs does not succeed.
+- Add a changeset file in `.changeset/<short-kebab-name>.md` for every pull
+  request that changes published package code, behavior, performance,
+  dependencies, or package metadata (anything under `crates/`, `bindings/`,
+  or `packages/` that should be released to users):
+  - Skip a changeset for changes that do not affect published packages:
+    documentation (`apps/docs`, `README.md`, `AGENTS.md`), CI and workflows,
+    benchmarks, or test-only changes.
+  - Do not bump package versions manually in a pull request. The `Release`
+    workflow computes the next version of each component from `.changeset/*.md`
+    and commits the version updates.
+  - Use YAML frontmatter that lists every affected component and its bump
+    level (`major`, `minor`, or `patch`), followed by a short user-facing
+    summary:
+
+    ```markdown
+    ---
+    image: minor
+    ---
+
+    Add SIMD-accelerated palette search.
+    ```
+
+  - Valid component names are the format families (`anyfiles`, `audio`,
+    `font`, `image`, `office`, `pdf`, `video`) and plain JavaScript packages
+    in `packages/` (`utils`). Each format family entry bumps and releases
+    both its Node.js and Python packages together.
+  - When a change to shared code affects multiple components, list every
+    affected component in the changeset. For example, changing
+    `crates/anyfiles/src/image.rs` affects `image` and `anyfiles`; changing
+    `crates/anyfiles_malloc` or `crates/anyfiles_napi` affects all seven
+    format families; changing `packages/utils` for a binding fix affects
+    `utils` and every binding family that needs the updated version.
+  - Choose the bump level per component:
+    - `patch`: bug fixes, performance improvements, and dependency updates
+      that keep the public API compatible.
+    - `minor`: new public functions, formats, options, or backward-compatible
+      additions. While a component is on `0.x`, also use `minor` for breaking
+      API changes unless promoting the component to `1.0.0`.
+    - `major`: breaking changes for `1.0.0` and later, or promoting a `0.x`
+      component to `1.0.0`.
+  - Run `node .github/scripts/release.mjs check` to validate changesets and
+    manifest version consistency. CI runs this check on every pull request.
+- CI (`.github/workflows/CI.yml`) runs the Rust checks on Linux, the Node.js
+  and Python tests on Linux, macOS, and Windows, the Node.js WebAssembly
+  tests on Linux, the docs build, and the changeset check. The `CI Done` job
+  fails when any of these jobs does not succeed.
 - The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the Rust
   benchmarks on CodSpeed for each push to `main` and for each pull request
   that changes Rust code. CodSpeed comments on the pull request with the

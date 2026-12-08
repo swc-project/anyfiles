@@ -101,8 +101,9 @@ and options. Each language uses its own naming style:
 
 ## Status
 
-The packages are at version 0.2.4. The API can change before version 1.0. The
-Rust crates are not published to crates.io yet.
+Each format family is versioned independently. The packages are in `0.x`, so
+the API can change before version 1.0. The Rust crates are not published to
+crates.io yet.
 
 ## Next steps
 
