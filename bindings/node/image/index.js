@@ -544,7 +544,7 @@ const checkData = (args) => {
   args.length = 1
 }
 const checkPath = (args) => {
-  args[0] = toPath(args[0], binding)
+  args[0] = Buffer.from(toPath(args[0], binding))
   args.length = 1
 }
 const checkReadInfo = (args) => {
@@ -554,7 +554,7 @@ const checkReadInfo = (args) => {
   args.length = 2
 }
 const checkReadInfoFile = (args) => {
-  args[0] = toPath(args[0], binding)
+  args[0] = Buffer.from(toPath(args[0], binding))
   const copy = normalizeOptions(args[1], READ_INFO_OPTIONS, 'options')
   args[1] = copy ? parseFormats(copy.formats) : null
   args.length = 2
@@ -565,7 +565,7 @@ const checkDecode = (args) => {
   args.length = 2
 }
 const checkDecodeFile = (args) => {
-  args[0] = toPath(args[0], binding)
+  args[0] = Buffer.from(toPath(args[0], binding))
   args[1] = encodeDecodeOptions(normalizeOptions(args[1], DECODE_OPTIONS, 'options'))
   args.length = 2
 }
@@ -731,7 +731,7 @@ const checkHashImage = (args) => {
 }
 
 function normalizeHash(name, value) {
-  if (typeof value === 'string') return [value]
+  if (typeof value === 'string') return [Buffer.from(value)]
   if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) {
     throw invalidType(`"${name}" argument`, 'a string or an object with hex, rows, and columns', value)
   }
@@ -748,7 +748,7 @@ function normalizeHash(name, value) {
     algorithm === undefined || algorithm === null
       ? null
       : parseName('algorithm', algorithm, HASH_ALGORITHMS, HASH_ALGORITHM_INDEX)
-  return [hex, r, c, alg]
+  return [Buffer.from(hex), r, c, alg]
 }
 
 const checkHashes = (args) => {
