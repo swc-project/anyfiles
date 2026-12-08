@@ -99,16 +99,18 @@ pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<AudioFormat>> {
 /// Returns the size of a leading ID3v2 tag, including its header and footer,
 /// or `None` when `data` does not start with an ID3v2 header.
 fn id3v2_len(data: &[u8]) -> Option<usize> {
-    let header = data.get(..10)?;
-    if !header.starts_with(b"ID3") || header[6..10].iter().any(|b| b & 0x80 != 0) {
+    let &[b'I', b'D', b'3', _, _, flags, ref size @ ..] = data.first_chunk::<10>()? else {
+        return None;
+    };
+    if size.iter().any(|b| b & 0x80 != 0) {
         return None;
     }
     // The tag size is a 28-bit "synchsafe" integer that excludes the header
     // and the optional footer.
-    let size = header[6..10]
+    let size = size
         .iter()
         .fold(0usize, |acc, &b| (acc << 7) | usize::from(b));
-    let footer = if header[5] & 0x10 != 0 { 10 } else { 0 };
+    let footer = if flags & 0x10 != 0 { 10 } else { 0 };
     Some(10 + size + footer)
 }
 

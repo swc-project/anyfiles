@@ -9,6 +9,8 @@
 //! family, for example decoding. They do not detect formats.
 
 #![deny(unsafe_code)]
+// Detection reads untrusted input, so it must not index or slice unchecked.
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 mod isobmff;
 mod macros;
