@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "anyfiles_audio"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyfiles",
  "anyfiles_malloc",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "anyfiles_audio_node"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyfiles",
  "anyfiles_audio",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "anyfiles_audio_python"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyfiles",
  "anyfiles_audio",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "anyfiles_image"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyfiles",
  "anyfiles_malloc",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "anyfiles_image_node"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyfiles",
  "anyfiles_image",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "anyfiles_image_python"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyfiles",
  "anyfiles_image",
