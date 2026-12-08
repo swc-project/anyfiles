@@ -280,6 +280,20 @@ test('detectStream reads only the prefix that the families need', async () => {
   assert.equal(all.counter.chunks, Math.ceil((ID3_LEN + 4096) / 1000))
 })
 
+test('detectStream keeps the bytes of a Buffer that the input reuses', async () => {
+  // `Buffer#slice` gives a view of the same memory, not a copy.
+  async function* reused() {
+    const buffer = Buffer.alloc(2)
+    buffer.write('AB')
+    yield buffer
+    buffer.write('CD')
+    yield buffer
+  }
+  const { result, stream } = await detectStream(reused())
+  assert.equal(result, null)
+  assert.deepEqual(await readAll(stream), Buffer.from('ABCD'))
+})
+
 test('detectStream accepts a ReadableStream and rejects bad input', async () => {
   const stream = new ReadableStream({
     start(controller) {

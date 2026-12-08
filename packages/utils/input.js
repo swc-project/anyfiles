@@ -96,8 +96,8 @@ async function readPrefix(reader, prefixLen) {
         throw error
       }
       // Copy the chunk: an async iterable can reuse its buffer for the next
-      // chunk.
-      chunks.push(chunk.slice())
+      // chunk. `Buffer#slice` does not copy, so do not use `chunk.slice()`.
+      chunks.push(new Uint8Array(chunk))
       length += chunk.length
     }
     prefix = concat(chunks, length)
