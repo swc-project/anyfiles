@@ -37,6 +37,11 @@ anyfiles_napi = { path = "crates/anyfiles_napi" }
 anyfiles_pdf = { path = "crates/anyfiles_pdf" }
 
 aes = "0.9.4"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+encoding_rs = "0.8.44"
+rawzip = "0.5.3"
+tar = { version = "0.4.46", default-features = false }
+tempfile = { version = "3.27", default-features = false }
 crc32fast = "1.5.6"
 # CodSpeed measures the benchmarks. Outside of CodSpeed, the compatibility
 # layer runs them as normal Divan benchmarks.
