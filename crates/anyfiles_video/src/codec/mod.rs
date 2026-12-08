@@ -14,7 +14,7 @@
 //!
 //! The finish step of [`crate::demux`] then calls [`finish`].
 
-mod audio;
+pub(crate) mod audio;
 mod video;
 
 use crate::info::{Rational, Stream, StreamKind};
