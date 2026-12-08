@@ -12,6 +12,7 @@ version = "0.2.4"
 read-fonts = { workspace = true }
 serde = { workspace = true }
 fontoxide-misc = { workspace = true }
+serde_json = { workspace = true }
 fontoxide-encodings = { workspace = true }
 anyfiles = { workspace = true }
 brotli = { workspace = true }

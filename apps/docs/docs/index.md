@@ -33,7 +33,7 @@ features:
     details: Coming soon.
     link: /api/video
   - title: Font
-    details: Coming soon.
+    details: Inspect fonts, extract collection faces, and build WOFF and WOFF2 subsets.
     link: /api/font
   - title: Archive
     details: Coming soon.

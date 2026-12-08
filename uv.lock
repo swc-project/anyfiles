@@ -41,6 +41,12 @@ source = { editable = "bindings/python/audio" }
 [[package]]
 name = "anyfiles-font"
 source = { editable = "bindings/python/font" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "typing-extensions", specifier = ">=4.12" }]
 
 [[package]]
 name = "anyfiles-image"

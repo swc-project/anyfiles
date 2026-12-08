@@ -6,6 +6,7 @@ mod collection;
 mod glyphs;
 mod layout;
 mod metadata;
+pub mod operations;
 mod records;
 mod subset;
 mod woff2;

@@ -4,8 +4,15 @@ Font format detection for Python, written in Rust. `anyfiles-font` identifies
 6 font formats from the leading bytes of a file: TrueType and OpenType (TTF and
 OTF), font collections (TTC), WOFF, WOFF2, and Embedded OpenType (EOT).
 
-Today the package only identifies formats. More font processing will come
-later.
+Inspect font metadata and Unicode coverage, extract collection faces, and build
+SFNT, WOFF, and WOFF2 subsets.
+
+```python
+from pathlib import Path
+from anyfiles_font import subset_font
+
+Path("korean.woff2").write_bytes(subset_font("source.ttf", text="한글", format="woff2"))
+```
 
 ## Install
 

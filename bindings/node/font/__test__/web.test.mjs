@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import {
+  openFont, readFontInfo, readFontGlyphsSync, listFontFaces, readFontCoverage,
+  convertFontSync, subsetFont, subsetFontSync,
+} from '../index.js'
+
+const fixture = new URL('../../../../crates/anyfiles_font/tests/fixtures/web.ttf', import.meta.url)
+
+test('snapshot a byte view and share it between independent subset operations', async () => {
+  const original = await readFile(fixture)
+  const padded = Buffer.concat([Buffer.alloc(13), original])
+  const promise = openFont(padded.subarray(13))
+  padded.fill(0)
+  const file = await promise
+  const [face] = await listFontFaces(file)
+  assert.equal(face.postscriptName, 'AnyfilesTest-Regular')
+  const info = await readFontInfo(file, { face: face.postscriptName })
+  assert.equal(info.created, 3800000000n)
+  assert.equal(info.numGlyphs, 3)
+  assert.deepEqual(readFontGlyphsSync(file, { text: '한한?' }).map(g => g.id), [2, 2, null])
+  const [latin, korean] = await Promise.all(['A', '한'].map(text => subsetFont(file, { text, format: 'woff2' })))
+  assert.ok(Buffer.isBuffer(latin))
+  assert.deepEqual((await readFontCoverage(latin)).ranges, [[65, 65]])
+  assert.deepEqual((await readFontCoverage(korean)).ranges, [[0xd55c, 0xd55c]])
+  assert.equal(convertFontSync(fixture, { format: 'woff' }).subarray(0, 4).toString(), 'wOFF')
+})
+
+test('report argument and font errors through both entry points', async () => {
+  await assert.rejects(readFontInfo(Buffer.alloc(0)), { code: 'ERR_FONT_PARSE' })
+  await assert.rejects(readFontInfo(fixture, { face: 1 }), { code: 'ERR_FONT_FACE' })
+  assert.throws(() => subsetFontSync(fixture, { text: '\ud800' }), { code: 'ERR_INVALID_ARG_VALUE' })
+  await assert.rejects(subsetFont(fixture, { text: 'A', features: ['bad'] }), { code: 'ERR_INVALID_ARG_VALUE' })
+})
+
+
+test('read an alternate collection member from an independently encoded WOFF2', async () => {
+  const input = new URL('../../../../crates/anyfiles_font/tests/fixtures/pair.woff2', import.meta.url)
+  const file = await openFont(input)
+  const info = await readFontInfo(file, { face: 'AnyfilesTest-Second' })
+  assert.equal(info.format, 'woff2')
+  assert.deepEqual(info.tables, [...info.tables].sort())
+  const bytes = convertFontSync(file, { format: 'sfnt', face: 1 })
+  assert.equal((await listFontFaces(bytes)).length, 1)
+})

@@ -2,6 +2,8 @@
 
 #![deny(clippy::all)]
 
+pub mod processing;
+
 use std::io;
 
 use anyfiles::font::FontFormat;

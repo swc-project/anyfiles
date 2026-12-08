@@ -57,6 +57,9 @@ Python threads read files in parallel. See the [audio API reference](https://any
 [Migrate from tinytag](https://anyfiles.swc.rs/guide/python/migrate-from-tinytag),
 and [Migrate from mutagen](https://anyfiles.swc.rs/guide/python/migrate-from-mutagen).
 
+The font family reads metadata and Unicode coverage, extracts collection faces,
+and produces standalone SFNT, WOFF, and WOFF2 subsets. See the [font API reference](https://anyfiles.swc.rs/api/font).
+
 The PDF family also merges, splits, selects, removes, reorders, duplicates,
 and rotates the pages of PDF files, and reads the page count, the page boxes,
 and the page rotations. It keeps the outlines, links, page labels, and form

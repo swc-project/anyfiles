@@ -835,9 +835,12 @@ function __napiStampBindingTarget(exportsObject, target) {
 // linked import resolves to `undefined`.
 module.exports.__napiBindingTarget = __napiStampBindingTarget(nativeBinding, __napiLoadedBindingTarget)
 module.exports = nativeBinding
+module.exports.FontFile = nativeBinding.FontFile
 module.exports.detect = nativeBinding.detect
 module.exports.detectFile = nativeBinding.detectFile
 module.exports.detectFileSync = nativeBinding.detectFileSync
 module.exports.detectPrefixLenSync = nativeBinding.detectPrefixLenSync
 module.exports.detectSync = nativeBinding.detectSync
+module.exports.processFont = nativeBinding.processFont
+module.exports.processFontSync = nativeBinding.processFontSync
 module.exports.supportedFormats = nativeBinding.supportedFormats

@@ -9,6 +9,9 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+/** An immutable snapshot shared by font operations. */
+export declare class FontFile {}
+
 /**
  * Identifies the font format of `data` from its leading bytes, on the
  * thread pool. Copies only the leading bytes that `detectPrefixLenSync` asks
@@ -55,6 +58,12 @@ export declare function detectPrefixLenSync(data: Uint8Array): number
  * Returns `null` when the format is not recognized.
  */
 export declare function detectSync(data: Uint8Array): DetectedFormat | null
+
+/** Process the immutable snapshot or local file on a worker. */
+export declare function processFont(input: FontFile | string | Uint8Array, request: string): Promise<FontFile | Buffer | string>
+
+/** Process the immutable snapshot or local file on the calling thread. */
+export declare function processFontSync(input: FontFile | string | Uint8Array, request: string): FontFile | Buffer | string
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>
