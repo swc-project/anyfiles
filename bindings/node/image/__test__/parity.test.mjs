@@ -224,6 +224,19 @@ test('matches the windowed count and the ignore mask of pixelmatch 8', () => {
   }
 })
 
+test('encodes the result of pngjs PNG.sync.read', () => {
+  const rnd = random(5)
+  const png = new PNG({ width: 5, height: 3 })
+  for (let i = 0; i < png.data.length; i++) png.data[i] = Math.floor(rnd() * 256)
+  const read = PNG.sync.read(PNG.sync.write(png))
+  assert.equal(read.palette, false)
+  assert.ok(decodeSync(encodeSync(read, { format: 'png' })).data.equals(read.data))
+  // For an indexed file, `palette` holds the colors and `data` holds RGBA.
+  const indexed = PNG.sync.read(readFileSync(new URL('basn3p08.png', pngsuite)))
+  assert.ok(Array.isArray(indexed.palette))
+  assert.ok(decodeSync(encodeSync(indexed, { format: 'png' })).data.equals(indexed.data))
+})
+
 test('encodes png that decodes to the same pixels as pngjs output', () => {
   const rnd = random(3)
   const width = 23

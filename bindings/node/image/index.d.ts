@@ -342,6 +342,8 @@ export type EncodeOptions = PngEncodeOptions | JpegEncodeOptions
 /**
  * Encodes a raw image or an indexed image in the format that
  * `options.format` selects. An object with a `palette` is an indexed image.
+ * An object with a boolean `palette`, or with `width * height * 4` bytes of
+ * `data`, is a raw image. The result of pngjs `PNG.sync.read` is a raw image.
  */
 export declare function encode(image: RawImage | IndexedImage<ColorInput>, options: EncodeOptions): Promise<OwnedBuffer>
 /** The synchronous form of `encode`. */

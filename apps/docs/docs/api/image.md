@@ -851,6 +851,11 @@ function encode(image: RawImage | IndexedImage<ColorInput>, options: EncodeOptio
 function encodeSync(image: RawImage | IndexedImage<ColorInput>, options: EncodeOptions): Buffer
 ```
 
+An object with a `palette` is an indexed image. An object with a boolean
+`palette`, or with `width * height * 4` bytes of `data`, is a raw image. So
+the result of pngjs `PNG.sync.read` is a raw image: its `palette` is `false`,
+or the colors of an indexed file, and its `data` holds RGBA pixels.
+
 ```js
 import { readFile, writeFile } from 'node:fs/promises'
 import { decode, encode } from '@swc/anyfiles-image'
