@@ -479,7 +479,8 @@ def decode_file(
     png: PngDecodeOptions | None = None,
 ) -> DecodedImage:
     """Decodes the image in the file at `path`. Reads the whole file only when
-    the format has a decoder and is in `formats`.
+    the format has a decoder and is in `formats`, and the image has no more
+    pixels than `max_pixels`.
     """
 
 def encode(image: RawImage | IndexedImage, options: EncodeOptions) -> bytes:

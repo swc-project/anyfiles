@@ -292,14 +292,25 @@ pub fn decode(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, Imag
 /// Reads the leading bytes that [`detect`] needs first. When the format is
 /// not recognized, has no decoder, or is not in `options.formats`, the
 /// function returns the error of [`decode`] and does not read the rest of the
-/// input. The outer result has the I/O errors, and the inner result has the
-/// errors of [`decode`].
+/// input. Then it reads the headers, as [`read_info_source`] does. When the
+/// image has more pixels than `options.max_pixels`, the function returns the
+/// limit error of [`decode`] and does not read the rest of the input. The
+/// outer result has the I/O errors, and the inner result has the errors of
+/// [`decode`].
 pub fn decode_source<S: ByteSource + ?Sized>(
     source: &mut S,
     options: &DecodeOptions,
 ) -> io::Result<Result<DecodedImage, ImageError>> {
     let mut data = read_prefix(source, detect_prefix_len)?;
-    if let Err(error) = select_format(&data, options.formats.as_deref(), Operation::Decode) {
+    match select_format(&data, options.formats.as_deref(), Operation::Decode) {
+        Ok(ImageFormat::Png) => crate::png::read_to_image_data(source, &mut data)?,
+        Ok(ImageFormat::Jpeg) => crate::jpeg::read_to_scan(source, &mut data)?,
+        Ok(_) => {}
+        Err(error) => return Ok(Err(error)),
+    }
+    // The decoders check the pixel limit after they read the headers, with
+    // the same result. Other errors of the headers come from `decode`.
+    if let Err(error @ ImageError::Limit { .. }) = read_decode_header(&data, options) {
         return Ok(Err(error));
     }
     let Ok(len) = usize::try_from(source.len()) else {

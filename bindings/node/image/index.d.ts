@@ -286,7 +286,8 @@ export declare function decodeSync(data: Uint8Array, options?: DecodeOptions | n
 /**
  * Decodes the image in the file at `path` on the thread pool. Gives the
  * result of `decode` on the bytes of the file. Reads the whole file only when
- * the format has a decoder and is in `options.formats`.
+ * the format has a decoder and is in `options.formats`, and the image has no
+ * more pixels than `options.maxPixels`.
  *
  * Rejects with an `Error` whose `code` is the errno name, for example
  * `ENOENT`, when the file cannot be read, and with the error of `decode` for
