@@ -11,8 +11,15 @@ version.workspace = true
 [lib]
 doctest = false
 
-# mimalloc v3, the default of the mimalloc crate, on every target except
-# WebAssembly, where the default allocator of Rust stays.
+# mimalloc v3 on every target except WebAssembly, where the default allocator
+# of Rust stays.
+#
+# The crate is the official Rust crate of mimalloc. The `mimalloc` crate on
+# crates.io (mimalloc_rust) bundles mimalloc v3 sources that store the
+# thread-local heap of mimalloc in fixed TLS slots on macOS. Each binding
+# links its own copy of mimalloc, and these copies use the same slots. Thus a
+# process that loads two bindings crashes on macOS. mimalloc v3.7.2 uses
+# pthread keys on macOS, so each copy has its own key.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 mimalloc = { workspace = true }
 
