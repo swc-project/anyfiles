@@ -201,6 +201,30 @@ Git LFS stores binary sample files, for example test fixtures.
   for commit messages and PR titles, for example `fix(ci): ...` or
   `refactor: ...`.
 - Keep one logical change in each commit.
+- When an AI model writes or changes the content of a commit, end the
+  commit message with one `Co-Authored-By:` Git trailer for each such model.
+  This applies to every AI agent and harness, for example Claude Code,
+  Codex, and Antigravity. Give the exact model name and version that ran,
+  not only the product or harness name, and the no-reply email address of
+  the model provider: `noreply@anthropic.com` for Anthropic, `noreply@openai.com` for
+  OpenAI, and
+  `176961590+gemini-code-assist[bot]@users.noreply.github.com` for Google.
+  Google has no official no-reply address, so use the GitHub address of the
+  `gemini-code-assist[bot]` account. An OpenAI model that runs in Codex adds
+  `(Codex)` after the model name, and a Google model that runs in
+  Antigravity adds `(Antigravity)`. For example:
+  - `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
+  - `Co-Authored-By: GPT-6.2 Sol (Codex) <noreply@openai.com>`
+  - `Co-Authored-By: Gemini 4 Neon (Antigravity) <176961590+gemini-code-assist[bot]@users.noreply.github.com>`
+
+  Add a trailer only for a model that wrote or changed the commit content,
+  not for a model that only reviewed or read the change. When a session
+  changes models, add a trailer for each model that contributed. Put the
+  trailers together with the other trailers in the last paragraph of the
+  commit message. Do not put the email address in backticks: GitHub reads
+  the trailer address as written. A human who amends, rebases, or squashes
+  AI-written commits keeps their trailers.
+
 - Add a changeset file in `.changeset/<short-kebab-name>.md` for every pull
   request that changes published package code, behavior, performance,
   dependencies, or package metadata (anything under `crates/`, `bindings/`,
