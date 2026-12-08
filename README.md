@@ -294,18 +294,33 @@ The Publish and Binary size workflows read this file. Panics still unwind,
 so a panic in a binding is still a JavaScript error or a Python
 `PanicException`.
 
-To release:
+To release, run the Publish workflow on `main` from the Actions tab, and
+select `major`, `minor`, or `patch` in the `bump` input. The workflow:
 
-1. Set the new version in `[workspace.package]` of the root `Cargo.toml`
-   (the Python packages read it) and in each
-   `bindings/node/<family>/package.json`. Set the version in
-   `packages/<name>/package.json` only when that package changes.
-2. Merge the change to `main`.
-3. Run the Publish workflow on `main` from the Actions tab. The workflow
-   skips versions that are already published.
+1. Runs [`.github/scripts/bump-version.mjs`](.github/scripts/bump-version.mjs).
+   The script increases the version in `[workspace.package]` of the root
+   `Cargo.toml` (the Python packages read it), in each
+   `bindings/node/<family>/package.json` and `binding.js`, and in
+   `apps/docs/docs/guide/introduction.md`. Then `cargo update --workspace`
+   updates `Cargo.lock`.
+2. Commits the change to `main` and pushes the tag `v<version>`. If `main`
+   changed after the run started, the push fails and nothing is published.
+   Run the workflow again.
+3. Builds and publishes that commit. The workflow skips versions that are
+   already published. If a publish job fails, use **Re-run failed jobs**, not
+   **Re-run all jobs**: a new run of the bump job stops, because the tag
+   exists.
 
-A pull request that changes the workflow or the package manifests runs the
-same builds and packs the packages, but does not publish them.
+The packages in `packages/` have their own versions. Set the version in
+`packages/<name>/package.json` in a pull request when that package changes.
+
+The bump job pushes to `main` with a token of the GitHub App in the
+`BOT_APP_CLIENT_ID` variable and the `BOT_APP_PRIVATE_KEY` secret. The app
+must be a bypass actor of the rulesets that protect `main`.
+
+A pull request that changes the workflow, the bump script, or the package
+manifests bumps the version in its checkout, runs the same builds, and packs
+the packages, but does not push or publish them.
 
 ## License
 
