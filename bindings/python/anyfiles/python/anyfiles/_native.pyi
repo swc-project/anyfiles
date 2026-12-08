@@ -5,7 +5,7 @@ from typing import BinaryIO, Final, Literal, Sequence, final
 # or an array, for example a NumPy array.
 from typing_extensions import Buffer
 
-Family = Literal["image", "audio", "video", "font", "pdf", "office"]
+Family = Literal["image", "audio", "video", "font", "archive", "pdf", "office"]
 
 @final
 class DetectedFile:
@@ -30,8 +30,8 @@ class DetectedFile:
 
 def detect(data: Buffer, *, families: Sequence[Family] | None = None) -> DetectedFile | None:
     """Identifies the format of `data` from its leading bytes. Tries the
-    families in the order image, video, audio, font, pdf, office, and returns
-    the first match.
+    families in the order image, video, audio, font, archive, pdf, office,
+    and returns the first match.
 
     `families` limits the detection to these families. Returns `None` when
     the format is not recognized.

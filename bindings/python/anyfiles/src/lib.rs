@@ -128,8 +128,8 @@ fn parse_families(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<Famil
 }
 
 /// Identifies the format of `data` from its leading bytes. Tries the
-/// families in the order image, video, audio, font, pdf, office, and returns
-/// the first match.
+/// families in the order image, video, audio, font, archive, pdf, office,
+/// and returns the first match.
 ///
 /// `families` limits the detection to these families. Returns `None` when
 /// the format is not recognized.

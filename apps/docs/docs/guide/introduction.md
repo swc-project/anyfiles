@@ -11,14 +11,15 @@ anyfiles was named anyformat before. Earlier releases are on npm as
 
 ## Format families
 
-| Family                  | npm package            | PyPI package      |
-| ----------------------- | ---------------------- | ----------------- |
-| [Image](../api/image)   | `@swc/anyfiles-image`  | `anyfiles-image`  |
-| [Audio](../api/audio)   | `@swc/anyfiles-audio`  | `anyfiles-audio`  |
-| [Video](../api/video)   | `@swc/anyfiles-video`  | `anyfiles-video`  |
-| [Font](../api/font)     | `@swc/anyfiles-font`   | `anyfiles-font`   |
-| [PDF](../api/pdf)       | `@swc/anyfiles-pdf`    | `anyfiles-pdf`    |
-| [Office](../api/office) | `@swc/anyfiles-office` | `anyfiles-office` |
+| Family                    | npm package             | PyPI package       |
+| ------------------------- | ----------------------- | ------------------ |
+| [Image](../api/image)     | `@swc/anyfiles-image`   | `anyfiles-image`   |
+| [Audio](../api/audio)     | `@swc/anyfiles-audio`   | `anyfiles-audio`   |
+| [Video](../api/video)     | `@swc/anyfiles-video`   | `anyfiles-video`   |
+| [Font](../api/font)       | `@swc/anyfiles-font`    | `anyfiles-font`    |
+| [Archive](../api/archive) | `@swc/anyfiles-archive` | `anyfiles-archive` |
+| [PDF](../api/pdf)         | `@swc/anyfiles-pdf`     | `anyfiles-pdf`     |
+| [Office](../api/office)   | `@swc/anyfiles-office`  | `anyfiles-office`  |
 
 Install only the families that you use. Each package contains one native module
 and has no runtime dependencies. Where no native module can load, the Node.js

@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "bindings/node/anyfiles",
+    "bindings/node/archive",
     "bindings/node/audio",
     "bindings/node/font",
     "bindings/node/image",
@@ -9,6 +10,7 @@ members = [
     "bindings/node/pdf",
     "bindings/node/video",
     "bindings/python/anyfiles",
+    "bindings/python/archive",
     "bindings/python/audio",
     "bindings/python/font",
     "bindings/python/image",

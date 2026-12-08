@@ -59,6 +59,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyfiles_archive"
+version = "0.0.0"
+
+[[package]]
+name = "anyfiles_archive_node"
+version = "0.0.0"
+dependencies = [
+ "anyfiles",
+ "anyfiles_malloc",
+ "anyfiles_napi",
+ "napi",
+ "napi-build",
+ "napi-derive",
+]
+
+[[package]]
+name = "anyfiles_archive_python"
+version = "0.0.0"
+dependencies = [
+ "anyfiles",
+ "anyfiles_malloc",
+ "pyo3",
+ "pyo3-build-config",
+]
+
+[[package]]
 name = "anyfiles_audio"
 version = "0.2.5"
 dependencies = [

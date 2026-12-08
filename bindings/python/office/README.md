@@ -51,7 +51,8 @@ family, use [`anyfiles`](https://pypi.org/project/anyfiles/). The
 other families are [`anyfiles-image`](https://pypi.org/project/anyfiles-image/),
 [`anyfiles-audio`](https://pypi.org/project/anyfiles-audio/),
 [`anyfiles-video`](https://pypi.org/project/anyfiles-video/),
-[`anyfiles-font`](https://pypi.org/project/anyfiles-font/), and
+[`anyfiles-font`](https://pypi.org/project/anyfiles-font/),
+[`anyfiles-archive`](https://pypi.org/project/anyfiles-archive/), and
 [`anyfiles-pdf`](https://pypi.org/project/anyfiles-pdf/).
 
 ## License

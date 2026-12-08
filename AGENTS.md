@@ -16,7 +16,7 @@ Read the file of each directory that you change:
 ## Project summary
 
 anyfiles processes the file formats of the web. The core is Rust. Each format
-family (image, audio, video, font, pdf, office) has:
+family (image, audio, video, font, archive, pdf, office) has:
 
 - A Rust crate in `crates/anyfiles_<family>` for processing, for example
   decoding. Today the image and audio crates have code.
@@ -176,8 +176,8 @@ Git LFS stores binary sample files, for example test fixtures.
   malformed or malicious file. The packages read untrusted files, for example
   uploads.
 - Add a label for each format family that the issue affects: `detect`,
-  `image`, `audio`, `video`, `font`, `pdf`, or `office`. When the problem
-  is only in the packages of one language, also add
+  `image`, `audio`, `video`, `font`, `archive`, `pdf`, or `office`. When the
+  problem is only in the packages of one language, also add
   `related: Node.js binding` or `related: Python binding`.
 - Set the `Priority` and `Effort` GitHub issue fields on each issue in
   anyfiles-issues. Do not use labels for them. Set them with the
@@ -223,14 +223,14 @@ Git LFS stores binary sample files, for example test fixtures.
     Add SIMD-accelerated palette search.
     ```
 
-  - Valid component names are the format families (`anyfiles`, `audio`,
-    `font`, `image`, `office`, `pdf`, `video`) and plain JavaScript packages
-    in `packages/` (`utils`). Each format family entry bumps and releases
-    both its Node.js and Python packages together.
+  - Valid component names are the format families (`anyfiles`, `archive`,
+    `audio`, `font`, `image`, `office`, `pdf`, `video`) and plain JavaScript
+    packages in `packages/` (`utils`). Each format family entry bumps and
+    releases both its Node.js and Python packages together.
   - When a change to shared code affects multiple components, list every
     affected component in the changeset. For example, changing
     `crates/anyfiles/src/image.rs` affects `image` and `anyfiles`; changing
-    `crates/anyfiles_malloc` or `crates/anyfiles_napi` affects all seven
+    `crates/anyfiles_malloc` or `crates/anyfiles_napi` affects all eight
     format families; changing `packages/utils` for a binding fix affects
     `utils` and every binding family that needs the updated version.
   - Choose the bump level per component:

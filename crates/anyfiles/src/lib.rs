@@ -14,6 +14,7 @@ mod isobmff;
 mod macros;
 mod riff;
 
+pub mod archive;
 pub mod audio;
 pub mod font;
 pub mod image;
@@ -28,6 +29,7 @@ use std::io;
 use std::path::Path;
 use std::str::FromStr;
 
+pub use archive::ArchiveFormat;
 pub use audio::AudioFormat;
 pub use font::FontFormat;
 pub use image::ImageFormat;
@@ -83,6 +85,8 @@ pub enum Family {
     Audio,
     /// Fonts, for example TTF and WOFF2.
     Font,
+    /// Archives and compressed files, for example ZIP and gzip.
+    Archive,
     /// PDF documents.
     Pdf,
     /// Office documents, for example DOCX and ODT.
@@ -96,6 +100,7 @@ impl Family {
         Self::Video,
         Self::Audio,
         Self::Font,
+        Self::Archive,
         Self::Pdf,
         Self::Office,
     ];
@@ -107,6 +112,7 @@ impl Family {
             Self::Video => "video",
             Self::Audio => "audio",
             Self::Font => "font",
+            Self::Archive => "archive",
             Self::Pdf => "pdf",
             Self::Office => "office",
         }
@@ -120,6 +126,7 @@ impl Family {
             Self::Video => video::detect(data).map(Format::Video),
             Self::Audio => audio::detect(data).map(Format::Audio),
             Self::Font => font::detect(data).map(Format::Font),
+            Self::Archive => archive::detect(data).map(Format::Archive),
             Self::Pdf => pdf::detect(data).map(Format::Pdf),
             Self::Office => office::detect(data).map(Format::Office),
         }
@@ -134,6 +141,7 @@ impl Family {
             Self::Video => video::detect_prefix_len(data),
             Self::Audio => audio::detect_prefix_len(data),
             Self::Font => font::detect_prefix_len(data),
+            Self::Archive => archive::detect_prefix_len(data),
             Self::Pdf => pdf::detect_prefix_len(data),
             Self::Office => office::detect_prefix_len(data),
         }
@@ -158,6 +166,11 @@ impl Family {
                 .map(Format::Audio)
                 .collect(),
             Self::Font => FontFormat::ALL.iter().copied().map(Format::Font).collect(),
+            Self::Archive => ArchiveFormat::ALL
+                .iter()
+                .copied()
+                .map(Format::Archive)
+                .collect(),
             Self::Pdf => PdfFormat::ALL.iter().copied().map(Format::Pdf).collect(),
             Self::Office => OfficeFormat::ALL
                 .iter()
@@ -215,6 +228,8 @@ pub enum Format {
     Audio(AudioFormat),
     /// A format of the font family.
     Font(FontFormat),
+    /// A format of the archive family.
+    Archive(ArchiveFormat),
     /// A format of the PDF family.
     Pdf(PdfFormat),
     /// A format of the office family.
@@ -229,6 +244,7 @@ impl Format {
             Self::Video(_) => Family::Video,
             Self::Audio(_) => Family::Audio,
             Self::Font(_) => Family::Font,
+            Self::Archive(_) => Family::Archive,
             Self::Pdf(_) => Family::Pdf,
             Self::Office(_) => Family::Office,
         }
@@ -242,6 +258,7 @@ impl Format {
             Self::Video(format) => format.as_str(),
             Self::Audio(format) => format.as_str(),
             Self::Font(format) => format.as_str(),
+            Self::Archive(format) => format.as_str(),
             Self::Pdf(format) => format.as_str(),
             Self::Office(format) => format.as_str(),
         }
@@ -254,6 +271,7 @@ impl Format {
             Self::Video(format) => format.mime_type(),
             Self::Audio(format) => format.mime_type(),
             Self::Font(format) => format.mime_type(),
+            Self::Archive(format) => format.mime_type(),
             Self::Pdf(format) => format.mime_type(),
             Self::Office(format) => format.mime_type(),
         }
@@ -267,6 +285,7 @@ impl Format {
             Self::Video(format) => format.extensions(),
             Self::Audio(format) => format.extensions(),
             Self::Font(format) => format.extensions(),
+            Self::Archive(format) => format.extensions(),
             Self::Pdf(format) => format.extensions(),
             Self::Office(format) => format.extensions(),
         }
@@ -282,7 +301,7 @@ impl fmt::Display for Format {
 /// Identifies the format of `data` from its leading bytes.
 ///
 /// Tries the families in the order of [`Family::ALL`] (image, video, audio,
-/// font, PDF, office) and returns the first match. Each family reads only
+/// font, archive, PDF, office) and returns the first match. Each family reads only
 /// the leading bytes; see the `detect` function of each family module for the
 /// number of bytes that it needs.
 pub fn detect(data: &[u8]) -> Option<Format> {
@@ -388,6 +407,11 @@ mod tests {
                 .map(|(d, f)| (d, Format::Font(f))),
         );
         samples.extend(
+            archive::detect_cases()
+                .into_iter()
+                .map(|(d, f)| (d, Format::Archive(f))),
+        );
+        samples.extend(
             pdf::detect_cases()
                 .into_iter()
                 .map(|(d, _)| (d, Format::Pdf(PdfFormat::Pdf))),
@@ -467,6 +491,17 @@ mod tests {
     }
 
     #[test]
+    fn detects_a_tar_archive_of_a_pdf_file() {
+        // The PDF header of the first entry is at offset 512, in the bytes
+        // that the PDF family searches. The archive family comes first.
+        let mut tar = vec![0u8; 1024];
+        tar[..8].copy_from_slice(b"file.pdf");
+        tar[257..263].copy_from_slice(b"ustar\0");
+        tar[512..521].copy_from_slice(b"%PDF-1.7\n");
+        assert_eq!(detect(&tar), Some(Format::Archive(ArchiveFormat::Tar)));
+    }
+
+    #[test]
     fn limits_families() {
         let png = b"\x89PNG\r\n\x1a\n";
         assert_eq!(detect_in(png, &[Family::Audio]), None);
@@ -528,6 +563,7 @@ mod tests {
             + VideoFormat::ALL.len()
             + AudioFormat::ALL.len()
             + FontFormat::ALL.len()
+            + ArchiveFormat::ALL.len()
             + PdfFormat::ALL.len()
             + OfficeFormat::ALL.len();
         assert_eq!(formats.len(), total);

@@ -19,7 +19,8 @@ Accelerate palette color search with SIMD.
 List every component that the pull request changes in the YAML frontmatter, with
 `major`, `minor`, or `patch`:
 
-- Format families: `anyfiles`, `audio`, `font`, `image`, `office`, `pdf`, `video`
+- Format families: `anyfiles`, `archive`, `audio`, `font`, `image`, `office`,
+  `pdf`, `video`
   (each bumps both the Node.js and Python packages of that family).
 - Plain JavaScript packages: `utils` (`@swc/anyfiles-utils`).
 

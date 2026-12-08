@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "anyfiles"
-description = "File type detection for Python, written in Rust: the format, MIME type, and extensions of image, audio, video, font, PDF, and office files"
+description = "File type detection for Python, written in Rust: the format, MIME type, and extensions of image, audio, video, font, archive, PDF, and office files"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"

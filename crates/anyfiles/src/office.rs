@@ -130,7 +130,7 @@ fn detect_zip(data: &[u8]) -> Option<OfficeFormat> {
 /// Returns the local file headers and the stored data of a ZIP archive with
 /// `entries`, without the central directory.
 #[cfg(test)]
-fn zip_archive(entries: &[(&[u8], &[u8])]) -> Vec<u8> {
+pub(crate) fn zip_archive(entries: &[(&[u8], &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
     for (name, content) in entries {
         out.extend_from_slice(b"PK\x03\x04");

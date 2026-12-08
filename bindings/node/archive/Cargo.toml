@@ -1,0 +1,24 @@
+[package]
+name = "anyfiles_archive_node"
+description = "Node.js binding for the archive family of anyfiles"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version = "0.0.0"
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+test = false
+
+[dependencies]
+anyfiles = { workspace = true }
+anyfiles_malloc = { workspace = true }
+anyfiles_napi = { workspace = true }
+napi = { workspace = true }
+napi-derive = { workspace = true }
+
+[build-dependencies]
+napi-build = { workspace = true }

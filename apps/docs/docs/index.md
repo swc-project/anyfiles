@@ -35,6 +35,9 @@ features:
   - title: Font
     details: Coming soon.
     link: /api/font
+  - title: Archive
+    details: Coming soon.
+    link: /api/archive
   - title: PDF
     details: Merges, splits, selects, removes, reorders, and rotates the pages of PDF files, and reads the page count, page boxes, and rotations. Keeps outlines, links, page labels, and form fields.
     link: /api/pdf

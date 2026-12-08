@@ -51,6 +51,7 @@ test('detects a PDF file', () => {
 test('detects a format of each family', () => {
   const samples = [
     ['font', 'woff2', Buffer.from('wOF2OTTO', 'latin1')],
+    ['archive', 'gzip', Buffer.from('\x1f\x8b\x08\x00', 'latin1')],
     ['office', 'rtf', Buffer.from('{\\rtf1\\ansi', 'latin1')],
     ['image', 'jpeg', Buffer.from('\xff\xd8\xff\xe0\0\x10JFIF\0', 'latin1')],
   ]
@@ -97,7 +98,7 @@ test('rejects arguments of a wrong type', () => {
   assert.throws(() => detectSync(PNG, { families: ['zip'] }), {
     name: 'TypeError',
     code: 'ERR_INVALID_ARG_VALUE',
-    message: /'image', 'video', 'audio', 'font', 'pdf', 'office'\. Received 'zip'/,
+    message: /'image', 'video', 'audio', 'font', 'archive', 'pdf', 'office'\. Received 'zip'/,
   })
 })
 
@@ -142,7 +143,7 @@ test('lists the formats of every family', () => {
   assert.ok(Object.isFrozen(supportedFormats))
   assert.deepEqual(
     [...new Set(supportedFormats.map((format) => format.family))],
-    ['image', 'video', 'audio', 'font', 'pdf', 'office'],
+    ['image', 'video', 'audio', 'font', 'archive', 'pdf', 'office'],
   )
   assert.deepEqual(supportedFormats[0], {
     family: 'image',
