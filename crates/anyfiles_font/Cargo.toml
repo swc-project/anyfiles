@@ -11,6 +11,7 @@ version = "0.2.4"
 [dependencies]
 read-fonts = { workspace = true }
 serde = { workspace = true }
+fontoxide-misc = { workspace = true }
 fontoxide-encodings = { workspace = true }
 anyfiles = { workspace = true }
 brotli = { workspace = true }

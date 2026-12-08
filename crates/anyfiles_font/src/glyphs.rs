@@ -49,9 +49,19 @@ impl Mapping {
             } else if policy == CmapPolicy::Legacy
                 && let Some(sub) = table.tables.iter().find(|t| t.platform_id == 1)
             {
-                let encoding = sub
-                    .encoding()
-                    .ok_or_else(|| Error::Unsupported("unknown Macintosh cmap encoding".into()))?;
+                // Macintosh cmap stores the QuickDraw language ID plus one.
+                let language = sub.language.unwrap_or(0).saturating_sub(1);
+                let encoding = fontoxide_misc::encoding_tools::get_encoding(
+                    sub.platform_id,
+                    sub.plat_enc_id,
+                    u16::try_from(language).unwrap_or(u16::MAX),
+                )
+                .ok_or_else(|| Error::Unsupported("unknown Macintosh cmap encoding".into()))?;
+                if !encoding.starts_with("mac_") || sub.cmap.keys().any(|&key| key > 255) {
+                    return Err(Error::Unsupported(
+                        "unsupported Macintosh cmap encoding".into(),
+                    ));
+                }
                 let mut converted = BTreeMap::new();
                 for (&key, &gid) in sub.cmap.iter() {
                     if let Ok(byte) = u8::try_from(key)
@@ -152,6 +162,11 @@ impl FontFile {
         text: Option<&str>,
         resolve_variations: bool,
     ) -> Result<Vec<NominalGlyph>> {
+        if text.is_some_and(|s| {
+            s.chars().count() > super::MAX_OUTPUT / std::mem::size_of::<NominalGlyph>()
+        }) {
+            return Err(Error::Limit);
+        }
         if resolve_variations && text.is_none() {
             return Err(Error::Value("resolveVariations requires text".into()));
         }
@@ -236,6 +251,25 @@ fn is_selector(cp: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn turkish_macintosh_language_uses_one_based_cmap_id() {
+        use fontoxide_ttlib::tables::CmapSubtable;
+        let file = FontFile::from_bytes(font_test_data::VAZIRMATN_VAR.into()).unwrap();
+        let mut font = file.load(0).unwrap();
+        let mut sub = CmapSubtable::new(0);
+        sub.platform_id = 1;
+        sub.plat_enc_id = 0;
+        sub.language = Some(18);
+        sub.cmap_mut().insert(0xda, 1);
+        font.require::<Cmap>().unwrap().tables = vec![sub];
+        assert_eq!(
+            Mapping::read(&mut font, CmapPolicy::Legacy)
+                .unwrap()
+                .id('Ğ' as u32),
+            Some(1)
+        );
+    }
+
     #[test]
     fn variation_glyphs_match_source_mappings() {
         let file = FontFile::from_bytes(font_test_data::CMAP14_FONT1.into()).unwrap();

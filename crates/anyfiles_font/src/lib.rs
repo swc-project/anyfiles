@@ -3,11 +3,11 @@
 #![deny(unsafe_code)]
 
 mod collection;
-mod woff2;
 mod glyphs;
 mod layout;
 mod metadata;
 mod records;
+mod woff2;
 pub use glyphs::CmapPolicy;
 pub use metadata::FontInfoOptions;
 pub use records::*;

@@ -11,11 +11,16 @@ use read_fonts::{
 #[derive(Default, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FontInfoOptions {
+    /// Collection index or exact PostScript name.
     pub face: Option<FaceSelector>,
+    /// BCP 47 language for display names.
     pub language: Option<String>,
+    /// OpenType script tag for the feature summary.
     pub feature_script: Option<String>,
+    /// OpenType language-system tag for the feature summary.
     pub feature_language: Option<String>,
     #[serde(default)]
+    /// Include CPAL palettes and colors in the result.
     pub include_palettes: bool,
 }
 
@@ -26,6 +31,14 @@ fn name_records(font: &mut Font) -> Result<Vec<NameRecord>> {
     let data = font.table_data(Tag::new(b"name"))?;
     let raw = RawName::read(data.as_slice().into()).map_err(|e| Error::Parse(e.to_string()))?;
     let tags = raw.lang_tag_record().unwrap_or_default();
+    let string_bytes: u64 = raw
+        .name_record()
+        .iter()
+        .map(|r| u64::from(r.length()))
+        .sum();
+    if string_bytes.saturating_mul(4) > MAX_OUTPUT as u64 {
+        return Err(Error::Limit);
+    }
     Ok(font
         .require::<Name>()?
         .names
@@ -44,36 +57,47 @@ fn name_records(font: &mut Font) -> Result<Vec<NameRecord>> {
                 encoding_id: r.plat_enc_id,
                 language_id: r.lang_id,
                 language,
-                value: r.to_unicode().ok(),
+                value: fontoxide_misc::encoding_tools::get_encoding(
+                    r.platform_id,
+                    r.plat_enc_id,
+                    r.lang_id,
+                )
+                .and_then(|_| r.to_unicode().ok()),
             }
         })
         .collect())
 }
 
 fn localized(records: &[NameRecord], id: u16, language: &str) -> Option<String> {
-    let primary = language.split('-').next().unwrap_or(language);
-    records
-        .iter()
-        .filter(|r| r.name_id == id && r.value.is_some())
-        .min_by_key(|r| {
-            let lang = r.language.as_deref().unwrap_or("");
-            if lang.eq_ignore_ascii_case(language) {
-                0
-            } else if lang
-                .split('-')
-                .next()
-                .is_some_and(|p| p.eq_ignore_ascii_case(primary))
-            {
-                1
-            } else if lang
-                .split('-')
-                .next()
-                .is_some_and(|p| p.eq_ignore_ascii_case("en"))
-            {
-                2
-            } else {
-                3
-            }
+    // RFC 4647 lookup progressively removes trailing subtags.
+    let mut requested = Some(language);
+    let find = |prefix: &str| {
+        records.iter().find(|r| {
+            r.name_id == id
+                && r.value.is_some()
+                && r.language.as_ref().is_some_and(|lang| {
+                    lang.eq_ignore_ascii_case(prefix)
+                        || lang
+                            .get(..prefix.len())
+                            .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+                            && lang.as_bytes().get(prefix.len()) == Some(&b'-')
+                })
+        })
+    };
+    while let Some(range) = requested {
+        if let Some(record) = find(range) {
+            return record.value.clone();
+        }
+        requested = range.rsplit_once('-').map(|(parent, _)| parent);
+        if requested.is_some_and(|r| r.rsplit('-').next().is_some_and(|s| s.len() == 1)) {
+            requested = requested.and_then(|r| r.rsplit_once('-').map(|(parent, _)| parent));
+        }
+    }
+    find("en")
+        .or_else(|| {
+            records
+                .iter()
+                .find(|r| r.name_id == id && r.value.is_some())
         })
         .and_then(|r| r.value.clone())
 }
@@ -93,6 +117,18 @@ fn face_names(records: &[NameRecord], index: usize, language: &str) -> FontFace 
 }
 
 fn palettes(font: &mut Font) -> Result<Vec<FontPalette>> {
+    if !font.contains(Tag::new(b"CPAL")) {
+        return Ok(Vec::new());
+    }
+    let data = font.table_data(Tag::new(b"CPAL"))?;
+    let counts = data
+        .get(2..6)
+        .ok_or_else(|| Error::Parse("truncated CPAL header".into()))?;
+    let entries = u64::from(u16::from_be_bytes([counts[0], counts[1]]));
+    let palettes = u64::from(u16::from_be_bytes([counts[2], counts[3]]));
+    if entries * palettes * 8 > MAX_OUTPUT as u64 {
+        return Err(Error::Limit);
+    }
     let Some(cpal) = font.get::<Cpal>()? else {
         return Ok(Vec::new());
     };
@@ -132,6 +168,15 @@ impl FontFile {
 
     /// Read the selected member's identification, metrics and OpenType metadata.
     pub fn info(&self, options: &FontInfoOptions) -> Result<FontInfo> {
+        for tag in options
+            .feature_language
+            .iter()
+            .chain(&options.feature_script)
+        {
+            if tag.len() != 4 || !tag.bytes().all(|b| (32..=126).contains(&b)) {
+                return Err(Error::Value(format!("invalid OpenType tag: {tag:?}")));
+            }
+        }
         let index = self.face_index(options.face.as_ref())?;
         let mut font = self.load(index)?;
         let language = options.language.as_deref().unwrap_or("en");
@@ -206,6 +251,8 @@ impl FontFile {
         } else {
             return Err(Error::Unsupported("unknown outline format".into()));
         };
+        let mut tables: Vec<_> = font.tags().iter().map(ToString::to_string).collect();
+        tables.sort_unstable();
         Ok(FontInfo {
             face,
             format: self.format.to_string(),
@@ -260,7 +307,7 @@ impl FontFile {
             } else {
                 vec![]
             },
-            tables: font.tags().iter().map(ToString::to_string).collect(),
+            tables,
         })
     }
 }

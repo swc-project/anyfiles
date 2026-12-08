@@ -141,6 +141,7 @@ dependencies = [
  "brotli",
  "font-test-data",
  "fontoxide-encodings",
+ "fontoxide-misc",
  "fontoxide-ttlib",
  "read-fonts",
  "serde",
