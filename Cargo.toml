@@ -40,6 +40,9 @@ crc32fast = "1.5.6"
 # CodSpeed measures the benchmarks. Outside of CodSpeed, the compatibility
 # layer runs them as normal Divan benchmarks.
 divan = { package = "codspeed-divan-compat", version = "6.1.0" }
+serde = { version = "1", features = ["derive"] }
+read-fonts = "0.47.0"
+fontoxide-encodings = "0.2.0"
 fontoxide-ttlib = { version = "0.2.0", default-features = false, features = ["woff"] }
 font-test-data = "0.10.2"
 brotli = { version = "9.1.1", default-features = false, features = ["std"] }

@@ -4,6 +4,13 @@
 
 mod collection;
 mod woff2;
+mod glyphs;
+mod layout;
+mod metadata;
+mod records;
+pub use glyphs::CmapPolicy;
+pub use metadata::FontInfoOptions;
+pub use records::*;
 
 use std::{
     collections::BTreeSet,
@@ -103,7 +110,8 @@ impl OutputFormat {
 }
 
 /// Select one face by index or exact PostScript name.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(untagged)]
 pub enum FaceSelector {
     /// Zero-based index.
     Index(usize),
@@ -236,10 +244,10 @@ impl FontFile {
         Ok(font)
     }
 
-    fn selected(&self, face: Option<&FaceSelector>) -> Result<Font> {
+    fn face_index(&self, face: Option<&FaceSelector>) -> Result<usize> {
         match face {
-            None => self.load(0),
-            Some(FaceSelector::Index(index)) => self.load(*index),
+            None => Ok(0),
+            Some(FaceSelector::Index(index)) => Ok(*index),
             Some(FaceSelector::Name(name)) => {
                 let mut selected = None;
                 for index in 0..self.count {
@@ -256,7 +264,7 @@ impl FontFile {
                         selected = Some(index);
                     }
                 }
-                self.load(selected.ok_or_else(|| Error::Face(format!("unknown face: {name}")))?)
+                selected.ok_or_else(|| Error::Face(format!("unknown face: {name}")))
             }
         }
     }
@@ -280,7 +288,7 @@ impl FontFile {
                 }
             };
         }
-        let mut font = self.selected(face)?;
+        let mut font = self.load(self.face_index(face)?)?;
         if face.is_some() {
             font.flavor_data = None;
         }
