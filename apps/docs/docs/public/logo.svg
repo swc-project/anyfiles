@@ -1,54 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
   <defs>
-    <linearGradient id="af-top-left" x1="20" y1="20" x2="72" y2="66" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#f97316" />
-      <stop offset="100%" stop-color="#ea580c" />
-    </linearGradient>
-    <linearGradient id="af-top-right" x1="64" y1="16" x2="112" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#fdba74" />
-      <stop offset="55%" stop-color="#fb923c" />
-      <stop offset="100%" stop-color="#f97316" />
-    </linearGradient>
-    <linearGradient id="af-mid" x1="16" y1="64" x2="112" y2="88" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#c2410c" />
-      <stop offset="50%" stop-color="#ea580c" />
-      <stop offset="100%" stop-color="#f97316" />
-    </linearGradient>
-    <linearGradient id="af-bot" x1="16" y1="88" x2="112" y2="112" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7c2d12" />
-      <stop offset="50%" stop-color="#9a3412" />
-      <stop offset="100%" stop-color="#c2410c" />
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="29" y1="65" x2="80" y2="31">
+      <stop offset="0" stop-color="#ee7059"/>
+      <stop offset=".52" stop-color="#ff9042"/>
+      <stop offset="1" stop-color="#edb928"/>
     </linearGradient>
   </defs>
-
-  <!-- Bottom format plate -->
-  <path
-    d="M18 85.5 L64 109.5 L110 85.5 L110 95.5 L64 119.5 L18 95.5 Z"
-    fill="url(#af-bot)"
-  />
-
-  <!-- Middle format plate -->
-  <path
-    d="M18 63.5 L64 87.5 L110 63.5 L110 73.5 L64 97.5 L18 73.5 Z"
-    fill="url(#af-mid)"
-  />
-
-  <!-- Top prism plate: left & right facets -->
-  <path
-    d="M64 12 L18 36 L64 60 Z"
-    fill="url(#af-top-left)"
-  />
-  <path
-    d="M64 12 L110 36 L64 60 Z"
-    fill="url(#af-top-right)"
-  />
-  <!-- Top plate front edge thickness -->
-  <path
-    d="M18 36 L64 60 L64 69 L18 45 Z"
-    fill="#c2410c"
-  />
-  <path
-    d="M110 36 L64 60 L64 69 L110 45 Z"
-    fill="#ea580c"
-  />
+  <circle cx="18" cy="75" r="9" fill="#ee7059"/>
+  <path d="M59 18v54M35 31l48 28M35 59l48-28" fill="none" stroke="url(#ink)" stroke-width="11" stroke-linecap="round"/>
 </svg>
