@@ -154,7 +154,10 @@ function *syncProducer(produce, limit) {
 
 async function *asyncProducer(produce) {
   const sink = new PassThrough()
-  const finished = Promise.resolve().then(() => produce(sink)).then(() => sink.end(), err => sink.destroy(err))
+  const finished = Promise.resolve().then(() => produce(sink)).then(() => sink.end())
+  // Wake a pending sink read on failure and retain the original rejection
+  // even when the producer has already ended the stream.
+  finished.catch(err => sink.destroy(err))
   try { yield *sink; await finished } finally { sink.destroy() }
 }
 

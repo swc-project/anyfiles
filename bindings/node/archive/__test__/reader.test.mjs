@@ -102,3 +102,15 @@ test('file writers omit their own staging directory during recursive traversal',
     finally { await archive.close() }
   }
 })
+
+
+test('propagates a producer failure after its sink has ended', async () => {
+  const { createArchive } = await import('../index.js')
+  const failure = new Error('producer failed after end')
+  const produce = async sink => {
+    sink.end('content')
+    await new Promise(resolve => setImmediate(resolve))
+    throw failure
+  }
+  await assert.rejects(createArchive([{ name: 'doc', produce }], { format: 'zip' }), err => err === failure)
+})
