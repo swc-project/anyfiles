@@ -33,7 +33,8 @@ The dithered pixels are not the pixels of Pillow. See
 See [Palettes and quantization](../../api/image#palettes-and-quantization) in
 the image API reference for the full API. For the quality limits of
 `Image.Quantize.LIBIMAGEQUANT` and the `imagequant` package, read
-[Migrate from imagequant](./migrate-from-imagequant).
+[Migrate from imagequant](./migrate-from-imagequant). To migrate from
+image-q in Node.js, read [Migrate from image-q](../node/migrate-from-image-q).
 
 ## Before you migrate
 
@@ -72,6 +73,8 @@ Install the package:
 ```sh
 pip install anyfiles-image
 ```
+
+`anyfiles-image` requires Python 3.10 or later.
 
 ## Reduce the colors of a file
 

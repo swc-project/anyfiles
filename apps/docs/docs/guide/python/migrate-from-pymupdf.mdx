@@ -26,7 +26,10 @@ PyMuPDF:
   times less time than with PyMuPDF.
 
 See the [PDF API reference](../../api/pdf) for the full API. To migrate from
-pypdf, read [Migrate from pypdf](./migrate-from-pypdf).
+pypdf, read [Migrate from pypdf](./migrate-from-pypdf). To migrate
+from pdf-lib or pdf-merger-js in Node.js, read
+[Migrate from pdf-lib](../node/migrate-from-pdf-lib) or
+[Migrate from pdf-merger-js](../node/migrate-from-pdf-merger-js).
 
 ## Before you migrate
 
@@ -56,6 +59,8 @@ Install the package:
 ```sh
 pip install anyfiles-pdf
 ```
+
+`anyfiles-pdf` requires Python 3.10 or later.
 
 ## Merge files
 
@@ -478,7 +483,7 @@ with ThreadPoolExecutor() as pool:
     outputs = list(pool.map(drop_first_page, paths))
 ```
 
-## Differences in the results
+## Differences
 
 These differences were found with PyMuPDF 2.2.
 

@@ -25,11 +25,23 @@ See the [image API reference](../../api/image) for the full API. To migrate
 from pngjs and pixelmatch in Node.js, read
 [Migrate from pngjs and pixelmatch](../node/migrate-from-pngjs-and-pixelmatch).
 
+## Before you migrate
+
+Set `algorithm="pixelmatch6"` to keep the diff counts of pixelmatch-py. The
+default algorithm gives other counts for the same `threshold`. See
+[Select the algorithm](#select-the-algorithm).
+
+`compare_images` decodes only PNG and JPEG files. It does not accept a
+Pillow image. For Pillow images and for other formats, give the pixels as a
+`RawImage`. See [Compare images in memory](#compare-images-in-memory).
+
 Install the package:
 
 ```sh
 pip install anyfiles-image
 ```
+
+`anyfiles-image` requires Python 3.10 or later.
 
 ## Compare two PNG files
 
@@ -176,7 +188,7 @@ checks them more strictly: `threshold` and `alpha` must be numbers from 0 to
 - `diff_color_alt`: a second color for pixels that are darker in the second
   image.
 
-## Differences from pixelmatch-py
+## Differences
 
 - **Identical images with `contrib.PIL`.** When the two images are
   identical, `contrib.PIL.pixelmatch` 0.4.0 draws the gray diff image with

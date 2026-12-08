@@ -179,7 +179,7 @@ An MP3 result also has `mpegVersion`, `layer`, `channelMode`, `vbrHeader`, and
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `common.title`, `common.album`                      | `info.common.title`, `info.common.album`                                                 |
 | `common.artist`                                     | `info.common.artist`                                                                     |
-| `common.artists`                                    | `info.tags.artist`. See [Differences in the results](#differences-in-the-results)        |
+| `common.artists`                                    | `info.tags.artist`. See [Differences](#differences)                                      |
 | `common.albumArtist`                                | `info.common.albumArtist`                                                                |
 | `common.albumArtists`                               | `info.tags['album-artist']`                                                              |
 | `common.trackNumber`, `common.trackTotal`           | `info.common.trackNumber`, `info.common.trackTotal`                                      |
@@ -276,7 +276,7 @@ if (cover) await writeFile('cover.jpg', cover.data)
 | `data`                    | `data`, a `Buffer` when `pictures` is `'data'`         |
 | `data.length`             | `size`, also when `pictures` is `'info'`               |
 
-## Differences in the results
+## Differences
 
 These differences were found with music-metadata 13.0.5 on 22 sample files
 from the test suite of music-metadata: MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis,
@@ -325,11 +325,10 @@ for every file.
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
 threads) with Node.js 24.22, `@swc/anyfiles-audio` 0.2.4, and
 music-metadata 13.0.5. The inputs were 22 of the sample files of
-[Differences in the results](#differences-in-the-results), from 1 KB to
-600 KB, in the page cache. Each value is the median of five runs of the mean
-time for each file. "Sequential" waits for each call before the next call.
-"Concurrent" starts the calls for all 22 files at the same time. The script
-is
+[Differences](#differences), from 1 KB to 600 KB, in the page cache. Each
+value is the median of five runs of the mean time for each file.
+"Sequential" waits for each call before the next call. "Concurrent" starts
+the calls for all 22 files at the same time. The script is
 [`benchmarks/node/music-metadata.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/music-metadata.mjs)
 in the repository.
 

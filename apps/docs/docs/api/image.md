@@ -3214,3 +3214,24 @@ also an argument error.
 `selectSwatchesSync` accepts an empty palette and fractional channels. With
 no sampled pixel, `extractPalette` returns `[]`, and `extractSwatches`
 returns `null` for every role. They do not fail.
+
+## Migration guides
+
+The guides map the API of other packages to this API and list the
+differences in the results:
+
+- Node.js:
+  [Migrate from pngjs and pixelmatch](../guide/node/migrate-from-pngjs-and-pixelmatch),
+  [Migrate from jpeg-js](../guide/node/migrate-from-jpeg-js),
+  [Migrate from ssim.js](../guide/node/migrate-from-ssim-js),
+  [Migrate from image-q](../guide/node/migrate-from-image-q),
+  [Migrate from colorthief](../guide/node/migrate-from-colorthief),
+  [Migrate from node-vibrant](../guide/node/migrate-from-node-vibrant), and
+  [Migrate from gifenc](../guide/node/migrate-from-gifenc).
+- Python: [Migrate from pixelmatch-py](../guide/python/migrate-from-pixelmatch-py),
+  [Migrate SSIM from scikit-image](../guide/python/migrate-from-scikit-image),
+  [Migrate from imagehash](../guide/python/migrate-from-imagehash),
+  [Migrate from Pillow quantize](../guide/python/migrate-from-pillow-quantize),
+  [Migrate from colorthief](../guide/python/migrate-from-colorthief),
+  [Migrate from colorgram.py and extcolors](../guide/python/migrate-from-colorgram-and-extcolors),
+  and [Migrate from imagequant](../guide/python/migrate-from-imagequant).

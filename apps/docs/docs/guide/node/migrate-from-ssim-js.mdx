@@ -20,8 +20,27 @@ See [`ssim`](../../api/image#ssim) in the image API reference for the full
 API. To migrate from scikit-image in Python, read
 [Migrate SSIM from scikit-image](../python/migrate-from-scikit-image).
 
-ssim.js runs in browsers. `@swc/anyfiles-image` is a package for Node.js.
-Keep ssim.js for code that runs in a browser.
+## Before you migrate
+
+`@swc/anyfiles-image` does not do all of the tasks of ssim.js. Keep ssim.js
+for these tasks:
+
+- **Browsers.** ssim.js runs in browsers. `@swc/anyfiles-image` is a package
+  for Node.js.
+- **Other algorithms.** `ssim` uses only the Gaussian window. The `'weber'`
+  algorithm, which is the default of ssim.js 3, and `'bezkrovny'` have no
+  replacement. See [Scores](#scores).
+- **Other window sizes and constants.** `windowSize`, `k1`, `k2`, and
+  `bitDepth` have no replacement. The values are 11, 0.01, 0.03, and 8.
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-image
+```
+
+`@swc/anyfiles-image` requires Node.js 18 or later. ssim.js 5 requires
+Node.js 22.14 or later.
 
 ## Compare two PNG files
 
@@ -147,9 +166,6 @@ const result = await ssim(await downsample(fileA), await downsample(fileB))
 | Decode the files with pngjs or a canvas first        | Give the encoded PNG files, or decode them with `decode`                 |
 | An error for images of different sizes               | An error with `code` `ERR_IMAGE_SIZE_MISMATCH`                           |
 | An error when the window is larger than the image    | An error with `code` `ERR_INVALID_ARG_VALUE` when a side is less than 11 |
-
-ssim.js 5 requires Node.js 22.14 or later. `@swc/anyfiles-image` requires
-Node.js 18 or later.
 
 ## Grayscale and alpha
 

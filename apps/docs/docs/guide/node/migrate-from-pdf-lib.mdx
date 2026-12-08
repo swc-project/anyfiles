@@ -24,6 +24,9 @@ functions of `@swc/anyfiles-pdf` do the same work in native code:
 See the [PDF API reference](../../api/pdf) for the full API. If you use
 pdf-merger-js, which is built on pdf-lib, read
 [Migrate from pdf-merger-js](./migrate-from-pdf-merger-js).
+To migrate from pypdf or PyMuPDF in Python, read
+[Migrate from pypdf](../python/migrate-from-pypdf) or
+[Migrate from PyMuPDF](../python/migrate-from-pymupdf).
 
 ## Before you migrate
 
@@ -644,13 +647,13 @@ index of the input that caused the error.
 
 ## Performance
 
-A measurement on one x86_64 Linux computer (Intel Core i7-13700F) with
-Node.js 24.22, `@swc/anyfiles-pdf` 0.2.4, and pdf-lib 1.17.1. The inputs
-were the book *Pro Git* (501 pages, 18 MB, with 123 outline items) and a
-paper with 14 pages (1 MB), as buffers in memory. The pdf-lib code is the
-code of this guide. The calls of `@swc/anyfiles-pdf` used the synchronous
-forms. Each value is the median of five runs of the median time of the
-operation. The script is
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22, `@swc/anyfiles-pdf` 0.2.4, and pdf-lib 1.17.1.
+The inputs were the book *Pro Git* (501 pages, 18 MB, with 123 outline
+items) and a paper with 14 pages (1 MB), as buffers in memory. The pdf-lib
+code is the code of this guide. The calls of `@swc/anyfiles-pdf` used the
+synchronous forms. Each value is the median of five runs of the median time
+of the operation. The script is
 [`benchmarks/node/pdf-lib.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/pdf-lib.mjs)
 in the repository.
 

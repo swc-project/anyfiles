@@ -23,7 +23,7 @@ measure the crates only, and CodSpeed runs them in CI.
 | `python/bench_pixelmatch.py`      | pixelmatch-py, Pillow, and pypng         | [Migrate from pixelmatch-py](../apps/docs/docs/guide/python/migrate-from-pixelmatch-py.mdx), the image README     |
 | `python/bench_quantize.py`        | Pillow quantize and imagequant           | [Migrate from Pillow quantize](../apps/docs/docs/guide/python/migrate-from-pillow-quantize.mdx), [Migrate from imagequant](../apps/docs/docs/guide/python/migrate-from-imagequant.mdx) |
 | `python/bench_scikit_image.py`    | the SSIM of scikit-image                 | [Migrate SSIM from scikit-image](../apps/docs/docs/guide/python/migrate-from-scikit-image.mdx), the image README  |
-| `python/bench_tinytag.py`         | tinytag and mutagen                      | [Migrate from tinytag](../apps/docs/docs/guide/python/migrate-from-tinytag.mdx), the mutagen guide, the audio README |
+| `python/bench_tinytag.py`         | tinytag and mutagen                      | [Migrate from tinytag](../apps/docs/docs/guide/python/migrate-from-tinytag.mdx), [Migrate from mutagen](../apps/docs/docs/guide/python/migrate-from-mutagen.mdx), the audio README |
 
 "The image README" is `bindings/python/image/README.md`, and "the audio
 README" is `bindings/python/audio/README.md`.
