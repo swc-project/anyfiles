@@ -6,7 +6,9 @@ name: Publish
 #
 # - workflow_dispatch on main: build and publish the versions in the package
 #   manifests. A version that is already published is skipped. On another
-#   branch, the workflow only builds and packs, as for pull_request.
+#   branch, the workflow only builds and packs, as for pull_request. The
+#   Release workflow (release.yml) runs this workflow after it commits a new
+#   version to main.
 # - pull_request: build and pack everything, but do not publish. This checks
 #   changes to the release pipeline before they are merged.
 #
