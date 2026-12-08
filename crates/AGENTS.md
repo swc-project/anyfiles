@@ -27,6 +27,10 @@ Instructions for the crates in `crates/`. Also read the
   benchmarks. On WebAssembly, the crate does
   nothing, and the default allocator of Rust stays. `MIMALLOC_DEFINES` in
   `.cargo/config.toml` sets the build options of the C code of mimalloc.
+  The global allocator is a wrapper that calls `mimalloc::MiMalloc` from
+  functions that are not inlined. Without it, LTO copies the size checks of
+  `MiMalloc` into each allocation and each free. The `GlobalAlloc` impl of the
+  wrapper is the only code that allows `unsafe_code`.
 - `anyfiles_napi` holds the Rust helpers that every Node.js binding shares,
   for example the panic handling. It is not a format family. It depends on
   napi, so it sets `test = false` like the binding crates: a test binary
@@ -36,7 +40,9 @@ Instructions for the crates in `crates/`. Also read the
 ## Rules
 
 - Every crate uses `std` and sets `#![deny(unsafe_code)]`. Keep the
-  attribute. Do not add `#![no_std]` to a crate.
+  attribute. Do not add `#![no_std]` to a crate. The only exception is the
+  `GlobalAlloc` impl in `anyfiles_malloc`, which has
+  `#[allow(unsafe_code)]` because the trait is unsafe.
 - Use the workspace settings. A new crate sets `edition`, `license`,
   `repository`, and `rust-version` with `.workspace = true`, and sets
   `publish = false`. Format family crates (`anyfiles` and
