@@ -5,12 +5,17 @@
 
 //! Maps pixels to the colors of a palette, with or without dithering.
 
+use fearless_simd::{Level, Simd};
+
 use super::algorithm::exact::KeyMap;
 use super::color::Color;
-use super::distance::{ColorDistance, Lab, euclidean, lab_of, manhattan, to_int32};
+use super::distance::{
+    ColorDistance, Lab, euclidean, lab_of, manhattan, pngquant_channel, to_int32,
+};
 use super::fdlibm;
 use super::sample::Sample;
 use crate::error::{Float, ImageError};
+use crate::simd::dispatch;
 
 /// The dithering kernel. The kernels and the defaults are those of image-q 4.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -270,6 +275,9 @@ fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError>
 struct Searcher {
     distance: ColorDistance,
     colors: Vec<[f64; 4]>,
+    /// The channels of `colors` in four planes, for the vectorized search.
+    planes: Planes,
+    level: Level,
     /// The L*a*b* palette colors when the formula uses them, else empty.
     labs: Vec<Lab>,
     /// The chromas of `labs`.
@@ -288,9 +296,12 @@ impl Searcher {
             Vec::new()
         };
         let chromas = labs.iter().map(chroma).collect();
+        let planes = Planes::new(&colors);
         Self {
             distance,
             colors,
+            planes,
+            level: Level::new(),
             labs,
             chromas,
             cache: KeyMap::default(),
@@ -335,48 +346,17 @@ impl Searcher {
             self.search_lab(color, hint)
         } else {
             match distance {
-                ColorDistance::Euclidean => min_index(self.colors.iter().map(|other| {
-                    let d_r = other[0] - color[0];
-                    let d_g = other[1] - color[1];
-                    let d_b = other[2] - color[2];
-                    let d_a = other[3] - color[3];
-                    (d_r * d_r + d_g * d_g + d_b * d_b + d_a * d_a).sqrt()
-                })),
-                ColorDistance::Manhattan => min_index(self.colors.iter().map(|other| {
-                    (other[0] - color[0]).abs()
-                        + (other[1] - color[1]).abs()
-                        + (other[2] - color[2]).abs()
-                        + (other[3] - color[3]).abs()
-                })),
-                ColorDistance::EuclideanBt709 | ColorDistance::EuclideanBt709NoAlpha => {
-                    let (weights, _) = distance.linear_weights().expect("euclidean");
-                    min_index(
-                        self.colors
-                            .iter()
-                            .map(|other| euclidean(weights, color, *other)),
-                    )
-                }
-                ColorDistance::ManhattanBt709 | ColorDistance::ManhattanNommyde => {
-                    let (weights, _) = distance.linear_weights().expect("manhattan");
-                    min_index(
-                        self.colors
-                            .iter()
-                            .map(|other| manhattan(weights, color, *other)),
-                    )
-                }
                 ColorDistance::ColorMetric => min_index(
                     self.colors
                         .iter()
                         .map(|other| ColorDistance::ColorMetric.raw(color, *other)),
                 ),
-                ColorDistance::Pngquant => min_index(
-                    self.colors
-                        .iter()
-                        .map(|other| ColorDistance::Pngquant.raw(color, *other)),
-                ),
-                ColorDistance::Cie94Textiles
-                | ColorDistance::Cie94GraphicArts
-                | ColorDistance::Ciede2000 => unreachable!(),
+                _ => dispatch!(self.level, simd => search_planes(
+                    simd,
+                    distance,
+                    &self.planes,
+                    color,
+                )),
             }
         };
         match value {
@@ -442,6 +422,130 @@ impl Searcher {
             }
         }
         (best_index, found.then_some(best))
+    }
+}
+
+/// The channels of the palette colors in four planes: all reds, then all
+/// greens, all blues, and all alphas. The distance loops read each channel
+/// from contiguous memory, so the compiler computes the distances of several
+/// colors at a time.
+struct Planes {
+    r: Vec<f64>,
+    g: Vec<f64>,
+    b: Vec<f64>,
+    a: Vec<f64>,
+}
+
+impl Planes {
+    fn new(colors: &[[f64; 4]]) -> Self {
+        Self {
+            r: colors.iter().map(|color| color[0]).collect(),
+            g: colors.iter().map(|color| color[1]).collect(),
+            b: colors.iter().map(|color| color[2]).collect(),
+            a: colors.iter().map(|color| color[3]).collect(),
+        }
+    }
+}
+
+/// The number of distances that [`search_planes`] calculates before it
+/// looks for the least one.
+const DISTANCE_BLOCK: usize = 64;
+
+/// The search of the formulas with no L*a*b* and no integer conversion. The
+/// result is the same as `min_index` of the distances in palette order: the
+/// distances use the same operations in the same order, and the search
+/// takes the first least distance. `dispatch!` compiles it for each SIMD
+/// level of the CPU.
+#[inline(always)]
+fn search_planes<S: Simd>(
+    _simd: S,
+    distance: ColorDistance,
+    planes: &Planes,
+    color: [f64; 4],
+) -> (usize, Option<f64>) {
+    let mut best = 0;
+    let mut minimum = f64::MAX;
+    let mut found = false;
+    let mut values = [0.0; DISTANCE_BLOCK];
+    let len = planes.r.len();
+    let mut start = 0;
+    while start < len {
+        let end = len.min(start + DISTANCE_BLOCK);
+        let values = &mut values[..end - start];
+        let channels = [
+            &planes.r[start..end],
+            &planes.g[start..end],
+            &planes.b[start..end],
+            &planes.a[start..end],
+        ];
+        distances(distance, color, channels, values);
+        // `f64::min` ignores NaN, as the comparison `value < minimum` does,
+        // and the compiler vectorizes this loop. Only a block with a less
+        // distance needs the scan for the first index of that distance.
+        let block_minimum = values.iter().copied().fold(f64::MAX, f64::min);
+        if block_minimum < minimum
+            && let Some(offset) = values.iter().position(|&value| value == block_minimum)
+        {
+            minimum = values[offset];
+            best = start + offset;
+            found = true;
+        }
+        start = end;
+    }
+    (best, found.then_some(minimum))
+}
+
+/// Writes the distance from `color` to each palette color of `channels` to
+/// `out`. Each formula has its own loop with no branches, so the compiler
+/// vectorizes it.
+#[inline(always)]
+fn distances(distance: ColorDistance, color: [f64; 4], channels: [&[f64]; 4], out: &mut [f64]) {
+    let [r, g, b, a] = channels;
+    let others = r.iter().zip(g).zip(b).zip(a);
+    let pairs = out.iter_mut().zip(others);
+    match distance {
+        ColorDistance::Euclidean => {
+            for (out, (((&r, &g), &b), &a)) in pairs {
+                let d_r = r - color[0];
+                let d_g = g - color[1];
+                let d_b = b - color[2];
+                let d_a = a - color[3];
+                *out = (d_r * d_r + d_g * d_g + d_b * d_b + d_a * d_a).sqrt();
+            }
+        }
+        ColorDistance::Manhattan => {
+            for (out, (((&r, &g), &b), &a)) in pairs {
+                *out = (r - color[0]).abs()
+                    + (g - color[1]).abs()
+                    + (b - color[2]).abs()
+                    + (a - color[3]).abs();
+            }
+        }
+        ColorDistance::EuclideanBt709 | ColorDistance::EuclideanBt709NoAlpha => {
+            let (weights, _) = distance.linear_weights().expect("euclidean");
+            for (out, (((&r, &g), &b), &a)) in pairs {
+                *out = euclidean(weights, color, [r, g, b, a]);
+            }
+        }
+        ColorDistance::ManhattanBt709 | ColorDistance::ManhattanNommyde => {
+            let (weights, _) = distance.linear_weights().expect("manhattan");
+            for (out, (((&r, &g), &b), &a)) in pairs {
+                *out = manhattan(weights, color, [r, g, b, a]);
+            }
+        }
+        ColorDistance::Pngquant => {
+            let [r1, g1, b1, a1] = color;
+            for (out, (((&r2, &g2), &b2), &a2)) in pairs {
+                let alphas = a2 - a1;
+                *out = pngquant_channel(r1, r2, alphas)
+                    + pngquant_channel(g1, g2, alphas)
+                    + pngquant_channel(b1, b2, alphas);
+            }
+        }
+        ColorDistance::ColorMetric
+        | ColorDistance::Cie94Textiles
+        | ColorDistance::Cie94GraphicArts
+        | ColorDistance::Ciede2000 => unreachable!(),
     }
 }
 
@@ -1280,6 +1384,42 @@ const EXPECTED: [u32; 442] = [
             nearest_color(&[], color, ColorDistance::Euclidean),
             (0, f64::INFINITY)
         );
+    }
+
+    #[test]
+    fn plane_search_equals_the_search_of_each_color() {
+        // Palette lengths around `DISTANCE_BLOCK`, with duplicate colors, so
+        // that the first of equal distances must win.
+        let mut rng = crate::palette::test_support::XorShift::new(3);
+        for len in [1, 2, 5, 63, 64, 65, 127, 128, 130, 256] {
+            let palette: Vec<Color> = (0..len)
+                .map(|i| {
+                    if i % 9 == 4 {
+                        Color::new(10, 20, 30, 255)
+                    } else {
+                        Color::from_rgba(rng.next().to_le_bytes())
+                    }
+                })
+                .collect();
+            for distance in ColorDistance::ALL.iter().copied() {
+                let searcher = Searcher::new(&palette, distance);
+                for _ in 0..50 {
+                    let [r, g, b, a] = rng.next().to_le_bytes().map(f64::from);
+                    let color = if rng.next().is_multiple_of(4) {
+                        [10.0, 20.0, 30.0, 255.0]
+                    } else {
+                        [r + 0.25, g, b - 0.5, a]
+                    };
+                    let (index, value) = min_index(
+                        palette
+                            .iter()
+                            .map(|other| distance.raw(color, other.to_f64())),
+                    );
+                    let expected = (index, value.expect("a finite distance"));
+                    assert_eq!(searcher.search(color), expected, "{distance:?} {len}");
+                }
+            }
+        }
     }
 
     #[test]
