@@ -36,7 +36,7 @@ features:
     details: Inspect fonts, extract collection faces, and build WOFF and WOFF2 subsets.
     link: /api/font
   - title: Archive
-    details: Coming soon.
+    details: Lists, reads, creates, and extracts ZIP, tar, and tar.gz files.
     link: /api/archive
   - title: PDF
     details: Merges, splits, selects, removes, reorders, and rotates the pages of PDF files, and reads the page count, page boxes, and rotations. Keeps outlines, links, page labels, and form fields.

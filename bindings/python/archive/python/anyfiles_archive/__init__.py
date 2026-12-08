@@ -24,6 +24,7 @@ from ._reader import (
     ArchiveSource,
     EntryKey,
     EntryKind,
+    ExtractOverride,
     RangeSource,
     open_archive,
 )
@@ -39,7 +40,11 @@ from ._writer import (
 
 from ._scan import ScanCursor, ScannedEntry, scan_archive
 
+from ._extract import extract_archive
+
 __all__ = [
+    "extract_archive",
+    "ExtractOverride",
     "ScanCursor",
     "ScannedEntry",
     "scan_archive",

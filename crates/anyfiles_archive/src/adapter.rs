@@ -118,12 +118,16 @@ pub enum WriterEvent {
     Output(Vec<u8>),
     /// Deliver final metadata before pulling another entry.
     Completed(Box<Entry>),
+    /// Apply validated filesystem metadata using the WASI host, then acknowledge it.
+    #[cfg(target_os = "wasi")]
+    Host(String),
     /// End of output.
     Done,
 }
 
 enum Command {
     Entry(Box<WriteEntry>),
+    Extract(Box<crate::extract::Member>),
     Data(Vec<u8>),
     End,
 }
@@ -179,48 +183,114 @@ pub struct WriterSession {
     commands: SyncSender<Command>,
     events: Receiver<Result<WriterEvent>>,
     awaiting: Option<bool>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 impl WriterSession {
     /// Start a writer with bounded hand-off queues.
     pub fn new(options: CreateOptions) -> Result<Self> {
+        Self::spawn("archive-writer", move |rx, events| {
+            let mut writer = ArchiveWriter::new(Sink(events.clone()), options)?;
+            loop {
+                events.send(Ok(WriterEvent::Entry)).map_err(|_| closed())?;
+                let spec = match rx.recv() {
+                    Ok(Command::Entry(spec)) => spec,
+                    Ok(Command::End) => break,
+                    _ => return Err(closed()),
+                };
+                let input = Input {
+                    commands: rx,
+                    events,
+                    pending: io::Cursor::new(Vec::new()),
+                    done: false,
+                };
+                let value = writer.append(*spec, input)?;
+                events
+                    .send(Ok(WriterEvent::Completed(Box::new(value))))
+                    .map_err(|_| closed())?;
+            }
+            writer.finish()?;
+            Ok(())
+        })
+    }
+    /// Extract and publish each completed member on a single worker.
+    pub fn extraction(path: std::path::PathBuf, options: &str, limits: &str) -> Result<Self> {
+        let options = decode(options)?;
+        let limits = decode(limits)?;
+        Self::spawn("archive-extract", move |rx, events| {
+            #[cfg(target_os = "wasi")]
+            let host = {
+                let events = events.clone();
+                let commands = rx;
+                Box::new(move |action: crate::extract::HostAction<'_>| {
+                    events
+                        .send(Ok(WriterEvent::Host(encode(&action)?)))
+                        .map_err(|_| closed())?;
+                    match commands.recv() {
+                        Ok(Command::End) => Ok(()),
+                        _ => Err(closed()),
+                    }
+                })
+            };
+            let mut extraction = crate::extract::Extraction::new(
+                &path,
+                &options,
+                limits,
+                #[cfg(target_os = "wasi")]
+                host,
+            )?;
+            loop {
+                events.send(Ok(WriterEvent::Entry)).map_err(|_| closed())?;
+                let member = match rx.recv() {
+                    Ok(Command::Extract(m)) => m,
+                    Ok(Command::End) => break,
+                    _ => return Err(closed()),
+                };
+                let data = Input {
+                    commands: rx,
+                    events,
+                    pending: io::Cursor::new(Vec::new()),
+                    done: false,
+                };
+                member.publish(&mut extraction, data)?;
+            }
+            extraction.finish()
+        })
+    }
+    fn spawn(
+        name: &str,
+        run: impl FnOnce(&Receiver<Command>, &Events) -> Result<()> + Send + 'static,
+    ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel(0);
         let (events, output) = mpsc::sync_channel(0);
-        std::thread::Builder::new()
-            .name("archive-writer".into())
+        let worker = std::thread::Builder::new()
+            .name(name.into())
             .spawn(move || {
-                let run = || -> Result<()> {
-                    let mut writer = ArchiveWriter::new(Sink(events.clone()), options)?;
-                    loop {
-                        events.send(Ok(WriterEvent::Entry)).map_err(|_| closed())?;
-                        let spec = match rx.recv() {
-                            Ok(Command::Entry(spec)) => spec,
-                            Ok(Command::End) => break,
-                            _ => return Err(closed()),
-                        };
-                        let input = Input {
-                            commands: &rx,
-                            events: &events,
-                            pending: io::Cursor::new(Vec::new()),
-                            done: false,
-                        };
-                        let value = writer.append(*spec, input)?;
-                        events
-                            .send(Ok(WriterEvent::Completed(Box::new(value))))
-                            .map_err(|_| closed())?;
-                    }
-                    writer.finish()?;
-                    events.send(Ok(WriterEvent::Done)).map_err(|_| closed())?;
-                    Ok(())
-                };
-                if let Err(e) = run() {
-                    let _ = events.send(Err(e));
-                }
+                let result = run(&rx, &events).map(|()| WriterEvent::Done);
+                let _ = events.send(result);
             })?;
         Ok(Self {
             commands: tx,
             events: output,
             awaiting: None,
+            worker: Some(worker),
         })
+    }
+    /// Disconnect pending input and wait until staged files have been removed.
+    pub fn close(&mut self) {
+        let (unused_tx, unused_rx) = mpsc::sync_channel(0);
+        drop(std::mem::replace(&mut self.commands, unused_tx));
+        drop(unused_rx);
+        let (unused_tx, unused_rx) = mpsc::sync_channel(0);
+        drop(std::mem::replace(&mut self.events, unused_rx));
+        drop(unused_tx);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+    /// Supply the selected member metadata or finish extraction.
+    pub fn extract_entry(&mut self, metadata: Option<&str>) -> Result<()> {
+        let member = metadata.map(decode).transpose()?;
+        self.send(member.map_or(Command::End, Command::Extract), true)
     }
     /// Receive output, completion metadata, or a request for input.
     pub fn event(&mut self) -> Result<WriterEvent> {
@@ -231,6 +301,8 @@ impl WriterSession {
         self.awaiting = match value {
             WriterEvent::Entry => Some(true),
             WriterEvent::Data => Some(false),
+            #[cfg(target_os = "wasi")]
+            WriterEvent::Host(_) => Some(false),
             _ => None,
         };
         Ok(value)

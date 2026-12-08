@@ -96,12 +96,30 @@ export interface RangeSource {
   readonly size: bigint
   readAt(offset: bigint, length: number): Promise<Uint8Array>
 }
-export type AsyncArchiveReader = Omit<ArchiveReader, 'entriesSync' | 'readSync' | 'verifySync' | 'closeSync'>
+export type AsyncArchiveReader = Omit<ArchiveReader, 'entriesSync' | 'readSync' | 'verifySync' | 'extractSync' | 'closeSync'>
 export type LocalSource = Uint8Array | ArchivePath | import('node:fs/promises').FileHandle
 export type ArchiveSource = LocalSource | ArchiveChunks | RangeSource
 export function openArchive(source: LocalSource | ArchiveChunks, options?: OpenOptions): Promise<ArchiveReader>
 export function openArchive(source: ArchiveSource, options?: OpenOptions): Promise<AsyncArchiveReader>
 export function openArchiveSync(source: LocalSource, options?: OpenOptions): ArchiveReader
+export interface ExtractOptions {
+  transform?: (entry: ArchiveEntry, input: ReadableStream<Uint8Array>) => ArchiveChunks | Promise<ArchiveChunks>
+  entries?: readonly EntryKey[]
+  stripComponents?: number
+  ifExists?: 'error' | 'replace' | 'skip' | 'keep-newer'
+  mapEntry?: (entry: ArchiveEntry) => { name?: string, mode?: number } | false
+  links?: 'reject' | 'skip' | 'safe'
+  permissions?: 'archive' | 'default' | 'executable'
+  preserveMtime?: boolean
+}
+export type SyncExtractOptions = Omit<ExtractOptions, 'transform'> & {
+  transform?: (entry: ArchiveEntry, input: Iterable<Uint8Array>) => Iterable<Uint8Array>
+}
+/** Extract the input directly. Select or rename individual entries with mapEntry. */
+export function extractArchive(source: ArchiveSource, destination: ArchivePath,
+  options?: OpenOptions & Omit<ExtractOptions, 'entries'>): Promise<void>
+export function extractArchiveSync(source: LocalSource | Iterable<Uint8Array>, destination: ArchivePath,
+  options?: OpenOptions & Omit<SyncExtractOptions, 'entries'>): void
 export interface MemberOptions { followLinks?: boolean }
 export interface RangeOptions extends MemberOptions { start?: bigint, end?: bigint }
 export interface ArchiveReader {
@@ -120,6 +138,9 @@ export interface ArchiveReader {
   /** Check all supported members to EOF. Throw on the first failure. */
   verify(): Promise<void>
   verifySync(): void
+  /** Keep destination directories in place for the entire extraction. */
+  extract(destination: ArchivePath, options?: ExtractOptions): Promise<void>
+  extractSync(destination: ArchivePath, options?: SyncExtractOptions): void
   close(): Promise<void>
   closeSync(): void
 }

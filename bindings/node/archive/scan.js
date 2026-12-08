@@ -6,7 +6,7 @@ const { ReadableStream } = require('node:stream/web')
 const { types } = require('node:util')
 const { toPath } = require('@swc/anyfiles-utils')
 const binding = require('./binding.js')
-const { bytes, configureScratch, failure, metadata, options, uint } = require('./reader.js')
+const { bytes, configureScratch, failure, metadata, options, payloadChunk, uint } = require('./reader.js')
 const { fileSource, isFile, ownedSource } = require('./positioned.js')
 
 function *input(source, sync) {
@@ -126,7 +126,7 @@ function *start(source, opts, sync) {
       }
       function *chunk() {
         check()
-        try { native.requestSync(true); return (yield *event()).bytes } catch (err) {
+        try { native.requestSync(true); return payloadChunk((yield *event()).bytes) } catch (err) {
           yield *close()
           throw err
         }

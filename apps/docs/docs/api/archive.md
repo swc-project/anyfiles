@@ -373,3 +373,72 @@ with scan_archive(source) as cursor:
                 print(json.load(member))
             break
 ```
+
+## Extract to a directory
+
+Use direct extraction for a one-pass tar or tar.gz input. ZIP requires its
+central directory, so a nonseekable ZIP source uses temporary storage.
+Use an indexed reader to select members by name or index. The reader resolves
+all selections before writing, processes each selected index once in archive
+order, and accepts an empty selection.
+
+### Node.js
+
+```js
+import { extractArchive, openArchive } from '@swc/anyfiles-archive'
+
+await extractArchive('release.tar.gz', 'staging', { stripComponents: 1 })
+
+const archive = await openArchive('release.zip')
+try {
+  await archive.extract('manifests', { entries: ['package.json'], ifExists: 'replace' })
+} finally {
+  await archive.close()
+}
+```
+
+Use `extractArchiveSync` or the indexed reader's `extractSync` for synchronous
+sources. An asynchronous transform receives a Web stream and returns a stream
+or async iterable of bytes. Synchronous transforms take and return iterables.
+
+### Python
+
+```python
+from anyfiles_archive import extract_archive, open_archive
+
+extract_archive("release.tar.gz", "staging", strip_components=1)
+
+with open_archive("release.zip") as archive:
+    archive.extract("manifests", entries=["package.json"], if_exists="replace")
+```
+
+A Python transform receives the entry and a borrowed binary stream. Return
+a readable binary object or an iterable of byte chunks.
+
+### Destination and publication
+
+The caller controls the destination directory tree for the entire call,
+including callbacks and deferred link creation. Choose a trusted destination
+path and prevent other writers from moving or replacing directories or
+installing links in the tree during extraction. An existing directory is a
+valid destination. Missing directories are created.
+
+The archive itself can be untrusted. Extraction checks original and mapped
+names before stripping components. It rejects absolute paths, parent
+traversal, ambiguous path spellings, special files, and writes through
+symlinks or Windows reparse points. Windows requires the native Node.js
+binding for extraction so it can inspect reparse points.
+
+| Node.js | Python | Behavior |
+| --- | --- | --- |
+| `mapEntry` | `map_entry` | Return an object with a new `name` or `mode`, an empty object to keep the entry, or false to skip it. |
+| `stripComponents` | `strip_components` | Remove leading components from the mapped name. An empty result skips the entry. |
+| `ifExists` | `if_exists` | Existing directories merge. For a regular file, `error` is the default. Choose `replace`, `skip`, or `keep-newer`. The last policy keeps the existing file if it is strictly newer or the member lacks a modification time. |
+| `links` | `links` | `reject` is the default. Choose `skip` to omit links. With `safe`, links must resolve to selected, confined targets. A symlink can target an implied directory. A hardlink requires a regular file. |
+| `permissions` | `permissions` | On POSIX, `archive` restores ordinary permission bits, `default` uses process defaults, and `executable` preserves executable intent subject to the umask. A mapped mode overrides the policy. Windows uses filesystem permissions inherited from the destination. |
+| `preserveMtime` | `preserve_mtime` | Restore modification times when available. Defaults to true. Directory metadata is applied after children. |
+| `transform` | `transform` | Replace the contents of each selected regular file. The extractor reads the original to EOF and applies byte limits to both the input contents and the transformed output. |
+
+Each regular file is staged and published after its contents pass validation.
+If the call fails, previously published files can remain. For example, a gzip
+trailer error can arrive after several tar members have been published.

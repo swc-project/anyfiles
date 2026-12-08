@@ -9,7 +9,8 @@ from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from tempfile import TemporaryFile
 from threading import Lock, local
-from typing import BinaryIO, Iterable, Literal, Protocol, TypeAlias
+from typing import BinaryIO, Callable, Iterable, Literal, Protocol, TypeAlias, TypedDict
+
 
 from . import _native
 from ._native import ArchiveError
@@ -76,6 +77,15 @@ class ArchiveEntry:
     crc32: int | None
     comment: str | None
     compression: str | None
+
+
+class ExtractOverride(TypedDict, total=False):
+    name: str
+    mode: int
+
+
+MapEntry = Callable[[ArchiveEntry], ExtractOverride | Literal[False]]
+Transform = Callable[[ArchiveEntry, BinaryIO], BinaryIO | Iterable[bytes]]
 
 
 def _entry(raw, index, count):
@@ -187,7 +197,8 @@ class _Member(io.RawIOBase):
 
 
 class ArchiveReader:
-    def __init__(self, native, source):
+    def __init__(self, native, source, limits):
+        self._limits = limits
         self._native, self._source = native, source
         self._format, self._count, self._comment, raw = json.loads(native.info())
         self._raw = None if raw is None else bytes(raw)
@@ -233,6 +244,22 @@ class ArchiveReader:
         end = self.entries()[index].size if end is None else _uint("end", end)
         call = self._source.call if self._source else _call_direct
         return io.BufferedReader(_Member(native, call, index, _uint("start", start), end))
+
+    def extract(self, destination: ArchivePath, *, entries: Iterable[EntryKey] | None = None,
+                strip_components: int = 0, if_exists: Literal["error", "replace", "skip", "keep-newer"] = "error",
+                map_entry: MapEntry | None = None, transform: Transform | None = None,
+                links: Literal["reject", "skip", "safe"] = "reject",
+                permissions: Literal["archive", "default", "executable"] = "archive", preserve_mtime: bool = True) -> None:
+        """Extract selected entries. Keep destination directories in place until this call returns."""
+        from ._extract import _extract
+        with ArchiveReader(self._handle(), self._source, self._limits) as reader:
+            selected = reader.entries()
+            if entries is not None:
+                indices = sorted({reader._index(reader._native, key) for key in entries})
+                selected = tuple(selected[i] for i in indices)
+            _extract(selected, lambda e: reader.stream(e.index), destination, self._limits, strip_components=strip_components,
+                     if_exists=if_exists, map_entry=map_entry, transform=transform, links=links,
+                     permissions=permissions, preserve_mtime=preserve_mtime)
 
     def verify(self) -> None:
         native = self._handle()
@@ -308,4 +335,4 @@ def open_archive(source: ArchiveSource, *, format: ArchiveFormat | None = None,
                     if close:
                         close()
         native = positioned.call(_native.open_reader, opts, positioned=(positioned, positioned.size))
-    return ArchiveReader(native, positioned)
+    return ArchiveReader(native, positioned, limits)

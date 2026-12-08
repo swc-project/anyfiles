@@ -14,6 +14,7 @@
     "index.js",
     "reader.js",
     "scan.js",
+    "extract.js",
     "positioned.js",
     "writer.js",
     "index.d.ts",

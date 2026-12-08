@@ -39,6 +39,12 @@ function bytes(data) {
   return data
 }
 
+// A WASI payload may point into shared WebAssembly memory. Return an owned
+// chunk so callers can also pass it to APIs that require non-shared input.
+function payloadChunk(chunk) {
+  return types.isSharedArrayBuffer(chunk.buffer) ? Buffer.from(chunk) : chunk
+}
+
 function options(input) {
   const { limits, ...rest } = input
   const result = {}
@@ -91,7 +97,16 @@ function normalize(error, path) {
 
 const indexedChunks = new WeakMap()
 
-function openResult(native) {
+function openResult(native, limits, release) {
+  const root = native
+  release ??= () => root.closeSync()
+  let references = 1
+  function drop() { if (--references === 0) release() }
+  function borrow() {
+    const r = handle()
+    references++
+    return openResult(r, limits, drop)
+  }
   const [format, entryCount, comment, raw] = JSON.parse(native.infoSync())
   const rawComment = raw === null ? null : Buffer.from(raw)
   let entries
@@ -101,6 +116,9 @@ function openResult(native) {
   }
   function index(key) {
     if (typeof key === 'string') return handle().findSync(key)
+    return checkedIndex(key)
+  }
+  function checkedIndex(key) {
     if (!Number.isSafeInteger(key)) throw invalidType('key', 'a member name or integer index', key)
     if (key < 0 || key >= entryCount) throw failure('ENTRY_NOT_FOUND', 'invalid member index')
     return key
@@ -109,7 +127,7 @@ function openResult(native) {
     return Object.freeze(JSON.parse(json).map((entry, i) => metadata(entry, i, entryCount)))
   }
   function close() {
-    native?.closeSync()
+    if (native) drop()
     native = null
     entries = null
   }
@@ -146,11 +164,21 @@ function openResult(native) {
           let chunk
           try { chunk = await member.chunk() } catch (err) { member?.closeSync(); member = null; throw err }
           if (!member) return
-          if (chunk.length) controller.enqueue(chunk)
+          if (chunk.length) controller.enqueue(payloadChunk(chunk))
           else { member.closeSync(); member = null; controller.close() }
         },
         cancel() { member?.closeSync(); member = null },
       })
+    },
+    async extract(path, opts = {}) {
+      const r = borrow()
+      const resolve = key => typeof key === 'string' ? root.findSync(key) : checkedIndex(key)
+      try { await require('./extract.js').extractIndexed(r, resolve, path, opts, limits) } finally { r.closeSync() }
+    },
+    extractSync(path, opts = {}) {
+      const r = borrow()
+      const resolve = key => typeof key === 'string' ? root.findSync(key) : checkedIndex(key)
+      try { require('./extract.js').extractIndexedSync(r, resolve, path, opts, limits) } finally { r.closeSync() }
     },
     closeSync: close,
     async close() { close() },
@@ -161,7 +189,7 @@ function openResult(native) {
       for (;;) {
         const chunk = member.chunkSync()
         if (!chunk.length) return
-        yield chunk
+        yield payloadChunk(chunk)
       }
     } finally { member.closeSync() }
   })
@@ -170,13 +198,15 @@ function openResult(native) {
 
 function openArchiveSync(source, opts = {}) {
   configureScratch()
+  const encoded = options(opts)
+  const result = native => openResult(native, JSON.parse(encoded).limits)
   let path
   try {
-    if (positioned.isFile(source)) return openResult(positioned.openSync(source, options(opts)))
+    if (positioned.isFile(source)) return result(positioned.openSync(source, encoded))
     const data = types.isUint8Array(source) ? bytes(source) : undefined
     path = data ? undefined : toPath(source, binding)
-    if (path !== undefined && binding.__napiBindingTarget === 'wasm32-wasi') return openResult(positioned.openPathSync(path, options(opts)))
-    return openResult(binding.openReaderSync(data, path, options(opts)))
+    if (path !== undefined && binding.__napiBindingTarget === 'wasm32-wasi') return result(positioned.openPathSync(path, encoded))
+    return result(binding.openReaderSync(data, path, encoded))
   } catch (error) { throw normalize(error, path) }
 }
 
@@ -184,16 +214,17 @@ async function openArchive(source, opts = {}) {
   configureScratch()
   let path
   const encoded = options(opts)
+  const result = native => openResult(native, JSON.parse(encoded).limits)
   try {
-    if (types.isUint8Array(source)) return openResult(await binding.openReader(bytes(source), undefined, encoded))
+    if (types.isUint8Array(source)) return result(await binding.openReader(bytes(source), undefined, encoded))
     if (typeof source === 'string' || source instanceof URL) {
       path = toPath(source, binding)
-      if (binding.__napiBindingTarget === 'wasm32-wasi') return openResult(await positioned.openPath(path, encoded))
-      return openResult(await binding.openReader(undefined, path, encoded))
+      if (binding.__napiBindingTarget === 'wasm32-wasi') return result(await positioned.openPath(path, encoded))
+      return result(await binding.openReader(undefined, path, encoded))
     }
-    if (positioned.isFile(source)) return openResult(await positioned.open(source, encoded))
+    if (positioned.isFile(source)) return result(await positioned.open(source, encoded))
     if (typeof source?.readAt === 'function') {
-      const reader = openResult(await positioned.open(source, encoded))
+      const reader = result(await positioned.open(source, encoded))
       const asyncOnly = {}
       for (const [key, value] of Object.entries(reader)) if (!key.endsWith('Sync')) asyncOnly[key] = value
       return Object.freeze(asyncOnly)
@@ -215,10 +246,10 @@ async function openArchive(source, opts = {}) {
           while (offset < data.length) offset += (await file.write(data, offset, data.length - offset)).bytesWritten
         }
       } finally { await file.close() }
-      if (binding.__napiBindingTarget === 'wasm32-wasi') return openResult(await positioned.openPath(spool, encoded))
-      return openResult(await binding.openReader(undefined, toPath(spool, binding), encoded))
+      if (binding.__napiBindingTarget === 'wasm32-wasi') return result(await positioned.openPath(spool, encoded))
+      return result(await binding.openReader(undefined, toPath(spool, binding), encoded))
     } finally { await rm(directory, { recursive: true, force: true }) }
   } catch (error) { throw normalize(error, path) }
 }
 
-module.exports = { openArchive, openArchiveSync, indexedChunks, configureScratch, metadata, options, normalize, failure, bytes, uint }
+module.exports = { openArchive, openArchiveSync, indexedChunks, configureScratch, metadata, options, normalize, failure, bytes, payloadChunk, uint }
