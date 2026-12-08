@@ -254,7 +254,8 @@ pub(crate) fn manhattan(k: [f64; 4], a: [f64; 4], b: [f64; 4]) -> f64 {
     k[0] * d_r + k[1] * d_g + k[2] * d_b + k[3] * d_a
 }
 
-fn pngquant_channel(x: f64, y: f64, alphas: f64) -> f64 {
+#[inline]
+pub(crate) fn pngquant_channel(x: f64, y: f64, alphas: f64) -> f64 {
     let black = x - y;
     let white = black + alphas;
     black * black + white * white
