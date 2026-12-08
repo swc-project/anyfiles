@@ -7,7 +7,7 @@
 
 use super::algorithm::exact::KeyMap;
 use super::color::Color;
-use super::distance::{ColorDistance, Lab, lab_of, to_int32};
+use super::distance::{ColorDistance, Lab, euclidean, lab_of, manhattan, to_int32};
 use super::fdlibm;
 use super::sample::Sample;
 use crate::error::{Float, ImageError};
@@ -233,6 +233,7 @@ pub(crate) fn remap(
 }
 
 /// Checks the palette and the options that the design says fail.
+#[inline(never)]
 fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError> {
     if palette.is_empty() {
         return Err(ImageError::invalid_argument("the palette is empty"));
@@ -333,30 +334,50 @@ impl Searcher {
         let (index, value) = if distance.uses_lab() {
             self.search_lab(color, hint)
         } else {
-            // One loop for each formula, so that the compiler removes the
-            // `match` of `raw` from the loop.
-            macro_rules! search {
-                ($($formula:ident),*) => {
-                    match distance {
-                        $(ColorDistance::$formula => min_index(
-                            self.colors
-                                .iter()
-                                .map(|other| ColorDistance::$formula.raw(color, *other)),
-                        ),)*
-                        _ => min_index(self.colors.iter().map(|other| distance.raw(color, *other))),
-                    }
-                };
+            match distance {
+                ColorDistance::Euclidean => min_index(self.colors.iter().map(|other| {
+                    let d_r = other[0] - color[0];
+                    let d_g = other[1] - color[1];
+                    let d_b = other[2] - color[2];
+                    let d_a = other[3] - color[3];
+                    (d_r * d_r + d_g * d_g + d_b * d_b + d_a * d_a).sqrt()
+                })),
+                ColorDistance::Manhattan => min_index(self.colors.iter().map(|other| {
+                    (other[0] - color[0]).abs()
+                        + (other[1] - color[1]).abs()
+                        + (other[2] - color[2]).abs()
+                        + (other[3] - color[3]).abs()
+                })),
+                ColorDistance::EuclideanBt709 | ColorDistance::EuclideanBt709NoAlpha => {
+                    let (weights, _) = distance.linear_weights().expect("euclidean");
+                    min_index(
+                        self.colors
+                            .iter()
+                            .map(|other| euclidean(weights, color, *other)),
+                    )
+                }
+                ColorDistance::ManhattanBt709 | ColorDistance::ManhattanNommyde => {
+                    let (weights, _) = distance.linear_weights().expect("manhattan");
+                    min_index(
+                        self.colors
+                            .iter()
+                            .map(|other| manhattan(weights, color, *other)),
+                    )
+                }
+                ColorDistance::ColorMetric => min_index(
+                    self.colors
+                        .iter()
+                        .map(|other| ColorDistance::ColorMetric.raw(color, *other)),
+                ),
+                ColorDistance::Pngquant => min_index(
+                    self.colors
+                        .iter()
+                        .map(|other| ColorDistance::Pngquant.raw(color, *other)),
+                ),
+                ColorDistance::Cie94Textiles
+                | ColorDistance::Cie94GraphicArts
+                | ColorDistance::Ciede2000 => unreachable!(),
             }
-            search!(
-                Euclidean,
-                EuclideanBt709,
-                EuclideanBt709NoAlpha,
-                Manhattan,
-                ManhattanBt709,
-                ManhattanNommyde,
-                ColorMetric,
-                Pngquant
-            )
         };
         match value {
             Some(value) => (index, value),
@@ -578,12 +599,16 @@ fn kernel_entries(kernel: DitherKernel) -> &'static [KernelEntry] {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn too_large(what: &str) -> ImageError {
+    ImageError::invalid_argument(format!("{what} is too large"))
+}
+
 /// Returns a zeroed vector, or an error when the memory is not available.
 fn zeroed<T: Clone + Default>(len: usize, what: &str) -> Result<Vec<T>, ImageError> {
     let mut values = Vec::new();
-    values
-        .try_reserve_exact(len)
-        .map_err(|_| ImageError::invalid_argument(format!("{what} is too large")))?;
+    values.try_reserve_exact(len).map_err(|_| too_large(what))?;
     values.resize(len, T::default());
     Ok(values)
 }
@@ -659,12 +684,14 @@ fn error_diffusion(
                 original
             };
             let e: [f64; 4] = std::array::from_fn(|c| (source[c] - palette_color[c]) * strength);
-            let mut diffuse = |&(weight, dx, dy): &KernelEntry| {
+            // image-q walks the kernel backwards when the row goes left.
+            for k in 0..kernel.len() {
+                let &(weight, dx, dy) = &kernel[if dir == 1 { k } else { kernel.len() - 1 - k }];
                 let Some(tx) = x.checked_add_signed(dx * dir) else {
-                    return;
+                    continue;
                 };
                 if tx >= width || y + dy >= height {
-                    return;
+                    continue;
                 }
                 let line = (base + dy) % lines;
                 if let Some(cell) = errors.get_mut(line * width + tx) {
@@ -672,12 +699,6 @@ fn error_diffusion(
                         cell[c] += e[c] * weight;
                     }
                 }
-            };
-            // image-q walks the kernel backwards when the row goes left.
-            if dir == 1 {
-                kernel.iter().for_each(&mut diffuse);
-            } else {
-                kernel.iter().rev().for_each(&mut diffuse);
             }
         }
     }

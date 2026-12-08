@@ -134,6 +134,12 @@ pub(crate) fn to_int32(value: f64) -> i32 {
     if value > -2_147_483_649.0 && value < 2_147_483_648.0 {
         return value as i32;
     }
+    to_int32_slow(value)
+}
+
+#[cold]
+#[inline(never)]
+fn to_int32_slow(value: f64) -> i32 {
     if !value.is_finite() {
         return 0;
     }

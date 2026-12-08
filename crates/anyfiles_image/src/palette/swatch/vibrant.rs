@@ -191,40 +191,69 @@ fn generate_variation_colors(
         ),
     ];
     for (role, target_luma, min_luma, max_luma, target_sat, min_sat, max_sat) in order {
-        let mut best: Option<(usize, f64)> = None;
-        for (index, entry) in entries.iter().enumerate() {
-            let [_, s, l] = entry.hsl;
-            if s >= min_sat
-                && s <= max_sat
-                && l >= min_luma
-                && l <= max_luma
-                && !selected.contains(&Some(index))
-            {
-                let value = comparison_value(
-                    s,
-                    target_sat,
-                    l,
-                    target_luma,
-                    entry.population,
-                    max_population,
-                    t,
-                );
-                // `max === null || value > maxValue`: a NaN never replaces a
-                // color, and a NaN first color stays.
-                let replace = match best {
-                    None => true,
-                    Some((_, max_value)) => value > max_value,
-                };
-                if replace {
-                    best = Some((index, value));
-                }
-            }
-        }
+        let best = find_role(
+            entries,
+            &selected,
+            max_population,
+            target_luma,
+            min_luma,
+            max_luma,
+            target_sat,
+            min_sat,
+            max_sat,
+            t,
+        );
         if let Some(slot) = selected.get_mut(role) {
-            *slot = best.map(|(index, _)| index);
+            *slot = best;
         }
     }
     selected
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn find_role(
+    entries: &[Entry],
+    selected: &[Option<usize>; 6],
+    max_population: f64,
+    target_luma: f64,
+    min_luma: f64,
+    max_luma: f64,
+    target_sat: f64,
+    min_sat: f64,
+    max_sat: f64,
+    t: &SwatchTargets,
+) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (index, entry) in entries.iter().enumerate() {
+        let [_, s, l] = entry.hsl;
+        if s >= min_sat
+            && s <= max_sat
+            && l >= min_luma
+            && l <= max_luma
+            && !selected.contains(&Some(index))
+        {
+            let value = comparison_value(
+                s,
+                target_sat,
+                l,
+                target_luma,
+                entry.population,
+                max_population,
+                t,
+            );
+            // `max === null || value > maxValue`: a NaN never replaces a
+            // color, and a NaN first color stays.
+            let replace = match best {
+                None => true,
+                Some((_, max_value)) => value > max_value,
+            };
+            if replace {
+                best = Some((index, value));
+            }
+        }
+    }
+    best.map(|(index, _)| index)
 }
 
 /// `_createComparisonValue`.
