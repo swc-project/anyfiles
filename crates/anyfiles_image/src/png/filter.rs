@@ -183,14 +183,10 @@ fn apply_tail_with<S: Simd>(
 ) {
     match filter {
         RowFilter::None => unreachable!(),
-        RowFilter::Sub => {
-            for ((out, &x), &a) in out.iter_mut().zip(tail).zip(left) {
-                *out = x.wrapping_sub(a);
-            }
-        }
-        RowFilter::Up => {
-            for ((out, &x), &b) in out.iter_mut().zip(tail).zip(up) {
-                *out = x.wrapping_sub(b);
+        RowFilter::Sub | RowFilter::Up => {
+            let other = if filter == RowFilter::Sub { left } else { up };
+            for ((out, &x), &p) in out.iter_mut().zip(tail).zip(other) {
+                *out = x.wrapping_sub(p);
             }
         }
         RowFilter::Average => {

@@ -63,8 +63,9 @@ fn to_uint8(value: f64) -> u8 {
     if !value.is_finite() {
         return 0;
     }
-    // The values of the resizer are far smaller than 2^63.
-    (value.trunc() as i64).rem_euclid(256) as u8
+    // The values of the resizer are far smaller than 2^63, so `as i64`
+    // truncates toward zero and `as u8` keeps the low 8 bits (modulo 256).
+    (value as i64) as u8
 }
 
 /// Writes `value` to `buffer[index]`. JavaScript ignores a write past the end
@@ -321,14 +322,23 @@ fn resize_height_area(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, ImageErro
                 break;
             }
         }
-        dispatch!(level, simd => finish_row_area(
-            simd,
-            &output,
-            &trustworthy,
-            ratio_weight_divisor,
-            &mut output_buffer,
-            output_offset,
-        ));
+        if let Some(row) = output_buffer.get_mut(output_offset..output_offset + output.len()) {
+            dispatch!(level, simd => finish_row_area(
+                simd,
+                &output,
+                &trustworthy,
+                ratio_weight_divisor,
+                row,
+            ));
+        } else {
+            finish_row_area_fallback(
+                &output,
+                &trustworthy,
+                ratio_weight_divisor,
+                &mut output_buffer,
+                output_offset,
+            );
+        }
         output_offset += target_row;
         if output_offset >= final_size {
             break;
@@ -347,45 +357,59 @@ fn truncate_row<S: Simd>(_simd: S, values: &[f32], out: &mut [u8]) {
     }
 }
 
-/// Writes the row of the work bench of [`resize_height_area`] to
-/// `output_buffer` at `offset`. `dispatch!` compiles it for each SIMD level
-/// of the CPU. On x86-64, SSE2 has no rounding instruction, so the baseline
-/// build calls a function for each `floor` and `trunc`. The AVX2 and AVX-512
-/// levels round with one instruction. The results are the same on each
-/// level.
+#[inline(always)]
+fn finish_pixel_area(sums: &[f32; 4], count: f64, ratio_weight_divisor: f64) -> [u8; 4] {
+    let multiplier = if truthy(count) { 1.0 / count } else { 0.0 };
+    [
+        to_uint8(js_round(f64::from(sums[0]) * multiplier)),
+        to_uint8(js_round(f64::from(sums[1]) * multiplier)),
+        to_uint8(js_round(f64::from(sums[2]) * multiplier)),
+        to_uint8(js_round(f64::from(sums[3]) * ratio_weight_divisor)),
+    ]
+}
+
+/// Writes the row of the work bench of [`resize_height_area`] to `row`.
+/// `dispatch!` compiles it for each SIMD level of the CPU. On x86-64, SSE2
+/// has no rounding instruction, so the baseline build calls a function for
+/// each `floor`. The AVX2 and AVX-512 levels round with one instruction. The
+/// results are the same on each level.
 #[inline(always)]
 fn finish_row_area<S: Simd>(
     _simd: S,
     output: &[f32],
     trustworthy: &[f64],
     ratio_weight_divisor: f64,
+    row: &mut [u8],
+) {
+    let sums = output.as_chunks::<4>().0;
+    for ((pixel, sums), &count) in row
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(sums)
+        .zip(trustworthy)
+    {
+        *pixel = finish_pixel_area(sums, count, ratio_weight_divisor);
+    }
+}
+
+/// Out-of-bounds fallback for [`finish_row_area`], kept scalar outside
+/// `dispatch!`.
+#[cold]
+#[inline(never)]
+fn finish_row_area_fallback(
+    output: &[f32],
+    trustworthy: &[f64],
+    ratio_weight_divisor: f64,
     output_buffer: &mut [u8],
     offset: usize,
 ) {
-    let finish = |sums: &[f32; 4], count: f64| -> [u8; 4] {
-        let multiplier = if truthy(count) { 1.0 / count } else { 0.0 };
-        [
-            to_uint8(js_round(f64::from(sums[0]) * multiplier)),
-            to_uint8(js_round(f64::from(sums[1]) * multiplier)),
-            to_uint8(js_round(f64::from(sums[2]) * multiplier)),
-            to_uint8(js_round(f64::from(sums[3]) * ratio_weight_divisor)),
-        ]
-    };
     let sums = output.as_chunks::<4>().0;
-    if let Some(row) = output_buffer.get_mut(offset..offset + output.len()) {
-        for ((pixel, sums), &count) in row
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(sums)
-            .zip(trustworthy)
-        {
-            *pixel = finish(sums, count);
-        }
-        return;
-    }
     for (column, (sums, &count)) in sums.iter().zip(trustworthy).enumerate() {
-        for (channel, value) in finish(sums, count).into_iter().enumerate() {
+        for (channel, value) in finish_pixel_area(sums, count, ratio_weight_divisor)
+            .into_iter()
+            .enumerate()
+        {
             write(output_buffer, offset + column * 4 + channel, value);
         }
     }
@@ -393,44 +417,51 @@ fn finish_row_area<S: Simd>(
 
 /// Writes `to_uint8(js_round(first * first_weight + second * second_weight))`
 /// of each value to `out`, or `to_uint8(js_round(first))` when `second` is
-/// `None`. Reads past the end of `buffer` give NaN. `dispatch!` compiles it
-/// for each SIMD level of the CPU, as [`finish_row_area`].
+/// `None`. `dispatch!` compiles it for each SIMD level of the CPU, as
+/// [`finish_row_area`].
 #[inline(always)]
 fn interpolate_row<S: Simd>(
     _simd: S,
+    first_row: &[f32],
+    second: Option<(&[f32], f64, f64)>,
+    out: &mut [u8],
+) {
+    match second {
+        None => {
+            for (out, &value) in out.iter_mut().zip(first_row) {
+                *out = to_uint8(js_round(f64::from(value)));
+            }
+        }
+        Some((second_row, first_weight, second_weight)) => {
+            for ((out, &a), &b) in out.iter_mut().zip(first_row).zip(second_row) {
+                let value = f64::from(a) * first_weight + f64::from(b) * second_weight;
+                *out = to_uint8(js_round(value));
+            }
+        }
+    }
+}
+
+/// Out-of-bounds fallback for [`interpolate_row`], kept scalar outside
+/// `dispatch!`.
+#[cold]
+#[inline(never)]
+fn interpolate_row_fallback(
     buffer: &[f32],
     first: usize,
     second: Option<(usize, f64, f64)>,
     out: &mut [u8],
 ) {
-    let len = out.len();
     match second {
         None => {
-            if let Some(row) = buffer.get(first..first + len) {
-                for (out, &value) in out.iter_mut().zip(row) {
-                    *out = to_uint8(js_round(f64::from(value)));
-                }
-            } else {
-                for (index, out) in out.iter_mut().enumerate() {
-                    *out = to_uint8(js_round(read_f32(buffer, first + index)));
-                }
+            for (index, out) in out.iter_mut().enumerate() {
+                *out = to_uint8(js_round(read_f32(buffer, first + index)));
             }
         }
         Some((second, first_weight, second_weight)) => {
-            if let (Some(first_row), Some(second_row)) = (
-                buffer.get(first..first + len),
-                buffer.get(second..second + len),
-            ) {
-                for ((out, &a), &b) in out.iter_mut().zip(first_row).zip(second_row) {
-                    let value = f64::from(a) * first_weight + f64::from(b) * second_weight;
-                    *out = to_uint8(js_round(value));
-                }
-            } else {
-                for (index, out) in out.iter_mut().enumerate() {
-                    let value = read_f32(buffer, first + index) * first_weight
-                        + read_f32(buffer, second + index) * second_weight;
-                    *out = to_uint8(js_round(value));
-                }
+            for (index, out) in out.iter_mut().enumerate() {
+                let value = read_f32(buffer, first + index) * first_weight
+                    + read_f32(buffer, second + index) * second_weight;
+                *out = to_uint8(js_round(value));
             }
         }
     }
@@ -517,7 +548,19 @@ fn resize_height_interpolated(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, I
                 &mut lost[..]
             }
         };
-        dispatch!(level, simd => interpolate_row(simd, buffer, first, second, out));
+        let in_bounds = buffer
+            .get(first..first + target_row)
+            .and_then(|first_row| match second {
+                None => Some((first_row, None)),
+                Some((second_offset, first_weight, second_weight)) => buffer
+                    .get(second_offset..second_offset + target_row)
+                    .map(|second_row| (first_row, Some((second_row, first_weight, second_weight)))),
+            });
+        if let Some((first_row, second_row)) = in_bounds {
+            dispatch!(level, simd => interpolate_row(simd, first_row, second_row, out));
+        } else {
+            interpolate_row_fallback(buffer, first, second, out);
+        }
         *final_offset += target_row;
     };
     while weight < 1.0 / 3.0 {

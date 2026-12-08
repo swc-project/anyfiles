@@ -504,13 +504,12 @@ fn distances(distance: ColorDistance, color: [f64; 4], channels: [&[f64]; 4], ou
     let others = r.iter().zip(g).zip(b).zip(a);
     let pairs = out.iter_mut().zip(others);
     match distance {
-        ColorDistance::Euclidean => {
+        ColorDistance::Euclidean
+        | ColorDistance::EuclideanBt709
+        | ColorDistance::EuclideanBt709NoAlpha => {
+            let (weights, _) = distance.linear_weights().expect("euclidean");
             for (out, (((&r, &g), &b), &a)) in pairs {
-                let d_r = r - color[0];
-                let d_g = g - color[1];
-                let d_b = b - color[2];
-                let d_a = a - color[3];
-                *out = (d_r * d_r + d_g * d_g + d_b * d_b + d_a * d_a).sqrt();
+                *out = euclidean(weights, color, [r, g, b, a]);
             }
         }
         ColorDistance::Manhattan => {
@@ -519,12 +518,6 @@ fn distances(distance: ColorDistance, color: [f64; 4], channels: [&[f64]; 4], ou
                     + (g - color[1]).abs()
                     + (b - color[2]).abs()
                     + (a - color[3]).abs();
-            }
-        }
-        ColorDistance::EuclideanBt709 | ColorDistance::EuclideanBt709NoAlpha => {
-            let (weights, _) = distance.linear_weights().expect("euclidean");
-            for (out, (((&r, &g), &b), &a)) in pairs {
-                *out = euclidean(weights, color, [r, g, b, a]);
             }
         }
         ColorDistance::ManhattanBt709 | ColorDistance::ManhattanNommyde => {
