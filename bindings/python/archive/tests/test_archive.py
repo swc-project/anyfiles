@@ -215,3 +215,51 @@ def test_detect_works_from_many_threads() -> None:
     expected = anyfiles_archive.detect(SAMPLE)
     assert expected is not None
     assert _call_in_threads(lambda: anyfiles_archive.detect(SAMPLE)) == [expected] * 8
+
+
+def test_indexed_zip_lifetime_and_position():
+    from io import BytesIO
+    from zipfile import ZipFile, ZIP_DEFLATED
+    from anyfiles_archive import ArchiveError, open_archive
+
+    file = BytesIO()
+    with ZipFile(file, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("first", b"letters")
+    source = BytesIO(b"prefix" + file.getvalue())
+    source.seek(6)
+    with open_archive(source) as reader:
+        assert reader.format == "zip"
+        assert reader.entries()[0].size == 7
+        assert reader.read("first") == b"letters"
+        reader.verify()
+        member = reader.stream(0, start=1, end=5)
+    with member:
+        assert member.read(2) == b"et"
+        assert member.seek(1) == 1
+        assert member.read() == b"tte"
+    assert source.tell() == 6
+    with pytest.raises(ArchiveError) as exc:
+        reader.read(0)
+    assert exc.value.code == "CLOSED"
+
+
+def test_indexed_tar_and_input_limit():
+    import io
+    import tarfile
+    from anyfiles_archive import ArchiveError, ArchiveLimits, open_archive
+
+    for mode, expected in [("w", "tar"), ("w:gz", "tar.gz")]:
+        sink = io.BytesIO()
+        with tarfile.open(fileobj=sink, mode=mode) as tar:
+            for data in (b"first", b"last"):
+                header = tarfile.TarInfo("same")
+                header.size = len(data)
+                tar.addfile(header, io.BytesIO(data))
+        with open_archive(iter([sink.getvalue()])) as reader:
+            assert reader.format == expected
+            assert reader.entry_count == 2
+            assert reader.read(0) == b"first"
+            assert reader.read("same") == b"last"
+        with pytest.raises(ArchiveError) as exc:
+            open_archive(sink.getvalue(), limits=ArchiveLimits(max_entries=1))
+        assert exc.value.code == "LIMIT_EXCEEDED"

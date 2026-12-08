@@ -41,6 +41,18 @@ impl Source {
     }
 }
 
+// WASI workers have separate descriptor tables. Reopen the private expanded
+// tar on the worker that performs each read.
+#[cfg(target_os = "wasi")]
+struct PrivatePath(tempfile::TempPath);
+#[cfg(target_os = "wasi")]
+impl ReaderAt for PrivatePath {
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        let f = File::open(&self.0)?;
+        rawzip::FileReader::from(f).read_at(buf, offset)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum Location {
     Zip(ZipArchiveEntryWayfinder),
@@ -80,7 +92,10 @@ impl Archive {
             .unwrap_or_else(|| Format::from_prefix(&prefix[..len]));
         if format == Format::TarGz {
             let mut decoder = MultiGzDecoder::new(source.range(0..source.len));
+            #[cfg(not(target_os = "wasi"))]
             let mut file = tempfile::tempfile()?;
+            #[cfg(target_os = "wasi")]
+            let mut file = tempfile::NamedTempFile::new_in(crate::scratch_directory()?)?;
             let staging_limit = options.limits.expanded_tar_bytes();
             let copied = io::copy(
                 &mut (&mut decoder).take(staging_limit.saturating_add(1)),
@@ -90,7 +105,14 @@ impl Archive {
             if copied > staging_limit {
                 return Err(Error::limit());
             }
-            source = Source::file(file)?;
+            #[cfg(not(target_os = "wasi"))]
+            {
+                source = Source::file(file)?;
+            }
+            #[cfg(target_os = "wasi")]
+            {
+                source = Source::new(PrivatePath(file.into_temp_path()), copied);
+            }
         }
         let mut result = Self {
             format,

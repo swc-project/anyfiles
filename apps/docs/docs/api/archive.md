@@ -247,3 +247,50 @@ import anyfiles_archive
 anyfiles_archive.supported_formats()
 # => ['zip', 'tar', 'gzip', 'bzip2', 'xz', 'zstd', 'lz4', '7z', 'rar']
 ```
+
+## Read archive members
+
+Open a ZIP, tar, or tar.gz file to list its members, read a member, or verify
+the archive. Entries appear in archive order. A name selects the last member
+with that name. An index selects one occurrence. ZIP supports stored and
+DEFLATE data. A member stream accepts a half-open byte range and can finish
+after the archive reader closes.
+
+### Node.js
+
+```js
+import { openArchive } from '@swc/anyfiles-archive'
+
+const archive = await openArchive('release.tar.gz')
+try {
+  const entries = await archive.entries()
+  for (const entry of entries) console.log(entry.name, entry.size)
+  const manifest = await archive.read('package.json')
+  await archive.verify()
+} finally {
+  await archive.close()
+}
+```
+
+Use `openArchiveSync`, `entriesSync`, `readSync`, `verifySync`, and
+`closeSync` for synchronous access. Both open functions accept a path,
+file URL, or byte array. The asynchronous function also accepts an async
+iterable of byte chunks.
+
+### Python
+
+```python
+from anyfiles_archive import open_archive
+
+with open_archive("release.tar.gz") as archive:
+    for entry in archive.entries():
+        print(entry.name, entry.size)
+    manifest = archive.read("package.json")
+    archive.verify()
+```
+
+Python accepts paths, bytes, binary files, byte iterables, and objects with
+a byte size and a positional `read_at(offset, length)` method. Keep borrowed
+file and range sources available until their last member stream closes.
+Nonseekable streams use temporary storage. Opening a tar.gz file also needs
+temporary space for the expanded tar.

@@ -52,3 +52,70 @@ export interface DetectStreamResult {
 export declare function detectStream(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
 ): Promise<DetectStreamResult>
+
+import type { Buffer } from 'node:buffer'
+export type ArchiveFormat = 'zip' | 'tar' | 'tar.gz'
+export type ArchivePath = string | URL
+export type ArchiveChunks = AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>
+export type EntryKind = 'file' | 'directory' | 'symlink' | 'hardlink' | 'other'
+export interface ArchiveEntry {
+  /** Total members when known, including duplicate names. */
+  readonly entryCount: number | null
+  readonly index: number
+  readonly name: string
+  readonly kind: EntryKind
+  readonly size: bigint
+  readonly mtime: Date | null
+  readonly mode: number | null
+  readonly linkTarget: string | null
+  readonly rawComment: Uint8Array | null
+  readonly dosAttributes: number | null
+  readonly compressedSize: bigint | null
+  readonly crc32: number | null
+  readonly comment: string | null
+  readonly compression: string | null
+}
+export interface ArchiveLimits {
+  maxEntries?: number
+  maxInputBytes?: bigint
+  maxEntryBytes?: bigint
+  maxTotalBytes?: bigint
+}
+export interface OpenOptions {
+  format?: ArchiveFormat
+  limits?: ArchiveLimits
+  tarEncoding?: string
+  zipEncoding?: string
+  zipCommentEncoding?: string
+  zipTimestamp?: 'auto' | 'dos'
+  dosTimezone?: 'utc' | 'local'
+  zipSeparators?: 'strict' | 'windows'
+}
+export type EntryKey = number | string
+export type LocalSource = Uint8Array | ArchivePath
+export type ArchiveSource = LocalSource | ArchiveChunks
+export function openArchive(source: ArchiveSource, options?: OpenOptions): Promise<ArchiveReader>
+export function openArchiveSync(source: LocalSource, options?: OpenOptions): ArchiveReader
+export interface MemberOptions { followLinks?: boolean }
+export interface RangeOptions extends MemberOptions { start?: bigint, end?: bigint }
+export interface ArchiveReader {
+  readonly entryCount: number
+  readonly format: ArchiveFormat
+  readonly comment: string | null
+  readonly rawComment: Uint8Array | null
+  /** Return metadata in archive order, including duplicates. */
+  entries(): Promise<readonly ArchiveEntry[]>
+  entriesSync(): readonly ArchiveEntry[]
+  /** Read one file. A numeric key is its zero-based index. */
+  read(key: EntryKey, options?: MemberOptions): Promise<Buffer>
+  readSync(key: EntryKey, options?: MemberOptions): Buffer
+  /** Open a bounded-memory file stream. */
+  stream(key: EntryKey, options?: RangeOptions): Promise<ReadableStream<Uint8Array>>
+  /** Check all supported members to EOF. Throw on the first failure. */
+  verify(): Promise<void>
+  verifySync(): void
+  close(): Promise<void>
+  closeSync(): void
+}
+export type ArchiveErrorCode = 'UNSUPPORTED_FORMAT' | 'UNSUPPORTED_FEATURE' | 'INVALID_ARCHIVE' | 'INTEGRITY' | 'LIMIT_EXCEEDED' | 'ENTRY_NOT_FOUND' | 'WRONG_ENTRY_KIND' | 'UNSAFE_PATH' | 'CLOSED'
+export interface ArchiveError extends Error { code: ArchiveErrorCode, index?: number, entryName?: string }

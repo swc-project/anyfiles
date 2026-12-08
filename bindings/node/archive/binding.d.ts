@@ -9,6 +9,36 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+export declare class NativeMember {
+  closeSync(): void
+  chunkSync(): Buffer
+  chunk(): Promise<Buffer>
+}
+
+export declare class NativeReader {
+  closeSync(): void
+  findSync(name: string): number
+  infoSync(): string
+  entriesSync(): string
+  entries(): Promise<string>
+  readSync(index: number, follow: boolean): Buffer
+  read(index: number, follow: boolean): Promise<Buffer>
+  verifySync(): void
+  verify(): Promise<void>
+  memberSync(index: number, start: bigint, end: bigint | undefined | null, follow: boolean): NativeMember
+  member(index: number, start: bigint, end: bigint | undefined | null, follow: boolean): Promise<NativeMember>
+}
+
+export declare class RangeOperation {
+  respondSync(data: Uint8Array): void
+  nextSync(): RangeEvent
+  next(): Promise<RangeEvent>
+  closeSync(): void
+}
+
+/** Pass a host-created private directory to WASI before processing archives. */
+export declare function configureScratchSync(path: string): void
+
 /**
  * Identifies the archive format of `data` from its leading bytes, on the
  * thread pool. Copies only the leading bytes that `detectPrefixLenSync` asks
@@ -55,6 +85,28 @@ export declare function detectPrefixLenSync(data: Uint8Array): number
  * Returns `null` when the format is not recognized.
  */
 export declare function detectSync(data: Uint8Array): DetectedFormat | null
+
+export declare function openPositionedSync(size: bigint, options: string): RangeOperation
+
+export declare function openReader(data: Uint8Array | undefined | null, path: string | undefined | null, options: string): Promise<NativeReader>
+
+export declare function openReaderSync(data: Uint8Array | undefined | null, path: string | undefined | null, options: string): NativeReader
+
+export declare function positionedChunkSync(m: NativeMember): RangeOperation
+
+export declare function positionedMemberSync(r: NativeReader, index: number, start: bigint, end: bigint | undefined | null, follow: boolean): RangeOperation
+
+export declare function positionedReadSync(r: NativeReader, index: number, follow: boolean): RangeOperation
+
+export declare function positionedVerifySync(r: NativeReader): RangeOperation
+
+export interface RangeEvent {
+  offset?: bigint
+  length?: number
+  reader?: NativeReader
+  member?: NativeMember
+  bytes?: Buffer
+}
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>

@@ -29,6 +29,7 @@ version = "0.2.4"
 
 [workspace.dependencies]
 anyfiles = { path = "crates/anyfiles" }
+anyfiles_archive = { path = "crates/anyfiles_archive" }
 anyfiles_audio = { path = "crates/anyfiles_audio" }
 anyfiles_font = { path = "crates/anyfiles_font" }
 anyfiles_image = { path = "crates/anyfiles_image" }
