@@ -26,9 +26,10 @@ The video family identifies video formats from the leading bytes of a file.
 Identifies the video format of `data` from its leading bytes. Returns `null` in
 Node.js and `None` in Python when the format is not recognized.
 
-The first 565 bytes of a file are enough for every video format. An MPEG
-transport stream needs at least two packets (377 bytes), and `detect` checks
-the sync byte of up to four packets.
+The first 581 bytes of a file are enough for every video format. An MPEG
+transport stream needs at least two packets: 377 bytes for 188-byte packets,
+and 389 bytes for the 192-byte packets of M2TS, which start with a 4-byte
+timestamp. `detect` checks the sync byte of up to four packets.
 
 ### Node.js
 
@@ -178,7 +179,7 @@ anyfiles_video.detect(data)
 ## `detectPrefixLenSync`
 
 Returns the number of leading bytes that `detect` needs to give its final
-result for `data`, the bytes read so far. The value is always 565 bytes. The
+result for `data`, the bytes read so far. The value is always 581 bytes. The
 other families have a function with the same name whose value can grow, so the
 stream and file functions of all families work the same way.
 

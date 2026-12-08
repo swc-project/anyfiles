@@ -33,17 +33,20 @@ crate::macros::define_formats! {
 const EBML_MAGIC: &[u8] = b"\x1a\x45\xdf\xa3";
 const EBML_DOC_TYPE_ID: &[u8] = b"\x42\x82";
 const MPEG_TS_PACKET_SIZE: usize = 188;
+/// The size of an M2TS packet: a 4-byte arrival timestamp and an MPEG-TS
+/// packet.
+const M2TS_PACKET_SIZE: usize = 4 + MPEG_TS_PACKET_SIZE;
 /// Brand prefixes of ISO BMFF files that hold MP4 video.
 const MP4_BRAND_PREFIXES: [&[u8]; 8] = [
     b"iso", b"mp4", b"avc", b"dash", b"M4V", b"mmp4", b"f4v", b"MSNV",
 ];
 
 /// The number of leading bytes that [`detect`] needs: the sync bytes of the
-/// first four MPEG-TS packets.
-const DETECT_PREFIX_LEN: usize = MPEG_TS_PACKET_SIZE * 3 + 1;
+/// first four M2TS packets.
+const DETECT_PREFIX_LEN: usize = 4 + M2TS_PACKET_SIZE * 3 + 1;
 
 /// The number of leading bytes that [`detect`] needs to give its final result
-/// for this input. The value is always 565 bytes. The other families have a
+/// for this input. The value is always 581 bytes. The other families have a
 /// function with the same name whose value can grow when more bytes are
 /// available.
 pub fn detect_prefix_len(_data: &[u8]) -> usize {
@@ -64,9 +67,11 @@ pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<VideoFormat>> {
 
 /// Identifies the video format of `data` from its leading bytes.
 ///
-/// 565 bytes are enough for every supported format. MPEG transport streams
-/// need at least two packets (377 bytes) to be identified, and `detect`
-/// checks the sync byte of up to four packets.
+/// 581 bytes are enough for every supported format. MPEG transport streams
+/// need at least two packets to be identified: 377 bytes for 188-byte
+/// packets, and 389 bytes for the 192-byte packets of M2TS, which start with
+/// a 4-byte arrival timestamp. `detect` checks the sync byte of up to four
+/// packets.
 pub fn detect(data: &[u8]) -> Option<VideoFormat> {
     if let Some(ftyp) = FileType::parse(data) {
         return detect_isobmff(&ftyp);
@@ -134,10 +139,18 @@ fn read_ebml_string(data: &[u8]) -> Option<&[u8]> {
     data.get(width..width.checked_add(size)?)
 }
 
+/// Checks the sync bytes of MPEG-TS packets of 188 bytes, and of M2TS
+/// packets of 192 bytes.
 fn is_mpeg_ts(data: &[u8]) -> bool {
+    has_sync_bytes(data, 0, MPEG_TS_PACKET_SIZE) || has_sync_bytes(data, 4, M2TS_PACKET_SIZE)
+}
+
+/// Whether `data` has the sync byte 0x47 at `start` and then every
+/// `packet_size` bytes, for at least two and at most four packets.
+fn has_sync_bytes(data: &[u8], start: usize, packet_size: usize) -> bool {
     let mut packets = 0;
-    for offset in (0..data.len()).step_by(MPEG_TS_PACKET_SIZE).take(4) {
-        if data[offset] != 0x47 {
+    for offset in (start..data.len()).step_by(packet_size).take(4) {
+        if data.get(offset) != Some(&0x47) {
             return false;
         }
         packets += 1;
@@ -154,6 +167,13 @@ pub(crate) fn detect_cases() -> Vec<(Vec<u8>, VideoFormat)> {
     ts[0] = 0x47;
     ts[188] = 0x47;
     ts[188 * 2] = 0x47;
+    // Two M2TS packets of 192 bytes: a 4-byte timestamp and an MPEG-TS
+    // packet.
+    let mut m2ts = Vec::new();
+    for packet in 0..2u8 {
+        m2ts.extend([0, 0, 0, packet, 0x47, 0x1f, 0xff, 0x10 + packet]);
+        m2ts.extend([0xff; 184]);
+    }
 
     let cases: &[(&[u8], VideoFormat)] = &[
         (b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2", VideoFormat::Mp4),
@@ -172,6 +192,7 @@ pub(crate) fn detect_cases() -> Vec<(Vec<u8>, VideoFormat)> {
         (b"FLV\x01\x05\0\0\0\x09", VideoFormat::Flv),
         (b"\0\0\x01\xba\x44\0\x04", VideoFormat::MpegPs),
         (&ts, VideoFormat::MpegTs),
+        (&m2ts, VideoFormat::MpegTs),
     ];
     cases
         .iter()
@@ -203,13 +224,25 @@ mod tests {
         assert_eq!(detect(&ts), None);
         let mut source = CountingSource::new(ts.as_slice());
         assert_eq!(detect_source(&mut source).unwrap(), None);
-        assert_eq!(source.bytes_read(), 565);
+        assert_eq!(source.bytes_read(), 581);
+
+        // The same for M2TS packets.
+        let mut m2ts = vec![0u8; 4096];
+        for packet in 0..3 {
+            m2ts[4 + packet * M2TS_PACKET_SIZE] = 0x47;
+        }
+        assert_eq!(detect(&m2ts[..580]), Some(VideoFormat::MpegTs));
+        assert_eq!(detect(&m2ts), None);
+        m2ts[4 + 3 * M2TS_PACKET_SIZE] = 0x47;
+        assert_eq!(detect(&m2ts), Some(VideoFormat::MpegTs));
     }
 
     #[test]
     fn rejects_unknown_data() {
         assert_eq!(detect(b""), None);
         assert_eq!(detect(b"\x47"), None);
+        assert_eq!(detect(b"\0\0\0\0\x47"), None);
+        assert_eq!(detect(&[0; 1024]), None);
         assert_eq!(detect(b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf"), None);
         assert_eq!(detect(b"\0\0\0\x18ftypM4A \0\0\0\0M4A mp42"), None);
         assert_eq!(detect(b"RIFF\x24\0\0\0WAVEfmt "), None);
