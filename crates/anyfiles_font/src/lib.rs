@@ -1,7 +1,342 @@
-//! High-performance font format processing.
-//!
-//! This crate will hold the processing code of the font family, for
-//! example decoding. The `anyfiles` crate detects font formats
-//! (`anyfiles::font`).
+//! Read, select and repackage OpenType fonts and collections.
 
 #![deny(unsafe_code)]
+
+mod collection;
+
+use std::{
+    collections::BTreeSet,
+    fmt,
+    fs::File,
+    io::{self, Read},
+    path::Path,
+    sync::Arc,
+};
+
+use anyfiles::font::{FontFormat, detect};
+use fontoxide_ttlib::{
+    Flavor, Font, ReadOptions, Tag, WriteOptions,
+    sfnt::{WoffLimits, read_ttc_header},
+    tables::Name,
+};
+
+/// Maximum input size for one snapshot.
+pub const MAX_INPUT: usize = 256 << 20;
+/// Maximum expanded table data or output size.
+pub const MAX_OUTPUT: usize = 512 << 20;
+
+/// Failure reported by a font operation.
+#[derive(Debug)]
+pub enum Error {
+    /// The source is malformed or truncated.
+    Parse(String),
+    /// The container or operation is unsupported.
+    Unsupported(String),
+    /// No unique face matches the supplied selector.
+    Face(String),
+    /// An argument has an invalid value.
+    Value(String),
+    /// The operation exceeds a byte limit.
+    Limit,
+    /// A file could not be read.
+    Io(io::Error),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Parse(s) | Self::Unsupported(s) | Self::Face(s) | Self::Value(s) => {
+                f.write_str(s)
+            }
+            Self::Limit => f.write_str("font exceeds the size limit"),
+            Self::Io(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<fontoxide_ttlib::Error> for Error {
+    fn from(error: fontoxide_ttlib::Error) -> Self {
+        Self::Parse(error.to_string())
+    }
+}
+
+/// An operation on a font.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// The requested container for a conversion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputFormat {
+    /// Standalone SFNT, or TTC for a whole collection.
+    Sfnt,
+    /// WOFF 1.0.
+    Woff,
+    /// WOFF 2.0.
+    Woff2,
+}
+
+impl OutputFormat {
+    /// Parse a public output format identifier.
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "sfnt" => Ok(Self::Sfnt),
+            "woff" => Ok(Self::Woff),
+            "woff2" => Ok(Self::Woff2),
+            _ => Err(Error::Value(format!("unknown output format: {value}"))),
+        }
+    }
+
+    fn flavor(self) -> Option<Flavor> {
+        match self {
+            Self::Sfnt => None,
+            Self::Woff => Some(Flavor::Woff),
+            Self::Woff2 => Some(Flavor::Woff2),
+        }
+    }
+}
+
+/// Select one face by index or exact PostScript name.
+#[derive(Clone, Debug)]
+pub enum FaceSelector {
+    /// Zero-based index.
+    Index(usize),
+    /// PostScript name from the name table.
+    Name(String),
+}
+
+/// An immutable, shareable snapshot of a font file.
+#[derive(Clone, Debug)]
+pub struct FontFile {
+    data: Arc<[u8]>,
+    format: FontFormat,
+    wrapped_collection: Option<Arc<[u8]>>,
+    count: usize,
+}
+
+impl FontFile {
+    /// Read a local file, enforcing the input limit while reading.
+    pub fn open(path: &Path) -> Result<Self> {
+        let file = File::open(path).map_err(Error::Io)?;
+        let size = file.metadata().map_err(Error::Io)?.len();
+        if size > MAX_INPUT as u64 {
+            return Err(Error::Limit);
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        file.take(MAX_INPUT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(Error::Io)?;
+        Self::from_bytes(bytes.into())
+    }
+
+    /// Open owned bytes and identify the outer container.
+    pub fn from_bytes(data: Arc<[u8]>) -> Result<Self> {
+        if data.len() > MAX_INPUT {
+            return Err(Error::Limit);
+        }
+        let format = detect(&data).ok_or_else(|| Error::Parse("unrecognized font".into()))?;
+        match format {
+            FontFormat::Ttf
+            | FontFormat::Otf
+            | FontFormat::Ttc
+            | FontFormat::Woff
+            | FontFormat::Woff2 => {}
+            _ => return Err(Error::Unsupported(format!("unsupported font: {format}"))),
+        }
+        let wrapped_collection =
+            (format == FontFormat::Woff2 && data.get(4..8) == Some(b"ttcf")).then(|| data.clone());
+        let data = if wrapped_collection.is_some() {
+            wuff::decompress_woff2(&data)
+                .map_err(|e| Error::Parse(e.to_string()))?
+                .into()
+        } else {
+            data
+        };
+        let count = if data.starts_with(b"ttcf") {
+            read_ttc_header(&data)?.offset_table.len()
+        } else {
+            1
+        };
+        if count == 0 {
+            return Err(Error::Parse("empty font collection".into()));
+        }
+        let file = Self {
+            data,
+            format,
+            wrapped_collection,
+            count,
+        };
+        file.load(0)?;
+        Ok(file)
+    }
+
+    /// The detected format of the original source.
+    pub fn format(&self) -> FontFormat {
+        self.format
+    }
+
+    /// The number of faces, including the single face in a standalone font.
+    pub fn face_count(&self) -> usize {
+        self.count
+    }
+
+    fn load(&self, index: usize) -> Result<Font> {
+        if index >= self.count {
+            return Err(Error::Face(format!(
+                "face {index} is outside the collection"
+            )));
+        }
+        let font = Font::read(
+            self.data.clone(),
+            ReadOptions {
+                font_number: Some(index),
+                recalc_bboxes: false,
+                recalc_timestamp: false,
+                woff_limits: WoffLimits {
+                    max_decompressed_size: Some(MAX_OUTPUT as u64),
+                    max_metadata_size: Some(MAX_OUTPUT as u64),
+                    max_compression_ratio: None,
+                    min_ratio_check_size: 0,
+                },
+                ..ReadOptions::default()
+            },
+        )?;
+        let reader = font.reader().expect("a loaded font has a reader");
+        let mut size = 12 + reader.entries().len() as u64 * 16;
+        let mut tags = BTreeSet::new();
+        for entry in reader.entries() {
+            size += u64::from(entry.orig_length).next_multiple_of(4);
+            if size > MAX_OUTPUT as u64 {
+                return Err(Error::Limit);
+            }
+            if !tags.insert(entry.tag) {
+                return Err(Error::Parse("duplicate font table".into()));
+            }
+            if reader.flavor != Some(Flavor::Woff2)
+                && u64::from(entry.offset) + u64::from(entry.length) > self.data.len() as u64
+            {
+                return Err(Error::Parse(format!("truncated {} table", entry.tag)));
+            }
+        }
+        if !font.contains(Tag::new(b"head")) || !font.contains(Tag::new(b"maxp")) {
+            return Err(Error::Parse("missing head or maxp table".into()));
+        }
+        Ok(font)
+    }
+
+    fn selected(&self, face: Option<&FaceSelector>) -> Result<Font> {
+        match face {
+            None => self.load(0),
+            Some(FaceSelector::Index(index)) => self.load(*index),
+            Some(FaceSelector::Name(name)) => {
+                let mut selected = None;
+                for index in 0..self.count {
+                    let mut font = self.load(index)?;
+                    if font.get::<Name>()?.is_some_and(|t| {
+                        t.names
+                            .iter()
+                            .any(|r| r.name_id == 6 && r.to_unicode().is_ok_and(|n| &n == name))
+                    }) {
+                        if selected.is_some() {
+                            return Err(Error::Face(format!("ambiguous face name: {name}")));
+                        }
+                        // Reload to avoid recompiling the name table during conversion.
+                        selected = Some(index);
+                    }
+                }
+                self.load(selected.ok_or_else(|| Error::Face(format!("unknown face: {name}")))?)
+            }
+        }
+    }
+
+    /// Convert a whole font or extract a face as a standalone font.
+    pub fn convert(&self, format: OutputFormat, face: Option<&FaceSelector>) -> Result<Vec<u8>> {
+        if face.is_none() && self.data.starts_with(b"ttcf") {
+            return match format {
+                OutputFormat::Sfnt => {
+                    for i in 1..self.count {
+                        self.load(i)?;
+                    }
+                    Ok(self.data.to_vec())
+                }
+                OutputFormat::Woff2 => match &self.wrapped_collection {
+                    Some(original) => Ok(original.to_vec()),
+                    None => collection::encode(self),
+                },
+                OutputFormat::Woff => {
+                    Err(Error::Unsupported("select a face for WOFF1 output".into()))
+                }
+            };
+        }
+        let mut font = self.selected(face)?;
+        if face.is_some() {
+            font.flavor_data = None;
+        }
+        write_font(&mut font, format)
+    }
+}
+
+fn write_font(font: &mut Font, format: OutputFormat) -> Result<Vec<u8>> {
+    font.remove(Tag::new(b"DSIG"));
+    font.flavor = format.flavor();
+    if let Some(data) = font.flavor_data.as_mut() {
+        data.flavor = font.flavor;
+    }
+    let bytes = font.write(&WriteOptions {
+        woff2_quality: 8,
+        ..WriteOptions::default()
+    })?;
+    if bytes.len() > MAX_OUTPUT {
+        return Err(Error::Limit);
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use font_test_data::{NOTO_SANS_JP_CFF, VAZIRMATN_VAR, ttc::TTC};
+
+    #[test]
+    fn repackage_outlines() {
+        for data in [NOTO_SANS_JP_CFF, VAZIRMATN_VAR] {
+            let source = FontFile::from_bytes(data.into()).unwrap();
+            for format in [OutputFormat::Woff, OutputFormat::Woff2] {
+                let packed = source.convert(format, None).unwrap();
+                let restored = FontFile::from_bytes(packed.into())
+                    .unwrap()
+                    .convert(OutputFormat::Sfnt, None)
+                    .unwrap();
+                let font = FontFile::from_bytes(restored.into()).unwrap();
+                assert_eq!(source.format(), font.format());
+                assert_eq!(
+                    source.load(0).unwrap().glyph_count().unwrap(),
+                    font.load(0).unwrap().glyph_count().unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn collection_keeps_every_member_or_extracts_one() {
+        let source = FontFile::from_bytes(TTC.into()).unwrap();
+        assert!(source.face_count() > 1);
+        let packed = source.convert(OutputFormat::Woff2, None).unwrap();
+        let restored = FontFile::from_bytes(packed.into()).unwrap();
+        assert_eq!(source.face_count(), restored.face_count());
+        for i in 0..source.face_count() {
+            let face = Some(FaceSelector::Index(i));
+            let single = restored.convert(OutputFormat::Sfnt, face.as_ref()).unwrap();
+            let font = FontFile::from_bytes(single.into()).unwrap();
+            assert_eq!(font.face_count(), 1);
+            assert_eq!(
+                font.load(0).unwrap().glyph_count().unwrap(),
+                source.load(i).unwrap().glyph_count().unwrap()
+            );
+        }
+        assert!(matches!(
+            source.convert(OutputFormat::Woff, None),
+            Err(Error::Unsupported(_))
+        ));
+    }
+}
