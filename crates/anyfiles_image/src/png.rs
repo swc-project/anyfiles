@@ -507,7 +507,7 @@ fn to_rgba8(
     }
     if bit_depth == BitDepth::Sixteen {
         let count = pixels * samples;
-        scale_16_in_place(&mut data[..count * 2]);
+        dispatch!(Level::new(), simd => scale_16_in_place(simd, &mut data[..count * 2]));
         data.truncate(count);
         if color_type == ColorType::Rgba {
             return Ok(data);
@@ -521,7 +521,10 @@ fn to_rgba8(
 
 /// Scales big-endian 16-bit samples in `data` to 8-bit samples in the first
 /// half of `data`, using a stack buffer so the compiler vectorizes each chunk.
-fn scale_16_in_place(data: &mut [u8]) {
+/// `dispatch!` compiles it for each SIMD level of the CPU. All operations are
+/// on integers, so each level gives the same bytes.
+#[inline(always)]
+fn scale_16_in_place<S: Simd>(_simd: S, data: &mut [u8]) {
     const CHUNK: usize = 256;
     let count = data.len() / 2;
     let mut offset = 0;
@@ -1183,6 +1186,31 @@ mod tests {
             let expected = (f64::from(value) * 255.0 / 65535.0 + 0.5).floor() as u8;
             let [high, low] = value.to_be_bytes();
             assert_eq!(scale_16(high, low), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn scales_16_bit_buffers_like_each_sample() {
+        // Lengths around the stack buffer of 256 samples.
+        let mut state = 0x1234_5678u32;
+        for count in [0, 1, 7, 255, 256, 257, 511, 512, 1000] {
+            let data: Vec<u8> = (0..count * 2)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 17;
+                    state ^= state << 5;
+                    state as u8
+                })
+                .collect();
+            let expected: Vec<u8> = data
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[high, low]| scale_16(high, low))
+                .collect();
+            let mut scaled = data.clone();
+            dispatch!(Level::new(), simd => scale_16_in_place(simd, &mut scaled));
+            assert_eq!(scaled[..count], expected, "{count}");
         }
     }
 
