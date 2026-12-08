@@ -210,24 +210,22 @@ Convert with `str()`, for example `ImageHash(str(old_hash))`.
 | `a - b`                             | `a - b`, `a.distance(b)`, or `hash_distance(a, b)`                                    |
 | `a == b`                            | `a == b`                                                                              |
 | `len(h)`                            | `h.rows * h.columns`                                                                  |
-| `h.hash`, a NumPy array of `bool`   | `h.rows`, `h.columns`, and `h.hex`; see [The bit array](#the-bit-array)               |
+| `h.hash`, a NumPy array of `bool`   | `np.asarray(h)`; see [The bit array](#the-bit-array)                                  |
 | `hash(h)`                           | `hash(h)`, with other values; see [Differences](#differences)                         |
 
 ## The bit array
 
 imagehash keeps the bits in `h.hash`, a NumPy array of `bool`.
 `anyfiles-image` keeps the shape in `rows` and `columns` and the bits in
-`hex`, in row order. This function makes the array of imagehash:
+`hex`, in row order. `np.asarray(h)` makes the array of imagehash, and
+`ImageHash.from_array` makes a hash from it:
 
 ```python
 import numpy as np
 
-
-def to_bits(h: anyfiles_image.ImageHash) -> np.ndarray:
-    n = h.rows * h.columns
-    value = int(h.hex, 16)
-    bits = [(value >> (n - 1 - i)) & 1 for i in range(n)]
-    return np.array(bits, dtype=bool).reshape(h.rows, h.columns)
+bits = np.asarray(h)  # the same array as h.hash of imagehash
+h2 = anyfiles_image.ImageHash.from_array(bits, algorithm="phash")
+assert h2 == h
 ```
 
 The shapes are the shapes of imagehash. For example, a `colorhash` with

@@ -475,10 +475,11 @@ yourself. An index that is not less than the palette length raises
 
 ### NumPy and transparency
 
-`q.data` has one byte for each pixel, so NumPy reads it as a label map:
+`np.asarray(q)` returns the label map, a `uint8` array with one palette
+index for each pixel:
 
 ```python
-labels = np.frombuffer(q.data, np.uint8).reshape(q.height, q.width)
+labels = np.asarray(q)  # shape (q.height, q.width)
 ```
 
 To save a label map with a color map, make an `IndexedImage` and encode it:
@@ -558,7 +559,7 @@ The functions release the GIL, so a thread pool also quantizes in parallel.
 | `q.getpalette("RGBA")`                                      | `list(q.palette_data)`                                                                                   |
 | `q.getcolors()`                                             | `[(c.population, i) for i, c in enumerate(q.palette) if c.population]`                                   |
 | `q.palette.colors[color]`                                   | `nearest_color(q.palette, color)` with `distance == 0`                                                   |
-| `np.array(q)`                                               | `np.frombuffer(q.data, np.uint8).reshape(q.height, q.width)`                                             |
+| `np.array(q)`                                               | The same                                                                                                 |
 | `q.remap_palette(dest_map)`                                 | `remap_palette(q, dest_map)`                                                                             |
 | `im.getcolors(maxcolors)`                                   | `extract_palette(data, preset="pillow", algorithm="exact", colors=maxcolors + 1)`, then check the length |
 | `Image.frombytes("P", ...)` and `putpalette`                | `IndexedImage(width, height, data, palette)`                                                             |

@@ -202,7 +202,7 @@ colorgram.py and extcolors take a path, a file object, or a Pillow image.
 | A file object                      | `f.read()`                          |
 | A Pillow image                     | `to_raw(image)` (see below)         |
 | A GIF or WebP file                 | `to_raw(Image.open(path))`          |
-| A NumPy RGBA array                 | `ai.RawImage(width, height, array)` |
+| A NumPy RGB or RGBA array          | The array                           |
 
 A `str` or a `PathLike` raises `TypeError` with a hint to use
 `Path(p).read_bytes()`. `ai.decode_file(path, orientation="ignore")` also

@@ -527,13 +527,14 @@ def test_rejects_paths_files_and_arrays() -> None:
         ai.extract_palette([PHOTO, 5])  # type: ignore[list-item]
     with pytest.raises(TypeError):
         ai.quantize("photo.png")  # type: ignore[call-overload]
-    # A buffer with two or more dimensions is an image array, not a file.
-    view = memoryview(bytes(16)).cast("B", (2, 2, 4))
-    with pytest.raises(ai.ImageDecodeError, match="RawImage"):
-        ai.extract_palette(view)
-    if np is not None:
-        with pytest.raises(ai.ImageDecodeError, match=r"RawImage\(width, height, array\)"):
-            ai.extract_palette(np.zeros((2, 2, 4), dtype=np.uint8))
+    # A buffer with two or more dimensions is an array of pixels, not a file.
+    pixels = test_pixels(1, 8, 8, "photo")
+    view = memoryview(pixels).cast("B", (8, 8, 4))
+    assert ai.extract_palette(view, colors=4) == ai.extract_palette(
+        ai.RawImage(8, 8, pixels), colors=4
+    )
+    with pytest.raises(ai.InvalidImageError, match=r"images\[1\].*\(2, 2, 5\)"):
+        ai.extract_palette([view, memoryview(bytes(20)).cast("B", (2, 2, 5))])
 
 
 def test_shows_none_defaults_in_the_signatures() -> None:

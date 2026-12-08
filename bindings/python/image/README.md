@@ -16,6 +16,8 @@ Fast image processing for Python, written in Rust. `anyfiles-image`:
   GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, and QOI.
 
 The package has no Python dependencies, and it does not need Pillow or NumPy.
+When you use NumPy, the functions accept NumPy arrays of pixels, and
+`numpy.asarray` converts the images and hashes to arrays.
 
 ## Install
 
@@ -66,6 +68,25 @@ b = anyfiles_image.hash_image(Path("b.png").read_bytes(), algorithm="phash")
 if a - b <= 8:
     print("similar images")
 ```
+
+## Use NumPy arrays
+
+```python
+import numpy as np
+
+import anyfiles_image
+
+# A uint8 array with the shape (height, width), (height, width, 3), or
+# (height, width, 4) is an image.
+rgb = np.zeros((480, 640, 3), dtype=np.uint8)
+png = anyfiles_image.encode(rgb, anyfiles_image.PngEncodeOptions())
+
+pixels = np.asarray(anyfiles_image.decode(png))  # shape (480, 640, 4)
+bits = np.asarray(anyfiles_image.hash_image(pixels, algorithm="phash"))  # shape (8, 8)
+```
+
+See [NumPy arrays](https://anyfiles.swc.rs/api/image#numpy-arrays) in the
+API reference.
 
 ## Performance
 
