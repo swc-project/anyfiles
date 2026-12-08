@@ -81,12 +81,13 @@ impl Archive {
         if format == Format::TarGz {
             let mut decoder = MultiGzDecoder::new(source.range(0..source.len));
             let mut file = tempfile::tempfile()?;
+            let staging_limit = options.limits.expanded_tar_bytes();
             let copied = io::copy(
-                &mut (&mut decoder).take(options.limits.max_total_bytes.saturating_add(1)),
+                &mut (&mut decoder).take(staging_limit.saturating_add(1)),
                 &mut file,
             )
             .map_err(Error::invalid)?;
-            if copied > options.limits.max_total_bytes {
+            if copied > staging_limit {
                 return Err(Error::limit());
             }
             source = Source::file(file)?;
@@ -446,7 +447,9 @@ mod tests {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         gz.write_all(&bytes).unwrap();
         for (format, bytes) in [(Format::Tar, bytes), (Format::TarGz, gz.finish().unwrap())] {
-            let archive = Archive::open(Source::bytes(bytes), OpenOptions::default()).unwrap();
+            let mut options = OpenOptions::default();
+            options.limits.max_total_bytes = 9; // The two payloads contain five and four bytes.
+            let archive = Archive::open(Source::bytes(bytes), options).unwrap();
             assert_eq!(archive.format, format);
             assert_eq!(archive.find("dup").unwrap(), 1);
             assert_eq!(archive.read(0, false).unwrap(), b"first");

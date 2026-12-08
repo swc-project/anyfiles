@@ -60,6 +60,14 @@ pub struct Limits {
     pub max_total_bytes: u64,
 }
 
+impl Limits {
+    // Allow space for both member contents and tar framing in a staged gzip
+    // stream. The tar index independently enforces the member payload limits.
+    pub(crate) fn expanded_tar_bytes(self) -> u64 {
+        self.max_total_bytes.saturating_add(self.max_input_bytes)
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
