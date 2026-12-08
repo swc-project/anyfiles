@@ -17,7 +17,10 @@
 //! port reads such a value as NaN, which has the same effect in every
 //! expression where jimp can read past the end.
 
+use fearless_simd::{Level, Simd};
+
 use crate::error::ImageError;
+use crate::simd::dispatch;
 
 /// Reads `buffer[index]`, or NaN (JavaScript `undefined`) past the end.
 #[inline]
@@ -157,10 +160,9 @@ pub(crate) fn resize(
     };
     if height == target_height {
         // `Buffer.from(Float32Array)`.
-        return Ok(width_pass
-            .into_iter()
-            .map(|v| to_uint8(f64::from(v)))
-            .collect());
+        let mut out = alloc(width_pass.len(), 0u8)?;
+        dispatch!(Level::new(), simd => truncate_row(simd, &width_pass, &mut out));
+        return Ok(out);
     }
     resize_height(&width_pass, sizes)
 }
@@ -274,6 +276,7 @@ fn resize_height_area(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, ImageErro
     let mut output = alloc(target_row, 0f32)?;
     let mut output_buffer = alloc(final_size, 0u8)?;
     let mut trustworthy = alloc(sizes.target_width, 0f64)?;
+    let level = Level::new();
 
     let mut actual_position = 0f64;
     let mut current_position = 0f64;
@@ -318,28 +321,119 @@ fn resize_height_area(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, ImageErro
                 break;
             }
         }
-        for (sums, &count) in output.as_chunks::<4>().0.iter().zip(trustworthy.iter()) {
-            let multiplier = if truthy(count) { 1.0 / count } else { 0.0 };
-            for &sum in &sums[..3] {
-                write(
-                    &mut output_buffer,
-                    output_offset,
-                    to_uint8(js_round(f64::from(sum) * multiplier)),
-                );
-                output_offset += 1;
-            }
-            write(
-                &mut output_buffer,
-                output_offset,
-                to_uint8(js_round(f64::from(sums[3]) * ratio_weight_divisor)),
-            );
-            output_offset += 1;
-        }
+        dispatch!(level, simd => finish_row_area(
+            simd,
+            &output,
+            &trustworthy,
+            ratio_weight_divisor,
+            &mut output_buffer,
+            output_offset,
+        ));
+        output_offset += target_row;
         if output_offset >= final_size {
             break;
         }
     }
     Ok(output_buffer)
+}
+
+/// Writes `to_uint8` of each value of `values` to `out`, as
+/// `Buffer.from(Float32Array)`. `dispatch!` compiles it for each SIMD level
+/// of the CPU, as [`finish_row_area`].
+#[inline(always)]
+fn truncate_row<S: Simd>(_simd: S, values: &[f32], out: &mut [u8]) {
+    for (out, &value) in out.iter_mut().zip(values) {
+        *out = to_uint8(f64::from(value));
+    }
+}
+
+/// Writes the row of the work bench of [`resize_height_area`] to
+/// `output_buffer` at `offset`. `dispatch!` compiles it for each SIMD level
+/// of the CPU. On x86-64, SSE2 has no rounding instruction, so the baseline
+/// build calls a function for each `floor` and `trunc`. The AVX2 and AVX-512
+/// levels round with one instruction. The results are the same on each
+/// level.
+#[inline(always)]
+fn finish_row_area<S: Simd>(
+    _simd: S,
+    output: &[f32],
+    trustworthy: &[f64],
+    ratio_weight_divisor: f64,
+    output_buffer: &mut [u8],
+    offset: usize,
+) {
+    let finish = |sums: &[f32; 4], count: f64| -> [u8; 4] {
+        let multiplier = if truthy(count) { 1.0 / count } else { 0.0 };
+        [
+            to_uint8(js_round(f64::from(sums[0]) * multiplier)),
+            to_uint8(js_round(f64::from(sums[1]) * multiplier)),
+            to_uint8(js_round(f64::from(sums[2]) * multiplier)),
+            to_uint8(js_round(f64::from(sums[3]) * ratio_weight_divisor)),
+        ]
+    };
+    let sums = output.as_chunks::<4>().0;
+    if let Some(row) = output_buffer.get_mut(offset..offset + output.len()) {
+        for ((pixel, sums), &count) in row
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(sums)
+            .zip(trustworthy)
+        {
+            *pixel = finish(sums, count);
+        }
+        return;
+    }
+    for (column, (sums, &count)) in sums.iter().zip(trustworthy).enumerate() {
+        for (channel, value) in finish(sums, count).into_iter().enumerate() {
+            write(output_buffer, offset + column * 4 + channel, value);
+        }
+    }
+}
+
+/// Writes `to_uint8(js_round(first * first_weight + second * second_weight))`
+/// of each value to `out`, or `to_uint8(js_round(first))` when `second` is
+/// `None`. Reads past the end of `buffer` give NaN. `dispatch!` compiles it
+/// for each SIMD level of the CPU, as [`finish_row_area`].
+#[inline(always)]
+fn interpolate_row<S: Simd>(
+    _simd: S,
+    buffer: &[f32],
+    first: usize,
+    second: Option<(usize, f64, f64)>,
+    out: &mut [u8],
+) {
+    let len = out.len();
+    match second {
+        None => {
+            if let Some(row) = buffer.get(first..first + len) {
+                for (out, &value) in out.iter_mut().zip(row) {
+                    *out = to_uint8(js_round(f64::from(value)));
+                }
+            } else {
+                for (index, out) in out.iter_mut().enumerate() {
+                    *out = to_uint8(js_round(read_f32(buffer, first + index)));
+                }
+            }
+        }
+        Some((second, first_weight, second_weight)) => {
+            if let (Some(first_row), Some(second_row)) = (
+                buffer.get(first..first + len),
+                buffer.get(second..second + len),
+            ) {
+                for ((out, &a), &b) in out.iter_mut().zip(first_row).zip(second_row) {
+                    let value = f64::from(a) * first_weight + f64::from(b) * second_weight;
+                    *out = to_uint8(js_round(value));
+                }
+            } else {
+                for (index, out) in out.iter_mut().enumerate() {
+                    let value = read_f32(buffer, first + index) * first_weight
+                        + read_f32(buffer, second + index) * second_weight;
+                    *out = to_uint8(js_round(value));
+                }
+            }
+        }
+    }
 }
 
 /// `_resizeWidthInterpolatedRGBChannels` with four channels: linear
@@ -408,14 +502,26 @@ fn resize_height_interpolated(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, I
     let final_size = sizes.final_size();
     let mut output_buffer = alloc(final_size, 0u8)?;
 
+    let level = Level::new();
+    // Each pass of jimp writes one row of `target_row` values. A row past
+    // the end of the buffer is lost, as a write past the end of a typed
+    // array. The scratch row takes these writes.
+    let mut lost = Vec::new();
     let mut weight = 0f64;
     let mut final_offset = 0usize;
+    let mut row = |final_offset: &mut usize, first: usize, second: Option<(usize, f64, f64)>| {
+        let out = match output_buffer.get_mut(*final_offset..*final_offset + target_row) {
+            Some(out) => out,
+            None => {
+                lost.resize(target_row, 0);
+                &mut lost[..]
+            }
+        };
+        dispatch!(level, simd => interpolate_row(simd, buffer, first, second, out));
+        *final_offset += target_row;
+    };
     while weight < 1.0 / 3.0 {
-        for pixel_offset in 0..target_row {
-            let value = to_uint8(js_round(read_f32(buffer, pixel_offset)));
-            write(&mut output_buffer, final_offset, value);
-            final_offset += 1;
-        }
+        row(&mut final_offset, 0, None);
         weight += ratio_weight;
     }
     weight -= 1.0 / 3.0;
@@ -425,21 +531,15 @@ fn resize_height_interpolated(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, I
         let first_weight = 1.0 - second_weight;
         let first = weight.floor() as usize * target_row;
         let second = first + target_row;
-        for pixel_offset in 0..target_row {
-            let value = read_f32(buffer, first + pixel_offset) * first_weight
-                + read_f32(buffer, second + pixel_offset) * second_weight;
-            write(&mut output_buffer, final_offset, to_uint8(js_round(value)));
-            final_offset += 1;
-        }
+        row(
+            &mut final_offset,
+            first,
+            Some((second, first_weight, second_weight)),
+        );
         weight += ratio_weight;
     }
     while final_offset < final_size {
-        let first = stop * target_row;
-        for pixel_offset in 0..target_row {
-            let value = to_uint8(js_round(read_f32(buffer, first + pixel_offset)));
-            write(&mut output_buffer, final_offset, value);
-            final_offset += 1;
-        }
+        row(&mut final_offset, stop * target_row, None);
     }
     Ok(output_buffer)
 }
