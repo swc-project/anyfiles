@@ -133,7 +133,7 @@ if cover is not None:
     Path("cover.jpg").write_bytes(cover.data)
 ```
 
-## Differences in the results
+## Differences
 
 These differences were found with tinytag 2.3.2 on 22 sample files from the
 test suite of music-metadata: MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus,
@@ -170,11 +170,10 @@ every file, except the file with keyed MP4 metadata.
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
 threads) with Python 3.12, `anyfiles-audio` 0.2.4, tinytag 2.3.2, and
 mutagen 1.48.1. The inputs were the 22 sample files of
-[Differences in the results](#differences-in-the-results), from 1 KB to
-600 KB, in the page cache. Each value is the median of five runs of the mean
-time for each file. With 4 threads, a `ThreadPoolExecutor` read the files,
-and the value is the total time divided by the number of files. The script
-is
+[Differences](#differences), from 1 KB to 600 KB, in the page cache. Each
+value is the median of five runs of the mean time for each file. With 4
+threads, a `ThreadPoolExecutor` read the files, and the value is the total
+time divided by the number of files. The script is
 [`benchmarks/python/bench_tinytag.py`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/python/bench_tinytag.py)
 in the repository.
 
