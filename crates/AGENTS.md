@@ -25,7 +25,8 @@ Instructions for the crates in `crates/`. Also read the
   and each benchmark file links it with `use anyfiles_malloc as _;`. A
   library crate does not depend on it, except as a dev-dependency for its
   benchmarks. On WebAssembly, the crate does
-  nothing, and the default allocator of Rust stays.
+  nothing, and the default allocator of Rust stays. `MIMALLOC_DEFINES` in
+  `.cargo/config.toml` sets the build options of the C code of mimalloc.
 - `anyfiles_napi` holds the Rust helpers that every Node.js binding shares,
   for example the panic handling. It is not a format family. It depends on
   napi, so it sets `test = false` like the binding crates: a test binary
