@@ -81,6 +81,8 @@ jobs:
           lfs: true
       - uses: ./.github/actions/setup
       - run: pnpm turbo run fmt:check
+      - name: Check that rust-version matches the toolchain
+        run: node .github/scripts/policy.mjs --only none --toolchain
       - name: Run clippy and the tests of the changed packages
         env:
           RUST_ALL: ${{ needs.changes.outputs.rust-all }}
@@ -211,16 +213,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@swc/anyfiles-docs
 
+  # The repository rules: changesets and .github/scripts/policy.mjs. For a
+  # pull request, the policy also checks the change against the base branch
+  # (the first parent of the merge commit).
   changeset:
-    name: Changesets
+    name: Changesets and policy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26.14.0
-      - run: node --test .github/scripts/release.test.mjs .github/scripts/ci-changes.test.mjs
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter anyfiles-monorepo
+      - run: node --test .github/scripts/release.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/policy.test.mjs
       - run: node .github/scripts/release.mjs check
+      - name: Check the repository policy
+        env:
+          PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        run: |
+          if [ "$PULL_REQUEST" = true ]; then
+            node .github/scripts/policy.mjs --base HEAD^1
+          else
+            node .github/scripts/policy.mjs
+          fi
 
   done:
     name: CI Done
