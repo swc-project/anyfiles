@@ -14,7 +14,7 @@ from skimage.metrics import structural_similarity
 
 import anyfiles_image
 from anyfiles_image import RawImage
-from measure import ONE_THREAD, input_path, measure, report, run_one_thread, versions
+from measure import ONE_THREAD, OTHER, input_path, measure, report, run_one_thread, run_other, versions
 
 PATH_A = input_path("astronaut-1920x1080.png")
 PATH_B = input_path("astronaut-1920x1080-jpeg30.png")
@@ -68,23 +68,31 @@ def check() -> None:
     print(f"ssim {ours:.4f}, scikit-image on the luma {theirs:.4f}")
 
 
+# The cases of scikit-image run in a separate process. With anyfiles-image
+# 0.2.3, many calls of `ssim` make the NumPy and SciPy code of the same
+# process about 3.5 times slower. See
+# https://github.com/swc-project/anyfiles-issues/issues/4.
+SCIKIT_IMAGE = {
+    "sk gray defaults": lambda: structural_similarity(GRAY_A, GRAY_B),
+    "sk gray settings": lambda: structural_similarity(GRAY_A, GRAY_B, **SETTINGS),
+    "sk luma settings": lambda: structural_similarity(luma(RGBA_A), luma(RGBA_B), **SETTINGS),
+    "sk files defaults": gray_files,
+    "sk files settings": lambda: gray_files(**SETTINGS),
+}
+
+
 def main() -> None:
     if ONE_THREAD:
         print(json.dumps(measure(ANYFILES)))
         return
+    if OTHER:
+        print(json.dumps(measure(SCIKIT_IMAGE)))
+        return
     versions("anyfiles-image", "scikit-image", "numpy", "scipy", "pillow")
-    check()
     single = run_one_thread(__file__)
-    r = measure(
-        {
-            "sk gray defaults": lambda: structural_similarity(GRAY_A, GRAY_B),
-            "sk gray settings": lambda: structural_similarity(GRAY_A, GRAY_B, **SETTINGS),
-            "sk luma settings": lambda: structural_similarity(luma(RGBA_A), luma(RGBA_B), **SETTINGS),
-            "sk files defaults": gray_files,
-            "sk files settings": lambda: gray_files(**SETTINGS),
-            **ANYFILES,
-        }
-    )
+    r = run_other(__file__)
+    check()
+    r |= measure(ANYFILES)
     report(
         "Gray uint8 arrays",
         {

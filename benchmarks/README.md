@@ -80,6 +80,11 @@ run one script at a time.
 - "One thread" is the time with `RAYON_NUM_THREADS=1`. The thread pool reads
   this variable only when it starts, so the script runs itself again in a
   new process for these cases.
+- `bench_scikit_image.py` measures scikit-image in a separate process, with
+  `run_other` of `measure.py`. With `anyfiles-image` 0.2.3, many `ssim`
+  calls make the NumPy and SciPy code of the same process about 3.5 times
+  slower. See
+  [anyfiles-issues#4](https://github.com/swc-project/anyfiles-issues/issues/4).
 - Each script checks the results first, for example that the diff counts are
   the same, so that a benchmark does not measure an error path.
 

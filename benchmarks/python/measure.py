@@ -29,6 +29,9 @@ INPUTS = Path(__file__).resolve().parent.parent / "inputs"
 # Set by `run_one_thread` in the child process.
 ONE_THREAD = os.environ.get("ANYFILES_BENCH_ONE_THREAD") == "1"
 
+# Set by `run_other` in the child process.
+OTHER = os.environ.get("ANYFILES_BENCH_OTHER") == "1"
+
 
 def input_path(*parts: str) -> Path:
     """Return the path of a file that prepare_inputs.py made."""
@@ -74,7 +77,21 @@ def run_one_thread(script: str) -> dict[str, float]:
     starts, so the measurement with one thread needs a new process. In that
     process, `ONE_THREAD` is true, and the script prints its results as JSON.
     """
-    env = dict(os.environ, RAYON_NUM_THREADS="1", ANYFILES_BENCH_ONE_THREAD="1")
+    return _run_child(script, RAYON_NUM_THREADS="1", ANYFILES_BENCH_ONE_THREAD="1")
+
+
+def run_other(script: str) -> dict[str, float]:
+    """Run `script` again for the cases of the other package only.
+
+    Use this when the calls of anyfiles in the same process change the time
+    of the other package. In that process, `OTHER` is true, and the script
+    prints its results as JSON.
+    """
+    return _run_child(script, ANYFILES_BENCH_OTHER="1")
+
+
+def _run_child(script: str, **variables: str) -> dict[str, float]:
+    env = dict(os.environ, **variables)
     out = subprocess.run(
         [sys.executable, script],
         env=env,
