@@ -289,10 +289,12 @@ the repository stores no registry token.
 
 The release builds compile the standard library from source without its
 `backtrace` feature, which makes each native module about 200 KiB smaller.
+They also compile all code with `-Zlocation-detail=none`, so the modules do
+not store the source location of each place that can panic.
 [`.github/release-build.env`](.github/release-build.env) holds the settings.
 The Publish and Binary size workflows read this file. Panics still unwind,
 so a panic in a binding is still a JavaScript error or a Python
-`PanicException`.
+`PanicException` with the same message.
 
 To release, run the [Release workflow](.github/workflows/release.yml) on
 `main` from the Actions tab with no options. Each pull request that changes a
