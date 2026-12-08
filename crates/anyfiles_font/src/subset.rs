@@ -12,10 +12,15 @@ use std::collections::BTreeMap;
 #[derive(Debug, serde::Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum AxisSetting {
+    /// Produce a single design coordinate.
     Pin(f64),
+    /// Restrict the design interval, keeping omitted endpoints.
     Range {
+        /// Lower endpoint in design units.
         min: Option<f64>,
+        /// Target default design coordinate.
         default: Option<f64>,
+        /// Upper endpoint in design units.
         max: Option<f64>,
     },
 }
@@ -24,7 +29,9 @@ pub enum AxisSetting {
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Missing {
+    /// Skip missing selections.
     Ignore,
+    /// Fail when a requested item is absent.
     Error,
 }
 
@@ -32,31 +39,57 @@ pub enum Missing {
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct SubsetOptions {
+    /// Collection index or PostScript name.
     pub face: Option<FaceSelector>,
+    /// Output wrapper, defaulting to the input wrapper.
     pub format: Option<OutputFormat>,
+    /// Character map used for Unicode selection.
     pub cmap: CmapPolicy,
+    /// Select Unicode scalars in this text.
     pub text: Option<String>,
+    /// Inclusive Unicode scalar intervals.
     pub ranges: Option<Vec<(u32, u32)>>,
+    /// Original glyph IDs to retain.
     pub glyph_ids: Option<Vec<u32>>,
+    /// Exact source glyph names to retain.
     pub glyph_names: Option<Vec<String>>,
+    /// Select every glyph for instancing.
     pub all_glyphs: bool,
+    /// Layout feature tags to retain.
     pub features: Option<Vec<String>>,
+    /// Script or script.language tags to retain.
     pub scripts: Option<Vec<String>>,
+    /// Variation-axis pins and ranges, keyed by axis tag.
     pub axes: BTreeMap<String, AxisSetting>,
+    /// Name IDs to retain in addition to references from other tables.
     pub name_ids: Option<Vec<u16>>,
+    /// Raw language IDs to retain.
     pub name_language_ids: Option<Vec<u16>>,
+    /// Optional tables to omit from the subset.
     pub drop_tables: Vec<String>,
+    /// Preserve original IDs for selected glyphs.
     pub retain_glyph_ids: bool,
+    /// Preserve source PostScript glyph names.
     pub retain_glyph_names: bool,
+    /// Keep hinting instructions by default.
     pub hinting: Option<bool>,
+    /// Retain the visible outline of glyph zero.
     pub notdef_outline: bool,
+    /// Include substitution outputs when retaining layout features.
     pub layout_closure: Option<bool>,
+    /// Include available mirrored Unicode partners.
     pub bidi_closure: Option<bool>,
+    /// Retain all variation sequences for selected base characters.
     pub all_variation_sequences: bool,
+    /// Keep names in legacy platform encodings.
     pub legacy_names: Option<bool>,
+    /// Update the names for the new default variation location.
     pub update_instance_names: bool,
+    /// Emit static CFF1 outlines when every CFF2 axis is pinned.
     pub downgrade_cff2: bool,
+    /// Policy for missing characters, defaulting to ignore.
     pub missing_unicode: Option<Missing>,
+    /// Policy for missing glyph IDs or names, defaulting to error.
     pub missing_glyph: Option<Missing>,
 }
 
@@ -83,7 +116,7 @@ fn configure(font: &Font, opts: &SubsetOptions) -> Result<Options> {
         notdef_outline: opts.notdef_outline,
         layout_closure: opts.layout_closure.unwrap_or(true),
         bidi_closure: opts.bidi_closure.unwrap_or(true),
-        retain_all_variation_sequences: opts.all_variation_sequences,
+        retain_all_variation_sequences: opts.all_variation_sequences || opts.all_glyphs,
         name_legacy: opts.legacy_names.unwrap_or(true),
         name_ids: opts
             .name_ids
@@ -115,6 +148,29 @@ fn configure(font: &Font, opts: &SubsetOptions) -> Result<Options> {
         options
             .drop_tables
             .extend(["Feat", "Glat", "Gloc", "Silf", "Sill"].map(|s| Item::Str(s.into())))
+    }
+    for (required, consumer) in [
+        ("CPAL", "COLR"),
+        ("CBLC", "CBDT"),
+        ("CBDT", "CBLC"),
+        ("EBLC", "EBDT"),
+        ("EBDT", "EBLC"),
+        ("vhea", "vmtx"),
+        ("fvar", "gvar"),
+        ("fvar", "HVAR"),
+        ("fvar", "VVAR"),
+        ("fvar", "MVAR"),
+        ("fvar", "avar"),
+    ] {
+        if opts.drop_tables.iter().any(|s| s == required)
+            && !opts.drop_tables.iter().any(|s| s == consumer)
+            && font.contains(Tag(consumer
+                .as_bytes()
+                .try_into()
+                .expect("four-byte table tag")))
+        {
+            return Err(Error::Value(format!("{consumer} requires {required}")));
+        }
     }
     for tag in &opts.drop_tables {
         validate_tag(tag)?;
@@ -274,8 +330,8 @@ impl FontFile {
             ));
         }
         let mut font = self.load(self.face_index(opts.face.as_ref())?)?;
-        let options = configure(&font, opts)?;
         instance(&mut font, opts)?;
+        let options = configure(&font, opts)?;
         let mapping = Mapping::read(&mut font, opts.cmap)?;
         let count = font.glyph_count()? as u32;
         let mut gids: BTreeSet<_> = opts.glyph_ids.iter().flatten().copied().collect();
@@ -324,23 +380,39 @@ impl FontFile {
                 .iter()
                 .filter_map(|(&cp, id)| gids.contains(id).then_some(cp)),
         );
-        let mut nominal = (*mapping.nominal).clone();
+        // A selector can be meaningful without its own nominal mapping. Collect
+        // covered pairs once so strict range checks do not rescan format 14.
+        let mut sequences = BTreeSet::new();
+        if opts.missing_unicode == Some(Missing::Error) {
+            for (&selector, entries) in &mapping.variations {
+                if !opts.all_variation_sequences && !opts.all_glyphs && !points.contains(&selector)
+                {
+                    continue;
+                }
+                for &(base, alternate) in entries {
+                    if points.contains(&base)
+                        && alternate
+                            .or_else(|| mapping.id(base))
+                            .is_some_and(|g| g != 0)
+                    {
+                        sequences.insert(base);
+                        sequences.insert(selector);
+                    }
+                }
+            }
+        }
+        let mut nominal = mapping.nominal.clone();
         for &cp in &points {
-            if let Some(id) = mapping.id(cp) {
-                nominal.insert(cp, id);
-            } else if opts.missing_unicode == Some(Missing::Error)
-                && !mapping
-                    .variations
-                    .get(&cp)
-                    .is_some_and(|v| v.iter().any(|(base, _)| points.contains(base)))
-                && !mapping.variations.iter().any(|(selector, entries)| {
-                    (opts.all_variation_sequences || points.contains(selector))
-                        && entries
-                            .iter()
-                            .any(|(base, gid)| *base == cp && gid.is_some())
-                })
-            {
-                return Err(Error::Value(format!("missing U+{cp:04X}")));
+            match mapping.id(cp) {
+                Some(id) if !nominal.contains_key(&cp) => {
+                    Arc::make_mut(&mut nominal).insert(cp, id);
+                }
+                None if opts.missing_unicode == Some(Missing::Error)
+                    && !sequences.contains(&cp) =>
+                {
+                    return Err(Error::Value(format!("missing U+{cp:04X}")));
+                }
+                _ => {}
             }
         }
         if let Some(cmap) = font.get::<Cmap>()? {
@@ -349,7 +421,7 @@ impl FontFile {
             unicode.platform_id = 3;
             unicode.plat_enc_id = 10;
             unicode.language = Some(0);
-            unicode.cmap = Arc::new(nominal);
+            unicode.cmap = nominal;
             cmap.tables.push(unicode);
         }
         let mut subset = Subsetter::new(options);
@@ -420,8 +492,49 @@ mod tests {
     }
 
     #[test]
+    fn downgrade_pinned_cff2() {
+        let source = FontFile::from_bytes(font_test_data::CANTARELL_VF_TRIMMED.into()).unwrap();
+        let mut font = source.load(0).unwrap();
+        assert!(font.contains(Tag::new(b"CFF2")));
+        let axes = font
+            .require::<Fvar>()
+            .unwrap()
+            .axes
+            .iter()
+            .map(|a| {
+                (
+                    Tag::new(&a.axis_tag).to_string(),
+                    AxisSetting::Pin(a.default_value),
+                )
+            })
+            .collect();
+        let output = source
+            .subset(&SubsetOptions {
+                all_glyphs: true,
+                axes,
+                downgrade_cff2: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let static_font = FontFile::from_bytes(output.into())
+            .unwrap()
+            .load(0)
+            .unwrap();
+        assert!(static_font.contains(Tag::new(b"CFF ")));
+        assert!(!static_font.contains(Tag::new(b"fvar")));
+    }
+
+    #[test]
     fn keep_color_layers_and_flag_ligature() {
         let font = FontFile::from_bytes(NOTO_COLOR_EMOJI_FLAGS.into()).unwrap();
+        assert!(matches!(
+            font.subset(&SubsetOptions {
+                text: Some("🇪🇨".into()),
+                drop_tables: vec!["CPAL".into()],
+                ..Default::default()
+            }),
+            Err(Error::Value(_))
+        ));
         let opts = SubsetOptions {
             text: Some("🇪🇨".into()),
             format: Some(OutputFormat::Woff2),
