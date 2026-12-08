@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
@@ -236,6 +236,13 @@ test('detectFile reports I/O errors and arguments of a wrong type', async () => 
 test('detectFile reports a directory', { skip: process.platform === 'win32' }, async () => {
   await assert.rejects(detectFile(dir), { code: 'EISDIR' })
   assert.throws(() => detectFileSync(dir), { code: 'EISDIR' })
+})
+
+test('detectFile reports a loop of symbolic links', { skip: process.platform === 'win32' }, async () => {
+  const loop = join(dir, 'loop')
+  symlinkSync(loop, loop)
+  await assert.rejects(detectFile(loop), { code: 'ELOOP', path: loop })
+  assert.throws(() => detectFileSync(loop), { code: 'ELOOP', path: loop })
 })
 
 // Gives `data` in chunks of `size` bytes, and counts the chunks that it gave.

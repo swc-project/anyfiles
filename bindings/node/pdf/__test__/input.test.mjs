@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
@@ -111,6 +111,15 @@ test('the file functions report I/O errors', async () => {
 test('the file functions report a directory', { skip: process.platform === 'win32' }, async () => {
   await assert.rejects(isPdfFile(dir), { code: 'EISDIR' })
   assert.throws(() => detectVersionFileSync(dir), { code: 'EISDIR' })
+})
+
+test('the file functions report a loop of symbolic links', { skip: process.platform === 'win32' }, async () => {
+  const loop = join(dir, 'loop')
+  symlinkSync(loop, loop)
+  await assert.rejects(isPdfFile(loop), { code: 'ELOOP', path: loop })
+  assert.throws(() => isPdfFileSync(loop), { code: 'ELOOP', path: loop })
+  await assert.rejects(detectVersionFile(loop), { code: 'ELOOP', path: loop })
+  assert.throws(() => detectVersionFileSync(loop), { code: 'ELOOP', path: loop })
 })
 
 test('isPdfStream gives the result of isPdfSync and all of the bytes', async () => {

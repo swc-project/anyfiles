@@ -10,6 +10,10 @@ version = "0.2.4"
 
 [dependencies]
 
+# The error code of a loop of symbolic links (ELOOP) for `errno_name`.
+[target.'cfg(any(unix, target_os = "wasi"))'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 anyfiles_malloc = { workspace = true }
 divan = { workspace = true }

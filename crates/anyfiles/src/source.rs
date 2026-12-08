@@ -232,6 +232,10 @@ pub fn errno_name(error: &io::Error) -> Option<&'static str> {
         WouldBlock => "EAGAIN",
         TimedOut => "ETIMEDOUT",
         OutOfMemory => "ENOMEM",
+        // A loop of symbolic links. `ErrorKind::FilesystemLoop` is not
+        // stable, so compare the error code.
+        #[cfg(any(unix, target_os = "wasi"))]
+        _ if error.raw_os_error() == Some(libc::ELOOP) => "ELOOP",
         _ => return None,
     })
 }
@@ -299,5 +303,18 @@ mod tests {
     fn names_missing_files() {
         let error = FileSource::open("/this/path/does/not/exist").unwrap_err();
         assert_eq!(errno_name(&error), Some("ENOENT"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn names_symbolic_link_loops() {
+        let dir = std::env::temp_dir().join(format!("anyfiles-eloop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("loop");
+        let _ = std::fs::remove_file(&path);
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        let error = FileSource::open(&path).unwrap_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(errno_name(&error), Some("ELOOP"));
     }
 }
