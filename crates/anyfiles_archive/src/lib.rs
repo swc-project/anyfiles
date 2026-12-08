@@ -24,6 +24,19 @@ pub enum Format {
 }
 
 impl Format {
+    pub(crate) fn from_prefix(prefix: &[u8]) -> Self {
+        if prefix.starts_with(&[0x1f, 0x8b]) {
+            Self::TarGz
+        } else if matches!(
+            prefix,
+            b"PK\x03\x04" | b"PK\x05\x06" | b"PK\x06\x06" | b"PK\x07\x08"
+        ) {
+            Self::Zip
+        } else {
+            Self::Tar
+        }
+    }
+
     /// The public identifier used in both bindings.
     pub fn as_str(self) -> &'static str {
         match self {

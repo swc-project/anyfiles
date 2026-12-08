@@ -75,15 +75,9 @@ impl Archive {
         let mut prefix = [0; 4];
         let len = source.len.min(4) as usize;
         source.at(0, &mut prefix[..len])?;
-        let format = options.format.unwrap_or_else(|| {
-            if prefix.starts_with(&[0x1f, 0x8b]) {
-                Format::TarGz
-            } else if prefix.starts_with(b"PK") {
-                Format::Zip
-            } else {
-                Format::Tar
-            }
-        });
+        let format = options
+            .format
+            .unwrap_or_else(|| Format::from_prefix(&prefix[..len]));
         if format == Format::TarGz {
             let mut decoder = MultiGzDecoder::new(source.range(0..source.len));
             let mut file = tempfile::tempfile()?;
@@ -429,6 +423,21 @@ mod tests {
                 assert_eq!(opened.err().unwrap().code, "INVALID_ARCHIVE");
             }
         }
+    }
+
+    #[test]
+    fn opens_a_tar_starting_with_pkg_info() {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_ustar();
+        h.set_size(0);
+        h.set_mode(0o644);
+        tar.append_data(&mut h, "PKG-INFO", &[][..]).unwrap();
+        let archive = Archive::open(
+            Source::bytes(tar.into_inner().unwrap()),
+            OpenOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(archive.format, Format::Tar);
     }
 
     #[test]
