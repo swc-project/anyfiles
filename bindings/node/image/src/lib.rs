@@ -66,82 +66,343 @@ fn js_bool<'env>(env: &'env Env, value: bool) -> Result<Unknown<'env>> {
 }
 
 #[inline(never)]
-fn js_array<'env>(env: &'env Env, items: &[Unknown<'env>]) -> Result<Unknown<'env>> {
-    let mut array = env.create_array(items.len() as u32)?;
-    for (index, &item) in items.iter().enumerate() {
-        array.set(index as u32, item)?;
-    }
-    Ok(array.coerce_to_object()?.to_unknown())
+fn js_buffer<'env>(env: &'env Env, data: &[u8]) -> Result<Unknown<'env>> {
+    Ok(BufferSlice::copy_from(env, data)?.to_unknown())
 }
 
-#[inline(never)]
-fn arg_opt_bytes(args: &Array<'_>, index: u32) -> Result<Option<Uint8Array>> {
-    Ok(args.get::<Option<Uint8Array>>(index)?.flatten())
+/// Builds a JS array while keeping any N-API error sticky until [`finish`],
+/// avoiding per-element error branches and intermediate `Vec<Unknown>` buffers.
+struct JsArray<'env> {
+    env: &'env Env,
+    array: Option<Array<'env>>,
+    index: u32,
+    err: Option<Error>,
+}
+
+impl<'env> JsArray<'env> {
+    #[inline(never)]
+    fn new(env: &'env Env, len: u32) -> Self {
+        match env.create_array(len) {
+            Ok(array) => Self {
+                env,
+                array: Some(array),
+                index: 0,
+                err: None,
+            },
+            Err(err) => Self {
+                env,
+                array: None,
+                index: 0,
+                err: Some(err),
+            },
+        }
+    }
+
+    #[inline(never)]
+    fn push_result(&mut self, value: Result<Unknown<'env>>) {
+        if self.err.is_some() {
+            return;
+        }
+        let Some(array) = &mut self.array else {
+            return;
+        };
+        match value.and_then(|v| array.set(self.index, v)) {
+            Ok(()) => self.index += 1,
+            Err(err) => self.err = Some(err),
+        }
+    }
+
+    #[inline(never)]
+    fn push_f64(&mut self, value: f64) {
+        let value = js_f64(self.env, value);
+        self.push_result(value);
+    }
+
+    #[inline]
+    fn push_u32(&mut self, value: u32) {
+        self.push_f64(f64::from(value));
+    }
+
+    #[inline(never)]
+    fn push_bool(&mut self, value: bool) {
+        let value = js_bool(self.env, value);
+        self.push_result(value);
+    }
+
+    #[inline(never)]
+    fn push_str(&mut self, value: &str) {
+        let value = js_str(self.env, value);
+        self.push_result(value);
+    }
+
+    #[inline(never)]
+    fn push_null(&mut self) {
+        let value = null_value(self.env);
+        self.push_result(value);
+    }
+
+    #[inline(never)]
+    fn push_bytes(&mut self, data: &[u8]) {
+        let value = js_buffer(self.env, data);
+        self.push_result(value);
+    }
+
+    #[inline(never)]
+    fn push_opt_f64(&mut self, value: Option<f64>) {
+        match value {
+            Some(value) => self.push_f64(value),
+            None => self.push_null(),
+        }
+    }
+
+    #[inline(never)]
+    fn push_opt_bytes(&mut self, data: Option<&[u8]>) {
+        match data {
+            Some(data) => self.push_bytes(data),
+            None => self.push_null(),
+        }
+    }
+
+    #[inline(never)]
+    fn push_opt_raw_image(&mut self, image: Option<&anyfiles_image::RawImage>) {
+        match image {
+            Some(image) => {
+                let value = raw_image_to_js(self.env, image);
+                self.push_result(value);
+            }
+            None => self.push_null(),
+        }
+    }
+
+    #[inline(never)]
+    fn finish(self) -> Result<Unknown<'env>> {
+        if let Some(err) = self.err {
+            return Err(err);
+        }
+        let array = self
+            .array
+            .ok_or_else(|| Error::from_status(Status::GenericFailure))?;
+        Ok(array.coerce_to_object()?.to_unknown())
+    }
+}
+
+/// Reads elements from a JS array while keeping the first N-API error sticky
+/// until [`finish`], avoiding per-field error branches and unwind drop glue.
+struct Args<'env, 'a> {
+    array: &'a Array<'env>,
+    err: Option<Error>,
+}
+
+impl<'env, 'a> Args<'env, 'a> {
+    #[inline]
+    fn new(array: &'a Array<'env>) -> Self {
+        Self { array, err: None }
+    }
+
+    #[inline(never)]
+    fn fail(&mut self, err: Error) {
+        if self.err.is_none() {
+            self.err = Some(err);
+        }
+    }
+
+    #[inline]
+    fn capture<T>(&mut self, result: Result<T>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(err) => {
+                self.fail(err);
+                None
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn opt_bytes(&mut self, index: u32) -> Option<Uint8Array> {
+        if self.err.is_some() {
+            return None;
+        }
+        self.capture(self.array.get::<Option<Uint8Array>>(index))?
+            .flatten()
+    }
+
+    #[inline(never)]
+    fn req_bytes(&mut self, index: u32) -> Option<Uint8Array> {
+        let value = self.opt_bytes(index);
+        if value.is_none() {
+            self.fail(Error::from_status(Status::ObjectExpected));
+        }
+        value
+    }
+
+    #[inline(never)]
+    fn req_str(&mut self, index: u32) -> String {
+        let Some(bytes) = self.req_bytes(index) else {
+            return String::new();
+        };
+        match String::from_utf8(bytes.to_vec()) {
+            Ok(text) => text,
+            Err(_) => {
+                self.fail(Error::from_status(Status::StringExpected));
+                String::new()
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn opt_bool(&mut self, index: u32) -> Option<bool> {
+        if self.err.is_some() {
+            return None;
+        }
+        self.capture(self.array.get::<Option<bool>>(index))?
+            .flatten()
+    }
+
+    #[inline(never)]
+    fn req_bool(&mut self, index: u32) -> bool {
+        match self.opt_bool(index) {
+            Some(value) => value,
+            None => {
+                self.fail(Error::from_status(Status::BooleanExpected));
+                false
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn opt_f64(&mut self, index: u32) -> Option<f64> {
+        if self.err.is_some() {
+            return None;
+        }
+        self.capture(self.array.get::<Option<f64>>(index))?
+            .flatten()
+    }
+
+    #[inline(never)]
+    fn req_f64(&mut self, index: u32) -> f64 {
+        match self.opt_f64(index) {
+            Some(value) => value,
+            None => {
+                self.fail(Error::from_status(Status::NumberExpected));
+                0.0
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn opt_u32(&mut self, index: u32) -> Option<u32> {
+        self.opt_f64(index).map(|value| value as u32)
+    }
+
+    #[inline(never)]
+    fn req_u32(&mut self, index: u32) -> u32 {
+        match self.opt_u32(index) {
+            Some(value) => value,
+            None => {
+                self.fail(Error::from_status(Status::NumberExpected));
+                0
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn opt_u8(&mut self, index: u32) -> Option<u8> {
+        self.opt_u32(index).map(|value| value as u8)
+    }
+
+    #[inline(never)]
+    fn opt_array(&mut self, index: u32) -> Option<Array<'env>> {
+        if self.err.is_some() {
+            return None;
+        }
+        self.capture(self.array.get::<Option<Array<'env>>>(index))?
+            .flatten()
+    }
+
+    #[inline(never)]
+    fn req_array(&mut self, index: u32) -> Option<Array<'env>> {
+        let value = self.opt_array(index);
+        if value.is_none() {
+            self.fail(Error::from_status(Status::ArrayExpected));
+        }
+        value
+    }
+
+    #[inline(never)]
+    fn req_enum_idx(&mut self, len: usize, index: u32) -> usize {
+        let idx = self.req_u32(index) as usize;
+        if idx < len {
+            idx
+        } else {
+            self.fail(Error::from_status(Status::InvalidArg));
+            0
+        }
+    }
+
+    #[inline(never)]
+    fn opt_enum_idx(&mut self, len: usize, index: u32) -> Option<usize> {
+        let code = self.opt_u32(index)? as usize;
+        if code < len {
+            Some(code)
+        } else {
+            self.fail(Error::from_status(Status::InvalidArg));
+            None
+        }
+    }
+
+    #[inline]
+    fn req_enum<T: Copy>(&mut self, all: &[T], index: u32) -> T {
+        all[self.req_enum_idx(all.len(), index)]
+    }
+
+    #[inline]
+    fn opt_enum<T: Copy>(&mut self, all: &[T], index: u32) -> Option<T> {
+        self.opt_enum_idx(all.len(), index).map(|idx| all[idx])
+    }
+
+    #[inline(never)]
+    fn check(self) -> Result<()> {
+        match self.err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+
+    #[inline]
+    fn finish<T>(self, value: T) -> Result<T> {
+        self.check()?;
+        Ok(value)
+    }
 }
 
 #[inline(never)]
 fn arg_req_bytes(args: &Array<'_>, index: u32) -> Result<Uint8Array> {
-    arg_opt_bytes(args, index)?.ok_or_else(|| Error::from_status(Status::ObjectExpected))
+    let mut r = Args::new(args);
+    let v = r.req_bytes(index);
+    r.check()?;
+    Ok(v.unwrap())
 }
 
 #[inline(never)]
 fn arg_req_str(args: &Array<'_>, index: u32) -> Result<String> {
-    let bytes = arg_req_bytes(args, index)?;
-    String::from_utf8(bytes.to_vec()).map_err(|_| Error::from_status(Status::StringExpected))
-}
-
-#[inline(never)]
-fn arg_opt_bool(args: &Array<'_>, index: u32) -> Result<Option<bool>> {
-    Ok(args.get::<Option<bool>>(index)?.flatten())
-}
-
-#[inline(never)]
-fn arg_req_bool(args: &Array<'_>, index: u32) -> Result<bool> {
-    arg_opt_bool(args, index)?.ok_or_else(|| Error::from_status(Status::BooleanExpected))
-}
-
-#[inline(never)]
-fn arg_opt_u32(args: &Array<'_>, index: u32) -> Result<Option<u32>> {
-    Ok(arg_opt_f64(args, index)?.map(|value| value as u32))
-}
-
-#[inline(never)]
-fn arg_req_u32(args: &Array<'_>, index: u32) -> Result<u32> {
-    arg_opt_u32(args, index)?.ok_or_else(|| Error::from_status(Status::NumberExpected))
-}
-
-#[inline(never)]
-fn arg_req_f64(args: &Array<'_>, index: u32) -> Result<f64> {
-    arg_opt_f64(args, index)?.ok_or_else(|| Error::from_status(Status::NumberExpected))
-}
-
-#[inline(never)]
-fn arg_opt_f64(args: &Array<'_>, index: u32) -> Result<Option<f64>> {
-    Ok(args.get::<Option<f64>>(index)?.flatten())
+    let mut r = Args::new(args);
+    let v = r.req_str(index);
+    r.finish(v)
 }
 
 #[inline(never)]
 fn arg_opt_array<'env>(args: &Array<'env>, index: u32) -> Result<Option<Array<'env>>> {
-    Ok(args.get::<Option<Array<'env>>>(index)?.flatten())
+    let mut r = Args::new(args);
+    let v = r.opt_array(index);
+    r.finish(v)
 }
 
 #[inline(never)]
 fn arg_req_array<'env>(args: &Array<'env>, index: u32) -> Result<Array<'env>> {
-    arg_opt_array(args, index)?.ok_or_else(|| Error::from_status(Status::ArrayExpected))
-}
-
-#[inline(never)]
-fn enum_index(len: usize, index: u32) -> Result<usize> {
-    let idx = index as usize;
-    if idx < len {
-        Ok(idx)
-    } else {
-        Err(Error::from_status(Status::InvalidArg))
-    }
-}
-
-fn enum_at<T: Copy>(all: &[T], index: u32) -> Result<T> {
-    Ok(all[enum_index(all.len(), index)?])
+    let mut r = Args::new(args);
+    let v = r.req_array(index);
+    r.check()?;
+    Ok(v.unwrap())
 }
 
 // ---------------------------------------------------------------------------
@@ -221,31 +482,35 @@ pub fn invoke<'env>(
         OP_ENCODE => {
             let image = RawImageHandle::new(&arg_req_array(&args, 0)?)?;
             let options = parse_encode_options(&arg_req_array(&args, 1)?)?;
-            dispatch_job(env, is_async, Ok(Job::Encode(EncodeJob { image, options })))
+            dispatch_job(
+                env,
+                is_async,
+                Ok(Job::Encode(Box::new(EncodeJob { image, options }))),
+            )
         }
         OP_COMPARE_IMAGES => {
             let job = CompareJob::new(&args)?;
-            dispatch_job(env, is_async, Ok(Job::Compare(job)))
+            dispatch_job(env, is_async, Ok(Job::Compare(Box::new(job))))
         }
         OP_SSIM => {
             let job = SsimJob::new(&args)?;
-            dispatch_job(env, is_async, Ok(Job::Ssim(job)))
+            dispatch_job(env, is_async, Ok(Job::Ssim(Box::new(job))))
         }
         OP_RESIZE => {
             let job = TransformJob::resize(&args)?;
-            dispatch_job(env, is_async, Ok(Job::Transform(job)))
+            dispatch_job(env, is_async, Ok(Job::Transform(Box::new(job))))
         }
         OP_CROP => {
             let job = TransformJob::crop(&args)?;
-            dispatch_job(env, is_async, Ok(Job::Transform(job)))
+            dispatch_job(env, is_async, Ok(Job::Transform(Box::new(job))))
         }
         OP_ALPHA_BOUNDS => {
             let job = AlphaBoundsJob::new(&args)?;
-            dispatch_job(env, is_async, Ok(Job::AlphaBounds(job)))
+            dispatch_job(env, is_async, Ok(Job::AlphaBounds(Box::new(job))))
         }
         OP_HASH_IMAGE => {
             let job = HashJob::new(&args);
-            dispatch_job(env, is_async, job.map(Job::Hash))
+            dispatch_job(env, is_async, job.map(|j| Job::Hash(Box::new(j))))
         }
         OP_HASH_DISTANCE => {
             let distance = sync_result(env, hash_distance(&args))?;
@@ -254,18 +519,18 @@ pub fn invoke<'env>(
         OP_PALETTE_CONSTANTS => palette_constants(env),
         OP_EXTRACT_PALETTE | OP_EXTRACT_SWATCHES => {
             let job = ExtractJob::new(&args, op == OP_EXTRACT_SWATCHES);
-            dispatch_job(env, is_async, job.map(Job::Extract))
+            dispatch_job(env, is_async, job.map(|j| Job::Extract(Box::new(j))))
         }
         OP_SELECT_SWATCHES => select_swatches(env, &args),
         OP_APPLY_PALETTE | OP_QUANTIZE => {
             let job = RemapJob::new(&args, op == OP_QUANTIZE);
-            dispatch_job(env, is_async, job.map(Job::Remap))
+            dispatch_job(env, is_async, job.map(|j| Job::Remap(Box::new(j))))
         }
         OP_NEAREST_COLOR => nearest_color(env, &args),
         OP_REMAP_PALETTE => remap_palette(env, &args),
         OP_ENCODE_INDEXED => {
             let job = EncodeIndexedJob::new(&args);
-            dispatch_job(env, is_async, job.map(Job::EncodeIndexed))
+            dispatch_job(env, is_async, job.map(|j| Job::EncodeIndexed(Box::new(j))))
         }
         _ => Err(Error::from_status(Status::InvalidArg)),
     }
@@ -381,11 +646,12 @@ fn parse_formats(formats: Option<Array<'_>>) -> Result<Option<Vec<ImageFormat>>>
         return Ok(None);
     };
     let len = formats.len();
+    let mut r = Args::new(&formats);
     let mut out = Vec::with_capacity(len as usize);
     for index in 0..len {
-        out.push(enum_at(ImageFormat::ALL, arg_req_u32(&formats, index)?)?);
+        out.push(r.req_enum(ImageFormat::ALL, index));
     }
-    Ok(Some(out))
+    r.finish(Some(out))
 }
 
 #[inline(never)]
@@ -401,22 +667,23 @@ fn parse_decode_options(options: Option<Array<'_>>) -> Result<anyfiles_image::De
     let Some(options) = options else {
         return Ok(core);
     };
-    core.formats = parse_formats(arg_opt_array(&options, 0)?)?;
-    core.max_pixels = arg_req_f64(&options, 1)? as u64;
-    core.orientation = enum_at(Orientation::ALL, arg_req_u32(&options, 2)?)?;
+    let mut r = Args::new(&options);
+    let formats = r.opt_array(0);
+    core.max_pixels = r.req_f64(1) as u64;
+    core.orientation = r.req_enum(Orientation::ALL, 2);
     let mut png = PngDecodeOptions::default();
-    png.check_crc = arg_req_bool(&options, 3)?;
+    png.check_crc = r.req_bool(3);
     core.png = png;
+    r.check()?;
+    core.formats = parse_formats(formats)?;
     Ok(core)
 }
 
 #[inline(never)]
 fn parse_color_array(color: &Array<'_>) -> Result<[u8; 3]> {
-    Ok([
-        arg_req_u32(color, 0)? as u8,
-        arg_req_u32(color, 1)? as u8,
-        arg_req_u32(color, 2)? as u8,
-    ])
+    let mut r = Args::new(color);
+    let rgb = [r.req_u32(0) as u8, r.req_u32(1) as u8, r.req_u32(2) as u8];
+    r.finish(rgb)
 }
 
 #[inline(never)]
@@ -429,28 +696,26 @@ fn parse_opt_color(args: &Array<'_>, index: u32) -> Result<Option<[u8; 3]>> {
 
 #[inline(never)]
 fn parse_encode_options(options: &Array<'_>) -> Result<anyfiles_image::EncodeOptions> {
-    match arg_req_u32(options, 0)? {
+    let mut r = Args::new(options);
+    match r.req_u32(0) {
         0 => {
             let mut png = PngEncodeOptions::default();
             // Not set: 'indexed' for an indexed image and for the output of
             // the palette functions, and 'rgba' otherwise.
-            png.color_type = arg_opt_u32(options, 1)?
-                .map(|code| enum_at(PngEncodeColorType::ALL, code))
-                .transpose()?;
-            png.compression = enum_at(PngCompression::ALL, arg_req_u32(options, 2)?)?;
-            png.filter = arg_opt_u32(options, 3)?
-                .map(|code| enum_at(PngFilter::ALL, code))
-                .transpose()?;
+            png.color_type = r.opt_enum(PngEncodeColorType::ALL, 1);
+            png.compression = r.req_enum(PngCompression::ALL, 2);
+            png.filter = r.opt_enum(PngFilter::ALL, 3);
+            r.check()?;
             png.background = parse_opt_color(options, 4)?;
             Ok(anyfiles_image::EncodeOptions::Png(png))
         }
         1 => {
             let mut jpeg = JpegEncodeOptions::default();
-            jpeg.quality = arg_req_u32(options, 1)? as u8;
-            jpeg.progressive = arg_req_bool(options, 2)?;
-            jpeg.chroma_subsampling =
-                enum_at(JpegChromaSubsampling::ALL, arg_req_u32(options, 3)?)?;
-            jpeg.color_type = enum_at(JpegEncodeColorType::ALL, arg_req_u32(options, 4)?)?;
+            jpeg.quality = r.req_u32(1) as u8;
+            jpeg.progressive = r.req_bool(2);
+            jpeg.chroma_subsampling = r.req_enum(JpegChromaSubsampling::ALL, 3);
+            jpeg.color_type = r.req_enum(JpegEncodeColorType::ALL, 4);
+            r.check()?;
             jpeg.background = parse_opt_color(options, 5)?;
             Ok(anyfiles_image::EncodeOptions::Jpeg(jpeg))
         }
@@ -508,10 +773,15 @@ struct RawImageHandle {
 impl RawImageHandle {
     #[inline(never)]
     fn new(input: &Array<'_>) -> Result<Self> {
+        let mut r = Args::new(input);
+        let width = r.req_u32(0);
+        let height = r.req_u32(1);
+        let data = r.req_bytes(2);
+        r.check()?;
         Ok(Self {
-            width: arg_req_u32(input, 0)?,
-            height: arg_req_u32(input, 1)?,
-            data: Bytes::Js(arg_req_bytes(input, 2)?),
+            width,
+            height,
+            data: Bytes::Js(data.unwrap()),
         })
     }
 
@@ -563,49 +833,33 @@ impl InputHandle {
 }
 
 #[inline(never)]
-fn js_buffer<'env>(env: &'env Env, data: &[u8]) -> Result<Unknown<'env>> {
-    BufferSlice::copy_from(env, data)?
-        .into_buffer(env)?
-        .into_unknown(env)
-}
-
-#[inline(never)]
 fn raw_image_to_js<'env>(
     env: &'env Env,
     image: &anyfiles_image::RawImage,
 ) -> Result<Unknown<'env>> {
-    js_array(
-        env,
-        &[
-            js_u32(env, image.width())?,
-            js_u32(env, image.height())?,
-            js_buffer(env, image.data())?,
-        ],
-    )
+    let mut out = JsArray::new(env, 3);
+    out.push_u32(image.width());
+    out.push_u32(image.height());
+    out.push_bytes(image.data());
+    out.finish()
 }
 
 #[inline(never)]
 fn rect_to_js<'env>(env: &'env Env, rect: anyfiles_image::Rect) -> Result<Unknown<'env>> {
-    js_array(
-        env,
-        &[
-            js_u32(env, rect.x)?,
-            js_u32(env, rect.y)?,
-            js_u32(env, rect.width)?,
-            js_u32(env, rect.height)?,
-        ],
-    )
+    let mut out = JsArray::new(env, 4);
+    out.push_u32(rect.x);
+    out.push_u32(rect.y);
+    out.push_u32(rect.width);
+    out.push_u32(rect.height);
+    out.finish()
 }
 
 #[inline(never)]
 fn detected_format_to_js<'env>(env: &'env Env, format: ImageFormat) -> Result<Unknown<'env>> {
-    js_array(
-        env,
-        &[
-            js_str(env, format.as_str())?,
-            js_str(env, format.mime_type())?,
-        ],
-    )
+    let mut out = JsArray::new(env, 2);
+    out.push_str(format.as_str());
+    out.push_str(format.mime_type());
+    out.finish()
 }
 
 #[inline(never)]
@@ -615,45 +869,34 @@ fn image_info_to_js<'env>(
 ) -> Result<Unknown<'env>> {
     let details = match info.details {
         FormatDetails::Png(png) => {
-            let gamma = match png.gamma {
-                Some(gamma) => js_f64(env, gamma)?,
-                None => null_value(env)?,
-            };
-            js_array(
-                env,
-                &[
-                    js_u32(env, 0)?,
-                    js_u32(env, u32::from(png.bit_depth))?,
-                    js_str(env, png.color_type.as_str())?,
-                    js_bool(env, png.interlaced)?,
-                    gamma,
-                ],
-            )?
+            let mut d = JsArray::new(env, 5);
+            d.push_u32(0);
+            d.push_u32(u32::from(png.bit_depth));
+            d.push_str(png.color_type.as_str());
+            d.push_bool(png.interlaced);
+            d.push_opt_f64(png.gamma);
+            d.finish()
         }
-        FormatDetails::Jpeg(jpeg) => js_array(
-            env,
-            &[
-                js_u32(env, 1)?,
-                js_bool(env, jpeg.progressive)?,
-                js_str(env, jpeg.color_space.as_str())?,
-            ],
-        )?,
-        _ => null_value(env)?,
+        FormatDetails::Jpeg(jpeg) => {
+            let mut d = JsArray::new(env, 3);
+            d.push_u32(1);
+            d.push_bool(jpeg.progressive);
+            d.push_str(jpeg.color_space.as_str());
+            d.finish()
+        }
+        _ => null_value(env),
     };
-    js_array(
-        env,
-        &[
-            js_str(env, info.format.as_str())?,
-            js_str(env, info.format.mime_type())?,
-            js_u32(env, info.width)?,
-            js_u32(env, info.height)?,
-            js_bool(env, info.has_alpha)?,
-            js_u32(env, info.frame_count)?,
-            js_u32(env, u32::from(info.orientation))?,
-            js_bool(env, info.has_icc_profile)?,
-            details,
-        ],
-    )
+    let mut out = JsArray::new(env, 9);
+    out.push_str(info.format.as_str());
+    out.push_str(info.format.mime_type());
+    out.push_u32(info.width);
+    out.push_u32(info.height);
+    out.push_bool(info.has_alpha);
+    out.push_u32(info.frame_count);
+    out.push_u32(u32::from(info.orientation));
+    out.push_bool(info.has_icc_profile);
+    out.push_result(details);
+    out.finish()
 }
 
 #[inline(never)]
@@ -661,11 +904,13 @@ fn decoded_image_to_js<'env>(
     env: &'env Env,
     decoded: anyfiles_image::DecodedImage,
 ) -> Result<Unknown<'env>> {
-    let width = js_u32(env, decoded.image.width())?;
-    let height = js_u32(env, decoded.image.height())?;
-    let data = js_buffer(env, decoded.image.data())?;
-    let info = image_info_to_js(env, decoded.info)?;
-    js_array(env, &[width, height, data, info])
+    let mut out = JsArray::new(env, 4);
+    out.push_u32(decoded.image.width());
+    out.push_u32(decoded.image.height());
+    out.push_bytes(decoded.image.data());
+    let info = image_info_to_js(env, decoded.info);
+    out.push_result(info);
+    out.finish()
 }
 
 #[inline(never)]
@@ -723,15 +968,15 @@ enum Job {
         path: String,
         options: anyfiles_image::DecodeOptions,
     },
-    Encode(EncodeJob),
-    Compare(CompareJob),
-    Ssim(SsimJob),
-    Transform(TransformJob),
-    AlphaBounds(AlphaBoundsJob),
-    Hash(HashJob),
-    EncodeIndexed(EncodeIndexedJob),
-    Extract(ExtractJob),
-    Remap(RemapJob),
+    Encode(Box<EncodeJob>),
+    Compare(Box<CompareJob>),
+    Ssim(Box<SsimJob>),
+    Transform(Box<TransformJob>),
+    AlphaBounds(Box<AlphaBoundsJob>),
+    Hash(Box<HashJob>),
+    EncodeIndexed(Box<EncodeIndexedJob>),
+    Extract(Box<ExtractJob>),
+    Remap(Box<RemapJob>),
 }
 
 enum JobOutput {
@@ -896,28 +1141,35 @@ struct ParsedCompareOptions {
 impl ParsedCompareOptions {
     #[inline(never)]
     fn from_args(args: &Array<'_>) -> Result<Self> {
+        let mut r = Args::new(args);
         let mut compare = anyfiles_image::compare::CompareOptions::default();
-        compare.algorithm = enum_at(Algorithm::ALL, arg_req_u32(args, 2)?)?;
-        compare.threshold = arg_req_f64(args, 3)?;
-        compare.include_aa = arg_req_bool(args, 4)?;
-        compare.alpha = arg_req_f64(args, 5)?;
-        compare.aa_color = parse_color_array(&arg_req_array(args, 6)?)?;
-        compare.diff_color = parse_color_array(&arg_req_array(args, 7)?)?;
+        compare.algorithm = r.req_enum(Algorithm::ALL, 2);
+        compare.threshold = r.req_f64(3);
+        compare.include_aa = r.req_bool(4);
+        compare.alpha = r.req_f64(5);
+        let aa_color = r.req_array(6);
+        let diff_color = r.req_array(7);
+        compare.diff_mask = r.req_bool(9);
+        compare.checkerboard = r.req_bool(10);
+        compare.window_size = r.opt_u32(11);
+        let ignore_mask = r.opt_bytes(12).map(Bytes::Js);
+        let decode_arr = r.opt_array(13);
+        let diff_raw = r.req_bool(14);
+        let diff_enc = if diff_raw { None } else { r.opt_array(15) };
+        let decoded = r.req_bool(16);
+        r.check()?;
+        compare.aa_color = parse_color_array(&aa_color.unwrap())?;
+        compare.diff_color = parse_color_array(&diff_color.unwrap())?;
         compare.diff_color_alt = parse_opt_color(args, 8)?;
-        compare.diff_mask = arg_req_bool(args, 9)?;
-        compare.checkerboard = arg_req_bool(args, 10)?;
-        compare.window_size = arg_opt_u32(args, 11)?;
-        let ignore_mask = arg_opt_bytes(args, 12)?.map(Bytes::Js);
-        let decode = parse_decode_options(arg_opt_array(args, 13)?)?;
-        let diff = if arg_req_bool(args, 14)? {
+        let decode = parse_decode_options(decode_arr)?;
+        let diff = if diff_raw {
             DiffOutput::Raw
         } else {
-            match arg_opt_array(args, 15)? {
+            match diff_enc {
                 None => DiffOutput::None,
                 Some(encode) => DiffOutput::Encoded(parse_encode_options(&encode)?),
             }
         };
-        let decoded = arg_req_bool(args, 16)?;
         Ok(Self {
             compare,
             ignore_mask,
@@ -945,45 +1197,24 @@ fn compare_result_to_js<'env>(
     output: anyfiles_image::compare::CompareImagesResult,
 ) -> Result<Unknown<'env>> {
     let result = output.result;
-    let window_diff = match result.window_diff_pixels {
-        Some(count) => js_f64(env, count as f64)?,
-        None => null_value(env)?,
-    };
-    let diff_bounds = match result.diff_bounds {
-        Some(rect) => rect_to_js(env, rect)?,
-        None => null_value(env)?,
-    };
-    let diff_image = match output.diff_image {
-        Some(image) => raw_image_to_js(env, &image)?,
-        None => null_value(env)?,
-    };
-    let diff_encoded = match output.diff_encoded {
-        Some(data) => js_buffer(env, &data)?,
-        None => null_value(env)?,
-    };
-    let decoded_a = match output.decoded_a {
-        Some(image) => raw_image_to_js(env, &image)?,
-        None => null_value(env)?,
-    };
-    let decoded_b = match output.decoded_b {
-        Some(image) => raw_image_to_js(env, &image)?,
-        None => null_value(env)?,
-    };
-    js_array(
-        env,
-        &[
-            js_u32(env, result.width)?,
-            js_u32(env, result.height)?,
-            js_f64(env, result.diff_pixels as f64)?,
-            js_f64(env, result.antialiased_pixels as f64)?,
-            window_diff,
-            diff_bounds,
-            diff_image,
-            diff_encoded,
-            decoded_a,
-            decoded_b,
-        ],
-    )
+    let mut out = JsArray::new(env, 10);
+    out.push_u32(result.width);
+    out.push_u32(result.height);
+    out.push_f64(result.diff_pixels as f64);
+    out.push_f64(result.antialiased_pixels as f64);
+    out.push_opt_f64(result.window_diff_pixels.map(|count| count as f64));
+    match result.diff_bounds {
+        Some(rect) => {
+            let v = rect_to_js(env, rect);
+            out.push_result(v);
+        }
+        None => out.push_null(),
+    }
+    out.push_opt_raw_image(output.diff_image.as_ref());
+    out.push_opt_bytes(output.diff_encoded.as_deref());
+    out.push_opt_raw_image(output.decoded_a.as_ref());
+    out.push_opt_raw_image(output.decoded_b.as_ref());
+    out.finish()
 }
 
 struct CompareJob {
@@ -1029,11 +1260,10 @@ fn ssim_result_to_js<'env>(
     env: &'env Env,
     result: anyfiles_image::ssim::SsimResult,
 ) -> Result<Unknown<'env>> {
-    let map = match result.map {
-        Some(image) => raw_image_to_js(env, &image)?,
-        None => null_value(env)?,
-    };
-    js_array(env, &[js_f64(env, result.ssim)?, map])
+    let mut out = JsArray::new(env, 2);
+    out.push_f64(result.ssim);
+    out.push_opt_raw_image(result.map.as_ref());
+    out.finish()
 }
 
 struct SsimJob {
@@ -1045,12 +1275,17 @@ struct SsimJob {
 impl SsimJob {
     #[inline(never)]
     fn new(args: &Array<'_>) -> Result<Self> {
+        let mut r = Args::new(args);
+        let a_arr = r.req_array(0);
+        let b_arr = r.req_array(1);
         let mut core = anyfiles_image::ssim::SsimOptions::default();
-        core.map = arg_req_bool(args, 2)?;
-        core.decode = parse_decode_options(arg_opt_array(args, 3)?)?;
+        core.map = r.req_bool(2);
+        let decode_arr = r.opt_array(3);
+        r.check()?;
+        core.decode = parse_decode_options(decode_arr)?;
         Ok(Self {
-            a: InputHandle::new(&arg_req_array(args, 0)?)?,
-            b: InputHandle::new(&arg_req_array(args, 1)?)?,
+            a: InputHandle::new(&a_arr.unwrap())?,
+            b: InputHandle::new(&b_arr.unwrap())?,
             options: core,
         })
     }
@@ -1084,30 +1319,39 @@ struct TransformJob {
 impl TransformJob {
     #[inline(never)]
     fn resize(args: &Array<'_>) -> Result<Self> {
-        let mut resize =
-            anyfiles_image::ResizeOptions::new(arg_opt_u32(args, 1)?, arg_opt_u32(args, 2)?);
-        resize.fit = enum_at(ResizeFit::ALL, arg_req_u32(args, 3)?)?;
-        resize.filter = enum_at(ResizeFilter::ALL, arg_req_u32(args, 4)?)?;
+        let mut r = Args::new(args);
+        let input_arr = r.req_array(0);
+        let mut resize = anyfiles_image::ResizeOptions::new(r.opt_u32(1), r.opt_u32(2));
+        resize.fit = r.req_enum(ResizeFit::ALL, 3);
+        resize.filter = r.req_enum(ResizeFilter::ALL, 4);
+        let decode_arr = r.opt_array(5);
+        let output_arr = r.opt_array(6);
+        r.check()?;
         Ok(Self {
-            input: InputHandle::new(&arg_req_array(args, 0)?)?,
-            decode: parse_decode_options(arg_opt_array(args, 5)?)?,
-            output: parse_output(arg_opt_array(args, 6)?)?,
+            input: InputHandle::new(&input_arr.unwrap())?,
+            decode: parse_decode_options(decode_arr)?,
+            output: parse_output(output_arr)?,
             transform: Transform::Resize(resize),
         })
     }
 
     #[inline(never)]
     fn crop(args: &Array<'_>) -> Result<Self> {
+        let mut r = Args::new(args);
+        let input_arr = r.req_array(0);
         let rect = anyfiles_image::Rect {
-            x: arg_req_u32(args, 1)?,
-            y: arg_req_u32(args, 2)?,
-            width: arg_req_u32(args, 3)?,
-            height: arg_req_u32(args, 4)?,
+            x: r.req_u32(1),
+            y: r.req_u32(2),
+            width: r.req_u32(3),
+            height: r.req_u32(4),
         };
+        let decode_arr = r.opt_array(5);
+        let output_arr = r.opt_array(6);
+        r.check()?;
         Ok(Self {
-            input: InputHandle::new(&arg_req_array(args, 0)?)?,
-            decode: parse_decode_options(arg_opt_array(args, 5)?)?,
-            output: parse_output(arg_opt_array(args, 6)?)?,
+            input: InputHandle::new(&input_arr.unwrap())?,
+            decode: parse_decode_options(decode_arr)?,
+            output: parse_output(output_arr)?,
             transform: Transform::Crop(rect),
         })
     }
@@ -1132,10 +1376,15 @@ struct AlphaBoundsJob {
 impl AlphaBoundsJob {
     #[inline(never)]
     fn new(args: &Array<'_>) -> Result<Self> {
+        let mut r = Args::new(args);
+        let input_arr = r.req_array(0);
+        let min_alpha = r.req_u32(1) as u8;
+        let decode_arr = r.opt_array(2);
+        r.check()?;
         Ok(Self {
-            input: InputHandle::new(&arg_req_array(args, 0)?)?,
-            min_alpha: arg_req_u32(args, 1)? as u8,
-            decode: parse_decode_options(arg_opt_array(args, 2)?)?,
+            input: InputHandle::new(&input_arr.unwrap())?,
+            min_alpha,
+            decode: parse_decode_options(decode_arr)?,
         })
     }
 
@@ -1164,16 +1413,16 @@ impl HashJob {
         let mut parsed = Vec::with_capacity(len as usize);
         for index in 0..len {
             let item = arg_req_array(&specs, index)?;
-            let algorithm = enum_at(HashAlgorithm::ALL, arg_req_u32(&item, 0)?)?;
+            let mut r = Args::new(&item);
+            let algorithm = r.req_enum(HashAlgorithm::ALL, 0);
             let mut spec = HashOptions::new(algorithm);
-            spec.hash_size = arg_opt_u32(&item, 1)?;
-            spec.high_freq_factor = arg_opt_u32(&item, 2)?;
-            spec.image_scale = arg_opt_u32(&item, 3)?;
-            spec.wavelet = arg_opt_u32(&item, 4)?
-                .map(|code| enum_at(Wavelet::ALL, code))
-                .transpose()?;
-            spec.remove_max_haar_ll = arg_opt_bool(&item, 5)?;
-            spec.bin_bits = arg_opt_u32(&item, 6)?;
+            spec.hash_size = r.opt_u32(1);
+            spec.high_freq_factor = r.opt_u32(2);
+            spec.image_scale = r.opt_u32(3);
+            spec.wavelet = r.opt_enum(Wavelet::ALL, 4);
+            spec.remove_max_haar_ll = r.opt_bool(5);
+            spec.bin_bits = r.opt_u32(6);
+            r.check()?;
             spec.check()?;
             parsed.push(spec);
         }
@@ -1196,24 +1445,21 @@ impl HashJob {
 
 #[inline(never)]
 fn hash_result_to_js<'env>(env: &'env Env, hashes: Vec<CoreImageHash>) -> Result<Unknown<'env>> {
-    let mut items = Vec::with_capacity(hashes.len());
+    let mut out = JsArray::new(env, hashes.len() as u32);
     for hash in hashes {
-        items.push(js_array(
-            env,
-            &[
-                js_str(
-                    env,
-                    hash.algorithm()
-                        .map(HashAlgorithm::as_str)
-                        .unwrap_or_default(),
-                )?,
-                js_u32(env, hash.rows())?,
-                js_u32(env, hash.columns())?,
-                js_str(env, hash.hex())?,
-            ],
-        )?);
+        let mut item = JsArray::new(env, 4);
+        item.push_str(
+            hash.algorithm()
+                .map(HashAlgorithm::as_str)
+                .unwrap_or_default(),
+        );
+        item.push_u32(hash.rows());
+        item.push_u32(hash.columns());
+        item.push_str(hash.hex());
+        let entry = item.finish();
+        out.push_result(entry);
     }
-    js_array(env, &items)
+    out.finish()
 }
 
 enum ParsedHashInput {
@@ -1223,15 +1469,16 @@ enum ParsedHashInput {
 
 #[inline(never)]
 fn parse_hash_input(input: &Array<'_>) -> BindingResult<ParsedHashInput> {
-    let hex = arg_req_str(input, 0)?;
+    let mut r = Args::new(input);
+    let hex = r.req_str(0);
     if input.len() == 1 {
+        r.check()?;
         return Ok(ParsedHashInput::Hex(hex));
     }
-    let rows = arg_req_u32(input, 1)?;
-    let columns = arg_req_u32(input, 2)?;
-    let algorithm = arg_opt_u32(input, 3)?
-        .map(|code| enum_at(HashAlgorithm::ALL, code))
-        .transpose()?;
+    let rows = r.req_u32(1);
+    let columns = r.req_u32(2);
+    let algorithm = r.opt_enum(HashAlgorithm::ALL, 3);
+    r.check()?;
     Ok(ParsedHashInput::Hash(CoreImageHash::from_hex(
         &hex,
         Some(rows),
@@ -1283,17 +1530,6 @@ const QUANTIZE_SORTS: &[pal::QuantizeSort] = &[
 ];
 const MAPPINGS: &[pal::Mapping] = &[pal::Mapping::Nearest, pal::Mapping::Algorithm];
 
-#[inline(never)]
-fn arg_opt_u8(args: &Array<'_>, index: u32) -> Result<Option<u8>> {
-    Ok(arg_opt_u32(args, index)?.map(|value| value as u8))
-}
-
-fn arg_opt_enum<T: Copy>(all: &[T], args: &Array<'_>, index: u32) -> Result<Option<T>> {
-    arg_opt_u32(args, index)?
-        .map(|code| enum_at(all, code))
-        .transpose()
-}
-
 /// Parses the colors of a palette: r, g, b, and a of each color. index.js
 /// checks the channels.
 #[inline(never)]
@@ -1309,30 +1545,31 @@ fn parse_colors(data: &[u8]) -> Vec<pal::Color> {
 /// Parses `[code, ...options]` of the algorithm.
 #[inline(never)]
 fn parse_algorithm(input: &Array<'_>) -> Result<pal::PaletteAlgorithm> {
-    Ok(match arg_req_u32(input, 0)? {
+    let mut r = Args::new(input);
+    let alg = match r.req_u32(0) {
         0 => pal::PaletteAlgorithm::Wu {
-            bits: arg_req_u32(input, 1)? as u8,
+            bits: r.req_u32(1) as u8,
         },
         1 => pal::PaletteAlgorithm::Mmcq {
-            variant: enum_at(pal::MmcqVariant::ALL, arg_req_u32(input, 1)?)?,
-            color_space: enum_at(MMCQ_COLOR_SPACES, arg_req_u32(input, 2)?)?,
+            variant: r.req_enum(pal::MmcqVariant::ALL, 1),
+            color_space: r.req_enum(MMCQ_COLOR_SPACES, 2),
         },
         2 => pal::PaletteAlgorithm::NeuQuant,
         3 => pal::PaletteAlgorithm::NeuQuantFloat,
         4 => pal::PaletteAlgorithm::RgbQuant {
-            histogram: enum_at(RGBQUANT_HISTOGRAMS, arg_req_u32(input, 1)?)?,
+            histogram: r.req_enum(RGBQUANT_HISTOGRAMS, 1),
         },
         5 => {
             let mut options = pal::PnnOptions::default();
-            if let Some(bins) = arg_opt_enum(PNN_BINS, input, 1)? {
+            if let Some(bins) = r.opt_enum(PNN_BINS, 1) {
                 options.bins = bins;
             }
-            if let Some(sqrt) = arg_opt_bool(input, 2)? {
+            if let Some(sqrt) = r.opt_bool(2) {
                 options.sqrt = sqrt;
             }
-            options.one_bit_alpha = arg_opt_u8(input, 3)?;
-            options.clear_alpha_threshold = arg_req_u32(input, 4)? as u8;
-            options.clear_alpha_color = arg_req_u32(input, 5)? as u8;
+            options.one_bit_alpha = r.opt_u8(3);
+            options.clear_alpha_threshold = r.req_u32(4) as u8;
+            options.clear_alpha_color = r.req_u32(5) as u8;
             pal::PaletteAlgorithm::Pnn(options)
         }
         6 => pal::PaletteAlgorithm::MedianCut,
@@ -1341,10 +1578,11 @@ fn parse_algorithm(input: &Array<'_>) -> Result<pal::PaletteAlgorithm> {
         9 => pal::PaletteAlgorithm::Exact,
         10 => pal::PaletteAlgorithm::Colorgram,
         11 => pal::PaletteAlgorithm::Extcolors {
-            tolerance: arg_req_f64(input, 1)?,
+            tolerance: r.req_f64(1),
         },
         _ => return Err(Error::from_status(Status::InvalidArg)),
-    })
+    };
+    r.finish(alg)
 }
 
 /// Parses `[kernel, strength, serpentine, minDistance, gimpError,
@@ -1354,27 +1592,28 @@ fn parse_dither(args: &Array<'_>, index: u32) -> Result<Option<pal::DitherOption
     let Some(input) = arg_opt_array(args, index)? else {
         return Ok(None);
     };
-    let kernel = enum_at(pal::DitherKernel::ALL, arg_req_u32(&input, 0)?)?;
+    let mut r = Args::new(&input);
+    let kernel = r.req_enum(pal::DitherKernel::ALL, 0);
     let mut options = pal::DitherOptions::kernel(kernel);
-    if let Some(strength) = arg_opt_f64(&input, 1)? {
+    if let Some(strength) = r.opt_f64(1) {
         options.strength = strength;
     }
-    if let Some(serpentine) = arg_opt_bool(&input, 2)? {
+    if let Some(serpentine) = r.opt_bool(2) {
         options.serpentine = serpentine;
     }
-    if let Some(min_distance) = arg_opt_f64(&input, 3)? {
+    if let Some(min_distance) = r.opt_f64(3) {
         options.min_distance = min_distance;
     }
-    if let Some(gimp_error) = arg_opt_bool(&input, 4)? {
+    if let Some(gimp_error) = r.opt_bool(4) {
         options.gimp_error = gimp_error;
     }
-    if let Some(queue_size) = arg_opt_u32(&input, 5)? {
+    if let Some(queue_size) = r.opt_u32(5) {
         options.queue_size = queue_size;
     }
-    if let Some(propagation) = arg_opt_f64(&input, 6)? {
+    if let Some(propagation) = r.opt_f64(6) {
         options.propagation = propagation;
     }
-    Ok(Some(options))
+    r.finish(Some(options))
 }
 
 /// Parses `[rgb, alpha, oneBitAlpha]`.
@@ -1383,11 +1622,13 @@ fn parse_posterize(args: &Array<'_>, index: u32) -> Result<Option<pal::Posterize
     let Some(input) = arg_opt_array(args, index)? else {
         return Ok(None);
     };
-    Ok(Some(pal::Posterize {
-        rgb: arg_req_u32(&input, 0)? as u8,
-        alpha: arg_req_u32(&input, 1)? as u8,
-        one_bit_alpha: arg_opt_u8(&input, 2)?,
-    }))
+    let mut r = Args::new(&input);
+    let posterize = pal::Posterize {
+        rgb: r.req_u32(0) as u8,
+        alpha: r.req_u32(1) as u8,
+        one_bit_alpha: r.opt_u8(2),
+    };
+    r.finish(Some(posterize))
 }
 
 /// Parses `[kind, x, y, width, height]`: kind 0 is a rectangle in pixels,
@@ -1397,30 +1638,36 @@ fn parse_region(args: &Array<'_>, index: u32) -> Result<Option<pal::Region>> {
     let Some(input) = arg_opt_array(args, index)? else {
         return Ok(None);
     };
-    Ok(Some(if arg_req_u32(&input, 0)? == 0 {
+    let mut r = Args::new(&input);
+    let region = if r.req_u32(0) == 0 {
         pal::Region::Pixels(anyfiles_image::Rect {
-            x: arg_req_u32(&input, 1)?,
-            y: arg_req_u32(&input, 2)?,
-            width: arg_req_u32(&input, 3)?,
-            height: arg_req_u32(&input, 4)?,
+            x: r.req_u32(1),
+            y: r.req_u32(2),
+            width: r.req_u32(3),
+            height: r.req_u32(4),
         })
     } else {
         pal::Region::Fraction(pal::FractionRect {
-            x: arg_req_f64(&input, 1)?,
-            y: arg_req_f64(&input, 2)?,
-            width: arg_req_f64(&input, 3)?,
-            height: arg_req_f64(&input, 4)?,
+            x: r.req_f64(1),
+            y: r.req_f64(2),
+            width: r.req_f64(3),
+            height: r.req_f64(4),
         })
-    }))
+    };
+    r.finish(Some(region))
 }
 
 /// Parses the decode options at `index` and the orientation at `index + 1`,
 /// which is null when the caller did not set it.
 #[inline(never)]
 fn parse_palette_decode(args: &Array<'_>, index: u32) -> Result<pal::PaletteDecode> {
+    let mut r = Args::new(args);
+    let decode_arr = r.opt_array(index);
+    let orientation = r.opt_enum(Orientation::ALL, index + 1);
+    r.check()?;
     Ok(pal::PaletteDecode {
-        options: parse_decode_options(arg_opt_array(args, index)?)?,
-        orientation: arg_opt_enum(Orientation::ALL, args, index + 1)?,
+        options: parse_decode_options(decode_arr)?,
+        orientation,
     })
 }
 
@@ -1428,10 +1675,18 @@ fn parse_palette_decode(args: &Array<'_>, index: u32) -> Result<pal::PaletteDeco
 /// the encode options at `index + 1`.
 #[inline(never)]
 fn parse_palette_output(args: &Array<'_>, index: u32) -> Result<pal::PaletteOutput> {
-    Ok(match arg_req_u32(args, index)? {
+    let mut r = Args::new(args);
+    let kind = r.req_u32(index);
+    let enc_arr = if kind > 1 {
+        r.req_array(index + 1)
+    } else {
+        None
+    };
+    r.check()?;
+    Ok(match kind {
         0 => pal::PaletteOutput::Indexed,
         1 => pal::PaletteOutput::Raw,
-        _ => pal::PaletteOutput::Encoded(parse_encode_options(&arg_req_array(args, index + 1)?)?),
+        _ => pal::PaletteOutput::Encoded(parse_encode_options(&enc_arr.unwrap())?),
     })
 }
 
@@ -1440,34 +1695,54 @@ fn parse_palette_output(args: &Array<'_>, index: u32) -> Result<pal::PaletteOutp
 /// in index.js for the layout.
 #[inline(never)]
 fn parse_palette_options(input: &Array<'_>) -> Result<pal::PaletteOptions> {
-    let algorithm = match arg_opt_array(input, 2)? {
+    let mut r = Args::new(input);
+    let preset = r.opt_enum(pal::Preset::ALL, 0);
+    let colors = r.opt_u32(1);
+    let alg_arr = r.opt_array(2);
+    let alpha = r.opt_bool(3);
+    let distance = r.opt_enum(pal::ColorDistance::ALL, 4);
+    let fixed_bytes = r.opt_bytes(5);
+    let kmeans = r.opt_u32(6);
+    let sort = r.opt_enum(PALETTE_SORTS, 7);
+    let fallback = r.opt_enum(FALLBACKS, 8);
+    let downscale = r.opt_f64(12);
+    let max_dimension = r.opt_u32(13);
+    let clear_transparent = r.opt_bool(15);
+    let step = r.opt_u32(16);
+    let min_alpha = r.opt_u32(17).map(|value| value as u16);
+    let white_threshold = r.opt_u8(18);
+    let black_threshold = r.opt_u8(19);
+    let min_saturation = r.opt_f64(20);
+    r.check()?;
+    let algorithm = match alg_arr {
         Some(algorithm) => Some(parse_algorithm(&algorithm)?),
         None => None,
     };
+    let fixed_colors = fixed_bytes
+        .map(|data| parse_colors(&data))
+        .unwrap_or_default();
     Ok(pal::PaletteOptions {
-        preset: arg_opt_enum(pal::Preset::ALL, input, 0)?,
-        colors: arg_opt_u32(input, 1)?,
+        preset,
+        colors,
         algorithm,
-        alpha: arg_opt_bool(input, 3)?,
-        distance: arg_opt_enum(pal::ColorDistance::ALL, input, 4)?,
-        fixed_colors: arg_opt_bytes(input, 5)?
-            .map(|data| parse_colors(&data))
-            .unwrap_or_default(),
-        kmeans: arg_opt_u32(input, 6)?,
-        sort: arg_opt_enum(PALETTE_SORTS, input, 7)?,
-        fallback: arg_opt_enum(FALLBACKS, input, 8)?,
+        alpha,
+        distance,
+        fixed_colors,
+        kmeans,
+        sort,
+        fallback,
         decode: parse_palette_decode(input, 9)?,
         sample: pal::SampleSettings {
             region: parse_region(input, 11)?,
-            downscale: arg_opt_f64(input, 12)?,
-            max_dimension: arg_opt_u32(input, 13)?,
+            downscale,
+            max_dimension,
             posterize: parse_posterize(input, 14)?,
-            clear_transparent: arg_opt_bool(input, 15)?,
-            step: arg_opt_u32(input, 16)?,
-            min_alpha: arg_opt_u32(input, 17)?.map(|value| value as u16),
-            white_threshold: arg_opt_u8(input, 18)?,
-            black_threshold: arg_opt_u8(input, 19)?,
-            min_saturation: arg_opt_f64(input, 20)?,
+            clear_transparent,
+            step,
+            min_alpha,
+            white_threshold,
+            black_threshold,
+            min_saturation,
         },
     })
 }
@@ -1477,11 +1752,16 @@ fn parse_palette_options(input: &Array<'_>) -> Result<pal::PaletteOptions> {
 /// null.
 #[inline(never)]
 fn parse_generator(input: &Array<'_>) -> Result<pal::SwatchGenerator> {
-    if arg_req_u32(input, 0)? != 0 {
+    let mut r = Args::new(input);
+    let kind = r.req_u32(0);
+    let values = if kind == 0 { r.opt_array(1) } else { None };
+    r.check()?;
+    if kind != 0 {
         return Ok(pal::SwatchGenerator::Colorthief3);
     }
     let mut core = pal::SwatchTargets::default();
-    if let Some(values) = arg_opt_array(input, 1)? {
+    if let Some(values) = values {
+        let mut vr = Args::new(&values);
         let targets = [
             &mut core.target_dark_luma,
             &mut core.max_dark_luma,
@@ -1499,10 +1779,11 @@ fn parse_generator(input: &Array<'_>) -> Result<pal::SwatchGenerator> {
             &mut core.weight_population,
         ];
         for (index, target) in targets.into_iter().enumerate() {
-            if let Some(value) = arg_opt_f64(&values, index as u32)? {
+            if let Some(value) = vr.opt_f64(index as u32) {
                 *target = value;
             }
         }
+        vr.check()?;
     }
     Ok(pal::SwatchGenerator::NodeVibrant(core))
 }
@@ -1518,8 +1799,11 @@ struct PaletteInputHandle {
 impl PaletteInputHandle {
     #[inline(never)]
     fn new(input: &Array<'_>) -> Result<Self> {
+        let mut r = Args::new(input);
+        let png_color_type = r.opt_enum(PNG_FILE_COLOR_TYPES, 3);
+        r.check()?;
         Ok(Self {
-            png_color_type: arg_opt_enum(PNG_FILE_COLOR_TYPES, input, 3)?,
+            png_color_type,
             input: InputHandle::new(input)?,
         })
     }
@@ -1557,26 +1841,28 @@ impl ExtractJob {
     /// `extractSwatches` has the generator.
     #[inline(never)]
     fn new(args: &Array<'_>, swatches: bool) -> BindingResult<Self> {
-        let palette = parse_palette_options(&arg_req_array(args, 2)?)?;
+        let mut r = Args::new(args);
+        let inputs = r.req_array(0);
+        let list = r.req_bool(1);
+        let palette_arr = r.req_array(2);
+        let gen_arr = if swatches { r.req_array(3) } else { None };
+        r.check()?;
+        let palette = parse_palette_options(&palette_arr.unwrap())?;
         let kind = if swatches {
             ExtractKind::Swatches(pal::SwatchOptions {
                 palette,
-                generator: parse_generator(&arg_req_array(args, 3)?)?,
+                generator: parse_generator(&gen_arr.unwrap())?,
             })
         } else {
             ExtractKind::Palette(palette)
         };
-        let inputs = arg_req_array(args, 0)?;
+        let inputs = inputs.unwrap();
         let len = inputs.len();
         let mut images = Vec::with_capacity(len as usize);
         for index in 0..len {
             images.push(PaletteInputHandle::new(&arg_req_array(&inputs, index)?)?);
         }
-        Ok(Self {
-            images,
-            list: arg_req_bool(args, 1)?,
-            kind,
-        })
+        Ok(Self { images, list, kind })
     }
 
     fn make_owned(&mut self) {
@@ -1630,29 +1916,43 @@ impl RemapJob {
     fn new(args: &Array<'_>, quantize: bool) -> BindingResult<Self> {
         let options = arg_req_array(args, 2)?;
         let kind = if quantize {
-            let quality = match arg_opt_array(&options, 3)? {
-                Some(quality) => Some(pal::QualityOptions {
-                    min: arg_req_f64(&quality, 0)?,
-                    target: arg_req_f64(&quality, 1)?,
-                }),
+            let mut r = Args::new(&options);
+            let sort = r.opt_enum(QUANTIZE_SORTS, 0);
+            let mapping = r.opt_enum(MAPPINGS, 2);
+            let quality_arr = r.opt_array(3);
+            r.check()?;
+            let quality = match quality_arr {
+                Some(quality) => {
+                    let mut qr = Args::new(&quality);
+                    let q = pal::QualityOptions {
+                        min: qr.req_f64(0),
+                        target: qr.req_f64(1),
+                    };
+                    qr.finish(Some(q))?
+                }
                 None => None,
             };
             RemapKind::Quantize(pal::QuantizeOptions {
                 palette: parse_palette_options(&arg_req_array(args, 1)?)?,
-                sort: arg_opt_enum(QUANTIZE_SORTS, &options, 0)?,
+                sort,
                 dither: parse_dither(&options, 1)?,
-                mapping: arg_opt_enum(MAPPINGS, &options, 2)?,
+                mapping,
                 quality,
                 output: parse_palette_output(&options, 4)?,
             })
         } else {
+            let mut r = Args::new(&options);
+            let preset = r.opt_enum(pal::Preset::ALL, 0);
+            let distance = r.opt_enum(pal::ColorDistance::ALL, 2);
+            let clear_transparent = r.opt_bool(3);
+            r.check()?;
             RemapKind::Apply {
                 palette: parse_colors(&arg_req_bytes(args, 1)?),
                 options: pal::ApplyPaletteOptions {
-                    preset: arg_opt_enum(pal::Preset::ALL, &options, 0)?,
+                    preset,
                     dither: parse_dither(&options, 1)?,
-                    distance: arg_opt_enum(pal::ColorDistance::ALL, &options, 2)?,
-                    clear_transparent: arg_opt_bool(&options, 3)?,
+                    distance,
+                    clear_transparent,
                     posterize: parse_posterize(&options, 4)?,
                     decode: parse_palette_decode(&options, 5)?,
                     output: parse_palette_output(&options, 7)?,
@@ -1679,11 +1979,17 @@ impl RemapJob {
 /// has r, g, b, and a of each color.
 #[inline(never)]
 fn parse_indexed_image(input: &Array<'_>) -> BindingResult<pal::IndexedImage> {
+    let mut r = Args::new(input);
+    let width = r.req_u32(0);
+    let height = r.req_u32(1);
+    let palette = r.req_bytes(2);
+    let data = r.req_bytes(3);
+    r.check()?;
     Ok(pal::IndexedImage::new(
-        arg_req_u32(input, 0)?,
-        arg_req_u32(input, 1)?,
-        parse_colors(&arg_req_bytes(input, 2)?),
-        arg_req_bytes(input, 3)?.to_vec(),
+        width,
+        height,
+        parse_colors(&palette.unwrap()),
+        data.unwrap().to_vec(),
     )?)
 }
 
@@ -1719,13 +2025,10 @@ fn palette_constants(env: &Env) -> Result<Unknown<'_>> {
         }
         roles.push_str(role.as_str());
     }
-    js_array(
-        env,
-        &[
-            js_buffer(env, pal::WEB_PALETTE.as_flattened())?,
-            js_str(env, &roles)?,
-        ],
-    )
+    let mut out = JsArray::new(env, 2);
+    out.push_bytes(pal::WEB_PALETTE.as_flattened());
+    out.push_str(&roles);
+    out.finish()
 }
 
 /// Returns h, s, l, population, and proportion of each color, as
@@ -1754,33 +2057,23 @@ fn palette_colors_to_js<'env>(
     for color in colors {
         rgba.extend_from_slice(&color.color.to_rgba());
     }
-    js_array(
-        env,
-        &[
-            js_buffer(env, &rgba)?,
-            js_buffer(env, &palette_values(colors))?,
-        ],
-    )
+    let mut out = JsArray::new(env, 2);
+    out.push_bytes(&rgba);
+    out.push_bytes(&palette_values(colors));
+    out.finish()
 }
 
 /// Returns `[width, height, data, paletteData, values, quality]`.
 #[inline(never)]
 fn indexed_image_to_js<'env>(env: &'env Env, image: &pal::IndexedImage) -> Result<Unknown<'env>> {
-    let quality = match image.quality() {
-        Some(quality) => js_f64(env, quality)?,
-        None => null_value(env)?,
-    };
-    js_array(
-        env,
-        &[
-            js_u32(env, image.width())?,
-            js_u32(env, image.height())?,
-            js_buffer(env, image.data())?,
-            js_buffer(env, &image.palette_data())?,
-            js_buffer(env, &palette_values(image.palette()))?,
-            quality,
-        ],
-    )
+    let mut out = JsArray::new(env, 6);
+    out.push_u32(image.width());
+    out.push_u32(image.height());
+    out.push_bytes(image.data());
+    out.push_bytes(&image.palette_data());
+    out.push_bytes(&palette_values(image.palette()));
+    out.push_opt_f64(image.quality());
+    out.finish()
 }
 
 /// Returns an indexed image (an array of 6 items), a raw image (an array of
@@ -1800,32 +2093,30 @@ fn palette_result_to_js(env: &Env, result: pal::PaletteResult) -> Result<Unknown
 /// bodyTextColor, derived]`.
 #[inline(never)]
 fn swatches_to_js<'env>(env: &'env Env, swatches: &pal::Swatches) -> Result<Unknown<'env>> {
-    let mut items = Vec::with_capacity(swatches.len());
+    let mut out = JsArray::new(env, swatches.len() as u32);
     for swatch in swatches {
-        items.push(match swatch {
+        match swatch {
             Some(swatch) => {
                 let [h, s, l] = swatch.hsl;
-                js_array(
-                    env,
-                    &[
-                        js_u32(env, u32::from(swatch.r))?,
-                        js_u32(env, u32::from(swatch.g))?,
-                        js_u32(env, u32::from(swatch.b))?,
-                        js_f64(env, h)?,
-                        js_f64(env, s)?,
-                        js_f64(env, l)?,
-                        js_f64(env, swatch.population)?,
-                        js_f64(env, swatch.proportion)?,
-                        js_str(env, swatch.title_text_color)?,
-                        js_str(env, swatch.body_text_color)?,
-                        js_bool(env, swatch.derived)?,
-                    ],
-                )?
+                let mut item = JsArray::new(env, 11);
+                item.push_u32(u32::from(swatch.r));
+                item.push_u32(u32::from(swatch.g));
+                item.push_u32(u32::from(swatch.b));
+                item.push_f64(h);
+                item.push_f64(s);
+                item.push_f64(l);
+                item.push_f64(swatch.population);
+                item.push_f64(swatch.proportion);
+                item.push_str(swatch.title_text_color);
+                item.push_str(swatch.body_text_color);
+                item.push_bool(swatch.derived);
+                let entry = item.finish();
+                out.push_result(entry);
             }
-            None => null_value(env)?,
-        });
+            None => out.push_null(),
+        }
     }
-    js_array(env, &items)
+    out.finish()
 }
 
 /// `selectSwatchesSync`: takes `[sources, generator]`. `sources` has r, g,
@@ -1857,20 +2148,21 @@ fn select_swatches<'env>(env: &'env Env, args: &Array<'_>) -> Result<Unknown<'en
 /// color.
 #[inline(never)]
 fn nearest_color<'env>(env: &'env Env, args: &Array<'_>) -> Result<Unknown<'env>> {
-    let palette = parse_colors(&arg_req_bytes(args, 0)?);
-    let color = parse_colors(&arg_req_bytes(args, 1)?);
-    let distance = enum_at(pal::ColorDistance::ALL, arg_req_u32(args, 2)?)?;
+    let mut r = Args::new(args);
+    let palette_bytes = r.req_bytes(0);
+    let color_bytes = r.req_bytes(1);
+    let distance = r.req_enum(pal::ColorDistance::ALL, 2);
+    r.check()?;
+    let palette = parse_colors(&palette_bytes.unwrap());
+    let color = parse_colors(&color_bytes.unwrap());
     let Some(&color) = color.first() else {
         return Err(Error::from_status(Status::InvalidArg));
     };
     let (index, distance) = pal::nearest_color(&palette, color, distance);
-    js_array(
-        env,
-        &[
-            js_u32(env, u32::try_from(index).unwrap_or(u32::MAX))?,
-            js_f64(env, distance)?,
-        ],
-    )
+    let mut out = JsArray::new(env, 2);
+    out.push_u32(u32::try_from(index).unwrap_or(u32::MAX));
+    out.push_f64(distance);
+    out.finish()
 }
 
 /// `remapPaletteSync`: takes `[image, order]`. `order` has native-endian
