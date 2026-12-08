@@ -1513,10 +1513,7 @@ fn search_palette(
     let mut low = 2u32.max(fixed + 1).min(options.colors);
     let mut high = options.colors;
     let mut best = full;
-    for _ in 0..8 {
-        if low >= high {
-            break;
-        }
+    while low < high {
         let middle = low + (high - low) / 2;
         let candidate = build_palette(
             &Resolved {
@@ -1738,6 +1735,41 @@ mod tests {
         options.palette.colors = Some(2);
         let error = quantize(input(&image), &options).unwrap_err();
         assert_eq!(error.code(), "ERR_IMAGE_QUALITY");
+    }
+
+    #[test]
+    fn searches_below_a_large_palette_cap() {
+        let data = (0..32)
+            .flat_map(|y| (0..32).flat_map(move |x| [8 * x, 8 * y, 8 * (x ^ y), 255]))
+            .collect();
+        let image = RawImage::new(32, 32, PixelFormat::Rgba8, data).unwrap();
+        let options = QuantizeOptions {
+            palette: PaletteOptions {
+                colors: Some(65_536),
+                algorithm: Some(PaletteAlgorithm::Wu { bits: 5 }),
+                ..PaletteOptions::default()
+            },
+            quality: Some(QualityOptions {
+                min: 35.0,
+                target: 40.0,
+            }),
+            output: PaletteOutput::Raw,
+            ..QuantizeOptions::default()
+        };
+        let PaletteResult::Raw(result) = quantize(input(&image), &options).unwrap() else {
+            panic!("expected raw output");
+        };
+        let colors: std::collections::HashSet<_> =
+            result.data().as_chunks::<4>().0.iter().collect();
+        assert!(colors.len() <= 221, "{}", colors.len());
+        let mse: f64 = result
+            .data()
+            .iter()
+            .zip(image.data())
+            .map(|(&a, &b)| (f64::from(a) - f64::from(b)).powi(2))
+            .sum::<f64>()
+            / (6.0 * 32.0 * 32.0);
+        assert!(mse <= mse_from_quality(40.0) * 2.0 / 3.0, "{mse}");
     }
 
     #[test]
