@@ -69,6 +69,8 @@ pub(crate) struct VideoState {
     pub(crate) vvc: Option<Box<vvc::Context>>,
     /// The state of the MPEG-1/2 video parser.
     pub(crate) mpeg12: mpeg12::Mpeg12State,
+    /// The state of the MPEG-4 Part 2 parser.
+    pub(crate) mpeg4: mpeg4::Mpeg4State,
 }
 
 /// Calls the function `$f` of the module of the codec of `$stream`, or
