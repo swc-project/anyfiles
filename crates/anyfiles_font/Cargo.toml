@@ -12,7 +12,6 @@ version = "0.2.4"
 anyfiles = { workspace = true }
 brotli = { workspace = true }
 fontoxide-ttlib = { workspace = true }
-wuff = { workspace = true }
 
 [dev-dependencies]
 font-test-data = { workspace = true }

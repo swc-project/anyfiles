@@ -3,6 +3,7 @@
 #![deny(unsafe_code)]
 
 mod collection;
+mod woff2;
 
 use std::{
     collections::BTreeSet,
@@ -15,8 +16,8 @@ use std::{
 
 use anyfiles::font::{FontFormat, detect};
 use fontoxide_ttlib::{
-    Flavor, Font, ReadOptions, Tag, WriteOptions,
-    sfnt::{WoffLimits, read_ttc_header},
+    Flavor, Font, ReadOptions, Tag,
+    sfnt::{SfntWriter, WoffLimits, read_ttc_header},
     tables::Name,
 };
 
@@ -58,6 +59,11 @@ impl std::error::Error for Error {}
 
 impl From<fontoxide_ttlib::Error> for Error {
     fn from(error: fontoxide_ttlib::Error) -> Self {
+        if let fontoxide_ttlib::Error::TtLib(ref message) = error
+            && message.contains("exceeds maximum allowed size")
+        {
+            return Self::Limit;
+        }
         Self::Parse(error.to_string())
     }
 }
@@ -146,14 +152,20 @@ impl FontFile {
         let wrapped_collection =
             (format == FontFormat::Woff2 && data.get(4..8) == Some(b"ttcf")).then(|| data.clone());
         let data = if wrapped_collection.is_some() {
-            wuff::decompress_woff2(&data)
-                .map_err(|e| Error::Parse(e.to_string()))?
-                .into()
+            woff2::decode_collection(&data)?.into()
         } else {
+            if format == FontFormat::Woff2 {
+                woff2::preflight(&data)?;
+            }
             data
         };
         let count = if data.starts_with(b"ttcf") {
-            read_ttc_header(&data)?.offset_table.len()
+            let header = read_ttc_header(&data)?;
+            header
+                .offset_table2
+                .as_ref()
+                .unwrap_or(&header.offset_table)
+                .len()
         } else {
             1
         };
@@ -282,14 +294,50 @@ fn write_font(font: &mut Font, format: OutputFormat) -> Result<Vec<u8>> {
     if let Some(data) = font.flavor_data.as_mut() {
         data.flavor = font.flavor;
     }
-    let bytes = font.write(&WriteOptions {
-        woff2_quality: 8,
-        ..WriteOptions::default()
-    })?;
+    let tags = font.tags();
+    let mut writer = SfntWriter::new(
+        tags.len(),
+        font.sfnt_version,
+        font.flavor,
+        font.flavor_data.clone(),
+    );
+    writer.set_woff2_compression(8, None);
+    let mut written = BTreeSet::new();
+    let mut size = 12 + tags.len() * 16;
+    for tag in tags {
+        append_table(font, &mut writer, &mut written, &mut size, tag)?;
+    }
+    let bytes = writer.close()?;
     if bytes.len() > MAX_OUTPUT {
         return Err(Error::Limit);
     }
     Ok(bytes)
+}
+
+// Compiling outlines can update loca and head. Compile each table after its
+// dependencies and account for its actual length before appending it.
+fn append_table(
+    font: &mut Font,
+    writer: &mut SfntWriter,
+    written: &mut BTreeSet<Tag>,
+    size: &mut usize,
+    tag: Tag,
+) -> Result<()> {
+    if !written.insert(tag) {
+        return Ok(());
+    }
+    for &dependency in fontoxide_ttlib::table::dependencies(tag) {
+        if font.contains(dependency) {
+            append_table(font, writer, written, size, dependency)?;
+        }
+    }
+    let data = font.table_data(tag)?;
+    *size = size
+        .checked_add(data.len().next_multiple_of(4))
+        .filter(|&n| n <= MAX_OUTPUT)
+        .ok_or(Error::Limit)?;
+    writer.add(tag, &data)?;
+    Ok(())
 }
 
 #[cfg(test)]
