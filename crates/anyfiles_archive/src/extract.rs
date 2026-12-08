@@ -140,6 +140,21 @@ fn check_existing(parent: &Path, name: &str) -> Result<Option<fs::Metadata>> {
     Err(unsafe_path())
 }
 
+// Use a no-replace rename where the host has one. WASI preview 1 exposes
+// atomic link creation but has no no-replace rename primitive.
+fn publish_new(stage: &Path, destination: &Path) -> io::Result<()> {
+    #[cfg(not(target_os = "wasi"))]
+    {
+        tempfile::TempPath::try_from_path(stage)?
+            .persist_noclobber(destination)
+            .map_err(|error| error.error)
+    }
+    #[cfg(target_os = "wasi")]
+    {
+        fs::hard_link(stage, destination)
+    }
+}
+
 fn directory(parent: &Path, name: &str, create: bool) -> Result<PathBuf> {
     let path = parent.join(name);
     if create {
@@ -366,7 +381,7 @@ impl<'a> Extraction<'a> {
                     }
                 }
                 if matches!(self.options.collision, Collision::Error | Collision::Skip) {
-                    match fs::hard_link(&stage, &dest) {
+                    match publish_new(&stage, &dest) {
                         Ok(()) => {}
                         Err(e)
                             if self.options.collision == Collision::Skip

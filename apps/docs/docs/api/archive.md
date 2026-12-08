@@ -427,7 +427,9 @@ The archive itself can be untrusted. Extraction checks original and mapped
 names before stripping components. It rejects absolute paths, parent
 traversal, ambiguous path spellings, special files, and writes through
 symlinks or Windows reparse points. Windows requires the native Node.js
-binding for extraction so it can inspect reparse points.
+binding for extraction so it can inspect reparse points. On filesystems such
+as FAT or exFAT, use the native binding for exclusive publication. WASI needs
+hard-link support to publish a new file with the `error` or `skip` policy.
 
 | Node.js | Python | Behavior |
 | --- | --- | --- |
