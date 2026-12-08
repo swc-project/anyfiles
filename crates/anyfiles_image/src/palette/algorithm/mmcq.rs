@@ -494,8 +494,24 @@ fn quantize(
             }
         }
     }
-    let histo = Histogram { counts };
-    let first = VBox::new([min[0], max[0], min[1], max[1], min[2], max[2]], &histo);
+    cut_boxes(
+        &Histogram { counts },
+        [min[0], max[0], min[1], max[1], min[2], max[2]],
+        max_colors,
+        rules,
+    )
+}
+
+/// The part of [`quantize`] after the histogram. It is not generic, so the
+/// RGB and OKLCH pixels share one copy.
+#[inline(never)]
+fn cut_boxes(
+    histo: &Histogram,
+    bounds: Dims,
+    max_colors: usize,
+    rules: &Rules,
+) -> Vec<([i32; 3], u64)> {
+    let first = VBox::new(bounds, histo);
     let max_colors_f = max_colors as f64;
 
     let mut pq = PQueue::new(Order::Count);
@@ -505,28 +521,28 @@ fn quantize(
             quantize_iter(
                 &mut pq,
                 FRACT_BY_POPULATIONS * max_colors_f,
-                &histo,
+                histo,
                 double_count,
             );
             let mut pq2 = PQueue::new(Order::CountVolume);
             while let Some(vbox) = pq.pop() {
                 pq2.push(vbox);
             }
-            quantize_iter(&mut pq2, max_colors_f, &histo, double_count);
+            quantize_iter(&mut pq2, max_colors_f, histo, double_count);
             pq2
         }
         Iteration::Python => {
-            python_iter(&mut pq, FRACT_BY_POPULATIONS * max_colors_f, &histo);
+            python_iter(&mut pq, FRACT_BY_POPULATIONS * max_colors_f, histo);
             let mut pq2 = PQueue::new(Order::CountVolume);
             while let Some(vbox) = pq.pop() {
                 pq2.push(vbox);
             }
             let target = max_colors_f - pq2.size() as f64;
-            python_iter(&mut pq2, target, &histo);
+            python_iter(&mut pq2, target, histo);
             pq2
         }
         Iteration::Vibrant => {
-            vibrant_split(&mut pq, FRACT_BY_POPULATIONS * max_colors_f, &histo);
+            vibrant_split(&mut pq, FRACT_BY_POPULATIONS * max_colors_f, histo);
             // `pq2.contents = pq.contents`, not sorted yet.
             let mut pq2 = PQueue {
                 contents: std::mem::take(&mut pq.contents),
@@ -534,14 +550,14 @@ fn quantize(
                 order: Order::CountVolume,
             };
             let target = max_colors_f - pq2.size() as f64;
-            vibrant_split(&mut pq2, target, &histo);
+            vibrant_split(&mut pq2, target, histo);
             pq2
         }
     };
 
     let mut boxes = Vec::with_capacity(pq2.size());
     while let Some(vbox) = pq2.pop() {
-        boxes.push((vbox.avg(&histo, rules.one_cell_corner), vbox.count));
+        boxes.push((vbox.avg(histo, rules.one_cell_corner), vbox.count));
     }
     boxes
 }

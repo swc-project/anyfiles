@@ -62,11 +62,7 @@ pub(crate) fn build(input: &BuildInput<'_>, float: bool) -> Result<Vec<PaletteCo
         }));
     }
     let size = input.colors as usize;
-    let neurons = if float {
-        learn::<true>(&points, size, input.distance)
-    } else {
-        learn::<false>(&points, size, input.distance)
-    };
+    let neurons = learn(&points, size, input.distance, float);
     let palette = neurons
         .iter()
         .map(|n| {
@@ -80,7 +76,9 @@ pub(crate) fn build(input: &BuildInput<'_>, float: bool) -> Result<Vec<PaletteCo
 
 /// The network: the neurons (one array for each channel), `freq`, `bias`,
 /// and `radPower`.
-struct Network<const FLOAT: bool> {
+struct Network {
+    /// `NeuQuantFloat` instead of `NeuQuant`.
+    float: bool,
     channels: [Vec<f64>; 4],
     /// `freq` of `NeuQuantFloat`.
     freq_float: Vec<f64>,
@@ -96,15 +94,15 @@ struct Network<const FLOAT: bool> {
     bias_dist: Vec<f64>,
 }
 
-impl<const FLOAT: bool> Network<FLOAT> {
+impl Network {
     /// `_init`.
-    fn new(size: usize, distance: ColorDistance) -> Self {
+    fn new(size: usize, distance: ColorDistance, float: bool) -> Self {
         let n = size as f64;
         let mut start = Vec::with_capacity(size);
         for i in 0..size {
             // `i << 11` is less than 2^27 for 65536 colors.
             let value = f64::from((i as i32) << (NETWORK_BIAS_SHIFT + 8)) / n;
-            start.push(if FLOAT {
+            start.push(if float {
                 value
             } else {
                 f64::from(to_int32(value))
@@ -112,9 +110,10 @@ impl<const FLOAT: bool> Network<FLOAT> {
         }
         let freq = INITIAL_BIAS / n;
         Self {
+            float,
             channels: [start.clone(), start.clone(), start.clone(), start],
-            freq_float: if FLOAT { vec![freq; size] } else { Vec::new() },
-            freq_int: if FLOAT {
+            freq_float: if float { vec![freq; size] } else { Vec::new() },
+            freq_int: if float {
                 Vec::new()
             } else {
                 vec![to_int32(freq); size]
@@ -131,10 +130,11 @@ impl<const FLOAT: bool> Network<FLOAT> {
     /// `subtract` of neuron `i`. `NeuQuant` truncates the changes.
     #[inline]
     fn subtract(&mut self, i: usize, factor: f64, point: &[f64; 4]) {
+        let float = self.float;
         for (channel, &p) in self.channels.iter_mut().zip(point) {
             let value = &mut channel[i];
             let change = factor * (*value - p);
-            *value -= if FLOAT {
+            *value -= if float {
                 change
             } else {
                 f64::from(to_int32(change))
@@ -152,7 +152,7 @@ impl<const FLOAT: bool> Network<FLOAT> {
         for (i, power) in self.rad_power.iter_mut().enumerate().take(rad_len) {
             let i = i as f64;
             let value = alpha * (((rr - i * i) * RAD_BIAS) / rr);
-            *power = if FLOAT { value } else { to_uint32(value) };
+            *power = if self.float { value } else { to_uint32(value) };
         }
     }
 
@@ -160,6 +160,17 @@ impl<const FLOAT: bool> Network<FLOAT> {
     /// `calculateNormalized(neuron, point) * multiplier`, truncated by
     /// `NeuQuant`.
     fn fill_distances(&mut self, point: &[f64; 4]) {
+        if self.float {
+            self.fill_distances_with::<true>(point);
+        } else {
+            self.fill_distances_with::<false>(point);
+        }
+    }
+
+    /// [`Self::fill_distances`] for `NeuQuantFloat` (`FLOAT`) or `NeuQuant`.
+    /// Only this hot loop has a copy for each; the rest of the network
+    /// checks `float` at run time.
+    fn fill_distances_with<const FLOAT: bool>(&mut self, point: &[f64; 4]) {
         let p = point.map(|v| v / 8.0);
         let max = self.max_distance;
         let [r, g, b, a] = &self.channels;
@@ -228,7 +239,7 @@ impl<const FLOAT: bool> Network<FLOAT> {
         self.fill_distances(point);
         // `biasdist` uses `bias` before the update of the same neuron.
         let shift = INITIAL_BIAS_SHIFT - NETWORK_BIAS_SHIFT;
-        if FLOAT {
+        if self.float {
             for (((bias_dist, &dist), bias), freq) in self
                 .bias_dist
                 .iter_mut()
@@ -261,7 +272,7 @@ impl<const FLOAT: bool> Network<FLOAT> {
         // the strict `<` of image-q.
         let (best_pos, best_bias_pos) = first_min(&self.dist, &self.bias_dist, f64::from(i32::MAX));
         if let Some(pos) = best_pos {
-            if FLOAT {
+            if self.float {
                 self.freq_float[pos] += f64::from(BETA);
             } else {
                 self.freq_int[pos] = self.freq_int[pos].wrapping_add(BETA);
@@ -368,12 +379,8 @@ fn to_uint32(value: f64) -> f64 {
 }
 
 /// `_learn`. Returns the neurons.
-fn learn<const FLOAT: bool>(
-    points: &[[f64; 4]],
-    size: usize,
-    distance: ColorDistance,
-) -> Vec<[f64; 4]> {
-    let mut net = Network::<FLOAT>::new(size, distance);
+fn learn(points: &[[f64; 4]], size: usize, distance: ColorDistance, float: bool) -> Vec<[f64; 4]> {
+    let mut net = Network::new(size, distance, float);
     let points_number = points.len();
     // The sample factor is 1.
     let alpha_dec = 30.0;
@@ -420,7 +427,7 @@ fn learn<const FLOAT: bool>(
             delta = 1;
         }
         if i.is_multiple_of(delta as usize) {
-            if FLOAT {
+            if float {
                 alpha -= alpha / alpha_dec;
                 radius -= radius / RADIUS_DECREASE;
             } else {
