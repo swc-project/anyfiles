@@ -46,7 +46,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version: 26.14.0
       - name: Install cargo-mono
         run: |
           archive="$RUNNER_TEMP/cargo-mono.tar.gz"
@@ -206,7 +206,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version: 26.14.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@swc/anyfiles-docs
@@ -218,7 +218,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version: 26.14.0
       - run: node --test .github/scripts/release.test.mjs .github/scripts/ci-changes.test.mjs
       - run: node .github/scripts/release.mjs check
 

@@ -66,7 +66,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version: 26.14.0
       - name: Plan the components to publish
         id: plan
         env:
@@ -180,7 +180,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version: 26.14.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build the native addons
@@ -247,7 +247,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.23.0
+          node-version: 26.14.0
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
