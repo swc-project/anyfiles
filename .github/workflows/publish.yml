@@ -58,16 +58,21 @@ jobs:
             target: aarch64-pc-windows-msvc
           - host: windows-latest
             target: i686-pc-windows-msvc
-          # The napi-rs cross toolchain links against glibc 2.17.
+          # The napi-rs cross toolchain links against glibc 2.17. `llvm` is
+          # the LLVM backend that Clang needs for the target. See the
+          # "Use Clang" step.
           - host: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             flags: --use-napi-cross
+            llvm: x86-64
           - host: ubuntu-latest
             target: aarch64-unknown-linux-gnu
             flags: --use-napi-cross
+            llvm: aarch64
           - host: ubuntu-latest
             target: armv7-unknown-linux-gnueabihf
             flags: --use-napi-cross
+            llvm: arm
           # `-x` builds with cargo-zigbuild.
           - host: ubuntu-latest
             target: x86_64-unknown-linux-musl
@@ -111,6 +116,27 @@ jobs:
         if: matrix.flags == '-x'
         with:
           tool: cargo-zigbuild
+      # The GCC of the napi-rs cross toolchain (GCC 4.8) cannot compile
+      # mimalloc: libmimalloc-sys adds `-Wno-error=date-time`, and GCC 4.8
+      # rejects this option. So the C code is compiled with the Clang of the
+      # runner. When TARGET_CC is Clang, napi-rs gives it the glibc 2.17
+      # sysroot of the toolchain, and the GCC of the toolchain still links.
+      # swc-next does the same (swc-project/swc-next#1409).
+      - name: Use Clang to compile C code
+        if: matrix.flags == '--use-napi-cross'
+        env:
+          LLVM_TARGET: ${{ matrix.llvm }}
+        run: |
+          if ! command -v /usr/bin/clang >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes clang
+          fi
+          /usr/bin/clang --version
+          /usr/bin/clang --print-targets | grep --word-regexp -- "$LLVM_TARGET" || {
+            echo "::error::Clang does not support the $LLVM_TARGET target"
+            exit 1
+          }
+          echo "TARGET_CC=/usr/bin/clang" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -121,6 +147,21 @@ jobs:
         run: >-
           pnpm --filter './bindings/node/*' --workspace-concurrency=1
           run build --target ${{ matrix.target }} ${{ matrix.flags }}
+      # A C header of a newer glibc can make the module need a newer glibc,
+      # for example `__isoc23_strtol` of glibc 2.38.
+      - name: Check that the addons need glibc 2.17 at most
+        if: matrix.flags == '--use-napi-cross'
+        run: |
+          status=0
+          for file in bindings/node/*/*.node; do
+            newest=$(readelf --version-info "$file" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n 1)
+            echo "$file: glibc $newest"
+            if [ "$(printf '%s\n' "$newest" 2.17 | sort -V | tail -n 1)" != 2.17 ]; then
+              echo "::error file=$file::$file needs glibc $newest"
+              status=1
+            fi
+          done
+          exit $status
       - uses: actions/upload-artifact@v7
         with:
           name: node-${{ matrix.target }}
