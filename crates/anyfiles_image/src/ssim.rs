@@ -17,7 +17,7 @@
 //!   are population variances.
 //! - The mean is over the pixels that are 5 or more pixels from each edge.
 
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
 
 use crate::codec::DecodeOptions;
 use crate::color::byte_of_integer;
@@ -25,6 +25,7 @@ use crate::error::ImageError;
 use crate::io::ImageInput;
 use crate::par;
 use crate::raw::{PixelFormat, RawImage, RawImageRef, alloc_data};
+use crate::simd::dispatch;
 
 /// The radius of the Gaussian window: `int(3.5 * 1.5 + 0.5)`, as SciPy
 /// calculates it.

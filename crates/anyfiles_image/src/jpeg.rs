@@ -4,8 +4,9 @@
 
 use std::io;
 
+use crate::simd::dispatch;
 use anyfiles::source::{ByteSource, MAX_PREFIX_LEN, read_to};
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
 use jpeg_encoder::{
     ChromaSubsamplingMethod, Encoder, ImageBuffer, JpegColorType, SamplingFactor, rgb_to_ycbcr,
 };

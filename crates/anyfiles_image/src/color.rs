@@ -1,6 +1,8 @@
 //! Color conversions that the encoders share.
 
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
+
+use crate::simd::dispatch;
 
 /// The default background color of an output without alpha.
 pub(crate) const WHITE: [u8; 3] = [255, 255, 255];

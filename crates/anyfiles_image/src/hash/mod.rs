@@ -22,10 +22,11 @@ use std::fmt;
 
 pub use wavelet::Wavelet;
 
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
 
 use crate::error::ImageError;
 use crate::raw::RawImageRef;
+use crate::simd::dispatch;
 use dct::Dct2;
 #[cfg(test)]
 use pillow::hsv_of;
