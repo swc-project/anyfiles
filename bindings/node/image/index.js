@@ -1339,14 +1339,17 @@ function indexedImageTuple(image) {
   ]
 }
 
+// An object with a `palette` is an indexed image, but not when the `palette`
+// is a boolean or the `data` has `width * height * 4` bytes. The result of
+// pngjs `PNG.sync.read` is a raw image: its `palette` is `false`, or the
+// colors of an indexed file, and its `data` holds RGBA pixels.
 function isIndexedImage(value) {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    !ArrayBuffer.isView(value) &&
-    value.palette !== undefined &&
-    value.palette !== null
-  )
+  if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) return false
+  const { width, height, palette, data } = value
+  if (palette === undefined || palette === null || typeof palette === 'boolean') return false
+  const rgba =
+    typeof width === 'number' && typeof height === 'number' && isPixelData(data) && data.length === width * height * 4
+  return !rgba
 }
 
 // Checks the types of an input of the palette functions. A `DecodedImage`
@@ -1621,7 +1624,7 @@ const encodeRaw = wrap(call(OP_ENCODE, true), true, checkEncode)
 const encodeRawSync = wrap(call(OP_ENCODE, false), false, checkEncode)
 const encodeIndexed = wrap(call(OP_ENCODE_INDEXED, true), true, checkEncodeIndexed)
 const encodeIndexedSync = wrap(call(OP_ENCODE_INDEXED, false), false, checkEncodeIndexed)
-// An image with a `palette` is an indexed image.
+// `isIndexedImage` selects the indexed form.
 module.exports.encode = function encode(image, options) {
   return isIndexedImage(image) ? encodeIndexed(image, options) : encodeRaw(image, options)
 }

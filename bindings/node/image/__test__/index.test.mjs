@@ -150,6 +150,17 @@ test('accepts ImageData-like and pngjs-like images', () => {
   assert.deepEqual(encodeSync(clamped, { format: 'png' }), encodeSync(buffer, { format: 'png' }))
 })
 
+test('encodes an image with a palette and RGBA data as a raw image', async () => {
+  // `PNG.sync.read` of pngjs sets `palette` to `false` or to the colors of an
+  // indexed file, and `data` holds RGBA pixels.
+  const image = checkered(2, 2)
+  const expected = encodeSync(image, { format: 'png' })
+  for (const palette of [false, true, [[0, 0, 0, 255]]]) {
+    assert.deepEqual(encodeSync({ ...image, palette }, { format: 'png' }), expected, `${palette}`)
+    assert.deepEqual(await encode({ ...image, palette }, { format: 'png' }), expected, `${palette}`)
+  }
+})
+
 test('reads image info', async () => {
   const png = encodeSync(solid(9, 4, [1, 2, 3, 255]), { format: 'png', colorType: 'rgb' })
   const info = await readImageInfo(png)
