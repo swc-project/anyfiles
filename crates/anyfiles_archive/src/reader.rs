@@ -403,6 +403,35 @@ mod tests {
     }
 
     #[test]
+    fn global_pax_only_inherits_archive_wide_fields() {
+        for (record, valid) in [("12 mtime=42\n", true), ("12 path=doc\n", false)] {
+            let mut builder = tar::Builder::new(Vec::new());
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(tar::EntryType::XGlobalHeader);
+            header.set_mode(0o644);
+            header.set_size(record.len() as u64);
+            builder
+                .append_data(&mut header, "global", record.as_bytes())
+                .unwrap();
+            let mut bytes = builder.into_inner().unwrap();
+            bytes.truncate(1024);
+            bytes.extend(tar_bytes());
+            let opened = Archive::open(Source::bytes(bytes), OpenOptions::default());
+            if valid {
+                assert!(
+                    opened
+                        .unwrap()
+                        .entries
+                        .iter()
+                        .all(|e| e.mtime == Some(42000))
+                );
+            } else {
+                assert_eq!(opened.err().unwrap().code, "INVALID_ARCHIVE");
+            }
+        }
+    }
+
+    #[test]
     fn indexes_tar_and_gzip_members_in_order() {
         let bytes = tar_bytes();
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());

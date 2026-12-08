@@ -8,6 +8,17 @@ use crate::{Archive, Entry, Error, Kind, Result, TextEncoding};
 
 type Fields = BTreeMap<String, Vec<u8>>;
 
+fn pax_time(bytes: &[u8]) -> Result<i64> {
+    let value = std::str::from_utf8(bytes)
+        .map_err(Error::invalid)?
+        .parse::<f64>()
+        .map_err(Error::invalid)?;
+    if !value.is_finite() {
+        return Err(Error::invalid("invalid tar mtime"));
+    }
+    Ok((value * 1000.).round() as i64)
+}
+
 fn padded(size: u64) -> Result<u64> {
     size.checked_add(511)
         .map(|v| v & !511)
@@ -26,7 +37,8 @@ fn field_size(fields: &Fields, key: &str) -> Result<Option<u64>> {
 pub(crate) fn index(archive: &mut Archive) -> Result<()> {
     let src = archive.source.clone();
     let mut offset = 0;
-    let mut global = Fields::new();
+    let mut global_mtime = None;
+    let mut global_binary = false;
     let mut local = Fields::new();
     let mut longname = None;
     let mut longlink = None;
@@ -95,10 +107,32 @@ pub(crate) fn index(archive: &mut Archive) -> Result<()> {
                     longlink = Some(data)
                 }
             } else {
-                let fields = if tag == b'g' { &mut global } else { &mut local };
                 for item in PaxExtensions::new(&data) {
                     let item = item.map_err(Error::invalid)?;
                     let key = item.key().map_err(Error::invalid)?;
+                    if tag == b'g' {
+                        let value = item.value_bytes();
+                        match key {
+                            "path" | "linkpath" | "size" => {
+                                return Err(Error::invalid(
+                                    "per-member field in global PAX header",
+                                ));
+                            }
+                            key if key.starts_with("GNU.sparse.") => {
+                                return Err(Error::invalid("sparse field in global PAX header"));
+                            }
+                            "mtime" => {
+                                global_mtime = if value.is_empty() {
+                                    None
+                                } else {
+                                    Some(pax_time(value)?)
+                                }
+                            }
+                            "hdrcharset" => global_binary = value == b"BINARY",
+                            _ => {}
+                        }
+                        continue;
+                    }
                     if matches!(key, "GNU.sparse.offset" | "GNU.sparse.numbytes") {
                         sparse.push(number(item.value_bytes())?)
                     }
@@ -115,16 +149,18 @@ pub(crate) fn index(archive: &mut Archive) -> Result<()> {
                             | "GNU.sparse.major"
                             | "GNU.sparse.name"
                     ) {
-                        fields.insert(key.into(), item.value_bytes().to_vec());
+                        local.insert(key.into(), item.value_bytes().to_vec());
                     }
                 }
             }
             continue;
         }
-        let mut fields = global.clone();
-        fields.append(&mut local);
+        let fields = std::mem::take(&mut local);
         let enc = archive.options().tar_encoding;
-        let pax_enc = if fields.get("hdrcharset").is_some_and(|s| s == b"BINARY") {
+        let pax_enc = if fields
+            .get("hdrcharset")
+            .map_or(global_binary, |s| s == b"BINARY")
+        {
             enc
         } else {
             TextEncoding::Utf8
@@ -212,16 +248,8 @@ pub(crate) fn index(archive: &mut Archive) -> Result<()> {
             _ => Kind::Other,
         };
         let mtime = match fields.get("mtime") {
-            Some(bytes) => {
-                let value = std::str::from_utf8(bytes)
-                    .map_err(Error::invalid)?
-                    .parse::<f64>()
-                    .map_err(Error::invalid)?;
-                if !value.is_finite() {
-                    return Err(Error::invalid("invalid tar mtime"));
-                }
-                Some((value * 1000.).round() as i64)
-            }
+            Some(bytes) => Some(pax_time(bytes)?),
+            None if global_mtime.is_some() => global_mtime,
             None => header
                 .mtime()
                 .ok()
