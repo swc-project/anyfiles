@@ -3,10 +3,11 @@
 
 pub(crate) mod jimp;
 
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
 
 use crate::error::{Dimensions, ImageError};
 use crate::raw::{MAX_DIMENSION, PixelFormat, RawImage, RawImageRef, Rect, alloc_data};
+use crate::simd::dispatch;
 
 /// The resampling filter of [`resize`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

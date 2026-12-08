@@ -1,6 +1,8 @@
 //! The scanline filters of the PNG encoder.
 
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
+
+use crate::simd::dispatch;
 
 /// A filter type of the PNG specification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

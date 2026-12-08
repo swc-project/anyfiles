@@ -5,9 +5,10 @@
 //! `dwtn` and `idwtn` in PyWavelets 1.10, so that the results are the same,
 //! bit for bit.
 
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
 
 use crate::error::ImageError;
+use crate::simd::dispatch;
 
 /// A wavelet of `whash`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

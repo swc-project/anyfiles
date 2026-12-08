@@ -8,9 +8,10 @@ mod filter;
 use std::borrow::Cow;
 use std::io::{self, Cursor};
 
+use crate::simd::dispatch;
 use ::png::{BitDepth, ColorType, Transformations};
 use anyfiles::source::{ByteSource, MAX_PREFIX_LEN, read_to};
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
 
 use self::filter::{FilterMode, RowFilter, filter_image};
 

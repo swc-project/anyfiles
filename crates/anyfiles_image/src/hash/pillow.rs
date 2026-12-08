@@ -7,9 +7,10 @@
 
 use std::f64::consts::PI;
 
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
 
 use crate::raw::RawImageRef;
+use crate::simd::dispatch;
 
 /// A grayscale image with one byte for each pixel, row by row.
 #[derive(Clone, Debug)]

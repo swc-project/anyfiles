@@ -32,7 +32,9 @@ mod pixelmatch8;
 pub use crate::io::ImageInput;
 pub use crate::raw::Rect;
 
-use fearless_simd::{Level, Simd, dispatch};
+use fearless_simd::{Level, Simd};
+
+use crate::simd::dispatch;
 
 use crate::codec::{DecodeOptions, EncodeOptions, encode, read_decode_header};
 use crate::color::byte_of_integer;
@@ -401,12 +403,12 @@ fn next_active_block(
         ActiveMetric::Pixelmatch8(m) => {
             dispatch!(level, simd => next_active_block_with(simd, m.as_ref(), row1, row2, start_block))
         }
-        ActiveMetric::Pixelmatch7(m) => {
-            let bound = m.reject_bound();
-            dispatch!(level, simd => next_active_block_yiq(simd, bound, row1, row2, start_block))
-        }
-        ActiveMetric::Pixelmatch6(m) => {
-            let bound = m.reject_bound();
+        ActiveMetric::Pixelmatch7(_) | ActiveMetric::Pixelmatch6(_) => {
+            let bound = match metric {
+                ActiveMetric::Pixelmatch7(m) => m.reject_bound(),
+                ActiveMetric::Pixelmatch6(m) => m.reject_bound(),
+                ActiveMetric::Pixelmatch8(_) => unreachable!(),
+            };
             dispatch!(level, simd => next_active_block_yiq(simd, bound, row1, row2, start_block))
         }
     }

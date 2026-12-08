@@ -20,6 +20,7 @@ pub mod palette;
 mod par;
 pub mod png;
 mod raw;
+mod simd;
 pub mod ssim;
 mod transform;
 mod zlib;
