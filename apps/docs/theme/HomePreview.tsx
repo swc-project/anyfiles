@@ -21,7 +21,7 @@ const SNIPPETS: Record<RuntimeLang, Snippet> = {
 import { detect } from '@swc/anyfiles'
 import { compareImages } from '@swc/anyfiles-image'
 
-// Magic-byte detection across image, audio, video, font, PDF, and office.
+// Magic-byte detection across image, audio, video, font, archive, PDF, and office.
 await detect(await readFile('upload.bin'))
 // => { family: 'video', format: 'mp4', mimeType: 'video/mp4', extensions: ['mp4', 'm4v'] }
 
@@ -42,8 +42,8 @@ const diff = await compareImages(expectedPng, actualPng, { threshold: 0.1 })`,
         <span className="af-tok-str">&apos;@swc/anyfiles-image&apos;</span>
         {'\n\n'}
         <span className="af-tok-cm">
-          // Magic-byte detection across image, audio, video, font, PDF, and
-          office.
+          // Magic-byte detection across image, audio, video, font, archive,
+          PDF, and office.
         </span>
         {'\n'}
         <span className="af-tok-kw">await</span>{' '}
@@ -78,7 +78,7 @@ const diff = await compareImages(expectedPng, actualPng, { threshold: 0.1 })`,
 import anyfiles
 import anyfiles_image
 
-# Magic-byte detection across image, audio, video, font, PDF, and office.
+# Magic-byte detection across image, audio, video, font, archive, PDF, and office.
 anyfiles.detect(Path("upload.bin").read_bytes())
 # => DetectedFile(family='video', format='mp4', mime_type='video/mp4', extensions=('mp4', 'm4v'))
 
@@ -94,8 +94,8 @@ diff = anyfiles_image.compare_images(expected_png, actual_png, threshold=0.1)`,
         <span className="af-tok-kw">import</span> anyfiles_image
         {'\n\n'}
         <span className="af-tok-cm">
-          # Magic-byte detection across image, audio, video, font, PDF, and
-          office.
+          # Magic-byte detection across image, audio, video, font, archive,
+          PDF, and office.
         </span>
         {'\n'}
         anyfiles.<span className="af-tok-fn">detect</span>(

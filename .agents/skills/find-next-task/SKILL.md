@@ -31,10 +31,11 @@ next step, for example `$write-prd` or `$add-issue`.
 
 ## Scope
 
-- If the human names a family (image, audio, video, font, pdf, office), an
-  ecosystem (Node.js or Python), or packages, limit the survey to them.
+- If the human names a family (image, audio, video, font, archive, pdf,
+  office), an ecosystem (Node.js or Python), or packages, limit the survey to
+  them.
 - Otherwise, survey both ecosystems and all families. A candidate can also
-  start a new family, for example archives or SVG. Mark such a candidate as a
+  start a new family, for example SVG. Mark such a candidate as a
   new family.
 - Write the report in the language of the human's request.
 

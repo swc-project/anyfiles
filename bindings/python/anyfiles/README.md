@@ -7,14 +7,15 @@ you process it.
 
 It identifies these formats:
 
-| Family | Formats                                                        |
-| ------ | -------------------------------------------------------------- |
-| Image  | PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, QOI |
-| Audio  | MP3, AAC (ADTS), M4A, FLAC, WAV, AIFF, Opus, Ogg, MIDI, AMR    |
-| Video  | MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, MPEG-PS      |
-| Font   | TTF, OTF, TTC, WOFF, WOFF2, EOT                                |
-| PDF    | PDF                                                            |
-| Office | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
+| Family  | Formats                                                        |
+| ------- | -------------------------------------------------------------- |
+| Image   | PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, QOI |
+| Audio   | MP3, AAC (ADTS), M4A, FLAC, WAV, AIFF, Opus, Ogg, MIDI, AMR    |
+| Video   | MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, MPEG-PS      |
+| Font    | TTF, OTF, TTC, WOFF, WOFF2, EOT                                |
+| Archive | ZIP, tar, gzip, bzip2, XZ, Zstandard, LZ4, 7z, RAR             |
+| PDF     | PDF                                                            |
+| Office  | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
 
 The package has no Python dependencies, and it does not need libmagic.
 
@@ -85,6 +86,7 @@ files of its family, for example:
 
 The other families are [`anyfiles-video`](https://pypi.org/project/anyfiles-video/),
 [`anyfiles-font`](https://pypi.org/project/anyfiles-font/),
+[`anyfiles-archive`](https://pypi.org/project/anyfiles-archive/),
 [`anyfiles-pdf`](https://pypi.org/project/anyfiles-pdf/), and
 [`anyfiles-office`](https://pypi.org/project/anyfiles-office/).
 

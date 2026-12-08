@@ -20,61 +20,70 @@ example [`@swc/anyfiles-image`](./image).
 `detect` returns these formats. The first extension of each format is the most
 common one.
 
-| Family | Identifier | MIME type                                                                   | Extensions            |
-| ------ | ---------- | --------------------------------------------------------------------------- | --------------------- |
-| Image  | `png`      | `image/png`                                                                 | `png`                 |
-| Image  | `jpeg`     | `image/jpeg`                                                                | `jpg`, `jpeg`         |
-| Image  | `gif`      | `image/gif`                                                                 | `gif`                 |
-| Image  | `webp`     | `image/webp`                                                                | `webp`                |
-| Image  | `avif`     | `image/avif`                                                                | `avif`                |
-| Image  | `heic`     | `image/heic`                                                                | `heic`, `heif`        |
-| Image  | `jxl`      | `image/jxl`                                                                 | `jxl`                 |
-| Image  | `tiff`     | `image/tiff`                                                                | `tiff`, `tif`         |
-| Image  | `bmp`      | `image/bmp`                                                                 | `bmp`                 |
-| Image  | `ico`      | `image/vnd.microsoft.icon`                                                  | `ico`                 |
-| Image  | `qoi`      | `image/qoi`                                                                 | `qoi`                 |
-| Video  | `mp4`      | `video/mp4`                                                                 | `mp4`, `m4v`          |
-| Video  | `mov`      | `video/quicktime`                                                           | `mov`, `qt`           |
-| Video  | `3gp`      | `video/3gpp`                                                                | `3gp`, `3g2`          |
-| Video  | `webm`     | `video/webm`                                                                | `webm`                |
-| Video  | `mkv`      | `video/x-matroska`                                                          | `mkv`                 |
-| Video  | `avi`      | `video/x-msvideo`                                                           | `avi`                 |
-| Video  | `flv`      | `video/x-flv`                                                               | `flv`                 |
-| Video  | `ts`       | `video/mp2t`                                                                | `ts`, `m2ts`, `mts`   |
-| Video  | `mpg`      | `video/mpeg`                                                                | `mpg`, `mpeg`         |
-| Audio  | `mp3`      | `audio/mpeg`                                                                | `mp3`                 |
-| Audio  | `aac`      | `audio/aac`                                                                 | `aac`                 |
-| Audio  | `m4a`      | `audio/mp4`                                                                 | `m4a`, `m4b`          |
-| Audio  | `flac`     | `audio/flac`                                                                | `flac`                |
-| Audio  | `wav`      | `audio/wav`                                                                 | `wav`                 |
-| Audio  | `aiff`     | `audio/aiff`                                                                | `aiff`, `aif`, `aifc` |
-| Audio  | `opus`     | `audio/opus`                                                                | `opus`                |
-| Audio  | `ogg`      | `audio/ogg`                                                                 | `ogg`, `oga`          |
-| Audio  | `midi`     | `audio/midi`                                                                | `mid`, `midi`         |
-| Audio  | `amr`      | `audio/amr`                                                                 | `amr`                 |
-| Font   | `ttf`      | `font/ttf`                                                                  | `ttf`                 |
-| Font   | `otf`      | `font/otf`                                                                  | `otf`                 |
-| Font   | `ttc`      | `font/collection`                                                           | `ttc`                 |
-| Font   | `woff`     | `font/woff`                                                                 | `woff`                |
-| Font   | `woff2`    | `font/woff2`                                                                | `woff2`               |
-| Font   | `eot`      | `application/vnd.ms-fontobject`                                             | `eot`                 |
-| PDF    | `pdf`      | `application/pdf`                                                           | `pdf`                 |
-| Office | `docx`     | `application/vnd.openxmlformats-officedocument.wordprocessingml.document`   | `docx`                |
-| Office | `xlsx`     | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`         | `xlsx`                |
-| Office | `pptx`     | `application/vnd.openxmlformats-officedocument.presentationml.presentation` | `pptx`                |
-| Office | `odt`      | `application/vnd.oasis.opendocument.text`                                   | `odt`                 |
-| Office | `ods`      | `application/vnd.oasis.opendocument.spreadsheet`                            | `ods`                 |
-| Office | `odp`      | `application/vnd.oasis.opendocument.presentation`                           | `odp`                 |
-| Office | `cfb`      | `application/x-cfb`                                                         | `doc`, `xls`, `ppt`   |
-| Office | `rtf`      | `application/rtf`                                                           | `rtf`                 |
+| Family  | Identifier | MIME type                                                                   | Extensions            |
+| ------- | ---------- | --------------------------------------------------------------------------- | --------------------- |
+| Image   | `png`      | `image/png`                                                                 | `png`                 |
+| Image   | `jpeg`     | `image/jpeg`                                                                | `jpg`, `jpeg`         |
+| Image   | `gif`      | `image/gif`                                                                 | `gif`                 |
+| Image   | `webp`     | `image/webp`                                                                | `webp`                |
+| Image   | `avif`     | `image/avif`                                                                | `avif`                |
+| Image   | `heic`     | `image/heic`                                                                | `heic`, `heif`        |
+| Image   | `jxl`      | `image/jxl`                                                                 | `jxl`                 |
+| Image   | `tiff`     | `image/tiff`                                                                | `tiff`, `tif`         |
+| Image   | `bmp`      | `image/bmp`                                                                 | `bmp`                 |
+| Image   | `ico`      | `image/vnd.microsoft.icon`                                                  | `ico`                 |
+| Image   | `qoi`      | `image/qoi`                                                                 | `qoi`                 |
+| Video   | `mp4`      | `video/mp4`                                                                 | `mp4`, `m4v`          |
+| Video   | `mov`      | `video/quicktime`                                                           | `mov`, `qt`           |
+| Video   | `3gp`      | `video/3gpp`                                                                | `3gp`, `3g2`          |
+| Video   | `webm`     | `video/webm`                                                                | `webm`                |
+| Video   | `mkv`      | `video/x-matroska`                                                          | `mkv`                 |
+| Video   | `avi`      | `video/x-msvideo`                                                           | `avi`                 |
+| Video   | `flv`      | `video/x-flv`                                                               | `flv`                 |
+| Video   | `ts`       | `video/mp2t`                                                                | `ts`, `m2ts`, `mts`   |
+| Video   | `mpg`      | `video/mpeg`                                                                | `mpg`, `mpeg`         |
+| Audio   | `mp3`      | `audio/mpeg`                                                                | `mp3`                 |
+| Audio   | `aac`      | `audio/aac`                                                                 | `aac`                 |
+| Audio   | `m4a`      | `audio/mp4`                                                                 | `m4a`, `m4b`          |
+| Audio   | `flac`     | `audio/flac`                                                                | `flac`                |
+| Audio   | `wav`      | `audio/wav`                                                                 | `wav`                 |
+| Audio   | `aiff`     | `audio/aiff`                                                                | `aiff`, `aif`, `aifc` |
+| Audio   | `opus`     | `audio/opus`                                                                | `opus`                |
+| Audio   | `ogg`      | `audio/ogg`                                                                 | `ogg`, `oga`          |
+| Audio   | `midi`     | `audio/midi`                                                                | `mid`, `midi`         |
+| Audio   | `amr`      | `audio/amr`                                                                 | `amr`                 |
+| Font    | `ttf`      | `font/ttf`                                                                  | `ttf`                 |
+| Font    | `otf`      | `font/otf`                                                                  | `otf`                 |
+| Font    | `ttc`      | `font/collection`                                                           | `ttc`                 |
+| Font    | `woff`     | `font/woff`                                                                 | `woff`                |
+| Font    | `woff2`    | `font/woff2`                                                                | `woff2`               |
+| Font    | `eot`      | `application/vnd.ms-fontobject`                                             | `eot`                 |
+| Archive | `zip`      | `application/zip`                                                           | `zip`                 |
+| Archive | `tar`      | `application/x-tar`                                                         | `tar`                 |
+| Archive | `gzip`     | `application/gzip`                                                          | `gz`, `tgz`           |
+| Archive | `bzip2`    | `application/x-bzip2`                                                       | `bz2`, `tbz2`         |
+| Archive | `xz`       | `application/x-xz`                                                          | `xz`, `txz`           |
+| Archive | `zstd`     | `application/zstd`                                                          | `zst`, `tzst`         |
+| Archive | `lz4`      | `application/x-lz4`                                                         | `lz4`                 |
+| Archive | `7z`       | `application/x-7z-compressed`                                               | `7z`                  |
+| Archive | `rar`      | `application/vnd.rar`                                                       | `rar`                 |
+| PDF     | `pdf`      | `application/pdf`                                                           | `pdf`                 |
+| Office  | `docx`     | `application/vnd.openxmlformats-officedocument.wordprocessingml.document`   | `docx`                |
+| Office  | `xlsx`     | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`         | `xlsx`                |
+| Office  | `pptx`     | `application/vnd.openxmlformats-officedocument.presentationml.presentation` | `pptx`                |
+| Office  | `odt`      | `application/vnd.oasis.opendocument.text`                                   | `odt`                 |
+| Office  | `ods`      | `application/vnd.oasis.opendocument.spreadsheet`                            | `ods`                 |
+| Office  | `odp`      | `application/vnd.oasis.opendocument.presentation`                           | `odp`                 |
+| Office  | `cfb`      | `application/x-cfb`                                                         | `doc`, `xls`, `ppt`   |
+| Office  | `rtf`      | `application/rtf`                                                           | `rtf`                 |
 
 ## How `detect` works
 
 `detect` tries the `detect` function of each family in this order and returns
 the first match: [image](./image), [video](./video), [audio](./audio),
-[font](./font), [PDF](./pdf), [office](./office). The family packages use
-the same detection code. For PDF files, `detect` uses the same check as `isPdf`
-of the PDF family.
+[font](./font), [archive](./archive), [PDF](./pdf), [office](./office). The
+family packages use the same detection code. For PDF files, `detect` uses the
+same check as `isPdf` of the PDF family.
 
 Some container formats belong to more than one family. For example, an ISO
 BMFF file is an image (AVIF, HEIC), a video (MP4, MOV, 3GP), or audio (M4A).
@@ -82,13 +91,22 @@ The `ftyp` brands of the file select the family, and the brands of the
 families do not overlap. The order makes the result stable if two families
 match the same file in a later version.
 
+A ZIP-based office document, for example a DOCX file, is also a ZIP archive.
+The archive family does not identify a ZIP archive that the office family
+identifies, so `detect` returns the office format. The archive family comes
+before the PDF family: a tar archive of a PDF file has a PDF header in its
+first 1024 bytes, and `detect` returns `tar` for it.
+
 `detect` reads only the leading bytes of a file and does not check the rest of
 the file:
 
 - Most formats need at most the first 1032 bytes, because a PDF header can
   start anywhere in the first 1024 bytes.
 - ZIP-based office documents need the local file headers up to the entry that
-  identifies the format. This is usually in the first few kilobytes.
+  identifies the format. This is usually in the first few kilobytes. For
+  other ZIP archives, `detect` reads the local file headers and the data of
+  up to 64 entries, at most 16 MiB, to make sure that the archive is not an
+  office document.
 - An audio file with an ID3v2 tag needs the whole tag and a few bytes after it.
 
 [`detectPrefixLenSync`](#detectprefixlensync) tells how many leading bytes
@@ -108,7 +126,7 @@ and `ValueError` in Python.
 ### Node.js
 
 ```ts
-type Family = 'image' | 'audio' | 'video' | 'font' | 'pdf' | 'office'
+type Family = 'image' | 'audio' | 'video' | 'font' | 'archive' | 'pdf' | 'office'
 
 function detect(
   data: Uint8Array,
@@ -139,7 +157,7 @@ the promise of `detect` and makes `detectSync` throw.
 ### Python
 
 ```python
-Family = Literal["image", "audio", "video", "font", "pdf", "office"]
+Family = Literal["image", "audio", "video", "font", "archive", "pdf", "office"]
 
 def detect(data: Buffer, *, families: Sequence[Family] | None = None) -> DetectedFile | None
 ```

@@ -9,19 +9,20 @@ anyfiles was named anyformat before. Earlier releases are on npm as
 
 ## Format families
 
-| Family | npm package            | PyPI package      | Formats detected today                                         |
-| ------ | ---------------------- | ----------------- | -------------------------------------------------------------- |
-| Image  | `@swc/anyfiles-image`  | `anyfiles-image`  | PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, QOI |
-| Audio  | `@swc/anyfiles-audio`  | `anyfiles-audio`  | MP3, AAC (ADTS), M4A, FLAC, WAV, AIFF, Opus, Ogg, MIDI, AMR    |
-| Video  | `@swc/anyfiles-video`  | `anyfiles-video`  | MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, MPEG-PS      |
-| Font   | `@swc/anyfiles-font`   | `anyfiles-font`   | TTF, OTF, TTC, WOFF, WOFF2, EOT                                |
-| PDF    | `@swc/anyfiles-pdf`    | `anyfiles-pdf`    | PDF (header version)                                           |
-| Office | `@swc/anyfiles-office` | `anyfiles-office` | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
+| Family  | npm package             | PyPI package       | Formats detected today                                         |
+| ------- | ----------------------- | ------------------ | -------------------------------------------------------------- |
+| Image   | `@swc/anyfiles-image`   | `anyfiles-image`   | PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, QOI |
+| Audio   | `@swc/anyfiles-audio`   | `anyfiles-audio`   | MP3, AAC (ADTS), M4A, FLAC, WAV, AIFF, Opus, Ogg, MIDI, AMR    |
+| Video   | `@swc/anyfiles-video`   | `anyfiles-video`   | MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, MPEG-PS      |
+| Font    | `@swc/anyfiles-font`    | `anyfiles-font`    | TTF, OTF, TTC, WOFF, WOFF2, EOT                                |
+| Archive | `@swc/anyfiles-archive` | `anyfiles-archive` | ZIP, tar, gzip, bzip2, XZ, Zstandard, LZ4, 7z, RAR             |
+| PDF     | `@swc/anyfiles-pdf`     | `anyfiles-pdf`     | PDF (header version)                                           |
+| Office  | `@swc/anyfiles-office`  | `anyfiles-office`  | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
 
 To identify a file of any family, for example an upload, use the `anyfiles`
 package. Its `detect` tries every family in the order image, video, audio,
-font, PDF, office, and returns the family, the format, the MIME type, and the
-usual file extensions. See the [API reference](https://anyfiles.swc.rs/api/anyfiles).
+font, archive, PDF, office, and returns the family, the format, the MIME type,
+and the usual file extensions. See the [API reference](https://anyfiles.swc.rs/api/anyfiles).
 
 | Package    | npm package     | PyPI package | Rust crate        |
 | ---------- | --------------- | ------------ | ----------------- |
@@ -297,9 +298,9 @@ so a panic in a binding is still a JavaScript error or a Python
 To release, run the [Release workflow](.github/workflows/release.yml) on
 `main` from the Actions tab with no options. Each pull request that changes a
 published component adds a changeset file in [`.changeset/`](.changeset/README.md)
-listing the affected components (`anyfiles`, `audio`, `font`, `image`,
-`office`, `pdf`, `video`, or `utils`) and their bump levels (`major`, `minor`,
-or `patch`). The Release workflow:
+listing the affected components (`anyfiles`, `archive`, `audio`, `font`,
+`image`, `office`, `pdf`, `video`, or `utils`) and their bump levels (`major`,
+`minor`, or `patch`). The Release workflow:
 
 1. Runs [`.github/scripts/release.mjs`](.github/scripts/release.mjs). The
    script reads `.changeset/*.md`, selects the highest bump (`major` > `minor`
