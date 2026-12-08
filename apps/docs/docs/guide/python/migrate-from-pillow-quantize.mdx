@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from Pillow quantize
 
 Python code often reduces the colors of an image with
@@ -634,3 +636,56 @@ These behaviors are different from Pillow:
 - **Large values of `colors`.** `extract_palette` accepts more than 256
   colors for `"exact"`, so you can count all the colors of an image. A value
   above 2^31 − 1 acts as 2^31 − 1.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Python 3.12, `anyfiles-image` 0.2.4, and Pillow 13.0.0. The
+input was a 1920 × 1080 photo, saved as an RGB PNG file (3.4 MiB). Each call
+decoded the file: `Image.open` and `quantize(16, method=...)`, against
+`quantize` with `preset="pillow"`, `colors=16`, and the same algorithm. The
+palettes and the indices were equal. "To PNG" also writes the result as an
+indexed PNG file: `save` in Pillow, `output=ai.PngEncodeOptions()` in
+`anyfiles-image`. Each value is the median of five runs of the median time
+of one call. The script is
+[`benchmarks/python/bench_quantize.py`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/python/bench_quantize.py)
+in the repository.
+
+<BenchmarkBars
+  title="Time to reduce a 1920 × 1080 PNG file to 16 colors"
+  legend={{ highlight: 'anyfiles-image', other: 'Pillow 13' }}
+  groups={[
+    {
+      label: 'Median cut (the default for RGB)',
+      bars: [
+        { label: 'Pillow', value: 201.3 },
+        { label: 'anyfiles-image', value: 56.8, highlight: true },
+      ],
+    },
+    {
+      label: 'Median cut, to PNG',
+      bars: [
+        { label: 'Pillow', value: 274.7 },
+        { label: 'anyfiles-image', value: 71.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Fast octree',
+      bars: [
+        { label: 'Pillow', value: 49.9 },
+        { label: 'anyfiles-image', value: 29.7, highlight: true },
+      ],
+    },
+    {
+      label: 'Fast octree, to PNG',
+      bars: [
+        { label: 'Pillow', value: 107.7 },
+        { label: 'anyfiles-image', value: 42.3, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+Both packages use one thread for one call. `quantize` releases the GIL, so
+threads can quantize several files at the same time. Measure with your own
+images if the time matters.

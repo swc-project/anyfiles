@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from colorgram.py and extcolors
 
 [colorgram.py](https://github.com/obskyr/colorgram.py) and
@@ -459,3 +461,42 @@ These behaviors are different from colorgram.py and extcolors:
   pixels and raises `DecompressionBombError` at two times this number.
 
 See [Errors](../../api/image#errors) for all errors.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Python 3.12, `anyfiles-image` 0.2.4, colorgram.py 1.2.0,
+extcolors 1.0.0, and Pillow 13.0.0. The input was a 1920 × 1080 photo with
+349,445 distinct colors, saved as a PNG file (3.4 MiB). Each call read the
+file: `colorgram.extract(path, 6)` and `extcolors.extract_from_path(path)`,
+against `read_bytes` and `extract_palette` with the preset `"colorgram"`
+(`colors=6`) or `"extcolors"`. The colors were equal. extcolors merged the
+colors into 11 groups. colorgram.py and extcolors take more than a second
+for one call, so each value is the median of three runs of the median time
+of one call. The script is
+[`benchmarks/python/bench_colorgram_extcolors.py`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/python/bench_colorgram_extcolors.py)
+in the repository.
+
+<BenchmarkBars
+  title="Time to extract the colors of a 1920 × 1080 PNG file"
+  legend={{ highlight: 'anyfiles-image', other: 'colorgram.py and extcolors' }}
+  groups={[
+    {
+      label: '6 colors of colorgram.py',
+      bars: [
+        { label: 'colorgram.py extract', value: 1213.8 },
+        { label: 'anyfiles-image', value: 27.6, highlight: true },
+      ],
+    },
+    {
+      label: 'Colors of extcolors (tolerance 32, no limit)',
+      bars: [
+        { label: 'extcolors extract_from_path', value: 1429.6 },
+        { label: 'anyfiles-image', value: 68.4, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+colorgram.py and extcolors read each pixel in Python. Measure with your own
+images if the time matters.

@@ -14,7 +14,11 @@ dependencies = [
     "anyfiles-pdf",
     # The packages that the migration guides compare. Pin the versions that
     # the guides name.
+    "colorgram.py==1.2.0",
+    "colorthief==0.2.1",
+    "extcolors==1.0.0",
     "imagehash==4.3.2",
+    "imagequant==1.1.6",
     "mutagen==1.48.1",
     "pillow==13.0.0",
     "pixelmatch==0.4.0",
