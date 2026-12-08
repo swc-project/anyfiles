@@ -60,6 +60,8 @@ pub(crate) struct VideoState {
     /// `parse_packet` saw a B picture. FFmpeg then raises `has_b_frames`
     /// to at least 1 (`compute_pkt_fields`).
     pub(crate) b_pictures: bool,
+    /// The state of the H.264 parser.
+    pub(crate) h264: Option<Box<h264::Context>>,
 }
 
 /// Calls the function `$f` of the module of the codec of `$stream`, or
