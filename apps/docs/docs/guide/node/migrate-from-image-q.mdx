@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from image-q
 
 [image-q](https://github.com/ibezkrovnyi/image-quantization) reduces the
@@ -579,3 +581,50 @@ An option that you set replaces the value of the preset. See
 | An encoded input cannot be decoded                                             | As `decode`; with `index` for an array of images |
 
 See [Errors](../../api/image#errors).
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22, `@swc/anyfiles-image` 0.2.4, image-q 4.0.0,
+and pngjs 7.0.0. The input was a 1920 × 1080 photo. pngjs decoded it one
+time, and both packages got the same raw RGBA pixels. The image-q time
+includes `PointContainer.fromUint8Array`. The calls used the synchronous
+forms: `buildPaletteSync` and `applyPaletteSync` of image-q, and
+`quantizeSync` and `extractPaletteSync` with `preset: 'image-q'`. The pixels
+and the palettes were equal. image-q takes seconds for one call, so each
+value is the median of three runs of the median time of one call. The script
+is [`benchmarks/node/image-q.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/image-q.mjs) in
+the repository.
+
+<BenchmarkBars
+  title="Time to quantize one 1920 × 1080 photo"
+  legend={{ highlight: '@swc/anyfiles-image', other: 'image-q 4' }}
+  groups={[
+    {
+      label: 'Wu, 256 colors, Floyd–Steinberg (the defaults)',
+      bars: [
+        { label: 'image-q', value: 3273.9 },
+        { label: 'quantizeSync', value: 510.3, highlight: true },
+      ],
+    },
+    {
+      label: 'Wu, 16 colors, no dithering',
+      bars: [
+        { label: 'image-q', value: 1186.9 },
+        { label: 'quantizeSync', value: 221.9, highlight: true },
+      ],
+    },
+    {
+      label: 'Palette only, NeuQuant, 128 colors',
+      bars: [
+        { label: 'image-q buildPaletteSync', value: 2615.0 },
+        { label: 'extractPaletteSync', value: 923.9, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+The NeuQuant case is the example of [Build a palette](#build-a-palette):
+the distance `'euclidean'` and 128 colors. Each call uses one thread, so the
+asynchronous functions can quantize several images at the same time. Measure
+with your own images if the time matters.

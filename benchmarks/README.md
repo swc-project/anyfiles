@@ -7,8 +7,12 @@ measure the crates only, and CodSpeed runs them in CI.
 
 | Script                            | Compares                                 | Results go to                                                                                                    |
 | --------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `node/colorthief.mjs`             | colorthief 3                             | [Migrate from colorthief](../apps/docs/docs/guide/node/migrate-from-colorthief.mdx)                               |
+| `node/gifenc.mjs`                 | gifenc                                   | [Migrate from gifenc](../apps/docs/docs/guide/node/migrate-from-gifenc.mdx)                                       |
+| `node/image-q.mjs`                | image-q                                  | [Migrate from image-q](../apps/docs/docs/guide/node/migrate-from-image-q.mdx)                                     |
 | `node/jpeg-js.mjs`                | jpeg-js                                  | [Migrate from jpeg-js](../apps/docs/docs/guide/node/migrate-from-jpeg-js.mdx)                                     |
 | `node/music-metadata.mjs`         | music-metadata                           | [Migrate from music-metadata](../apps/docs/docs/guide/node/migrate-from-music-metadata.mdx)                       |
+| `node/node-vibrant.mjs`           | node-vibrant 4                           | [Migrate from node-vibrant](../apps/docs/docs/guide/node/migrate-from-node-vibrant.mdx)                           |
 | `node/pdf-lib.mjs`                | pdf-lib and pdf-merger-js                | [Migrate from pdf-lib](../apps/docs/docs/guide/node/migrate-from-pdf-lib.mdx), [Migrate from pdf-merger-js](../apps/docs/docs/guide/node/migrate-from-pdf-merger-js.mdx) |
 | `node/pngjs-pixelmatch.mjs`       | pngjs and pixelmatch                     | [Migrate from pngjs and pixelmatch](../apps/docs/docs/guide/node/migrate-from-pngjs-and-pixelmatch.mdx)           |
 | `node/ssim-js.mjs`                | ssim.js 5 and 3                          | [Migrate from ssim.js](../apps/docs/docs/guide/node/migrate-from-ssim-js.mdx)                                     |
@@ -41,8 +45,12 @@ commands from the repository root.
    ```sh
    pnpm install
    pnpm turbo run build --filter=@swc/anyfiles-image --filter=@swc/anyfiles-audio --filter=@swc/anyfiles-pdf
+   pnpm --filter @swc/anyfiles-benchmarks run colorthief
+   pnpm --filter @swc/anyfiles-benchmarks run gifenc
+   pnpm --filter @swc/anyfiles-benchmarks run image-q
    pnpm --filter @swc/anyfiles-benchmarks run jpeg-js
    pnpm --filter @swc/anyfiles-benchmarks run music-metadata
+   pnpm --filter @swc/anyfiles-benchmarks run node-vibrant
    pnpm --filter @swc/anyfiles-benchmarks run pdf-lib
    pnpm --filter @swc/anyfiles-benchmarks run pngjs-pixelmatch
    pnpm --filter @swc/anyfiles-benchmarks run ssim-js
@@ -72,7 +80,8 @@ run one script at a time.
   time of one call. The cases of a group run in turns, 5 times. The result is
   the median of the 5 runs. pixelmatch-py takes more than a second for each
   call, so it has 3 runs of at least 3 calls. The thread pool group of
-  `bench_pdf.py` has 3 runs of at least 3 calls for the same reason.
+  `bench_pdf.py` has 3 runs of at least 3 calls for the same reason. So do
+  the groups of `image-q.mjs`.
 - `measureAsync` in `node/measure.mjs` uses the same method for functions
   that return a promise. It waits for each call before the next call.
 - The audio scripts read each of the 22 files 50 times in each run and give
@@ -87,7 +96,7 @@ run one script at a time.
 
 | File                                         | Source                                                              | Used by                         |
 | -------------------------------------------- | ------------------------------------------------------------------- | ------------------------------- |
-| `photo-*.jpg`, `photo-1920x1080.png`         | [San Juan Valley](https://commons.wikimedia.org/wiki/File:San_Juan_Valley.jpg) by Wilfredo Rodríguez (CC0), scaled and cropped | jpeg-js, imagehash              |
+| `photo-*.jpg`, `photo-1920x1080.png`         | [San Juan Valley](https://commons.wikimedia.org/wiki/File:San_Juan_Valley.jpg) by Wilfredo Rodríguez (CC0), scaled and cropped | jpeg-js, imagehash, colorthief, node-vibrant, image-q, gifenc |
 | `astronaut-1920x1080*.png`                   | The astronaut photo of `skimage.data` (public domain), enlarged, and a copy at JPEG quality 30 | ssim.js, scikit-image           |
 | `screenshot-a.png`, `screenshot-b.png`       | A synthetic screenshot with text and boxes, and a changed copy      | pngjs and pixelmatch, pixelmatch-py |
 | `audio/*`                                    | 22 test samples of [music-metadata](https://github.com/Borewit/music-metadata) 13.0.5 (MIT) | music-metadata, tinytag         |

@@ -4,8 +4,12 @@
   "description": "Comparison benchmarks of the Node.js bindings against other npm packages. Not published to npm.",
   "type": "module",
   "scripts": {
+    "colorthief": "node colorthief.mjs",
+    "gifenc": "node gifenc.mjs",
+    "image-q": "node image-q.mjs",
     "jpeg-js": "node jpeg-js.mjs",
     "music-metadata": "node music-metadata.mjs",
+    "node-vibrant": "node node-vibrant.mjs",
     "pdf-lib": "node pdf-lib.mjs",
     "pngjs-pixelmatch": "node pngjs-pixelmatch.mjs",
     "ssim-js": "node ssim-js.mjs"
@@ -14,12 +18,17 @@
     "@swc/anyfiles-audio": "workspace:*",
     "@swc/anyfiles-image": "workspace:*",
     "@swc/anyfiles-pdf": "workspace:*",
+    "colorthief": "3.5.0",
+    "gifenc": "1.0.3",
+    "image-q": "4.0.0",
     "jpeg-js": "0.4.4",
     "music-metadata": "13.0.5",
+    "node-vibrant": "4.0.4",
     "pdf-lib": "1.17.1",
     "pdf-merger-js": "5.1.2",
     "pixelmatch": "8.0.0",
     "pngjs": "7.0.0",
+    "sharp": "0.35.6",
     "ssim.js": "5.0.1",
     "ssim.js-3": "npm:ssim.js@3.5.0"
   }

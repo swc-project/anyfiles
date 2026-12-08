@@ -114,7 +114,7 @@ def photos() -> None:
         progressive=True,
     )
 
-    # imagehash guide.
+    # imagehash guide. The palette guides also use the PNG file.
     hd = cover(photo, 1920, 1080)
     save(hd, "photo-1920x1080.png")
     save(hd, "photo-1920x1080-q90.jpg", quality=90)
