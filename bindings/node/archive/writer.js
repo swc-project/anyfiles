@@ -161,6 +161,25 @@ async function *asyncProducer(produce) {
   try { yield *sink; await finished } finally { sink.destroy() }
 }
 
+function inputIterator(source, sync) {
+  if (!sync && typeof source.getReader === 'function') {
+    const reader = source.getReader()
+    let done = false
+    return {
+      async next() {
+        const result = await reader.read()
+        done = result.done
+        return result
+      },
+      return() {
+        try { return done ? undefined : reader.cancel() }
+        finally { reader.releaseLock() }
+      },
+    }
+  }
+  return !sync && source[Symbol.asyncIterator] ? source[Symbol.asyncIterator]() : source[Symbol.iterator]()
+}
+
 function sourceChunks(entry, sync, limit) {
   if (entry.kind && entry.kind !== 'file') return []
   if (entry.file) return sync ? fileChunks(entry.file, entry.info) : asyncFile(entry.file, entry.info)
@@ -196,7 +215,7 @@ function *encode(entries, opts, sync, expanded = expand(entries, opts, sync)) {
           const remaining = (opts.limits?.maxTotalBytes ?? 32n << 30n) - total
           const max = opts.limits?.maxEntryBytes ?? 8n << 30n
           const source = yield sourceChunks(entry, sync, remaining < max ? remaining : max)
-          chunks = !sync && source[Symbol.asyncIterator] ? source[Symbol.asyncIterator]() : source[Symbol.iterator]()
+          chunks = inputIterator(source, sync)
         }
         const next = yield chunks.next()
         if (next.done) writer.dataSync(null)
@@ -239,17 +258,36 @@ function *driveSync(machine) {
   }
 }
 
-async function *drive(machine) {
+// Only one yielded operation is pending at a time. Detach its listener
+// when it settles so streaming large archives uses bounded memory.
+function waitFor(value, signal) {
+  if (!signal || !value?.then) return value
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    Promise.resolve(value).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
+async function *drive(machine, signal) {
   try {
     let step = machine.next()
     while (!step.done) {
       if (step.value?.output) yield step.value.output
-      const value = await step.value
+      const value = await waitFor(step.value, signal)
       step = machine.next(value)
     }
   } catch (err) { throw normalize(err) } finally {
     let step = machine.return()
-    while (!step.done) step = machine.next(await step.value)
+    while (!step.done) {
+      // An arbitrary iterator can queue return() behind a stalled next().
+      // Request cleanup, but cancellation must not depend on its completion.
+      if (signal?.aborted) {
+        Promise.resolve(step.value).catch(() => {})
+        step = machine.next()
+      } else step = machine.next(await step.value)
+    }
   }
 }
 
@@ -258,17 +296,20 @@ function createArchiveStreamSync(entries, opts) {
 }
 
 async function createArchiveStream(entries, opts) {
-  return webStream(drive(encode(capture(entries), opts, false)))
+  return webStream(encode(capture(entries), opts, false))
 }
 
-function webStream(iterator) {
+function webStream(machine) {
+  const abort = new AbortController()
+  const iterator = drive(machine, abort.signal)
   return new ReadableStream({
     async pull(controller) {
       const { done, value } = await iterator.next()
+      if (abort.signal.aborted) return
       if (done) controller.close()
       else controller.enqueue(value)
     },
-    async cancel() { await iterator.return() },
+    async cancel(reason) { abort.abort(reason); await iterator.return() },
   })
 }
 
@@ -347,7 +388,7 @@ async function prepareArchive(entries, opts) {
   return Object.freeze({ contentLength, lastModified, async stream() {
     if (used) throw failure('CLOSED', 'prepared archive was already consumed')
     used = true
-    return webStream(drive(encode(null, opts, false, (function *() { yield *prepared })())))
+    return webStream(encode(null, opts, false, (function *() { yield *prepared })()))
   } })
 }
 

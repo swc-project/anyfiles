@@ -114,3 +114,39 @@ test('propagates a producer failure after its sink has ended', async () => {
   }
   await assert.rejects(createArchive([{ name: 'doc', produce }], { format: 'zip' }), err => err === failure)
 })
+
+
+test('cancelling output releases a stalled input iterator', async () => {
+  const { createArchiveStream } = await import('../index.js')
+  let started, cleaned = false
+  const reading = new Promise(resolve => { started = resolve })
+  const data = {
+    [Symbol.asyncIterator]() { return this },
+    next() { started(); return new Promise(() => {}) },
+    return() { cleaned = true; return new Promise(() => {}) },
+  }
+  const stream = await createArchiveStream([{ name: 'doc', data }], { format: 'zip' })
+  const reader = stream.getReader()
+  await reader.read()
+  await reading
+  await reader.cancel()
+  assert.equal(cleaned, true)
+})
+
+
+test('cancelling archive output cancels a pending Web stream read', { timeout: 5000 }, async () => {
+  const { createArchiveStream } = await import('../index.js')
+  let started, cancelled = false
+  const reading = new Promise(resolve => { started = resolve })
+  const data = new ReadableStream({
+    pull() { started(); return new Promise(() => {}) },
+    cancel() { cancelled = true },
+  }, { highWaterMark: 0 })
+  const output = await createArchiveStream([{ name: 'doc', data }], { format: 'zip' })
+  const reader = output.getReader()
+  await reader.read()
+  await reading
+  await reader.cancel()
+  assert.equal(cancelled, true)
+  assert.equal(data.locked, false)
+})
