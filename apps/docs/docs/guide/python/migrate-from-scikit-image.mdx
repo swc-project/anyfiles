@@ -47,9 +47,8 @@ scikit-image for these tasks:
 - **Samples that are not 8-bit.** `ssim` accepts only 8-bit samples. See
   [Compare NumPy arrays](#compare-numpy-arrays).
 
-`ssim` decodes only PNG and JPEG files. It does not accept a NumPy array
-directly. For arrays and for other formats, see
-[Compare NumPy arrays](#compare-numpy-arrays).
+`ssim` decodes only PNG and JPEG files. For other formats, decode the files
+to NumPy arrays and see [Compare NumPy arrays](#compare-numpy-arrays).
 
 Install the package:
 
@@ -95,31 +94,19 @@ as `0.98`, read [Settings](#settings).
 
 ## Compare NumPy arrays
 
-`ssim` accepts encoded files and `RawImage` objects. It does not accept a
-NumPy array directly: it reads `bytes` and other buffers as an encoded file.
-Convert an array to an opaque RGBA image first:
+`ssim` accepts NumPy `uint8` arrays directly. A gray array has the shape
+`(height, width)`, and a color array has the shape `(height, width, 3)` or
+`(height, width, 4)`. See [NumPy arrays](../../api/image#numpy-arrays) in the
+image API reference.
 
 ```python
-import numpy as np
+from anyfiles_image import ssim
 
-from anyfiles_image import RawImage, ssim
-
-
-def to_raw(pixels: np.ndarray) -> RawImage:
-    """A uint8 array with the shape (height, width) or (height, width, 3)."""
-    height, width = pixels.shape[:2]
-    rgba = np.empty((height, width, 4), dtype=np.uint8)
-    rgba[..., :3] = pixels[..., None] if pixels.ndim == 2 else pixels
-    rgba[..., 3] = 255
-    return RawImage(width, height, rgba)
-
-
-result = ssim(to_raw(a), to_raw(b))
+result = ssim(a, b)
 ```
 
 For a gray image, R, G, and B have the same value, so the luma is that
-value. Thus for two gray `uint8` arrays, `ssim(to_raw(a), to_raw(b)).ssim`
-is the score of `structural_similarity(a, b, gaussian_weights=True,
+value. Thus for two gray `uint8` arrays, `ssim(a, b).ssim` is the score of `structural_similarity(a, b, gaussian_weights=True,
 sigma=1.5, use_sample_covariance=False, data_range=255)` within 1e-6.
 
 `ssim` accepts only 8-bit samples. Convert a floating-point image from 0 to
@@ -190,7 +177,7 @@ Do these steps:
 
 `ssim` also accepts encoded files and decodes the two files at the same
 time. Only PNG and JPEG files can be decoded today. To compare files of
-other formats, decode them with Pillow and use `to_raw` from
+other formats, decode them with Pillow and give the arrays to `ssim`; see
 [Compare NumPy arrays](#compare-numpy-arrays).
 
 ## Color and alpha
@@ -280,6 +267,8 @@ in the repository.
   ]}
 />
 
-scikit-image uses one thread. In the first group, `to_raw` copies the gray
-array into an RGBA array, and this copy takes most of the time. When you
+scikit-image uses one thread. `anyfiles-image` 0.2.4 did not accept arrays,
+so in the first group, the `to_raw` function of the script copies each gray
+array into an RGBA array with NumPy, and this copy takes most of the time.
+`ssim(a, b)` with gray arrays makes the same copy in the package. When you
 have the PNG files, give the files to `ssim`.

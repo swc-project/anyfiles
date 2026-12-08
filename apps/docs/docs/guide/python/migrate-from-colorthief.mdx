@@ -135,7 +135,7 @@ takes the bytes of an encoded file or a `RawImage`:
 | A file object, for example an upload | `f.read()`                                        |
 | A Pillow image saved to a `BytesIO`  | `to_raw(image)` (see below)                       |
 | A GIF, WebP, BMP, or TIFF file       | `to_raw(Image.open(path))`                        |
-| A NumPy or OpenCV array              | `ai.RawImage(width, height, rgba_array)`          |
+| A NumPy or OpenCV array              | The array (see below)                             |
 | A list of pixels for `MMCQ.quantize` | A raw image with one row (see below)              |
 
 A `str` or a `PathLike` raises `TypeError` with a hint to use
@@ -165,19 +165,15 @@ dominant = ai.extract_palette(raw, preset="colorthief-py", colors=5)[0].rgb
 
 ### NumPy and OpenCV arrays
 
-A `RawImage` takes a NumPy `uint8` array with the shape
-`(height, width, 4)`. Convert a BGR image of OpenCV to RGBA:
+The palette functions take a NumPy `uint8` array with the shape
+`(height, width, 3)` (RGB) or `(height, width, 4)` (RGBA) directly. An OpenCV
+image is BGR, so reverse its channels:
 
 ```python
-import cv2
-
-rgba = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA)
-raw = ai.RawImage(rgba.shape[1], rgba.shape[0], rgba)
-palette = [c.rgb for c in ai.extract_palette(raw, preset="colorthief-py", colors=6)]
+palette = [c.rgb for c in ai.extract_palette(bgr[..., ::-1], preset="colorthief-py", colors=6)]
 ```
 
-An array that you give directly as `images` raises the decode error with a
-hint to use `RawImage`.
+See [NumPy arrays](../../api/image#numpy-arrays) in the image API reference.
 
 ### A list of pixels
 

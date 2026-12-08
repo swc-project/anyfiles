@@ -438,10 +438,11 @@ class RawImage:
 
 `Buffer` is any object that supports the buffer protocol: `bytes`,
 `bytearray`, `memoryview`, or an array, for example a NumPy `uint8` array.
-The functions use `bytes` without a copy and copy other objects once. They
-read the bytes of the buffer and do not check the element type or the shape
-of an array. A NumPy array must be `uint8` with the shape
-`(height, width, 4)`.
+The functions use `bytes` without a copy and copy other objects once. The
+constructor reads the bytes of the buffer and does not check the element
+type or the shape of an array. To make a raw image from an array with a
+check of its shape, use `RawImage.from_array`. See
+[NumPy arrays](#numpy-arrays).
 
 To convert a Pillow image, use
 `RawImage(img.width, img.height, img.convert("RGBA").tobytes())`. Pillow
@@ -458,6 +459,63 @@ converts some PNG files in other ways than `decode` (see
 
 To compare PNG or JPEG files, give the files to `compare_images` or decode
 them with `decode`.
+
+### NumPy arrays
+
+In Python, the image functions accept NumPy arrays and the results convert
+to NumPy arrays. The package does not depend on NumPy. It reads arrays
+through the buffer protocol, so other array types with the buffer protocol
+also work. The Node.js package has no equivalent.
+
+`RawImage.from_array(array)` makes a raw image from an array of `uint8`
+pixels:
+
+| Shape                                     | Pixels         |
+| ----------------------------------------- | -------------- |
+| `(height, width)` or `(height, width, 1)` | Gray           |
+| `(height, width, 2)`                      | Gray and alpha |
+| `(height, width, 3)`                      | RGB            |
+| `(height, width, 4)`                      | RGBA           |
+
+R, G, and B get the gray value, and a missing alpha is 255. The array can be
+non-contiguous, for example a slice. The function copies the pixels. An
+array of another type, for example `float64`, raises `TypeError`. Another
+shape raises `InvalidImageError`.
+
+Each function that takes a `RawImage` also takes such an array directly:
+`encode`, `compare_images`, `ssim`, `resize`, `crop`, `alpha_bounds`,
+`hash_image`, and the [palette functions](#palettes-and-quantization). An
+array with 2 or 3 dimensions is an array of pixels. A buffer with 1
+dimension, for example `bytes` or `np.fromfile(path, np.uint8)`, is an
+encoded file.
+
+`numpy.asarray` converts the results:
+
+| Object                          | `numpy.asarray(obj)`                                                   |
+| ------------------------------- | ---------------------------------------------------------------------- |
+| `RawImage`, `DecodedImage`      | `uint8`, shape `(height, width, 4)`                                    |
+| [`IndexedImage`](#indexedimage) | `uint8`, shape `(height, width)`: the palette index of each pixel      |
+| [`ImageHash`](#hashimage)       | `bool`, shape `(rows, columns)`: the same array as `hash` in imagehash |
+
+The array of a `RawImage` or an `IndexedImage` is read-only and shares the
+memory of `data`. `numpy.array(obj)` returns a copy that you can change.
+
+```python
+import numpy as np
+
+import anyfiles_image
+
+rgb = np.zeros((480, 640, 3), dtype=np.uint8)
+png = anyfiles_image.encode(rgb, anyfiles_image.PngEncodeOptions())
+
+image = anyfiles_image.decode(png)
+pixels = np.asarray(image)  # shape (480, 640, 4)
+small = anyfiles_image.resize(pixels[:, :, :3], width=320)
+```
+
+For an OpenCV image, reverse the channels from BGR to RGB with
+`bgr[..., ::-1]`. For a Pillow image, use
+`np.asarray(img.convert("RGBA"))`.
 
 ## `readImageInfo`
 
@@ -874,10 +932,11 @@ await writeFile(
 ### Python
 
 ```python
-def encode(image: RawImage | IndexedImage, options: EncodeOptions) -> bytes
+def encode(image: RawImage | IndexedImage | Buffer, options: EncodeOptions) -> bytes
 ```
 
-In Python, the class of the options selects the format. `PngEncodeOptions`
+In Python, the class of the options selects the format. An array of pixels
+is a raw image; see [NumPy arrays](#numpy-arrays). `PngEncodeOptions`
 encodes PNG, and `JpegEncodeOptions` encodes JPEG.
 
 ```python
@@ -1074,8 +1133,9 @@ if result.diff_pixels > 0 and result.diff_encoded is not None:
     Path("diff.png").write_bytes(result.diff_encoded)
 ```
 
-A `RawImage` is a raw image. Another object must support the buffer protocol
-and is an encoded file. Wrap a NumPy array of pixels in a `RawImage`.
+A `RawImage` is a raw image. An array with 2 or 3 dimensions, for example a
+NumPy image, is also a raw image; see [NumPy arrays](#numpy-arrays). Another
+object must support the buffer protocol and is an encoded file.
 
 In Python, `diff_image`, `diff_encoded`, `decoded_a`, and `decoded_b` have
 the type `... | None`. Check for `None` before you use them.
@@ -1728,6 +1788,12 @@ set bit, and the weights repeat every 8 bits, so many different hashes have
 the same `hash(h)`. `ImageHash` and `HashSpec` can be pickled, for example to return
 hashes from a process pool.
 
+`numpy.asarray(h)` returns the bits as a `bool` array with the shape
+`(rows, columns)`, the same array as `h.hash` in imagehash.
+`ImageHash.from_array(bits, *, algorithm=None)` makes a hash from such an
+array, for example from `h.hash` of imagehash. The array has the type
+`bool`, or `uint8` with the values 0 and 1.
+
 ### Compatibility with imagehash
 
 For a raw image, the result is the same as imagehash for the Pillow image
@@ -2013,8 +2079,7 @@ a preset, always replaces the value of the preset.
 - In Python, a `str` or a `PathLike` raises `TypeError` with a hint to use
   `Path(p).read_bytes()`. A file object raises `TypeError` with a hint to
   use `f.read()` or `buf.getbuffer()`. A buffer with `ndim >= 2`, for
-  example a NumPy image, raises the decode error with a hint to use
-  `RawImage(width, height, array)`.
+  example a NumPy image, is one raw image; see [NumPy arrays](#numpy-arrays).
 
 ### Palette options
 
@@ -3065,7 +3130,8 @@ class IndexedImage:
 `palette_data` has r, g, b, a for each color. `quality` is the quality when
 `quantize` had `quality_min` or `quality_target`, otherwise `None`. An
 `IndexedImage` can be pickled and copied. The pickle keeps the pixels, the
-palette with its populations, and `quality`.
+palette with its populations, and `quality`. `numpy.asarray(image)` returns
+the palette indices as a `uint8` array with the shape `(height, width)`.
 
 ### Rules
 
