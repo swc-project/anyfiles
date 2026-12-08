@@ -37,9 +37,14 @@ Instructions for the crates in `crates/`. Also read the
 - Every crate uses `std` and sets `#![deny(unsafe_code)]`. Keep the
   attribute. Do not add `#![no_std]` to a crate.
 - Use the workspace settings. A new crate sets `edition`, `license`,
-  `repository`, `rust-version`, and `version` with `.workspace = true`, and
-  sets `publish = false`. Add new dependencies to `[workspace.dependencies]` in
-  the root `Cargo.toml`, and refer to them with `{ workspace = true }`.
+  `repository`, and `rust-version` with `.workspace = true`, and sets
+  `publish = false`. Format family crates (`anyfiles` and
+  `anyfiles_<family>`) and binding crates set an explicit `version = "..."`
+  that the Release workflow updates per family from changesets; internal
+  helper crates (`anyfiles_malloc`, `anyfiles_napi`) keep
+  `version.workspace = true`. Add new dependencies to
+  `[workspace.dependencies]` in the root `Cargo.toml`, and refer to them with
+  `{ workspace = true }`.
 - Keep the code compatible with the `rust-version` in the root `Cargo.toml`
   (1.101). `rust-toolchain.toml` selects the nightly toolchain
   `nightly-2026-10-08` (Rust 1.101.0-nightly). When you change the toolchain,

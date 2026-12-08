@@ -109,10 +109,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@swc/anyfiles-docs
 
+  changeset:
+    name: Changesets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.23.0
+      - run: node --test .github/scripts/release.test.mjs
+      - run: node .github/scripts/release.mjs check
+
   done:
     name: CI Done
     if: always()
-    needs: [rust, node, node-wasm, python, docs]
+    needs: [rust, node, node-wasm, python, docs, changeset]
     runs-on: ubuntu-latest
     steps:
       - name: Fail if a required job did not succeed

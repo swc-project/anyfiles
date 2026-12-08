@@ -1,17 +1,21 @@
 name: Release
 
-# Bumps the version of the packages, commits it to main, and runs the Publish
-# workflow (publish.yml), which builds and publishes the packages.
+# Bumps the versions of components that have pending changesets in
+# `.changeset/`, removes the consumed changeset files, commits the result to
+# main, and runs the Publish workflow (publish.yml), which builds, publishes,
+# and tags only the released components.
 #
-# - workflow_dispatch on main: select `major`, `minor`, or `patch` in the
-#   `bump` input. The workflow runs .github/scripts/bump-version.mjs, updates
-#   Cargo.lock, commits the change to main, and pushes the tag `v<version>`.
-#   Then it runs the Publish workflow on main. If main changed after the run
-#   started, the push fails, and the Publish workflow does not run: run this
-#   workflow again. On another branch, the workflow does not push or publish,
-#   as for pull_request.
-# - pull_request: run the bump script in the checkout to test it, but do not
-#   push or publish.
+# - workflow_dispatch on main: run with no options. The workflow runs
+#   .github/scripts/release.mjs to compute the highest bump (`major`, `minor`,
+#   or `patch`) per component from `.changeset/*.md`, updates only those
+#   components and Cargo.lock, commits one release commit to main, and triggers
+#   the Publish workflow on main. Tags (`<component>@v<version>`) are pushed by
+#   Publish only after publishing succeeds. If main changed after this run
+#   started, the push fails and Publish does not run: run this workflow again.
+#   On another branch, the workflow dry-runs without pushing or publishing, as
+#   for pull_request.
+# - pull_request: test the release script and dry-run pending changesets in the
+#   checkout without pushing or publishing.
 #
 # The workflow pushes to main with a token of the GitHub App in
 # `vars.BOT_APP_CLIENT_ID` and `secrets.BOT_APP_PRIVATE_KEY`, because the
@@ -24,19 +28,11 @@ name: Release
 
 on:
   workflow_dispatch:
-    inputs:
-      bump:
-        description: The part of the version to increase
-        type: choice
-        required: true
-        default: patch
-        options:
-          - patch
-          - minor
-          - major
   pull_request:
     paths:
-      - .github/scripts/bump-version.mjs
+      - .changeset/**
+      - .github/scripts/release.mjs
+      - .github/scripts/release.test.mjs
       - .github/workflows/release.yml
 
 concurrency:
@@ -52,14 +48,13 @@ defaults:
 
 jobs:
   release:
-    name: Release (${{ inputs.bump || 'patch' }})
+    name: Release
     runs-on: ubuntu-latest
     permissions:
       contents: read
       # Run the Publish workflow.
       actions: write
     env:
-      BUMP: ${{ inputs.bump || 'patch' }}
       PUSH: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/create-github-app-token@v3
@@ -71,33 +66,46 @@ jobs:
           permission-contents: write
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 50
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24.23.0
-      - name: Install the Rust toolchain
-        run: rustup toolchain install
-      - name: Bump the version
-        id: bump
-        run: |
-          node .github/scripts/bump-version.mjs "$BUMP"
-          cargo update --workspace
-          git diff --stat
-      - name: Check that the tag does not exist
+      - name: Test the release script
+        if: env.PUSH != 'true'
+        run: node --test .github/scripts/release.test.mjs
+      - name: Prepare the release from changesets
+        id: prepare
         env:
-          VERSION: ${{ steps.bump.outputs.version }}
+          GIT_AUTH_TOKEN: ${{ steps.bot-token.outputs.token }}
         run: |
-          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
-            echo "::error::The tag v$VERSION already exists"
-            exit 1
+          if [ "$PUSH" = true ]; then
+            node .github/scripts/release.mjs prepare \
+              --check-remote-tags \
+              --commit-message-file "$RUNNER_TEMP/release-commit-msg.txt"
+          else
+            node .github/scripts/release.mjs prepare \
+              --commit-message-file "$RUNNER_TEMP/release-commit-msg.txt"
           fi
-      - name: Commit and push the version
-        if: env.PUSH == 'true'
+      - name: Install the Rust toolchain
+        if: steps.prepare.outputs.needs_cargo_update == 'true'
+        run: rustup toolchain install
+      - name: Update Cargo.lock
+        if: steps.prepare.outputs.needs_cargo_update == 'true'
+        run: |
+          cargo update --workspace
+          cargo metadata --locked --no-deps --format-version 1 > /dev/null
+      - name: Show the prepared release diff
+        if: steps.prepare.outputs.has_releases == 'true'
+        run: |
+          git status --short
+          git diff --stat
+          cat "$RUNNER_TEMP/release-commit-msg.txt"
+      - name: Commit and push the release
+        if: env.PUSH == 'true' && steps.prepare.outputs.has_releases == 'true'
         env:
           APP_SLUG: ${{ steps.bot-token.outputs.app-slug }}
           GH_TOKEN: ${{ steps.bot-token.outputs.token }}
-          PREVIOUS: ${{ steps.bump.outputs.previous }}
-          VERSION: ${{ steps.bump.outputs.version }}
         run: |
           # The `ID+login` noreply address makes GitHub show the app as the
           # author of the commit.
@@ -106,19 +114,16 @@ jobs:
           git config user.name "$bot_login"
           git config user.email "${bot_id}+${bot_login}@users.noreply.github.com"
 
-          git commit --all \
-            -m "chore: bump the package versions to $VERSION" \
-            -m "Bump the packages from $PREVIOUS to $VERSION ($BUMP) for a release. The Release workflow made this commit."
-          git tag "v$VERSION"
+          git commit --all -F "$RUNNER_TEMP/release-commit-msg.txt"
 
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
-          # The push fails when main changed after the run started. --atomic
-          # pushes the commit and the tag together, or neither.
+          # The push fails when main changed after the run started. Tags are
+          # pushed by publish.yml only after publishing succeeds.
           git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
-            push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+            push origin HEAD:refs/heads/main
       - name: Run the Publish workflow
-        if: env.PUSH == 'true'
+        if: env.PUSH == 'true' && steps.prepare.outputs.has_releases == 'true'
         env:
           # A workflow_dispatch event from GITHUB_TOKEN starts a workflow run.
           GH_TOKEN: ${{ github.token }}

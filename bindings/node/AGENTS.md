@@ -70,8 +70,9 @@ a native function and report its errors as Node.js does.
 - Each binding that uses it lists it in `dependencies` as `workspace:*`.
   `pnpm pack` in the Publish workflow replaces that protocol with the exact
   version.
-- Bump the version of `@swc/anyfiles-utils` when you change it, because the
-  Publish workflow skips a version that is already published.
+- Add a changeset for `utils` when you change it (and list any affected
+  format families that need the updated version). The Release workflow bumps
+  its version, and the Publish workflow publishes it before the bindings.
 - Add each new file to the `files` list of its `package.json`.
 - Pass the `binding` object to `fileFunction`, `fileFunctionSync`, and
   `toPath`, for example `fileFunction(binding.detectFile, binding)`. When the

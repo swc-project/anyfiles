@@ -295,33 +295,41 @@ so a panic in a binding is still a JavaScript error or a Python
 `PanicException`.
 
 To release, run the [Release workflow](.github/workflows/release.yml) on
-`main` from the Actions tab, and select `major`, `minor`, or `patch` in the
-`bump` input. The Release workflow:
+`main` from the Actions tab with no options. Each pull request that changes a
+published component adds a changeset file in [`.changeset/`](.changeset/README.md)
+listing the affected components (`anyfiles`, `audio`, `font`, `image`,
+`office`, `pdf`, `video`, or `utils`) and their bump levels (`major`, `minor`,
+or `patch`). The Release workflow:
 
-1. Runs [`.github/scripts/bump-version.mjs`](.github/scripts/bump-version.mjs).
-   The script increases the version in `[workspace.package]` of the root
-   `Cargo.toml` (the Python packages read it), in each
-   `bindings/node/<family>/package.json` and `binding.js`, and in
-   `apps/docs/docs/guide/introduction.md`. Then `cargo update --workspace`
-   updates `Cargo.lock`.
-2. Commits the change to `main` and pushes the tag `v<version>`. If `main`
-   changed after the run started, the push fails and nothing is published.
-   Run the Release workflow again.
-3. Runs the Publish workflow on `main`. The Publish workflow skips versions
-   that are already published. If it fails, run it again on `main`. Do not
-   run the Release workflow again, because that bumps the version again.
+1. Runs [`.github/scripts/release.mjs`](.github/scripts/release.mjs). The
+   script reads `.changeset/*.md`, selects the highest bump (`major` > `minor`
+   > `patch`) for each affected component, updates only those components'
+   manifests (`bindings/node/<family>/package.json`, `binding.js`,
+   `bindings/node/<family>/Cargo.toml`, `bindings/python/<family>/Cargo.toml`,
+   `crates/anyfiles[_<family>]/Cargo.toml`, and `packages/<name>/package.json`),
+   and removes the consumed changeset files. When any Rust manifest changes,
+   `cargo update --workspace` updates `Cargo.lock`.
+2. Creates one release commit on `main` (with `Release-Tag: <component>@v<version>`
+   trailers) and pushes it without tags. If `main` changed after the run
+   started, the push fails and nothing is published. Run the Release workflow
+   again.
+3. Runs the Publish workflow on `main`. The Publish workflow inspects the
+   release commit, builds and publishes only the components in that commit,
+   and skips versions that are already published. Only after all required
+   publish jobs succeed does it push the `<component>@v<version>` tags onto
+   the release commit. If Publish fails, run Publish again on `main`; do not
+   run the Release workflow again before the pending release commit is tagged.
 
-The packages in `packages/` have their own versions. Set the version in
-`packages/<name>/package.json` in a pull request when that package changes.
-
-The Release workflow pushes to `main` with a token of the GitHub App in the
-`BOT_APP_CLIENT_ID` variable and the `BOT_APP_PRIVATE_KEY` secret. The app
-must be a bypass actor of the rulesets that protect `main`.
+The Release and Publish workflows push the release commit and tags with a
+token of the GitHub App in the `BOT_APP_CLIENT_ID` variable and the
+`BOT_APP_PRIVATE_KEY` secret. The app must be a bypass actor of the rulesets
+that protect `main`.
 
 A pull request that changes the Publish workflow or the package manifests
-runs the same builds and packs the packages, but does not publish them. A
-pull request that changes the Release workflow or the bump script runs the
-bump script in its checkout, but does not push or publish.
+runs the same builds and packs all components, without publishing or tagging.
+A pull request that changes `.changeset/`, the Release workflow, or the
+release script runs the release script unit tests and dry-runs pending
+changesets in the checkout, without pushing or publishing.
 
 ## License
 
