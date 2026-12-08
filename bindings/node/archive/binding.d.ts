@@ -39,6 +39,8 @@ export declare class NativeScan {
 
 export declare class NativeWriter {
   closeSync(): void
+  extractEntrySync(metadata?: string | undefined | null): void
+  endExtractionSync(): void
   entrySync(meta?: string | undefined | null): void
   dataSync(data?: Uint8Array | undefined | null): void
   eventSync(): NativeEvent
@@ -139,6 +141,8 @@ export interface RangeEvent {
   member?: NativeMember
   bytes?: Buffer
 }
+
+export declare function startExtractionSync(path: string, options: string, limits: string): NativeWriter
 
 export declare function startScanSync(size: bigint | undefined | null, options: string): NativeScan
 

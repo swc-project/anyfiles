@@ -854,6 +854,7 @@ module.exports.positionedChunkSync = nativeBinding.positionedChunkSync
 module.exports.positionedMemberSync = nativeBinding.positionedMemberSync
 module.exports.positionedReadSync = nativeBinding.positionedReadSync
 module.exports.positionedVerifySync = nativeBinding.positionedVerifySync
+module.exports.startExtractionSync = nativeBinding.startExtractionSync
 module.exports.startScanSync = nativeBinding.startScanSync
 module.exports.startWriterSync = nativeBinding.startWriterSync
 module.exports.supportedFormats = nativeBinding.supportedFormats

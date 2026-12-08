@@ -19,9 +19,9 @@ anyfiles was named anyformat before. Earlier releases are on npm as
 | PDF     | `@swc/anyfiles-pdf`     | `anyfiles-pdf`     | PDF (header version)                                           |
 | Office  | `@swc/anyfiles-office`  | `anyfiles-office`  | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
 
-The archive packages also read and write ZIP, tar, and tar.gz. Use
-`openArchive` and `createArchiveFile` in Node.js or `open_archive` and
-`create_archive_file` in Python.
+The archive packages also read, write, and extract ZIP, tar, and tar.gz. Use
+`openArchive`, `createArchiveFile`, and `extractArchive` in Node.js or
+`open_archive`, `create_archive_file`, and `extract_archive` in Python.
 
 To identify a file of any family, for example an upload, use the `anyfiles`
 package. Its `detect` tries every family in the order image, video, audio,

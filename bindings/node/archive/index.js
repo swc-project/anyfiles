@@ -37,3 +37,7 @@ module.exports.prepareArchive = writer.prepareArchive
 const scan = require('./scan.js')
 module.exports.scanArchive = scan.scanArchive
 module.exports.scanArchiveSync = scan.scanArchiveSync
+
+const extract = require('./extract.js')
+module.exports.extractArchive = extract.extractArchive
+module.exports.extractArchiveSync = extract.extractArchiveSync

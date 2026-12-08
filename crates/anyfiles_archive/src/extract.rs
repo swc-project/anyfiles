@@ -1,0 +1,536 @@
+//! Extract untrusted archives relative to a caller-managed destination. The caller
+//! must prevent other processes from moving or replacing destination directories
+//! for the entire operation, including callbacks and deferred link publication.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::reader::resolve_target;
+use crate::{Entry, Error, Kind, Limits, Result};
+
+/// How to handle an existing regular file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Collision {
+    /// Fail before replacing the file.
+    #[default]
+    Error,
+    /// Atomically replace an existing regular file.
+    Replace,
+    /// Keep existing regular files.
+    Skip,
+    /// Keep a regular file newer than the archive member.
+    KeepNewer,
+}
+/// How to handle links found in an archive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Links {
+    /// Reject links.
+    #[default]
+    Reject,
+    /// Omit links.
+    Skip,
+    /// Rebase links to their selected, confined targets.
+    Safe,
+}
+/// Permissions applied to extracted files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Permissions {
+    /// Restore ordinary permission bits.
+    #[default]
+    Archive,
+    /// Respect the process default.
+    Default,
+    /// Preserve executable intent, subject to the process umask.
+    Executable,
+}
+/// Settings shared by indexed and sequential extraction.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExtractOptions {
+    /// Drop this many leading path components after validating the name.
+    pub strip: usize,
+    /// Handle existing files.
+    pub collision: Collision,
+    /// Handle symbolic links and hardlinks.
+    pub links: Links,
+    /// Handle ordinary permission bits.
+    pub permissions: Permissions,
+    /// Restore modification times where present.
+    pub preserve_mtime: bool,
+}
+impl Default for ExtractOptions {
+    fn default() -> Self {
+        Self {
+            strip: 0,
+            collision: Collision::Error,
+            links: Links::Reject,
+            permissions: Permissions::Archive,
+            preserve_mtime: true,
+        }
+    }
+}
+
+fn unsafe_path() -> Error {
+    Error::new("UNSAFE_PATH", "unsafe extraction path or filesystem object")
+}
+fn components(name: &str) -> Result<Vec<&str>> {
+    if name.starts_with('/') || name.contains(['\\', ':', '\0']) {
+        return Err(unsafe_path());
+    }
+    let mut parts = Vec::new();
+    for part in name.split('/').filter(|v| !v.is_empty() && *v != ".") {
+        if part == ".."
+            || part.ends_with(['.', ' '])
+            || part.bytes().any(|c| c < 32)
+            || part.contains(['<', '>', '"', '|', '?', '*'])
+        {
+            return Err(unsafe_path());
+        }
+        let stem = part
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_uppercase();
+        if matches!(
+            stem.as_str(),
+            "CON" | "NUL" | "PRN" | "AUX" | "CONIN$" | "CONOUT$"
+        ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(
+                stem.get(3..),
+                Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            ))
+        {
+            return Err(unsafe_path());
+        }
+        parts.push(part);
+    }
+    Ok(parts)
+}
+
+// Look up the on-disk spelling before using an existing object. This catches
+// case-folded names and short-name aliases on filesystems that support them.
+fn check_existing(parent: &Path, name: &str) -> Result<Option<fs::Metadata>> {
+    let meta = match fs::symlink_metadata(parent.join(name)) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(unsafe_path());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(unsafe_path());
+        }
+    }
+    for item in fs::read_dir(parent)? {
+        if item?.file_name() == std::ffi::OsStr::new(name) {
+            return Ok(Some(meta));
+        }
+    }
+    Err(unsafe_path())
+}
+
+// Use a no-replace rename where the host has one. WASI preview 1 exposes
+// atomic link creation but has no no-replace rename primitive.
+fn publish_new(stage: &Path, destination: &Path) -> io::Result<()> {
+    #[cfg(not(target_os = "wasi"))]
+    {
+        tempfile::TempPath::try_from_path(stage)?
+            .persist_noclobber(destination)
+            .map_err(|error| error.error)
+    }
+    #[cfg(target_os = "wasi")]
+    {
+        fs::hard_link(stage, destination)
+    }
+}
+
+fn directory(parent: &Path, name: &str, create: bool) -> Result<PathBuf> {
+    let path = parent.join(name);
+    if create {
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    match check_existing(parent, name)? {
+        Some(meta) if meta.is_dir() => Ok(path),
+        _ => Err(unsafe_path()),
+    }
+}
+fn walk(root: &Path, parts: &[&str], create: bool) -> Result<PathBuf> {
+    let mut dir = root.to_owned();
+    for part in parts {
+        dir = directory(&dir, part, create)?
+    }
+    Ok(dir)
+}
+fn system_time(ms: i64) -> Option<SystemTime> {
+    let d = Duration::from_millis(ms.unsigned_abs());
+    if ms < 0 {
+        UNIX_EPOCH.checked_sub(d)
+    } else {
+        UNIX_EPOCH.checked_add(d)
+    }
+}
+
+// WASI preview 1 cannot set POSIX modes. The Node host performs these
+// operations on the validated path and acknowledges them before publication.
+#[cfg(target_os = "wasi")]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase", tag = "action")]
+pub(crate) enum HostAction<'a> {
+    Chmod {
+        path: &'a Path,
+        mode: u32,
+        mask: bool,
+    },
+    Symlink {
+        path: &'a Path,
+        target: &'a str,
+    },
+}
+#[cfg(target_os = "wasi")]
+type Host<'a> = Box<dyn Fn(HostAction<'_>) -> Result<()> + 'a>;
+
+impl Extraction<'_> {
+    fn attributes(
+        &self,
+        path: &Path,
+        mode: Option<u32>,
+        mtime: Option<i64>,
+        executable: bool,
+    ) -> Result<()> {
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o777))?
+        }
+        #[cfg(target_os = "wasi")]
+        if let Some(mode) = mode.or(executable.then_some(0o777)) {
+            (self.host)(HostAction::Chmod {
+                path,
+                mode: mode & 0o777,
+                mask: executable,
+            })?;
+        }
+        #[cfg(windows)]
+        let _ = mode;
+        #[cfg(not(target_os = "wasi"))]
+        let _ = executable;
+        if let Some(t) = mtime.and_then(system_time) {
+            fs::set_times(path, fs::FileTimes::new().set_modified(t))?
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct Target {
+    path: String,
+    kind: Kind,
+}
+struct PendingLink {
+    original: String,
+    path: String,
+    target: String,
+    kind: Kind,
+}
+/// A confined extraction operation. Finalize to publish links and directory metadata.
+pub(crate) struct Extraction<'a> {
+    #[cfg(target_os = "wasi")]
+    host: Host<'a>,
+    root: PathBuf,
+    options: &'a ExtractOptions,
+    limits: Limits,
+    total: u64,
+    targets: HashMap<String, Option<Target>>,
+    links: Vec<PendingLink>,
+    directories: BTreeMap<String, (Option<u32>, Option<i64>)>,
+}
+
+impl<'a> Extraction<'a> {
+    /// Open the caller's destination, creating it if needed.
+    pub fn new(
+        destination: &Path,
+        options: &'a ExtractOptions,
+        limits: Limits,
+        #[cfg(target_os = "wasi")] host: Host<'a>,
+    ) -> Result<Self> {
+        let absolute = if destination.is_absolute() {
+            destination.to_owned()
+        } else {
+            std::path::absolute(destination)?
+        };
+        let root: PathBuf = absolute.components().collect();
+        let destination = &root;
+        std::fs::create_dir_all(destination)?;
+        let meta = std::fs::symlink_metadata(destination)?;
+        if !meta.is_dir() || meta.is_symlink() {
+            return Err(unsafe_path());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(unsafe_path());
+            }
+        }
+        Ok(Self {
+            #[cfg(target_os = "wasi")]
+            host,
+            root,
+            options,
+            limits,
+            total: 0,
+            targets: HashMap::new(),
+            links: Vec::new(),
+            directories: BTreeMap::new(),
+        })
+    }
+    /// Extract one already-selected entry. A replacement stream can provide transformed data.
+    pub fn put(
+        &mut self,
+        entry: &Entry,
+        name: &str,
+        mode: Option<u32>,
+        mut data: impl Read,
+    ) -> Result<()> {
+        let original = components(&entry.name)?;
+        let mapped = components(name)?;
+        let Some(parts) = mapped.get(self.options.strip..) else {
+            return Ok(());
+        };
+        let Some((leaf, parents)) = parts.split_last() else {
+            return Ok(());
+        };
+        let path = parts.join("/");
+        let mtime = entry.mtime.filter(|_| self.options.preserve_mtime);
+        let mode = mode.or(entry
+            .mode
+            .filter(|_| self.options.permissions == Permissions::Archive));
+        if matches!(entry.kind, Kind::Symlink | Kind::Hardlink) {
+            match self.options.links {
+                Links::Reject => return Err(unsafe_path()),
+                Links::Skip => return Ok(()),
+                Links::Safe => {}
+            }
+        }
+        let parent = walk(&self.root, parents, true)?;
+        match entry.kind {
+            Kind::Directory => {
+                directory(&parent, leaf, true)?;
+                self.directories.insert(path.clone(), (mode, mtime));
+            }
+            Kind::File => 'regular: {
+                let staged = tempfile::Builder::new()
+                    .prefix(".anyfiles-")
+                    .tempdir_in(&parent)?;
+                let stage = staged.path().join("data");
+                let dest = parent.join(leaf);
+                let executable = mode.is_none()
+                    && self.options.permissions == Permissions::Executable
+                    && entry.mode.is_some_and(|m| m & 0o111 != 0);
+                let mut opts = OpenOptions::new();
+                opts.create_new(true).write(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    if executable {
+                        opts.mode(0o777);
+                    }
+                }
+                let mut file = opts.open(&stage)?;
+                let limit = self
+                    .limits
+                    .max_entry_bytes
+                    .min(self.limits.max_total_bytes - self.total);
+                let size = io::copy(&mut (&mut data).take(limit), &mut file)?;
+                if data.read(&mut [0])? != 0 {
+                    return Err(Error::limit());
+                }
+                self.total += size;
+                self.attributes(&stage, mode, mtime, executable)?;
+                drop(file);
+                if let Some(existing) = check_existing(&parent, leaf)? {
+                    if !existing.is_file() {
+                        return Err(unsafe_path());
+                    }
+                    match self.options.collision {
+                        Collision::Skip => break 'regular,
+                        Collision::KeepNewer => {
+                            let Some(time) = entry.mtime.and_then(system_time) else {
+                                break 'regular;
+                            };
+                            if existing.modified()? > time {
+                                break 'regular;
+                            }
+                        }
+                        Collision::Error | Collision::Replace => {}
+                    }
+                }
+                if matches!(self.options.collision, Collision::Error | Collision::Skip) {
+                    match publish_new(&stage, &dest) {
+                        Ok(()) => {}
+                        Err(e)
+                            if self.options.collision == Collision::Skip
+                                && e.kind() == io::ErrorKind::AlreadyExists =>
+                        {
+                            return Ok(());
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                } else {
+                    fs::rename(&stage, &dest)?
+                }
+            }
+            Kind::Symlink | Kind::Hardlink => {
+                let target = entry.link_target.clone().ok_or_else(unsafe_path)?;
+                self.links.push(PendingLink {
+                    original: original.join("/"),
+                    path: path.clone(),
+                    target,
+                    kind: entry.kind,
+                });
+            }
+            Kind::Other => {
+                return Err(Error::new(
+                    "UNSUPPORTED_FEATURE",
+                    "special files cannot be extracted",
+                ));
+            }
+        }
+        if self.options.links == Links::Safe {
+            let mut src = original.clone();
+            let mut dst = parts.to_vec();
+            let mut kind = entry.kind;
+            loop {
+                let key = src.join("/");
+                let path = dst.join("/");
+                let value = self.targets.entry(key).or_insert_with(|| {
+                    Some(Target {
+                        path: path.clone(),
+                        kind,
+                    })
+                });
+                if value
+                    .as_ref()
+                    .is_some_and(|v| v.path != path || v.kind != kind)
+                {
+                    *value = None
+                }
+                if dst.is_empty() || src.is_empty() {
+                    break;
+                }
+                src.pop();
+                dst.pop();
+                kind = Kind::Directory;
+            }
+        }
+        Ok(())
+    }
+    /// Resolve selected link targets and apply directory metadata after writing children.
+    pub fn finish(self) -> Result<()> {
+        for link in &self.links {
+            let parent = if link.kind == Kind::Symlink {
+                link.original.rsplit_once('/').map_or("", |(p, _)| p)
+            } else {
+                ""
+            };
+            let target = resolve_target(parent, &link.target)?;
+            let target = self
+                .targets
+                .get(&target)
+                .and_then(Option::as_ref)
+                .ok_or_else(unsafe_path)?;
+            if !matches!(target.kind, Kind::Directory | Kind::File)
+                || (link.kind == Kind::Hardlink && target.kind != Kind::File)
+            {
+                return Err(unsafe_path());
+            }
+            let src: Vec<_> = components(&target.path)?;
+            let dst: Vec<_> = link.path.split('/').collect();
+            let (leaf, parents) = dst.split_last().ok_or_else(unsafe_path)?;
+            let parent = walk(&self.root, parents, false)?;
+            check_existing(&parent, leaf)?;
+            if link.kind == Kind::Hardlink {
+                let (target_leaf, target_parents) = src.split_last().ok_or_else(unsafe_path)?;
+                let source = walk(&self.root, target_parents, false)?;
+                if !check_existing(&source, target_leaf)?.is_some_and(|m| m.is_file()) {
+                    return Err(unsafe_path());
+                }
+                fs::hard_link(source.join(target_leaf), parent.join(leaf))?;
+            } else {
+                let common = src.iter().zip(parents).take_while(|(a, b)| a == b).count();
+                let rel = std::iter::repeat_n("..", parents.len() - common)
+                    .chain(src[common..].iter().copied())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let rel = if rel.is_empty() { "." } else { &rel };
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(rel, parent.join(leaf))?;
+                #[cfg(target_os = "wasi")]
+                (self.host)(HostAction::Symlink {
+                    path: &parent.join(leaf),
+                    target: rel,
+                })?;
+                #[cfg(windows)]
+                if target.kind == Kind::Directory {
+                    std::os::windows::fs::symlink_dir(rel, parent.join(leaf))?
+                } else {
+                    std::os::windows::fs::symlink_file(rel, parent.join(leaf))?
+                }
+            }
+        }
+        for (path, &(mode, mtime)) in self.directories.iter().rev() {
+            let dir = walk(&self.root, &path.split('/').collect::<Vec<_>>(), false)?;
+            self.attributes(&dir, mode, mtime, false)?;
+        }
+        Ok(())
+    }
+}
+
+/// Metadata supplied by an indexed reader or a forward cursor.
+#[derive(serde::Deserialize)]
+pub(crate) struct Member {
+    pub index: usize,
+    pub name: String,
+    pub mapped_name: Option<String>,
+    pub kind: Kind,
+    pub mtime: Option<i64>,
+    pub mode: Option<u32>,
+    pub mapped_mode: Option<u32>,
+    pub link_target: Option<String>,
+}
+impl Member {
+    pub(crate) fn publish(self, extraction: &mut Extraction<'_>, data: impl Read) -> Result<()> {
+        let entry = Entry {
+            name: self.name,
+            kind: self.kind,
+            size: 0,
+            mtime: self.mtime,
+            mode: self.mode,
+            link_target: self.link_target,
+            zip: None,
+        };
+        extraction
+            .put(
+                &entry,
+                self.mapped_name.as_deref().unwrap_or(&entry.name),
+                self.mapped_mode,
+                data,
+            )
+            .map_err(|e| e.at(self.index))
+    }
+}

@@ -252,6 +252,11 @@ fn event(writer: &Mutex<WriterSession>) -> core::Result<NativeEvent> {
             metadata = Some(adapter::encode(&e)?);
             "completed"
         }
+        #[cfg(target_os = "wasi")]
+        WriterEvent::Host(action) => {
+            metadata = Some(action);
+            "host"
+        }
         WriterEvent::Done => "done",
     };
     Ok(NativeEvent {
@@ -276,11 +281,36 @@ pub fn start_writer_sync(env: Env, options: String) -> Result<NativeWriter> {
         .map(|w| NativeWriter(Some(Arc::new(Mutex::new(w)))))
         .map_err(|e| js_error(&env, e))
 }
+#[napi(catch_unwind)]
+pub fn start_extraction_sync(
+    env: Env,
+    path: String,
+    options: String,
+    limits: String,
+) -> Result<NativeWriter> {
+    WriterSession::extraction(path.into(), &options, &limits)
+        .map(|s| NativeWriter(Some(Arc::new(Mutex::new(s)))))
+        .map_err(|e| js_error(&env, e))
+}
 #[napi]
 impl NativeWriter {
     #[napi(catch_unwind)]
     pub fn close_sync(&mut self) {
         self.0.take();
+    }
+    #[napi(catch_unwind)]
+    pub fn extract_entry_sync(&self, env: Env, metadata: Option<String>) -> Result<()> {
+        self.session()
+            .and_then(|s| lock(s)?.extract_entry(metadata.as_deref()))
+            .map_err(|e| js_error(&env, e))
+    }
+    #[napi(catch_unwind)]
+    pub fn end_extraction_sync(&mut self) {
+        if let Some(session) = self.0.take()
+            && let Ok(mut s) = session.lock()
+        {
+            s.close()
+        }
     }
     #[napi(catch_unwind)]
     pub fn entry_sync(&self, env: Env, meta: Option<String>) -> Result<()> {

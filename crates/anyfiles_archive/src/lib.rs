@@ -4,6 +4,7 @@
 
 pub mod adapter;
 mod encoding;
+mod extract;
 mod reader;
 pub mod scan;
 mod tar_index;

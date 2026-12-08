@@ -160,6 +160,24 @@ impl NativeWriter {
             .map(|w| Self(Mutex::new(w)))
             .map_err(|e| error(py, e))
     }
+    #[staticmethod]
+    fn extraction(py: Python<'_>, path: PathBuf, options: &str, limits: &str) -> PyResult<Self> {
+        WriterSession::extraction(path, options, limits)
+            .map(|s| Self(Mutex::new(s)))
+            .map_err(|e| error(py, e))
+    }
+    #[pyo3(signature=(metadata))]
+    fn extract_entry(&self, py: Python<'_>, metadata: Option<&str>) -> PyResult<()> {
+        locked(&self.0)?
+            .extract_entry(metadata)
+            .map_err(|e| error(py, e))
+    }
+    fn close(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| {
+            locked(&self.0)?.close();
+            Ok(())
+        })
+    }
     #[pyo3(signature=(metadata))]
     fn entry(&self, py: Python<'_>, metadata: Option<&str>) -> PyResult<()> {
         let meta = metadata
