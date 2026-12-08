@@ -162,12 +162,19 @@ fn scale(value: u64, numerator: u64, denominator: u64) -> u64 {
 ///
 /// A side that keeps the aspect ratio is `round(source_side * scale)`,
 /// rounded half up, and at least 1.
+///
+/// Returns an error when a side of `source` is 0.
 pub fn resize_dimensions(
     source: Dimensions,
     options: &ResizeOptions,
 ) -> Result<Dimensions, ImageError> {
     let width = check_target("width", options.width)?;
     let height = check_target("height", options.height)?;
+    if source.width == 0 || source.height == 0 {
+        return Err(ImageError::invalid_argument(format!(
+            "the source dimensions {source} are not valid; each side must be at least 1"
+        )));
+    }
     let (sw, sh) = (u64::from(source.width), u64::from(source.height));
     let (width, height) = match (width, height) {
         (None, None) => {
@@ -860,6 +867,31 @@ mod tests {
             Ok(Dimensions {
                 width: 1,
                 height: 2
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_zero_source_dimensions() {
+        let size = |width, height, options: ResizeOptions| {
+            resize_dimensions(Dimensions { width, height }, &options)
+        };
+        for options in [
+            ResizeOptions::new(Some(10), None),
+            ResizeOptions::new(None, Some(10)),
+            ResizeOptions::new(Some(10), Some(10)),
+        ] {
+            for (width, height) in [(0, 100), (100, 0), (0, 0)] {
+                let error = size(width, height, options.clone()).unwrap_err();
+                assert_eq!(error.code(), "ERR_INVALID_ARG_VALUE");
+            }
+        }
+        // A nonzero source keeps its result.
+        assert_eq!(
+            size(1, 100, ResizeOptions::new(Some(10), None)),
+            Ok(Dimensions {
+                width: 10,
+                height: 1000
             })
         );
     }
