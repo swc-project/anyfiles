@@ -218,6 +218,26 @@ impl Link {
     }
 }
 
+/// Sets the duration from the stored frame counts in the chain.
+fn set_chain_duration(stream: &mut Stream, links: &[Link]) {
+    if links
+        .iter()
+        .all(|link| Some(link.sample_rate) == stream.sample_rate)
+        && let Some(frames) = links
+            .iter()
+            .map(Link::sample_frames)
+            .try_fold(0u64, u64::checked_add)
+    {
+        stream.set_sample_frames(frames);
+    } else {
+        let seconds = links
+            .iter()
+            .map(|link| link.sample_frames() as f64 / f64::from(link.sample_rate))
+            .sum();
+        stream.set_exact_duration(seconds);
+    }
+}
+
 /// Returns the sample rate and the pre-skip of an identification header.
 fn link_header(header: &[u8]) -> Option<(u32, u64)> {
     let le32 = |at: usize| -> Option<u32> {
@@ -468,18 +488,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             }
         }
         if !links.is_empty() {
-            if links
-                .iter()
-                .all(|l| Some(l.sample_rate) == stream.sample_rate)
-            {
-                stream.set_sample_frames(links.iter().map(Link::sample_frames).sum());
-            } else {
-                let seconds = links
-                    .iter()
-                    .map(|l| l.sample_frames() as f64 / f64::from(l.sample_rate))
-                    .sum();
-                stream.set_exact_duration(seconds);
-            }
+            set_chain_duration(&mut stream, &links);
         } else if let Some(granule) = granule {
             stream.set_sample_frames(granule.saturating_sub(pre_skip));
         }
@@ -502,6 +511,29 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keeps_the_chain_duration_when_the_frame_total_does_not_fit() {
+        let mut stream = Stream {
+            sample_rate: Some(48_000),
+            ..Stream::default()
+        };
+        let link = |granule| Link {
+            start: 0,
+            serial: 0,
+            sample_rate: 48_000,
+            pre_skip: 0,
+            granule,
+            audio_bytes: 0,
+            in_headers: false,
+        };
+        set_chain_duration(&mut stream, &[link(u64::MAX - 1), link(1)]);
+        assert_eq!(stream.sample_frames, Some(u64::MAX));
+        set_chain_duration(&mut stream, &[link(u64::MAX), link(1)]);
+        assert_eq!(stream.sample_frames, None);
+        assert_eq!(stream.duration, Some(u64::MAX as f64 / 48_000.0));
+        assert!(stream.duration_exact);
+    }
+
     use super::*;
     use crate::tags::TagKey;
     use crate::vorbis::tests::comment;
