@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from gifenc
 
 [gifenc](https://github.com/mattdesl/gifenc) encodes GIF files in
@@ -530,3 +532,63 @@ gifenc returns them. Each channel must be an integer from 0 to 255.
 | An encoded input cannot be decoded                                      | Not applicable                                  | As `decode`; with `index` for an array of images |
 
 See [Errors](../../api/image#errors).
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22, `@swc/anyfiles-image` 0.2.4, gifenc 1.0.3,
+and pngjs 7.0.0. The input was one 1920 × 1080 frame of a photo. pngjs
+decoded it one time, and both packages got the same raw RGBA pixels. The
+functions of this package used `preset: 'gifenc'`. The palettes were equal.
+608,034 of the 2,073,600 palette indices were different because of the
+remap (see [The remap](#the-remap)). Each value is the median of five runs
+of the median time of one call. The script is
+[`benchmarks/node/gifenc.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/gifenc.mjs) in the
+repository.
+
+<BenchmarkBars
+  title="Time to quantize 1920 × 1080 frames"
+  legend={{ highlight: '@swc/anyfiles-image', other: 'gifenc' }}
+  groups={[
+    {
+      label: 'Build a palette of 256 colors',
+      bars: [
+        { label: 'gifenc quantize', value: 65.2 },
+        { label: 'extractPaletteSync', value: 34.5, highlight: true },
+      ],
+    },
+    {
+      label: 'Map the pixels to a palette of 256 colors',
+      bars: [
+        { label: 'gifenc applyPalette', value: 9.7 },
+        { label: 'applyPaletteSync', value: 124.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Build a palette and map the pixels',
+      bars: [
+        { label: 'gifenc quantize and applyPalette', value: 75.0 },
+        { label: 'quantizeSync', value: 160.2, highlight: true },
+      ],
+    },
+    {
+      label: 'Build a palette and map the pixels of 8 frames',
+      bars: [
+        { label: 'gifenc, one frame after the other', value: 599.2 },
+        { label: 'quantize, Promise.all', value: 374.3, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+The palette was faster, but the remap was slower. gifenc `applyPalette`
+finds the nearest color one time for each bin of similar colors.
+`applyPalette` of this package finds the nearest color of each distinct RGBA
+value exactly, and this photo has many distinct colors. So one frame took
+more time with `quantizeSync` than with gifenc.
+
+For 8 frames, the asynchronous `quantize` ran on the 4 threads of the libuv
+thread pool, and it took less time than gifenc on the main thread. When the
+time of the remap matters more than the exact nearest colors, build the
+palette with `extractPaletteSync` and keep gifenc `applyPalette`. Measure
+with your own frames if the time matters.

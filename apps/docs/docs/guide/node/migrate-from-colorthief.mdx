@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from colorthief
 
 [colorthief](https://github.com/lokesh/color-thief) (Color Thief) finds the
@@ -605,3 +607,42 @@ async function dominantHex(buffer) {
   }
 }
 ```
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22, `@swc/anyfiles-image` 0.2.4, colorthief
+3.5.0, and sharp 0.35.6. The input was a 1920 × 1080 photo, saved as a PNG
+file (3.4 MiB). Each call got the bytes of the file from memory and used the
+default `quality` of colorthief (`step: 10`), so the time includes the
+decode. The palettes were equal. Each value is the median of five runs of
+the median time of one call. The script is
+[`benchmarks/node/colorthief.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/colorthief.mjs)
+in the repository.
+
+<BenchmarkBars
+  title="Time to get the colors of one 1920 × 1080 PNG file"
+  legend={{ highlight: '@swc/anyfiles-image', other: 'colorthief 3' }}
+  groups={[
+    {
+      label: 'Dominant color',
+      bars: [
+        { label: 'colorthief getColor', value: 80.6 },
+        { label: 'extractPalette', value: 33.4, highlight: true },
+        { label: 'extractPaletteSync', value: 32.7, highlight: true },
+      ],
+    },
+    {
+      label: 'Palette of 10 colors',
+      bars: [
+        { label: 'colorthief getPalette', value: 75.4 },
+        { label: 'extractPalette', value: 33.4, highlight: true },
+        { label: 'extractPaletteSync', value: 32.7, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+colorthief decodes the file with sharp. Each `extractPalette` call runs on
+one thread of the libuv thread pool, so by default four calls run at the
+same time. Measure with your own images if the time matters.

@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from colorthief
 
 [colorthief](https://github.com/fengsp/color-thief-py) 0.2.1 on PyPI (the
@@ -462,3 +464,49 @@ These behaviors are different from colorthief 0.2.1:
   pixels and raises `DecompressionBombError` at two times this number.
 
 See [Errors](../../api/image#errors) for all errors.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Python 3.12, `anyfiles-image` 0.2.4, colorthief 0.2.1, and
+Pillow 13.0.0. The input was a 1920 × 1080 photo, saved as a PNG file
+(3.4 MiB). Each call read the file: `ColorThief(path)` and the colorthief
+method, against `read_bytes` and `extract_palette` with the preset
+`"colorthief-py"`. The palettes were equal. colorthief takes seconds for
+some calls, so each value is the median of three runs of the median time of
+one call. The script is
+[`benchmarks/python/bench_colorthief.py`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/python/bench_colorthief.py)
+in the repository.
+
+<BenchmarkBars
+  title="Time to get the colors of a 1920 × 1080 PNG file"
+  legend={{ highlight: 'anyfiles-image', other: 'colorthief 0.2.1' }}
+  groups={[
+    {
+      label: 'Palette of 10 colors, quality 10 (the defaults)',
+      bars: [
+        { label: 'colorthief get_palette', value: 182.4 },
+        { label: 'anyfiles-image', value: 17.2, highlight: true },
+      ],
+    },
+    {
+      label: 'Dominant color, quality 1',
+      bars: [
+        { label: 'colorthief get_color', value: 1193.0 },
+        { label: 'anyfiles-image', value: 25.2, highlight: true },
+      ],
+    },
+    {
+      label: 'Palettes of 24 files, 24 threads',
+      bars: [
+        { label: 'colorthief get_palette', value: 3602.5 },
+        { label: 'anyfiles-image', value: 56.4, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+colorthief builds the palette in pure Python and holds the GIL, so a thread
+pool did not make it faster: 24 files took about 20 times the time of one
+file. `extract_palette` releases the GIL, so the threads ran in parallel.
+Measure with your own images if the time matters.

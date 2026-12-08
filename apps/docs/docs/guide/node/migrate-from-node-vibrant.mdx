@@ -1,3 +1,5 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
 # Migrate from node-vibrant
 
 [node-vibrant](https://github.com/Vibrant-Colors/node-vibrant) finds the
@@ -562,3 +564,35 @@ const hex = await extractSwatches(file)
 
 When an input of an array cannot be decoded, the error has an `index`
 property with the position of the input.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22, `@swc/anyfiles-image` 0.2.4, and
+node-vibrant 4.0.4. The input was a 1920 × 1080 photo, saved as a PNG file
+(3.4 MiB). Each call got the bytes of the file from memory and used the
+default options, so the time includes the decode. The six swatches were
+equal, with the same hex values, populations, and text colors. Each value is
+the median of five runs of the median time of one call. The script is
+[`benchmarks/node/node-vibrant.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/node-vibrant.mjs)
+in the repository.
+
+<BenchmarkBars
+  title="Time to get the swatches of one 1920 × 1080 PNG file"
+  legend={{ highlight: '@swc/anyfiles-image', other: 'node-vibrant 4' }}
+  groups={[
+    {
+      label: 'Swatches of a PNG file',
+      bars: [
+        { label: 'node-vibrant getPalette', value: 128.5 },
+        { label: 'extractSwatches', value: 22.3, highlight: true },
+        { label: 'extractSwatchesSync', value: 22.0, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+node-vibrant decodes the file with jimp in JavaScript. Each
+`extractSwatches` call runs on one thread of the libuv thread pool, so by
+default four calls run at the same time. Measure with your own images if the
+time matters.
