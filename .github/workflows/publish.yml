@@ -117,10 +117,10 @@ jobs:
         with:
           tool: cargo-zigbuild
       # The GCC of the napi-rs cross toolchain (GCC 4.8) cannot compile
-      # mimalloc: libmimalloc-sys adds `-Wno-error=date-time`, and GCC 4.8
-      # rejects this option. So the C code is compiled with the Clang of the
-      # runner. When TARGET_CC is Clang, napi-rs gives it the glibc 2.17
-      # sysroot of the toolchain, and the GCC of the toolchain still links.
+      # mimalloc v3: GCC 4.8 has no `<stdatomic.h>`. So the C code is
+      # compiled with the Clang of the runner. When TARGET_CC is Clang,
+      # napi-rs gives it the glibc 2.17 sysroot of the toolchain, and the GCC
+      # of the toolchain still links.
       # swc-next does the same (swc-project/swc-next#1409).
       - name: Use Clang to compile C code
         if: matrix.flags == '--use-napi-cross'

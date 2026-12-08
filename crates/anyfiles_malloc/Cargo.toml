@@ -11,13 +11,20 @@ version.workspace = true
 [lib]
 doctest = false
 
-# The same allocator settings as swc-next: mimalloc v2 on every target except
-# WebAssembly, where the default allocator of Rust stays.
+# mimalloc v3 on every target except WebAssembly, where the default allocator
+# of Rust stays.
+#
+# The crate is the official Rust crate of mimalloc. The `mimalloc` crate on
+# crates.io (mimalloc_rust) bundles mimalloc v3 sources that store the
+# thread-local heap of mimalloc in fixed TLS slots on macOS. Each binding
+# links its own copy of mimalloc, and these copies use the same slots. Thus a
+# process that loads two bindings crashes on macOS. mimalloc v3.7.2 uses
+# pthread keys on macOS, so each copy has its own key.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-mimalloc = { workspace = true, features = ["v2"] }
+mimalloc = { workspace = true }
 
 # A Node.js addon or a Python extension module is a shared library that the
 # process loads at runtime. On musl, mimalloc must then use the dynamic TLS
 # model.
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = { workspace = true, features = ["v2", "local_dynamic_tls"] }
+mimalloc = { workspace = true, features = ["local_dynamic_tls"] }

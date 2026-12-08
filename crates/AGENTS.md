@@ -21,10 +21,10 @@ Instructions for the crates in `crates/`. Also read the
   are empty. A family crate that needs the format enum depends on
   `anyfiles`.
 - `anyfiles_malloc` sets [mimalloc](https://github.com/microsoft/mimalloc)
-  as the global allocator, with the same settings as swc-next. It is not a
-  format family. Each binding crate and each benchmark file links it with
-  `use anyfiles_malloc as _;`. A library crate does not depend on it, except
-  as a dev-dependency for its benchmarks. On WebAssembly, the crate does
+  v3 as the global allocator. It is not a format family. Each binding crate
+  and each benchmark file links it with `use anyfiles_malloc as _;`. A
+  library crate does not depend on it, except as a dev-dependency for its
+  benchmarks. On WebAssembly, the crate does
   nothing, and the default allocator of Rust stays.
 - `anyfiles_napi` holds the Rust helpers that every Node.js binding shares,
   for example the panic handling. It is not a format family. It depends on
