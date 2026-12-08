@@ -99,6 +99,7 @@ function ownedSource(fd) {
 }
 
 module.exports = {
+  isFile(source) { return typeof source?.fd === 'number' && typeof source.stat === 'function' && typeof source.read === 'function' },
   openPathSync(path, opts) {
     const fd = fs.openSync(path, 'r')
     try {
@@ -114,5 +115,16 @@ module.exports = {
       const event = await run(binding.openPositionedSync(source.size, opts), source)
       return reader(event.reader, source, () => fs.closeSync(fd))
     } catch (error) { fs.closeSync(fd); throw error }
+  },
+  openSync(file, opts) {
+    const source = fileSource(file, fs.fstatSync(file.fd, { bigint: true }).size)
+    return reader(runSync(binding.openPositionedSync(source.size, opts), source).reader, source)
+  },
+  async open(input, opts) {
+    const source = typeof input.readAt === 'function' ? input : fileSource(input, (await input.stat({ bigint: true })).size)
+    if (typeof source.size !== 'bigint' || source.size < 0n || source.size > 0xffffffffffffffffn) {
+      throw new RangeError('range size must be an unsigned 64-bit bigint')
+    }
+    return reader((await run(binding.openPositionedSync(source.size, opts), source)).reader, source)
   },
 }

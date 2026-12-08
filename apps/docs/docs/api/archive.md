@@ -275,7 +275,10 @@ try {
 Use `openArchiveSync`, `entriesSync`, `readSync`, `verifySync`, and
 `closeSync` for synchronous access. Both open functions accept a path,
 file URL, or byte array. The asynchronous function also accepts an async
-iterable of byte chunks.
+iterable of byte chunks and remote objects with a bigint `size` and an async
+`readAt(offset, length)` method. Both functions can borrow a Node.js file
+handle and preserve its position. Readers opened on async range sources
+expose asynchronous operations.
 
 ### Python
 
