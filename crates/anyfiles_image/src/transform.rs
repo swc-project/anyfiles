@@ -474,19 +474,28 @@ pub fn alpha_bounds(image: RawImageRef<'_>, min_alpha: u8) -> Option<Rect> {
         .0
         .chunks_exact(width)
         .collect();
-    let matches = |pixel: &[u8; 4]| pixel[3] >= min_alpha;
+    dispatch!(Level::new(), simd => alpha_bounds_with(simd, &rows, min_alpha))
+}
 
-    let top = rows.iter().position(|row| row.iter().any(matches))?;
-    let bottom = rows.iter().rposition(|row| row.iter().any(matches))?;
-    let mut left = rows[top].iter().position(matches)?;
-    let mut right = rows[top].iter().rposition(matches)?;
+/// The code of [`alpha_bounds`]. `dispatch!` compiles it for each SIMD level
+/// of the CPU.
+#[inline(always)]
+fn alpha_bounds_with<S: Simd>(_simd: S, rows: &[&[[u8; 4]]], min_alpha: u8) -> Option<Rect> {
+    let top = rows
+        .iter()
+        .position(|row| first_alpha(row, min_alpha).is_some())?;
+    let bottom = rows
+        .iter()
+        .rposition(|row| first_alpha(row, min_alpha).is_some())?;
+    let mut left = first_alpha(rows[top], min_alpha)?;
+    let mut right = last_alpha(rows[top], min_alpha)?;
     // The other rows can only move the edges outward, so check only the
     // pixels outside the current edges.
     for row in &rows[top + 1..=bottom] {
-        if let Some(x) = row[..left].iter().position(matches) {
+        if let Some(x) = first_alpha(&row[..left], min_alpha) {
             left = x;
         }
-        if let Some(x) = row[right + 1..].iter().rposition(matches) {
+        if let Some(x) = last_alpha(&row[right + 1..], min_alpha) {
             right += 1 + x;
         }
     }
@@ -496,6 +505,60 @@ pub fn alpha_bounds(image: RawImageRef<'_>, min_alpha: u8) -> Option<Rect> {
         width: (right - left + 1) as u32,
         height: (bottom - top + 1) as u32,
     })
+}
+
+/// The number of pixels that [`first_alpha`] and [`last_alpha`] check in one
+/// step.
+const ALPHA_BLOCK: usize = 32;
+
+/// Returns the largest alpha of `pixels`. The loop has no early exit, so the
+/// compiler vectorizes it.
+#[inline(always)]
+fn max_alpha(pixels: &[[u8; 4]]) -> u8 {
+    // Compare whole 32-bit pixels with the other channels masked out, so
+    // that the compiler loads full vectors and needs no shuffles.
+    let max = pixels.iter().fold(0u32, |max, pixel| {
+        max.max(u32::from_le_bytes(*pixel) & 0xff00_0000)
+    });
+    (max >> 24) as u8
+}
+
+/// Returns the index of the first pixel of `pixels` whose alpha is
+/// `min_alpha` or more. Skips each block of pixels with no such pixel with a
+/// vectorized check.
+#[inline(always)]
+fn first_alpha(pixels: &[[u8; 4]], min_alpha: u8) -> Option<usize> {
+    let matches = |pixel: &[u8; 4]| pixel[3] >= min_alpha;
+    let (blocks, rest) = pixels.as_chunks::<ALPHA_BLOCK>();
+    for (index, block) in blocks.iter().enumerate() {
+        if max_alpha(block) >= min_alpha {
+            return block
+                .iter()
+                .position(matches)
+                .map(|x| index * ALPHA_BLOCK + x);
+        }
+    }
+    rest.iter()
+        .position(matches)
+        .map(|x| blocks.len() * ALPHA_BLOCK + x)
+}
+
+/// Returns the index of the last pixel of `pixels` whose alpha is
+/// `min_alpha` or more. Skips each block of pixels with no such pixel with a
+/// vectorized check.
+#[inline(always)]
+fn last_alpha(pixels: &[[u8; 4]], min_alpha: u8) -> Option<usize> {
+    let matches = |pixel: &[u8; 4]| pixel[3] >= min_alpha;
+    let (rest, blocks) = pixels.as_rchunks::<ALPHA_BLOCK>();
+    for (index, block) in blocks.iter().enumerate().rev() {
+        if max_alpha(block) >= min_alpha {
+            return block
+                .iter()
+                .rposition(matches)
+                .map(|x| rest.len() + index * ALPHA_BLOCK + x);
+        }
+    }
+    rest.iter().rposition(matches)
 }
 
 #[cfg(test)]
@@ -869,6 +932,30 @@ mod tests {
                 }
             }
             for min_alpha in [0, 1, 128, 200, 255] {
+                assert_eq!(
+                    alpha_bounds(image.as_ref(), min_alpha),
+                    reference_alpha_bounds(image.as_ref(), min_alpha),
+                    "{width}x{height} {min_alpha}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn alpha_bounds_match_the_reference_in_wide_images() {
+        // Widths over `ALPHA_BLOCK`, with few visible pixels, so that the
+        // edges fall in different blocks and in the remainder.
+        let mut rng = Lcg(11);
+        for _ in 0..300 {
+            let (width, height) = (1 + rng.next() % 140, 1 + rng.next() % 6);
+            let mut image = RawImage::zeroed(width, height, PixelFormat::Rgba8).unwrap();
+            let visible = rng.next() % 4;
+            for _ in 0..visible {
+                let x = rng.next() % width;
+                let y = rng.next() % height;
+                image.data_mut()[((y * width + x) * 4 + 3) as usize] = (rng.next() % 256) as u8;
+            }
+            for min_alpha in [0, 1, 128, 255] {
                 assert_eq!(
                     alpha_bounds(image.as_ref(), min_alpha),
                     reference_alpha_bounds(image.as_ref(), min_alpha),
