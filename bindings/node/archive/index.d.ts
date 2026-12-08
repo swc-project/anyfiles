@@ -92,9 +92,15 @@ export interface OpenOptions {
   zipSeparators?: 'strict' | 'windows'
 }
 export type EntryKey = number | string
-export type LocalSource = Uint8Array | ArchivePath
-export type ArchiveSource = LocalSource | ArchiveChunks
-export function openArchive(source: ArchiveSource, options?: OpenOptions): Promise<ArchiveReader>
+export interface RangeSource {
+  readonly size: bigint
+  readAt(offset: bigint, length: number): Promise<Uint8Array>
+}
+export type AsyncArchiveReader = Omit<ArchiveReader, 'entriesSync' | 'readSync' | 'verifySync' | 'closeSync'>
+export type LocalSource = Uint8Array | ArchivePath | import('node:fs/promises').FileHandle
+export type ArchiveSource = LocalSource | ArchiveChunks | RangeSource
+export function openArchive(source: LocalSource | ArchiveChunks, options?: OpenOptions): Promise<ArchiveReader>
+export function openArchive(source: ArchiveSource, options?: OpenOptions): Promise<AsyncArchiveReader>
 export function openArchiveSync(source: LocalSource, options?: OpenOptions): ArchiveReader
 export interface MemberOptions { followLinks?: boolean }
 export interface RangeOptions extends MemberOptions { start?: bigint, end?: bigint }
@@ -130,7 +136,7 @@ export interface EntryMetadata {
 }
 export type TreeFilter = (name: string, kind: EntryKind) => boolean
 export type WriteEntry = EntryMetadata & (
-  | { name?: string, from: ArchiveReader, key: EntryKey }
+  | { name?: string, from: AsyncArchiveReader, key: EntryKey }
   | { name: string, data: Uint8Array | ArchiveChunks, size?: bigint }
   | { name: string, produce: (sink: import('node:stream').Writable) => Promise<void>, size?: bigint }
   | { name: string, path: ArchivePath, recursive?: boolean, followLinks?: boolean, filter?: TreeFilter }

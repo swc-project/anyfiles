@@ -172,6 +172,7 @@ function openArchiveSync(source, opts = {}) {
   configureScratch()
   let path
   try {
+    if (positioned.isFile(source)) return openResult(positioned.openSync(source, options(opts)))
     const data = types.isUint8Array(source) ? bytes(source) : undefined
     path = data ? undefined : toPath(source, binding)
     if (path !== undefined && binding.__napiBindingTarget === 'wasm32-wasi') return openResult(positioned.openPathSync(path, options(opts)))
@@ -189,6 +190,13 @@ async function openArchive(source, opts = {}) {
       path = toPath(source, binding)
       if (binding.__napiBindingTarget === 'wasm32-wasi') return openResult(await positioned.openPath(path, encoded))
       return openResult(await binding.openReader(undefined, path, encoded))
+    }
+    if (positioned.isFile(source)) return openResult(await positioned.open(source, encoded))
+    if (typeof source?.readAt === 'function') {
+      const reader = openResult(await positioned.open(source, encoded))
+      const asyncOnly = {}
+      for (const [key, value] of Object.entries(reader)) if (!key.endsWith('Sync')) asyncOnly[key] = value
+      return Object.freeze(asyncOnly)
     }
     if (typeof source?.[Symbol.asyncIterator] !== 'function') {
       throw invalidType('source', 'a path, Uint8Array, or async byte iterable', source)

@@ -69,6 +69,45 @@ test('publishes directory inputs and preserves the destination on writer failure
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+test('reads positioned sources concurrently and preserves a borrowed file offset', async () => {
+  const { open, mkdtemp, writeFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  let reads = 0
+  const r = await openArchive({ size: BigInt(fixture.length), async readAt(offset, length) {
+    reads++
+    assert.ok(length > 0 && length <= 65536)
+    return fixture.subarray(Number(offset), Number(offset) + length)
+  } })
+  assert.equal(r.readSync, undefined)
+  try {
+    const result = await Promise.all(Array.from({ length: 6 }, () => r.read('hello')))
+    for (const b of result) assert.equal(b.toString(), 'contents')
+    assert.ok(reads > 0)
+  } finally { await r.close() }
+
+  const dir = await mkdtemp(join(tmpdir(), 'range-test-'))
+  try {
+    const path = join(dir, 'input.zip')
+    await writeFile(path, fixture)
+    const f = await open(path)
+    try {
+      await f.read(Buffer.alloc(1), 0, 1, null)
+      for (const reader of [openArchiveSync(f), await openArchive(f)]) {
+        assert.equal((await reader.read('hello')).toString(), 'contents')
+        assert.equal(reader.readSync(0).toString(), 'contents')
+        reader.closeSync()
+      }
+      assert.equal((await f.read(Buffer.alloc(1), 0, 1, null)).buffer[0], fixture[1])
+    } finally { await f.close() }
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('preserves the error thrown by a range source', async () => {
+  const reason = new Error('range unavailable')
+  await assert.rejects(openArchive({ size: 4096n, async readAt() { throw reason } }), e => e === reason)
+})
+
 test('keeps a path-backed member readable across asynchronous operations', async t => {
   const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
