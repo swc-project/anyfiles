@@ -14,8 +14,8 @@ in native code:
   sample can differ by a few values. See [Decoding](#decoding).
 - The asynchronous functions run on the libuv thread pool, so they do not
   block the event loop. jpeg-js blocks the event loop for each call.
-- In the [measurement below](#performance), a decode took 6 to 14 times less
-  time than with jpeg-js, and an encode took about one third of the time.
+- In the [measurement below](#performance), a decode took 6 to 13 times less
+  time than with jpeg-js, and an encode took about one fifth of the time.
 
 See the [image API reference](../../api/image) for the full API. jpeg-js is a
 package for Node.js and browsers. In Python, use `decode` and `encode` with
@@ -240,7 +240,7 @@ were identical. So a quality value of jpeg-js gives the same quality in
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F) with
-Node.js 24.22, `@swc/anyfiles-image` 0.2.2, and jpeg-js 0.4.4. The inputs
+Node.js 24.22, `@swc/anyfiles-image` 0.2.3, and jpeg-js 0.4.4. The inputs
 were one photo, scaled and saved by Pillow (libjpeg-turbo) at three sizes.
 The calls used the synchronous forms, on one thread. Each value is the
 median of five runs of the median time of the operation. The encode input
@@ -255,35 +255,35 @@ in the repository.
     {
       label: 'Decode 1200 × 800, baseline, 4:2:0',
       bars: [
-        { label: 'jpeg-js', value: 30.2 },
+        { label: 'jpeg-js', value: 32.0 },
         { label: '@swc/anyfiles-image', value: 2.9, highlight: true },
       ],
     },
     {
       label: 'Decode 2268 × 1512, baseline, 4:4:4',
       bars: [
-        { label: 'jpeg-js', value: 203.8 },
-        { label: '@swc/anyfiles-image', value: 14.8, highlight: true },
+        { label: 'jpeg-js', value: 196.5 },
+        { label: '@swc/anyfiles-image', value: 14.7, highlight: true },
       ],
     },
     {
       label: 'Decode 3840 × 2160, progressive, 4:4:4',
       bars: [
-        { label: 'jpeg-js', value: 519.0 },
-        { label: '@swc/anyfiles-image', value: 91.1, highlight: true },
+        { label: 'jpeg-js', value: 542.6 },
+        { label: '@swc/anyfiles-image', value: 97.6, highlight: true },
       ],
     },
     {
       label: 'Encode 2268 × 1512, 4:4:4',
       bars: [
-        { label: 'jpeg-js', value: 141.3 },
-        { label: "@swc/anyfiles-image, '4:4:4'", value: 41.3, highlight: true },
+        { label: 'jpeg-js', value: 142.6 },
+        { label: "@swc/anyfiles-image, '4:4:4'", value: 29.5, highlight: true },
       ],
     },
   ]}
 />
 
-With the default `chromaSubsampling: '4:2:0'`, the encode took 38.1 ms.
+With the default `chromaSubsampling: '4:2:0'`, the encode took 26.0 ms.
 jpeg-js cannot write a 4:2:0 file.
 
 The asynchronous forms run on the libuv thread pool, so several calls can run

@@ -16,7 +16,7 @@ read the same data in native code:
   time of the call.
 - The asynchronous functions run on the libuv thread pool, so they do not
   block the event loop. In the [measurement below](#performance), a call
-  took 5 to 14 times less time than `parseFile` of music-metadata 13.0.5.
+  took 6 to 15 times less time than `parseFile` of music-metadata 13.0.5.
 
 See the [audio API reference](../../api/audio) for the full API. To migrate
 from tinytag or mutagen in Python, read
@@ -323,7 +323,7 @@ for every file.
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
-threads) with Node.js 24.22, `@swc/anyfiles-audio` 0.2.2, and
+threads) with Node.js 24.22, `@swc/anyfiles-audio` 0.2.3, and
 music-metadata 13.0.5. The inputs were 22 of the sample files of
 [Differences in the results](#differences-in-the-results), from 1 KB to
 600 KB, in the page cache. Each value is the median of five runs of the mean
@@ -342,36 +342,36 @@ in the repository.
     {
       label: 'Sequential, with picture data',
       bars: [
-        { label: 'parseFile', value: 474 },
-        { label: "readAudioInfoFile, pictures: 'data'", value: 99, highlight: true },
+        { label: 'parseFile', value: 477 },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 82, highlight: true },
       ],
     },
     {
       label: 'Sequential, without pictures',
       bars: [
-        { label: 'parseFile, skipCovers: true', value: 419 },
-        { label: "readAudioInfoFile, pictures: 'none'", value: 45, highlight: true },
+        { label: 'parseFile, skipCovers: true', value: 414 },
+        { label: "readAudioInfoFile, pictures: 'none'", value: 39, highlight: true },
       ],
     },
     {
       label: 'Concurrent, with picture data',
       bars: [
-        { label: 'parseFile', value: 311 },
-        { label: "readAudioInfoFile, pictures: 'data'", value: 35, highlight: true },
+        { label: 'parseFile', value: 314 },
+        { label: "readAudioInfoFile, pictures: 'data'", value: 37, highlight: true },
       ],
     },
     {
       label: 'Concurrent, without pictures',
       bars: [
-        { label: 'parseFile, skipCovers: true', value: 273 },
-        { label: "readAudioInfoFile, pictures: 'none'", value: 19, highlight: true },
+        { label: 'parseFile, skipCovers: true', value: 272 },
+        { label: "readAudioInfoFile, pictures: 'none'", value: 18, highlight: true },
       ],
     },
   ]}
 />
 
-With the default `pictures: 'info'`, the sequential time was 49 µs and the
-concurrent time was 19 µs. With `'info'`, the function does not read the
+With the default `pictures: 'info'`, the sequential time was 41 µs and the
+concurrent time was 18 µs. With `'info'`, the function does not read the
 picture data.
 
 These numbers are from small sample files. Measure with your own files.

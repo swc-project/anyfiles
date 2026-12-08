@@ -360,7 +360,7 @@ const merged = await mergePdfs(paths.map((path) => ({ data: path, outline: basen
 ## Performance
 
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F) with
-Node.js 24.22, `@swc/anyfiles-pdf` 0.2.2, and pdf-merger-js 5.1.2. The
+Node.js 24.22, `@swc/anyfiles-pdf` 0.2.3, and pdf-merger-js 5.1.2. The
 inputs were the book *Pro Git* (501 pages, 18 MB, with 123 outline items)
 and a paper with 14 pages (1 MB), as buffers in memory. pdf-merger-js
 returned the output with `saveAsBuffer`. `mergePdfs` used the synchronous
@@ -376,15 +376,15 @@ in the repository.
     {
       label: 'Merge the book and the paper',
       bars: [
-        { label: 'pdf-merger-js', value: 192.9 },
-        { label: 'mergePdfs', value: 59.5, highlight: true },
+        { label: 'pdf-merger-js', value: 199.7 },
+        { label: 'mergePdfs', value: 64.3, highlight: true },
       ],
     },
     {
       label: "The first 10 pages of the book, add(book, '1-10')",
       bars: [
-        { label: 'pdf-merger-js', value: 64.6 },
-        { label: 'mergePdfs, pages: { end: 10 }', value: 11.5, highlight: true },
+        { label: 'pdf-merger-js', value: 64.9 },
+        { label: 'mergePdfs, pages: { end: 10 }', value: 10.0, highlight: true },
       ],
     },
   ]}
