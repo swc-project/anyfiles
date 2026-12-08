@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use crate::source::{ByteSource, FileSource, read_prefix};
-use crate::{isobmff::FileType, riff};
+use crate::{FourCc, isobmff::FileType, read_fourcc, read_u32_be, riff};
 
 crate::macros::define_formats! {
     /// A video format that [`detect`] can identify.
@@ -40,6 +40,26 @@ const M2TS_PACKET_SIZE: usize = 4 + MPEG_TS_PACKET_SIZE;
 const MP4_BRAND_PREFIXES: [&[u8]; 8] = [
     b"iso", b"mp4", b"avc", b"dash", b"M4V", b"mmp4", b"f4v", b"MSNV",
 ];
+/// The major brands of M4A and other audio files, which the audio family
+/// detects (`audio::detect`).
+const AUDIO_BRANDS: [FourCc; 4] = [*b"M4A ", *b"M4B ", *b"M4P ", *b"F4A "];
+/// The brands of HEIF and AVIF images, which the image family detects
+/// (`image::detect`) in any position of the `ftyp` box.
+const IMAGE_BRANDS: [FourCc; 8] = [
+    *b"avif", *b"avis", *b"heic", *b"heix", *b"heim", *b"heis", *b"hevc", *b"hevx",
+];
+/// Major brands of camera files and of CMAF: Sony XAVC, Fujifilm, Canon,
+/// and CMAF tracks.
+const CAMERA_BRANDS: [FourCc; 5] = [*b"XAVC", *b"XFVC", *b"CAEP", *b"cmfc", *b"cmf2"];
+/// The top-level boxes that start a QuickTime file without an `ftyp` box,
+/// and that follow the `ftyp` box of a movie file.
+const MOVIE_TOP_LEVEL_BOXES: [FourCc; 7] = [
+    *b"moov", *b"mdat", *b"wide", *b"free", *b"skip", *b"pnot", *b"uuid",
+];
+/// The boxes that come first in a `moov` box.
+const MOVIE_CHILD_BOXES: [FourCc; 7] = [
+    *b"mvhd", *b"trak", *b"udta", *b"cmov", *b"prfl", *b"iods", *b"meta",
+];
 
 /// The number of leading bytes that [`detect`] needs: the sync bytes of the
 /// first four M2TS packets.
@@ -74,7 +94,10 @@ pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<VideoFormat>> {
 /// packets.
 pub fn detect(data: &[u8]) -> Option<VideoFormat> {
     if let Some(ftyp) = FileType::parse(data) {
-        return detect_isobmff(&ftyp);
+        return detect_isobmff(data, &ftyp);
+    }
+    if is_quicktime_without_ftyp(data) {
+        return Some(VideoFormat::Mov);
     }
     if data.starts_with(EBML_MAGIC) {
         return Some(detect_ebml(data));
@@ -94,21 +117,78 @@ pub fn detect(data: &[u8]) -> Option<VideoFormat> {
     None
 }
 
-fn detect_isobmff(ftyp: &FileType<'_>) -> Option<VideoFormat> {
-    let brand = &ftyp.major_brand;
+/// Identifies an ISO BMFF file from its `ftyp` box. The major brand decides
+/// first. A file with another major brand, for example a camera brand, is a
+/// video file when a compatible brand is a video brand or when a movie box
+/// follows the `ftyp` box. Audio (M4A) and image (HEIF, AVIF) brands belong
+/// to the other families.
+fn detect_isobmff(data: &[u8], ftyp: &FileType<'_>) -> Option<VideoFormat> {
+    if AUDIO_BRANDS.contains(&ftyp.major_brand)
+        || IMAGE_BRANDS.iter().any(|brand| ftyp.has_brand(brand))
+    {
+        return None;
+    }
+    if let Some(format) = video_brand(&ftyp.major_brand) {
+        return Some(format);
+    }
+    if CAMERA_BRANDS.contains(&ftyp.major_brand) {
+        return Some(VideoFormat::Mp4);
+    }
+    if ftyp
+        .compatible_brands()
+        .any(|brand| video_brand(&brand).is_some())
+    {
+        return Some(VideoFormat::Mp4);
+    }
+    // The box after the `ftyp` box.
+    let next = usize::try_from(read_u32_be(data, 0)?).ok()?;
+    let box_type = read_fourcc(data, next.checked_add(4)?)?;
+    MOVIE_TOP_LEVEL_BOXES
+        .contains(&box_type)
+        .then_some(VideoFormat::Mp4)
+}
+
+/// The format of a major brand of a video file, or `None` for other brands.
+fn video_brand(brand: &FourCc) -> Option<VideoFormat> {
     if brand == b"qt  " {
         return Some(VideoFormat::Mov);
     }
     if brand.starts_with(b"3gp") || brand.starts_with(b"3g2") {
         return Some(VideoFormat::ThreeGp);
     }
-    if MP4_BRAND_PREFIXES
+    MP4_BRAND_PREFIXES
         .iter()
         .any(|prefix| brand.starts_with(prefix))
-    {
-        return Some(VideoFormat::Mp4);
+        .then_some(VideoFormat::Mp4)
+}
+
+/// Checks for a QuickTime file without an `ftyp` box: the first box is a
+/// movie box, a `wide`, `free`, `skip`, or `pnot` box, or the media data.
+/// A `moov` box must start with one of its usual child boxes. Another box
+/// must be followed by a box of the same kind when the data has its header.
+fn is_quicktime_without_ftyp(data: &[u8]) -> bool {
+    let (Some(size), Some(box_type)) = (read_u32_be(data, 0), read_fourcc(data, 4)) else {
+        return false;
+    };
+    if !MOVIE_TOP_LEVEL_BOXES[..6].contains(&box_type) {
+        return false;
     }
-    None
+    if &box_type == b"moov" {
+        return size >= 16
+            && read_fourcc(data, 12).is_some_and(|child| MOVIE_CHILD_BOXES.contains(&child));
+    }
+    // A size of 1 is a 64-bit size, and a size of 0 extends to the end of
+    // the file. Both are valid only for `mdat`.
+    if size < 8 {
+        return &box_type == b"mdat" && size <= 1;
+    }
+    let Ok(next) = usize::try_from(size) else {
+        return true;
+    };
+    match read_fourcc(data, next.saturating_add(4)) {
+        Some(next_type) => MOVIE_TOP_LEVEL_BOXES.contains(&next_type) || &next_type == b"ftyp",
+        None => next >= data.len(),
+    }
 }
 
 /// Reads the EBML `DocType` element to tell WebM from Matroska.
@@ -181,6 +261,15 @@ pub(crate) fn detect_cases() -> Vec<(Vec<u8>, VideoFormat)> {
         (b"\0\0\0\x14ftypmp42\0\0\0\0mp42", VideoFormat::Mp4),
         (b"\0\0\0\x14ftypqt  \0\0\x02\0qt  ", VideoFormat::Mov),
         (b"\0\0\0\x14ftyp3gp5\0\0\0\0", VideoFormat::ThreeGp),
+        (b"\0\0\0\x18ftypXAVC\0\0\0\0XAVCmp42", VideoFormat::Mp4),
+        (b"\0\0\0\x14ftypcmfc\0\0\0\0cmfc", VideoFormat::Mp4),
+        (b"\0\0\0\x14ftypNIKO\0\0\0\0isom", VideoFormat::Mp4),
+        (
+            b"\0\0\0\x10ftypabcd\0\0\0\0\0\0\0\x08moov",
+            VideoFormat::Mp4,
+        ),
+        (b"\0\0\0\x10moov\0\0\0\x08mvhd", VideoFormat::Mov),
+        (b"\0\0\0\x08wide\0\0\0\x08mdat", VideoFormat::Mov),
         (
             b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01\x42\x82\x84webm",
             VideoFormat::Webm,
@@ -247,5 +336,11 @@ mod tests {
         assert_eq!(detect(b"\0\0\0\x1cftypavif\0\0\0\0avifmif1miaf"), None);
         assert_eq!(detect(b"\0\0\0\x18ftypM4A \0\0\0\0M4A mp42"), None);
         assert_eq!(detect(b"RIFF\x24\0\0\0WAVEfmt "), None);
+        assert_eq!(detect(b"\0\0\0\x18ftypM4B \0\0\0\0M4B mp42"), None);
+        assert_eq!(detect(b"\0\0\0\x18ftypmif1\0\0\0\0mif1heic"), None);
+        assert_eq!(detect(b"\0\0\0\x10ftypabcd\0\0\0\0\0\0\0\x08meta"), None);
+        assert_eq!(detect(b"\0\0\0\x10moov\0\0\0\x08abcd"), None);
+        assert_eq!(detect(b"\0\0\0\x08free\0\0\0\x08abcd"), None);
+        assert_eq!(detect(b"\0\0\0\x04free"), None);
     }
 }
