@@ -30,18 +30,14 @@ use napi_derive::napi;
 // ---------------------------------------------------------------------------
 
 #[inline(never)]
-fn set_str(object: &mut Object<'_>, field: &str, value: &str) -> Result<()> {
-    object.set(field, value)
-}
-
-#[inline(never)]
-fn set_u32(object: &mut Object<'_>, field: &str, value: u32) -> Result<()> {
-    object.set(field, value)
-}
-
-#[inline(never)]
 fn set_unknown(object: &mut Object<'_>, field: &str, value: Unknown<'_>) -> Result<()> {
     object.set(field, value)
+}
+
+#[inline(never)]
+fn set_str(env: &Env, object: &mut Object<'_>, field: &str, value: &str) -> Result<()> {
+    let value = js_str(env, value)?;
+    set_unknown(object, field, value)
 }
 
 #[inline(never)]
@@ -55,13 +51,13 @@ fn js_str<'env>(env: &'env Env, value: &str) -> Result<Unknown<'env>> {
 }
 
 #[inline(never)]
-fn js_u32<'env>(env: &'env Env, value: u32) -> Result<Unknown<'env>> {
+fn js_f64<'env>(env: &'env Env, value: f64) -> Result<Unknown<'env>> {
     value.into_unknown(env)
 }
 
-#[inline(never)]
-fn js_f64<'env>(env: &'env Env, value: f64) -> Result<Unknown<'env>> {
-    value.into_unknown(env)
+#[inline]
+fn js_u32<'env>(env: &'env Env, value: u32) -> Result<Unknown<'env>> {
+    js_f64(env, f64::from(value))
 }
 
 #[inline(never)]
@@ -70,9 +66,9 @@ fn js_bool<'env>(env: &'env Env, value: bool) -> Result<Unknown<'env>> {
 }
 
 #[inline(never)]
-fn js_array<'env>(env: &'env Env, items: Vec<Unknown<'env>>) -> Result<Unknown<'env>> {
+fn js_array<'env>(env: &'env Env, items: &[Unknown<'env>]) -> Result<Unknown<'env>> {
     let mut array = env.create_array(items.len() as u32)?;
-    for (index, item) in items.into_iter().enumerate() {
+    for (index, &item) in items.iter().enumerate() {
         array.set(index as u32, item)?;
     }
     Ok(array.coerce_to_object()?.to_unknown())
@@ -90,9 +86,8 @@ fn arg_req_bytes(args: &Array<'_>, index: u32) -> Result<Uint8Array> {
 
 #[inline(never)]
 fn arg_req_str(args: &Array<'_>, index: u32) -> Result<String> {
-    args.get::<Option<String>>(index)?
-        .flatten()
-        .ok_or_else(|| Error::from_status(Status::StringExpected))
+    let bytes = arg_req_bytes(args, index)?;
+    String::from_utf8(bytes.to_vec()).map_err(|_| Error::from_status(Status::StringExpected))
 }
 
 #[inline(never)]
@@ -107,7 +102,7 @@ fn arg_req_bool(args: &Array<'_>, index: u32) -> Result<bool> {
 
 #[inline(never)]
 fn arg_opt_u32(args: &Array<'_>, index: u32) -> Result<Option<u32>> {
-    Ok(args.get::<Option<u32>>(index)?.flatten())
+    Ok(arg_opt_f64(args, index)?.map(|value| value as u32))
 }
 
 #[inline(never)]
@@ -117,9 +112,7 @@ fn arg_req_u32(args: &Array<'_>, index: u32) -> Result<u32> {
 
 #[inline(never)]
 fn arg_req_f64(args: &Array<'_>, index: u32) -> Result<f64> {
-    args.get::<Option<f64>>(index)?
-        .flatten()
-        .ok_or_else(|| Error::from_status(Status::NumberExpected))
+    arg_opt_f64(args, index)?.ok_or_else(|| Error::from_status(Status::NumberExpected))
 }
 
 #[inline(never)]
@@ -137,10 +130,18 @@ fn arg_req_array<'env>(args: &Array<'env>, index: u32) -> Result<Array<'env>> {
     arg_opt_array(args, index)?.ok_or_else(|| Error::from_status(Status::ArrayExpected))
 }
 
+#[inline(never)]
+fn enum_index(len: usize, index: u32) -> Result<usize> {
+    let idx = index as usize;
+    if idx < len {
+        Ok(idx)
+    } else {
+        Err(Error::from_status(Status::InvalidArg))
+    }
+}
+
 fn enum_at<T: Copy>(all: &[T], index: u32) -> Result<T> {
-    all.get(index as usize)
-        .copied()
-        .ok_or_else(|| Error::from_status(Status::InvalidArg))
+    Ok(all[enum_index(all.len(), index)?])
 }
 
 // ---------------------------------------------------------------------------
@@ -184,17 +185,8 @@ pub fn invoke<'env>(
 ) -> Result<Unknown<'env>> {
     match op {
         OP_DETECT => {
-            let data = arg_req_bytes(&args, 0)?;
-            if is_async {
-                let len = anyfiles::image::detect_prefix_len(&data).min(data.len());
-                spawn_unknown(env, Job::Detect(data[..len].to_vec()))
-            } else {
-                resolve_job_output(
-                    env,
-                    Ok(Ok(JobOutput::Detect(anyfiles::image::detect(&data)))),
-                    "",
-                )
-            }
+            let data = Bytes::Js(arg_req_bytes(&args, 0)?);
+            dispatch_job(env, is_async, Ok(Job::Detect(data)))
         }
         OP_DETECT_PREFIX_LEN => {
             let data = arg_req_bytes(&args, 0)?;
@@ -207,22 +199,9 @@ pub fn invoke<'env>(
         }
         OP_FORMAT_SUPPORT => js_str(env, &list_format_support()),
         OP_READ_IMAGE_INFO => {
-            let data = arg_req_bytes(&args, 0)?;
+            let data = Bytes::Js(arg_req_bytes(&args, 0)?);
             let options = read_info_options(arg_opt_array(&args, 1)?)?;
-            if is_async {
-                spawn_unknown(
-                    env,
-                    Job::ReadInfo {
-                        data: data.to_vec(),
-                        options,
-                    },
-                )
-            } else {
-                let output = Ok(anyfiles_image::read_info(&data, &options)
-                    .map(JobOutput::ReadInfo)
-                    .map_err(BindingError::from));
-                resolve_job_output(env, output, "")
-            }
+            dispatch_job(env, is_async, Ok(Job::ReadInfo { data, options }))
         }
         OP_READ_IMAGE_INFO_FILE => {
             let path = arg_req_str(&args, 0)?;
@@ -230,22 +209,9 @@ pub fn invoke<'env>(
             dispatch_job(env, is_async, Ok(Job::ReadInfoFile { path, options }))
         }
         OP_DECODE => {
-            let data = arg_req_bytes(&args, 0)?;
+            let data = Bytes::Js(arg_req_bytes(&args, 0)?);
             let options = parse_decode_options(arg_opt_array(&args, 1)?)?;
-            if is_async {
-                spawn_unknown(
-                    env,
-                    Job::Decode {
-                        data: data.to_vec(),
-                        options,
-                    },
-                )
-            } else {
-                let output = Ok(anyfiles_image::decode(&data, &options)
-                    .map(JobOutput::Decode)
-                    .map_err(BindingError::from));
-                resolve_job_output(env, output, "")
-            }
+            dispatch_job(env, is_async, Ok(Job::Decode { data, options }))
         }
         OP_DECODE_FILE => {
             let path = arg_req_str(&args, 0)?;
@@ -333,8 +299,10 @@ fn dimensions_object<'env>(
     dimensions: anyfiles_image::Dimensions,
 ) -> Result<Unknown<'env>> {
     let mut object = Object::new(env)?;
-    set_u32(&mut object, "width", dimensions.width)?;
-    set_u32(&mut object, "height", dimensions.height)?;
+    let width = js_u32(env, dimensions.width)?;
+    let height = js_u32(env, dimensions.height)?;
+    set_unknown(&mut object, "width", width)?;
+    set_unknown(&mut object, "height", height)?;
     Ok(object.to_unknown())
 }
 
@@ -350,12 +318,12 @@ fn to_js_error(env: &Env, error: BindingError) -> Error {
     };
     let build = || -> Result<Error> {
         let mut object = env.create_error(Error::from_reason(error.to_string()))?;
-        set_str(&mut object, "code", error.code())?;
+        set_str(env, &mut object, "code", error.code())?;
         if let Some(format) = error.format() {
-            set_str(&mut object, "format", format.as_str())?;
+            set_str(env, &mut object, "format", format.as_str())?;
         }
         if let Some(input) = error.input() {
-            set_str(&mut object, "input", input.as_str())?;
+            set_str(env, &mut object, "input", input.as_str())?;
         }
         if let Some(index) = error.index() {
             let index = js_f64(env, index as f64)?;
@@ -396,8 +364,8 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
             None => format!("{error}, '{path}'"),
         };
         let mut object = env.create_error(Error::from_reason(message))?;
-        set_str(&mut object, "code", code.unwrap_or("ERR_IO"))?;
-        set_str(&mut object, "path", path)?;
+        set_str(env, &mut object, "code", code.unwrap_or("ERR_IO"))?;
+        set_str(env, &mut object, "path", path)?;
         Ok(Error::from_unknown_without_coercion(object.to_unknown()))
     };
     build().unwrap_or_else(|error| error)
@@ -515,10 +483,18 @@ impl Bytes {
         }
     }
 
-    fn into_owned(self) -> Self {
-        match self {
-            Self::Js(data) => Self::Owned(data.to_vec()),
-            Self::Owned(_) => self,
+    #[inline(never)]
+    fn make_owned(&mut self) {
+        if let Self::Js(data) = self {
+            *self = Self::Owned(data.to_vec());
+        }
+    }
+
+    #[inline(never)]
+    fn make_owned_prefix(&mut self) {
+        if let Self::Js(data) = self {
+            let len = anyfiles::image::detect_prefix_len(data).min(data.len());
+            *self = Self::Owned(data[..len].to_vec());
         }
     }
 }
@@ -539,11 +515,8 @@ impl RawImageHandle {
         })
     }
 
-    fn into_owned(self) -> Self {
-        Self {
-            data: self.data.into_owned(),
-            ..self
-        }
+    fn make_owned(&mut self) {
+        self.data.make_owned();
     }
 
     fn image(&self) -> anyfiles_image::RawImageRef<'_> {
@@ -574,10 +547,10 @@ impl InputHandle {
         }
     }
 
-    fn into_owned(self) -> Self {
+    fn make_owned(&mut self) {
         match self {
-            Self::Encoded(data) => Self::Encoded(data.into_owned()),
-            Self::Raw(image) => Self::Raw(image.into_owned()),
+            Self::Encoded(data) => data.make_owned(),
+            Self::Raw(image) => image.make_owned(),
         }
     }
 
@@ -603,7 +576,7 @@ fn raw_image_to_js<'env>(
 ) -> Result<Unknown<'env>> {
     js_array(
         env,
-        vec![
+        &[
             js_u32(env, image.width())?,
             js_u32(env, image.height())?,
             js_buffer(env, image.data())?,
@@ -615,7 +588,7 @@ fn raw_image_to_js<'env>(
 fn rect_to_js<'env>(env: &'env Env, rect: anyfiles_image::Rect) -> Result<Unknown<'env>> {
     js_array(
         env,
-        vec![
+        &[
             js_u32(env, rect.x)?,
             js_u32(env, rect.y)?,
             js_u32(env, rect.width)?,
@@ -628,7 +601,7 @@ fn rect_to_js<'env>(env: &'env Env, rect: anyfiles_image::Rect) -> Result<Unknow
 fn detected_format_to_js<'env>(env: &'env Env, format: ImageFormat) -> Result<Unknown<'env>> {
     js_array(
         env,
-        vec![
+        &[
             js_str(env, format.as_str())?,
             js_str(env, format.mime_type())?,
         ],
@@ -648,7 +621,7 @@ fn image_info_to_js<'env>(
             };
             js_array(
                 env,
-                vec![
+                &[
                     js_u32(env, 0)?,
                     js_u32(env, u32::from(png.bit_depth))?,
                     js_str(env, png.color_type.as_str())?,
@@ -659,7 +632,7 @@ fn image_info_to_js<'env>(
         }
         FormatDetails::Jpeg(jpeg) => js_array(
             env,
-            vec![
+            &[
                 js_u32(env, 1)?,
                 js_bool(env, jpeg.progressive)?,
                 js_str(env, jpeg.color_space.as_str())?,
@@ -669,7 +642,7 @@ fn image_info_to_js<'env>(
     };
     js_array(
         env,
-        vec![
+        &[
             js_str(env, info.format.as_str())?,
             js_str(env, info.format.mime_type())?,
             js_u32(env, info.width)?,
@@ -692,12 +665,11 @@ fn decoded_image_to_js<'env>(
     let height = js_u32(env, decoded.image.height())?;
     let data = js_buffer(env, decoded.image.data())?;
     let info = image_info_to_js(env, decoded.info)?;
-    js_array(env, vec![width, height, data, info])
+    js_array(env, &[width, height, data, info])
 }
 
 #[inline(never)]
 fn list_format_support() -> String {
-    use std::fmt::Write;
     let mut out = String::new();
     for (index, &format) in ImageFormat::ALL.iter().enumerate() {
         if index > 0 {
@@ -707,7 +679,11 @@ fn list_format_support() -> String {
         let flags = u8::from(support.read_info)
             | (u8::from(support.decode) << 1)
             | (u8::from(support.encode) << 2);
-        let _ = write!(out, "{}\t{}\t{flags}", format.as_str(), format.mime_type());
+        out.push_str(format.as_str());
+        out.push('\t');
+        out.push_str(format.mime_type());
+        out.push('\t');
+        out.push(char::from(b'0' + flags));
     }
     out
 }
@@ -729,10 +705,10 @@ impl EncodeJob {
 }
 
 enum Job {
-    Detect(Vec<u8>),
+    Detect(Bytes),
     DetectFile(String),
     ReadInfo {
-        data: Vec<u8>,
+        data: Bytes,
         options: anyfiles_image::ReadInfoOptions,
     },
     ReadInfoFile {
@@ -740,7 +716,7 @@ enum Job {
         options: anyfiles_image::ReadInfoOptions,
     },
     Decode {
-        data: Vec<u8>,
+        data: Bytes,
         options: anyfiles_image::DecodeOptions,
     },
     DecodeFile {
@@ -775,51 +751,42 @@ enum JobOutput {
 
 impl Job {
     #[inline(never)]
-    fn into_owned(self) -> Self {
+    fn make_owned(&mut self) {
         match self {
-            Self::Encode(job) => Self::Encode(EncodeJob {
-                image: job.image.into_owned(),
-                ..job
-            }),
-            Self::Compare(job) => Self::Compare(job.into_owned()),
-            Self::Ssim(job) => Self::Ssim(SsimJob {
-                a: job.a.into_owned(),
-                b: job.b.into_owned(),
-                ..job
-            }),
-            Self::Transform(job) => Self::Transform(TransformJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::AlphaBounds(job) => Self::AlphaBounds(AlphaBoundsJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::Hash(job) => Self::Hash(HashJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            Self::Extract(job) => Self::Extract(job.into_owned()),
-            Self::Remap(job) => Self::Remap(RemapJob {
-                input: job.input.into_owned(),
-                ..job
-            }),
-            job => job,
+            Self::Detect(data) => data.make_owned_prefix(),
+            Self::ReadInfo { data, .. } | Self::Decode { data, .. } => data.make_owned(),
+            Self::Encode(job) => job.image.make_owned(),
+            Self::Compare(job) => job.make_owned(),
+            Self::Ssim(job) => {
+                job.a.make_owned();
+                job.b.make_owned();
+            }
+            Self::Transform(job) => job.input.make_owned(),
+            Self::AlphaBounds(job) => job.input.make_owned(),
+            Self::Hash(job) => job.input.make_owned(),
+            Self::Extract(job) => job.make_owned(),
+            Self::Remap(job) => job.input.make_owned(),
+            Self::DetectFile(_)
+            | Self::ReadInfoFile { .. }
+            | Self::DecodeFile { .. }
+            | Self::EncodeIndexed(_) => {}
         }
     }
 
     #[inline(never)]
     fn run(&self) -> io::Result<BindingResult<JobOutput>> {
         Ok(match self {
-            Self::Detect(prefix) => Ok(JobOutput::Detect(anyfiles::image::detect(prefix))),
+            Self::Detect(prefix) => Ok(JobOutput::Detect(anyfiles::image::detect(
+                prefix.as_slice(),
+            ))),
             Self::DetectFile(path) => Ok(JobOutput::Detect(anyfiles::image::detect_file(path)?)),
-            Self::ReadInfo { data, options } => anyfiles_image::read_info(data, options)
+            Self::ReadInfo { data, options } => anyfiles_image::read_info(data.as_slice(), options)
                 .map(JobOutput::ReadInfo)
                 .map_err(BindingError::from),
             Self::ReadInfoFile { path, options } => anyfiles_image::read_info_file(path, options)?
                 .map(JobOutput::ReadInfo)
                 .map_err(BindingError::from),
-            Self::Decode { data, options } => anyfiles_image::decode(data, options)
+            Self::Decode { data, options } => anyfiles_image::decode(data.as_slice(), options)
                 .map(JobOutput::Decode)
                 .map_err(BindingError::from),
             Self::DecodeFile { path, options } => anyfiles_image::decode_file(path, options)?
@@ -904,9 +871,10 @@ fn dispatch_job<'env>(
     is_async: bool,
     job: BindingResult<Job>,
 ) -> Result<Unknown<'env>> {
-    let job = sync_result(env, job)?;
+    let mut job = sync_result(env, job)?;
     if is_async {
-        spawn_unknown(env, job.into_owned())
+        job.make_owned();
+        spawn_unknown(env, job)
     } else {
         let output = job.run();
         resolve_job_output(env, output, job.path())
@@ -1003,7 +971,7 @@ fn compare_result_to_js<'env>(
     };
     js_array(
         env,
-        vec![
+        &[
             js_u32(env, result.width)?,
             js_u32(env, result.height)?,
             js_f64(env, result.diff_pixels as f64)?,
@@ -1034,14 +1002,11 @@ impl CompareJob {
         })
     }
 
-    fn into_owned(self) -> Self {
-        Self {
-            a: self.a.into_owned(),
-            b: self.b.into_owned(),
-            options: ParsedCompareOptions {
-                ignore_mask: self.options.ignore_mask.map(Bytes::into_owned),
-                ..self.options
-            },
+    fn make_owned(&mut self) {
+        self.a.make_owned();
+        self.b.make_owned();
+        if let Some(mask) = &mut self.options.ignore_mask {
+            mask.make_owned();
         }
     }
 
@@ -1068,7 +1033,7 @@ fn ssim_result_to_js<'env>(
         Some(image) => raw_image_to_js(env, &image)?,
         None => null_value(env)?,
     };
-    js_array(env, vec![js_f64(env, result.ssim)?, map])
+    js_array(env, &[js_f64(env, result.ssim)?, map])
 }
 
 struct SsimJob {
@@ -1235,7 +1200,7 @@ fn hash_result_to_js<'env>(env: &'env Env, hashes: Vec<CoreImageHash>) -> Result
     for hash in hashes {
         items.push(js_array(
             env,
-            vec![
+            &[
                 js_str(
                     env,
                     hash.algorithm()
@@ -1248,7 +1213,7 @@ fn hash_result_to_js<'env>(env: &'env Env, hashes: Vec<CoreImageHash>) -> Result
             ],
         )?);
     }
-    js_array(env, items)
+    js_array(env, &items)
 }
 
 enum ParsedHashInput {
@@ -1559,11 +1524,8 @@ impl PaletteInputHandle {
         })
     }
 
-    fn into_owned(self) -> Self {
-        Self {
-            input: self.input.into_owned(),
-            ..self
-        }
+    fn make_owned(&mut self) {
+        self.input.make_owned();
     }
 
     fn core(&self) -> pal::PaletteImage<'_> {
@@ -1617,12 +1579,10 @@ impl ExtractJob {
         })
     }
 
-    fn into_owned(self) -> Self {
-        let mut images = Vec::with_capacity(self.images.len());
-        for image in self.images {
-            images.push(image.into_owned());
+    fn make_owned(&mut self) {
+        for image in &mut self.images {
+            image.make_owned();
         }
-        Self { images, ..self }
     }
 
     #[inline(never)]
@@ -1761,7 +1721,7 @@ fn palette_constants(env: &Env) -> Result<Unknown<'_>> {
     }
     js_array(
         env,
-        vec![
+        &[
             js_buffer(env, pal::WEB_PALETTE.as_flattened())?,
             js_str(env, &roles)?,
         ],
@@ -1796,7 +1756,7 @@ fn palette_colors_to_js<'env>(
     }
     js_array(
         env,
-        vec![
+        &[
             js_buffer(env, &rgba)?,
             js_buffer(env, &palette_values(colors))?,
         ],
@@ -1812,7 +1772,7 @@ fn indexed_image_to_js<'env>(env: &'env Env, image: &pal::IndexedImage) -> Resul
     };
     js_array(
         env,
-        vec![
+        &[
             js_u32(env, image.width())?,
             js_u32(env, image.height())?,
             js_buffer(env, image.data())?,
@@ -1847,7 +1807,7 @@ fn swatches_to_js<'env>(env: &'env Env, swatches: &pal::Swatches) -> Result<Unkn
                 let [h, s, l] = swatch.hsl;
                 js_array(
                     env,
-                    vec![
+                    &[
                         js_u32(env, u32::from(swatch.r))?,
                         js_u32(env, u32::from(swatch.g))?,
                         js_u32(env, u32::from(swatch.b))?,
@@ -1865,7 +1825,7 @@ fn swatches_to_js<'env>(env: &'env Env, swatches: &pal::Swatches) -> Result<Unkn
             None => null_value(env)?,
         });
     }
-    js_array(env, items)
+    js_array(env, &items)
 }
 
 /// `selectSwatchesSync`: takes `[sources, generator]`. `sources` has r, g,
@@ -1906,7 +1866,7 @@ fn nearest_color<'env>(env: &'env Env, args: &Array<'_>) -> Result<Unknown<'env>
     let (index, distance) = pal::nearest_color(&palette, color, distance);
     js_array(
         env,
-        vec![
+        &[
             js_u32(env, u32::try_from(index).unwrap_or(u32::MAX))?,
             js_f64(env, distance)?,
         ],
