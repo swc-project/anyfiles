@@ -234,7 +234,7 @@ impl<W: Write> ZipWriter<W> {
             crc: 0,
             large,
         };
-        if descriptor || entry.kind == Kind::Directory {
+        if descriptor || (entry.kind == Kind::Directory && method == 0) {
             self.output.write_all(&record.header(false)?)?;
             let start = self.output.count;
             let (n, crc) = compress(data, &mut self.output, method, level, limit, size)?;

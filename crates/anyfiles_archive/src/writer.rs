@@ -371,6 +371,26 @@ mod tests {
     use super::*;
     use crate::{Archive, OpenOptions, Source};
     #[test]
+    fn deflated_directory_has_its_final_local_size() {
+        for no_descriptors in [false, true] {
+            let mut options = CreateOptions::new(Format::Zip);
+            options.no_descriptors = no_descriptors;
+            let mut writer = ArchiveWriter::new(Vec::new(), options).unwrap();
+            let mut dir = WriteEntry::file("dir/".into(), Some(0));
+            dir.kind = Kind::Directory;
+            dir.method = Some(8);
+            let entry = writer.append(dir, &[][..]).unwrap();
+            let compressed = entry.zip.unwrap().compressed_size;
+            let bytes = writer.finish().unwrap();
+            assert!(compressed > 0);
+            assert_eq!(
+                u32::from_le_bytes(bytes[18..22].try_into().unwrap()) as u64,
+                compressed
+            );
+        }
+    }
+
+    #[test]
     fn round_trip_archives_without_a_seekable_sink() {
         for format in [Format::Zip, Format::Tar, Format::TarGz] {
             let mut options = CreateOptions::new(format);
