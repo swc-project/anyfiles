@@ -37,7 +37,12 @@ from ._writer import (
     prepare_archive,
 )
 
+from ._scan import ScanCursor, ScannedEntry, scan_archive
+
 __all__ = [
+    "ScanCursor",
+    "ScannedEntry",
+    "scan_archive",
     "PreparedArchive",
     "WriteEntry",
     "create_archive",

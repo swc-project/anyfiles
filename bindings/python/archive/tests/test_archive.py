@@ -297,3 +297,38 @@ def test_archive_file_inside_source_directory(tmp_path):
     create_archive_file(output, [WriteEntry(".", path=tmp_path)], format="zip")
     with ZipFile(output) as archive:
         assert archive.namelist() == ["doc"]
+
+
+def test_scan_before_transport_eof():
+    import anyfiles_archive as a
+
+    tar = a.create_archive([a.WriteEntry("member", data=b"payload")], format="tar")
+    closed = []
+    def transport():
+        try:
+            yield tar[:519]
+            pytest.fail("scan consumed the transport tail")
+        finally:
+            closed.append(True)
+    with a.scan_archive(transport()) as cursor:
+        assert cursor.entry_count is None
+        entry = next(cursor)
+        assert entry.name == "member"
+        with entry.stream() as member:
+            assert member.read() == b"payload"
+    assert closed
+
+    for fmt in ["zip", "tar.gz"]:
+        data = a.create_archive([a.WriteEntry("member", data=b"x")], format=fmt)
+        with a.scan_archive(iter([data])) as cursor:
+            assert cursor.entry_count == (1 if fmt == "zip" else None)
+            assert [e.stream().read() for e in cursor] == [b"x"]
+
+
+@pytest.mark.parametrize("format", ["tar", "tar.gz"])
+def test_scan_tar_at_payload_limit(format):
+    import anyfiles_archive as a
+
+    data = a.create_archive([a.WriteEntry("PKG-INFO", data=b"hello")], format=format)
+    with a.scan_archive(iter([data]), limits=a.ArchiveLimits(max_total_bytes=5)) as cursor:
+        assert [(e.name, e.stream().read()) for e in cursor] == [("PKG-INFO", b"hello")]

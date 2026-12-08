@@ -262,3 +262,50 @@ impl WriterSession {
 pub fn planned_length(options: &str, entries: &str) -> Result<Option<u64>> {
     crate::zip_writer::planned_length(&create_options(options)?, decode(entries)?)
 }
+
+/// Cursor event fields, including an optional byte payload kept outside JSON.
+pub struct ScanReply {
+    /// Input, opened, entry, bytes, or end.
+    pub kind: &'static str,
+    /// Positional source offset, or None for sequential input.
+    pub offset: Option<u64>,
+    /// Maximum bytes to request from the source.
+    pub length: usize,
+    /// Archive or entry metadata.
+    pub metadata: Option<String>,
+    /// Current member output.
+    pub bytes: Option<Vec<u8>>,
+}
+/// Convert a scan event for either binding.
+pub fn scan_reply(session: &mut crate::scan::ScanSession) -> Result<ScanReply> {
+    use crate::scan::ScanEvent;
+    let event = session.event()?;
+    let mut reply = ScanReply {
+        kind: "end",
+        offset: None,
+        length: 0,
+        metadata: None,
+        bytes: None,
+    };
+    match event {
+        ScanEvent::Input(offset, length) => {
+            reply.kind = "input";
+            reply.offset = offset;
+            reply.length = length;
+        }
+        ScanEvent::Opened(format, count) => {
+            reply.kind = "opened";
+            reply.metadata = Some(encode(&(format, count))?);
+        }
+        ScanEvent::Entry(entry) => {
+            reply.kind = "entry";
+            reply.metadata = Some(encode(&entry)?);
+        }
+        ScanEvent::Bytes(bytes) => {
+            reply.kind = "bytes";
+            reply.bytes = Some(bytes);
+        }
+        ScanEvent::End => {}
+    }
+    Ok(reply)
+}

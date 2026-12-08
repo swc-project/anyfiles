@@ -39,31 +39,36 @@ pub(crate) fn index(result: &mut Archive) -> Result<()> {
     }
     result.zip = Some(zip);
     for idx in 0..result.entries.len() {
-        let entry = &result.entries[idx];
-        if entry.kind == Kind::Symlink
-            && entry
-                .zip
-                .as_ref()
-                .is_some_and(|z| !z.encrypted && matches!(z.method, 0 | 8))
-        {
-            if entry.size > u16::MAX.into() {
-                return Err(Error::limit().at(idx));
-            }
-            let mut bytes = Vec::new();
-            result
-                .payload(idx, 0, None)?
-                .read_to_end(&mut bytes)
-                .map_err(|e| Error::invalid(e).at(idx))?;
-            result.entries[idx].link_target = Some(match std::str::from_utf8(&bytes) {
-                Ok(text) => text.to_owned(),
-                Err(_) => options.zip_encoding.decode(&bytes)?,
-            });
-        }
+        read_target(result, idx)?;
     }
     Ok(())
 }
 
-fn metadata(record: &ZipFileHeaderRecord<'_>, options: &OpenOptions) -> Result<Entry> {
+pub(crate) fn read_target(result: &mut Archive, idx: usize) -> Result<()> {
+    let entry = &result.entries[idx];
+    if entry.kind == Kind::Symlink
+        && entry
+            .zip
+            .as_ref()
+            .is_some_and(|z| !z.encrypted && matches!(z.method, 0 | 8))
+    {
+        if entry.size > u16::MAX.into() {
+            return Err(Error::limit().at(idx));
+        }
+        let mut bytes = Vec::new();
+        result
+            .payload(idx, 0, None)?
+            .read_to_end(&mut bytes)
+            .map_err(|e| Error::invalid(e).at(idx))?;
+        result.entries[idx].link_target = Some(match std::str::from_utf8(&bytes) {
+            Ok(text) => text.to_owned(),
+            Err(_) => result.options().zip_encoding.decode(&bytes)?,
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn metadata(record: &ZipFileHeaderRecord<'_>, options: &OpenOptions) -> Result<Entry> {
     let name_bytes = record.file_path().as_bytes();
     let raw_comment = record.comment().as_bytes();
     let enc = if record.flags().is_utf8() {

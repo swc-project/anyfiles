@@ -177,3 +177,15 @@ export interface PreparedArchive {
   stream(): Promise<ReadableStream<Uint8Array>>
 }
 export function prepareArchive(entries: ArchiveEntries, options: CreateOptions): Promise<PreparedArchive>
+/** Process entries one at a time. The current file's stream is valid until advance. */
+export interface ScannedEntry extends ArchiveEntry { stream(): Promise<ReadableStream<Uint8Array>> }
+export interface ScanCursor extends AsyncIterableIterator<ScannedEntry> {
+  readonly entryCount: number | null
+}
+export function scanArchive(source: ArchiveSource, options?: OpenOptions): Promise<ScanCursor>
+/** Iterate directly on the calling thread. Close an unfinished cursor with return(). */
+export interface SyncScannedEntry extends ArchiveEntry { chunksSync(): IterableIterator<Uint8Array> }
+export interface SyncScanCursor extends IterableIterator<SyncScannedEntry> {
+  readonly entryCount: number | null
+}
+export function scanArchiveSync(source: LocalSource | Iterable<Uint8Array>, options?: OpenOptions): SyncScanCursor

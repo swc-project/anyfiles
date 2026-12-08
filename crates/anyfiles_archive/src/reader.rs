@@ -114,7 +114,22 @@ impl Archive {
                 source = Source::new(PrivatePath(file.into_temp_path()), copied);
             }
         }
-        let mut result = Self {
+        let mut result = Self::empty(format, source, options);
+        if format == Format::Zip {
+            zip_index::index(&mut result)?
+        } else {
+            tar_index::index(&mut result)?
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn reset_member(&mut self) {
+        self.entries.clear();
+        self.names.clear();
+        self.locations.clear();
+    }
+    pub(crate) fn empty(format: Format, source: Source, options: OpenOptions) -> Self {
+        Self {
             format,
             source,
             zip: None,
@@ -125,15 +140,8 @@ impl Archive {
             names: HashMap::new(),
             total: 0,
             options,
-        };
-        if format == Format::Zip {
-            zip_index::index(&mut result)?
-        } else {
-            tar_index::index(&mut result)?
         }
-        Ok(result)
     }
-
     pub(crate) fn options(&self) -> &OpenOptions {
         &self.options
     }

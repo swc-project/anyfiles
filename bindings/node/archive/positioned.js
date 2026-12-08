@@ -99,6 +99,7 @@ function ownedSource(fd) {
 }
 
 module.exports = {
+  fileSource, ownedSource,
   isFile(source) { return typeof source?.fd === 'number' && typeof source.stat === 'function' && typeof source.read === 'function' },
   openPathSync(path, opts) {
     const fd = fs.openSync(path, 'r')

@@ -33,3 +33,7 @@ module.exports.createArchiveFileSync = writer.createArchiveFileSync
 module.exports.createArchiveStream = writer.createArchiveStream
 module.exports.createArchiveStreamSync = writer.createArchiveStreamSync
 module.exports.prepareArchive = writer.prepareArchive
+
+const scan = require('./scan.js')
+module.exports.scanArchive = scan.scanArchive
+module.exports.scanArchiveSync = scan.scanArchiveSync

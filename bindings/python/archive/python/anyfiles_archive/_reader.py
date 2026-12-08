@@ -258,6 +258,13 @@ def _call_direct(method, *args):
     return method(*args)
 
 
+def _open_options(format, limits, tar_encoding, zip_encoding, zip_comment_encoding, zip_timestamp, dos_timezone, zip_separators):
+    limits = ArchiveLimits() if limits is None else limits
+    return json.dumps(dict(format=format, limits=limits._options(), tar_encoding=tar_encoding,
+                           zip_encoding=zip_encoding, zip_comment_encoding=zip_comment_encoding,
+                           zip_timestamp=zip_timestamp, dos_timezone=dos_timezone, zip_separators=zip_separators))
+
+
 def open_archive(source: ArchiveSource, *, format: ArchiveFormat | None = None,
                  limits: ArchiveLimits | None = None, tar_encoding: str = "utf-8",
                  zip_encoding: str = "cp437", zip_comment_encoding: str | None = None,
@@ -265,9 +272,7 @@ def open_archive(source: ArchiveSource, *, format: ArchiveFormat | None = None,
                  zip_separators: str = "strict") -> ArchiveReader:
     """Open an indexed reader. Close it when finished."""
     limits = ArchiveLimits() if limits is None else limits
-    opts = json.dumps(dict(format=format, limits=limits._options(), tar_encoding=tar_encoding,
-                           zip_encoding=zip_encoding, zip_comment_encoding=zip_comment_encoding,
-                           zip_timestamp=zip_timestamp, dos_timezone=dos_timezone, zip_separators=zip_separators))
+    opts = _open_options(format, limits, tar_encoding, zip_encoding, zip_comment_encoding, zip_timestamp, dos_timezone, zip_separators)
     positioned = None
     if isinstance(source, bytes):
         native = _native.open_reader(opts, data=source)

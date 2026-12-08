@@ -5,6 +5,7 @@
 pub mod adapter;
 mod encoding;
 mod reader;
+pub mod scan;
 mod tar_index;
 mod writer;
 mod zip_index;

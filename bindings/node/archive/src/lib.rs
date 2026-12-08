@@ -4,6 +4,7 @@
 
 pub mod positioned;
 pub mod processing;
+pub mod scan;
 
 use std::io;
 
