@@ -3,11 +3,11 @@
 
 //! The exact colors, as Pillow `getcolors`, sorted by count.
 //!
-//! The module also holds the fast map of color keys that the other palette
-//! code shares. The `u32` keys of [`KeyMap`] also share one copy of the hash
-//! map code, so prefer `KeyMap<u32, u32>`, `KeyMap<u32, u64>`, and
-//! `KeyMap<u32, ()>` to other maps.
+//! The module also holds the fast map of color keys and shared sort helpers
+//! that the other palette code shares. The palette code shares one
+//! `KeyMap<u32, u32>` instantiation, so prefer it to other maps.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -127,6 +127,156 @@ pub(crate) fn pixels_of(images: &[Sample]) -> Vec<&[Color]> {
     images.iter().map(|image| image.pixels.as_slice()).collect()
 }
 
+/// Stably sorts `colors` by descending population. Shared across the palette
+/// algorithms so `mergesort::<PaletteColor>` is instantiated once.
+#[inline(never)]
+pub(crate) fn sort_by_population(colors: &mut [PaletteColor]) {
+    colors.sort_by_key(|a| std::cmp::Reverse(a.population));
+}
+
+/// Stably sorts `values` with `cmp`. Shared across the palette algorithms so
+/// `mergesort::<u32>` is instantiated once.
+#[inline(never)]
+pub(crate) fn stable_sort_u32(values: &mut [u32], cmp: &mut dyn FnMut(u32, u32) -> Ordering) {
+    values.sort_by(|&a, &b| cmp(a, b));
+}
+
+/// Spatial cell index mapping `u64` cell keys to contiguous slices of `u32`
+/// item indices in insertion order. Shared by `extcolors` and `rgbquant` so
+/// neither instantiates another `KeyMap` type or pays binary-search overhead.
+pub(crate) struct CellGrid {
+    table: Vec<(u64, u32)>,
+    mask: usize,
+    pub(crate) ranges: Vec<(u32, u32)>,
+    pub(crate) members: Vec<u32>,
+}
+
+/// Incremental builder for [`CellGrid`] that avoids intermediate `(u64, u32)`
+/// buffers.
+pub(crate) struct CellGridBuilder {
+    table: Vec<(u64, u32)>,
+    mask: usize,
+    counts: Vec<u32>,
+    cell_of: Vec<u32>,
+}
+
+impl CellGridBuilder {
+    #[inline(never)]
+    pub(crate) fn with_capacity(items: usize) -> Self {
+        let init_cap = 64;
+        Self {
+            table: vec![(0u64, u32::MAX); init_cap],
+            mask: init_cap - 1,
+            counts: Vec::new(),
+            cell_of: Vec::with_capacity(items),
+        }
+    }
+
+    #[inline(never)]
+    fn grow(&mut self) {
+        let new_cap = self.table.len() * 2;
+        let new_mask = new_cap - 1;
+        let mut next = vec![(0u64, u32::MAX); new_cap];
+        for &(key, val) in &self.table {
+            if val != u32::MAX {
+                let mut i = CellGrid::slot(key, new_mask);
+                while next[i].1 != u32::MAX {
+                    i = (i + 1) & new_mask;
+                }
+                next[i] = (key, val);
+            }
+        }
+        self.table = next;
+        self.mask = new_mask;
+    }
+
+    /// Records the cell of the next item.
+    #[inline]
+    pub(crate) fn push(&mut self, key: u64) {
+        if (self.counts.len() + 1) * 2 > self.table.len() {
+            self.grow();
+        }
+        let mut i = CellGrid::slot(key, self.mask);
+        let cell = loop {
+            let (k, v) = self.table[i];
+            if v == u32::MAX {
+                let idx = self.counts.len() as u32;
+                self.table[i] = (key, idx);
+                self.counts.push(1);
+                break idx;
+            }
+            if k == key {
+                self.counts[v as usize] += 1;
+                break v;
+            }
+            i = (i + 1) & self.mask;
+        };
+        self.cell_of.push(cell);
+    }
+
+    /// Finishes the grid using explicit item indices, or `0..len` when `items`
+    /// is `None`.
+    #[inline(never)]
+    pub(crate) fn finish(self, items: Option<&[u32]>) -> CellGrid {
+        let mut ranges = Vec::with_capacity(self.counts.len());
+        let mut offsets = Vec::with_capacity(self.counts.len());
+        let mut start = 0u32;
+        for count in self.counts {
+            let end = start + count;
+            ranges.push((start, end));
+            offsets.push(start);
+            start = end;
+        }
+        let mut members = vec![0u32; self.cell_of.len()];
+        match items {
+            Some(items) => {
+                for (&item, &cell) in items.iter().zip(&self.cell_of) {
+                    let pos = &mut offsets[cell as usize];
+                    members[*pos as usize] = item;
+                    *pos += 1;
+                }
+            }
+            None => {
+                for (index, &cell) in self.cell_of.iter().enumerate() {
+                    let pos = &mut offsets[cell as usize];
+                    members[*pos as usize] = u32::try_from(index).unwrap_or(u32::MAX);
+                    *pos += 1;
+                }
+            }
+        }
+        CellGrid {
+            table: self.table,
+            mask: self.mask,
+            ranges,
+            members,
+        }
+    }
+}
+
+impl CellGrid {
+    #[inline]
+    fn slot(key: u64, mask: usize) -> usize {
+        let h = (key ^ (key >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
+        ((h ^ (h >> 33)) as usize) & mask
+    }
+
+    /// Returns the index in `self.ranges` for `key`, if present.
+    #[inline]
+    pub(crate) fn get(&self, key: u64) -> Option<usize> {
+        let mut i = Self::slot(key, self.mask);
+        loop {
+            let (k, v) = self.table[i];
+            if v == u32::MAX {
+                return None;
+            }
+            if k == key {
+                return Some(v as usize);
+            }
+            i = (i + 1) & self.mask;
+        }
+    }
+}
+
 /// Builds the palette: the distinct colors of the samples of every image
 /// with their counts, sorted by count, largest first, with ties in
 /// first-seen order. With alpha, the colors are r, g, b, and a; otherwise
@@ -140,7 +290,7 @@ pub(crate) fn build(input: &BuildInput<'_>) -> Result<Vec<PaletteColor>, ImageEr
         .map(|(&color, &count)| PaletteColor::new(color, count))
         .collect();
     // A stable sort keeps the first-seen order of equal counts.
-    colors.sort_by_key(|a| std::cmp::Reverse(a.population));
+    sort_by_population(&mut colors);
     colors.truncate(usize::try_from(input.colors).unwrap_or(usize::MAX));
     Ok(colors)
 }

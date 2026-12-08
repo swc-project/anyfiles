@@ -9,6 +9,7 @@
 //! buckets are removed from them, then those fine buckets. A lookup cube
 //! maps each fine bucket to its palette index.
 
+use crate::palette::algorithm::exact::stable_sort_u32;
 use crate::palette::color::Color;
 
 /// `CUBE_LEVELS`: the bits of r, g, b, and a of the fine and the coarse
@@ -116,9 +117,14 @@ impl Cube {
     /// glibc's `qsort` is a stable merge sort, and the compare function
     /// `b->count - a->count` compares the counts as `int`.
     fn sorted(&self) -> Vec<Bucket> {
-        let mut buckets = self.buckets.clone();
-        buckets.sort_by_key(|b| std::cmp::Reverse(b.count as i32));
-        buckets
+        let mut order: Vec<u32> = (0..self.buckets.len()).map(|i| i as u32).collect();
+        stable_sort_u32(&mut order, &mut |a, b| {
+            (self.buckets[b as usize].count as i32).cmp(&(self.buckets[a as usize].count as i32))
+        });
+        order
+            .into_iter()
+            .map(|i| self.buckets[i as usize])
+            .collect()
     }
 
     /// `subtract_color_buckets`.

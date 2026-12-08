@@ -13,7 +13,7 @@
 //! same, and the cost is about linear.
 
 use super::BuildInput;
-use super::exact::{Distinct, KeyMap, pixels_of};
+use super::exact::{CellGridBuilder, Distinct, pixels_of, sort_by_population};
 use crate::error::ImageError;
 use crate::palette::color::PaletteColor;
 
@@ -75,6 +75,17 @@ fn cell_of(lab: &[f64; 3], size: f64) -> [i32; 3] {
     lab.map(|v| (v / size).floor() as i32)
 }
 
+/// Packs a grid cell coordinate into 63 bits. Lab coordinates are within ±200
+/// and `size >= 1e-3`, so each coordinate stays well within ±2^20.
+fn pack_cell([cx, cy, cz]: [i32; 3]) -> u64 {
+    const BIAS: i64 = 1 << 20;
+    const MASK: u64 = (1 << 21) - 1;
+    let x = ((i64::from(cx) + BIAS) as u64) & MASK;
+    let y = ((i64::from(cy) + BIAS) as u64) & MASK;
+    let z = ((i64::from(cz) + BIAS) as u64) & MASK;
+    (x << 42) | (y << 21) | z
+}
+
 /// Merges the colors as extcolors `_compress` does. `colors` is sorted by
 /// count. Returns the merged count of each color, or `None` for a color
 /// that another color absorbed.
@@ -84,13 +95,13 @@ fn compress(labs: &[[f64; 3]], counts: &[u64], tolerance: f64) -> Vec<Option<u64
     // each coordinate. The cell is a little larger than the tolerance, so
     // that the rounding of the division cannot move a coordinate by two.
     let size = tolerance.max(MIN_CELL) * (1.0 + 1e-6);
-    // Each cell holds the colors that are not yet processed or absorbed, in
-    // ascending order.
-    let mut cells: KeyMap<[i32; 3], Vec<u32>> = KeyMap::default();
-    for (index, lab) in labs.iter().enumerate() {
-        let index = u32::try_from(index).unwrap_or(u32::MAX);
-        cells.entry(cell_of(lab, size)).or_default().push(index);
+    // Group colors by cell into one flat hash-indexed grid.
+    let mut builder = CellGridBuilder::with_capacity(labs.len());
+    for lab in labs {
+        builder.push(pack_cell(cell_of(lab, size)));
     }
+    let mut grid = builder.finish(None);
+
     for (i, larger) in labs.iter().enumerate() {
         let Some(mut count) = merged.get(i).copied().flatten() else {
             continue;
@@ -99,33 +110,33 @@ fn compress(labs: &[[f64; 3]], counts: &[u64], tolerance: f64) -> Vec<Option<u64
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    let key = [cx + dx, cy + dy, cz + dz];
-                    let Some(cell) = cells.get_mut(&key) else {
+                    let key = pack_cell([cx + dx, cy + dy, cz + dz]);
+                    let Some(pos) = grid.get(key) else {
                         continue;
                     };
-                    cell.retain(|&j| {
-                        let j = j as usize;
+                    let (start, end) = grid.ranges[pos];
+                    let mut write = start as usize;
+                    for read in start as usize..end as usize {
+                        let j = grid.members[read] as usize;
                         // The cell of `i` holds `i`, which is processed now.
                         // Every color before `i` is processed or absorbed,
                         // so the other colors come after `i`.
                         if j == i {
-                            return false;
+                            continue;
                         }
                         let Some(smaller) = labs.get(j) else {
-                            return false;
+                            continue;
                         };
                         if cie76(larger, smaller) < tolerance {
                             if let Some(slot) = merged.get_mut(j) {
                                 count += slot.take().unwrap_or(0);
                             }
-                            false
                         } else {
-                            true
+                            grid.members[write] = j as u32;
+                            write += 1;
                         }
-                    });
-                    if cell.is_empty() {
-                        cells.remove(&key);
                     }
+                    grid.ranges[pos].1 = write as u32;
                 }
             }
         }
@@ -152,7 +163,7 @@ pub(crate) fn build(
         .map(|(&color, &count)| PaletteColor::new(color, count))
         .collect();
     // `colors.sort(reverse=True)` of Python is stable.
-    colors.sort_by_key(|a| std::cmp::Reverse(a.population));
+    sort_by_population(&mut colors);
     // extcolors merges unless `tolerance <= 0`. A NaN tolerance merges
     // nothing, because no distance is less than NaN.
     if tolerance > 0.0 {
@@ -168,7 +179,7 @@ pub(crate) fn build(
             .zip(merged)
             .filter_map(|(color, count)| count.map(|count| PaletteColor::new(color.color, count)))
             .collect();
-        colors.sort_by_key(|a| std::cmp::Reverse(a.population));
+        sort_by_population(&mut colors);
     }
     colors.truncate(usize::try_from(input.colors).unwrap_or(usize::MAX));
     Ok(colors)
