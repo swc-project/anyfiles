@@ -737,6 +737,15 @@ fn reports_files_without_a_movie() {
     };
     let error = read_video_info(&data, &options).unwrap().unwrap_err();
     assert_eq!(error.code(), "ERR_VIDEO_LIMIT");
+    assert_eq!(error.format(), Some(VideoFormat::ThreeGp));
+    // The limit is smaller than the `ftyp` box: the format comes from the
+    // leading bytes.
+    let options = ReadVideoInfoOptions {
+        max_header_bytes: 16,
+        ..ReadVideoInfoOptions::default()
+    };
+    let error = read_video_info(&data, &options).unwrap().unwrap_err();
+    assert_eq!(error.format(), Some(VideoFormat::ThreeGp));
 }
 
 #[test]

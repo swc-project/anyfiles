@@ -93,10 +93,13 @@ struct Walk {
     truncated: bool,
     scan: bool,
     max_header: u64,
+    /// The format that the sniffing of the leading bytes found. The
+    /// errors before the `ftyp` box is read use it.
+    sniffed: VideoFormat,
 }
 
 impl Walk {
-    fn new(options: &ReadVideoInfoOptions) -> Self {
+    fn new(options: &ReadVideoInfoOptions, sniffed: VideoFormat) -> Self {
         Self {
             offset: 0,
             ftyp: None,
@@ -117,13 +120,15 @@ impl Walk {
             truncated: false,
             scan: options.scan,
             max_header: options.max_header_bytes,
+            sniffed,
         }
     }
 
-    /// The format of the file from its brand.
+    /// The format of the file from its brand. Before the `ftyp` box is
+    /// read, and for a file without `ftyp`, the format of the sniffing.
     fn format(&self) -> VideoFormat {
         match &self.ftyp {
-            None => VideoFormat::Mov,
+            None => self.sniffed,
             Some(ftyp) if &ftyp.major == b"qt  " => VideoFormat::Mov,
             Some(ftyp) if ftyp.major.starts_with(b"3gp") || ftyp.major.starts_with(b"3g2") => {
                 VideoFormat::ThreeGp
@@ -586,11 +591,11 @@ fn last_fragment_end(
 /// Reads the info of an ISO BMFF file.
 pub(crate) fn demux(
     input: &mut Input<'_>,
-    _format: VideoFormat,
+    format: VideoFormat,
     options: &ReadVideoInfoOptions,
 ) -> input::Result<Demuxed> {
     let prefix = input.peek(0, 4096)?.to_vec();
-    let mut walk = Walk::new(options);
+    let mut walk = Walk::new(options, format);
     walk.run(input, Stop::AtMdat)?;
     let Some(fragmented) = walk.movie.as_ref().map(|m| m.fragmented) else {
         return Err(no_moov(&walk, &prefix));
@@ -981,8 +986,12 @@ mod tests {
     #[test]
     fn picks_the_format_from_the_brand() {
         let options = ReadVideoInfoOptions::default();
-        let mut walk = Walk::new(&options);
+        let mut walk = Walk::new(&options, VideoFormat::Mov);
         assert_eq!(walk.format(), VideoFormat::Mov);
+        assert_eq!(
+            Walk::new(&options, VideoFormat::Mp4).format(),
+            VideoFormat::Mp4
+        );
         walk.read_ftyp(b"3gp5\0\0\x02\0isom");
         assert_eq!(walk.format(), VideoFormat::ThreeGp);
         assert_eq!(walk.md.tags.get("compatible_brands"), Some("isom"));
