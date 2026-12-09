@@ -357,6 +357,54 @@ fn scans_forward_after_a_damaged_tag_size() {
     }
 }
 
+#[test]
+fn scans_forward_a_truncated_last_tag() {
+    let frame = [0x22, 0x00, 0x00, 0x80, 0x03, 0x00];
+    let mut body = vec![0; 5000];
+    body[..6].copy_from_slice(&frame);
+    // The header announces audio and video, and the only video tag ends
+    // after the input: discovery reads the tag before the input size is
+    // known. ffprobe -count_packets and the size of the packet: 1, 4975.
+    let mut walked = b"FLV\x01\x05\0\0\0\x09\0\0\0\0".to_vec();
+    tag(&mut walked, 9, 0, &body);
+    walked.truncate(5000);
+    // Video only, so discovery stops after the first tag: the scan reads
+    // the last tag before the input size is known. ffprobe: 4, 4527.
+    let mut scanned = b"FLV\x01\x01\0\0\0\x09\0\0\0\0".to_vec();
+    for n in 0..3 {
+        tag(&mut scanned, 9, n * 40, &frame);
+    }
+    tag(&mut scanned, 9, 120, &body);
+    scanned.truncate(4600);
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        first_packets: false,
+        ..ReadVideoInfoOptions::default()
+    };
+    for (data, frames, size) in [(&walked, 1, 4975), (&scanned, 4, 4527)] {
+        let info = read_video_info(data, &options).unwrap().unwrap();
+        let stream = &info.streams[0];
+        assert_eq!(
+            (stream.frame_count, stream.size),
+            (Some(frames), Some(size))
+        );
+        assert!(info.truncated);
+        for block_size in [4096, 1 << 18] {
+            let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+            let from_forward = read_video_info_source(&mut forward, &options)
+                .unwrap()
+                .unwrap();
+            let stream = &from_forward.streams[0];
+            assert_eq!(
+                (stream.frame_count, stream.size),
+                (Some(frames), Some(size)),
+                "{frames} forward {block_size}"
+            );
+            assert!(from_forward.truncated);
+        }
+    }
+}
+
 /// An FLV tag.
 fn tag(out: &mut Vec<u8>, kind: u8, timestamp: u32, body: &[u8]) {
     out.push(kind);

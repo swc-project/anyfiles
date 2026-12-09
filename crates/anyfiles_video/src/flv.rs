@@ -1039,7 +1039,9 @@ impl Flv {
     }
 
     /// Counts a tag that a walk before `scan` reads, once, for `scan` on a
-    /// forward-only input.
+    /// forward-only input. The last tag is counted when a walk reads the
+    /// tag after it, or in `scan`: the input size, which tells whether its
+    /// data ends after the input, may not be known before.
     fn count_walked(&mut self, input: &mut Input<'_>, tag: &TagHeader) -> io::Result<()> {
         let Some(counted) = &mut self.counted else {
             return Ok(());
@@ -1048,22 +1050,24 @@ impl Flv {
         if counted.last.is_some_and(|last| tag.pos <= last.pos) {
             return Ok(());
         }
-        counted.last = Some(*tag);
         counted.next = None;
-        counted
-            .scanned
-            .count(input, tag, &self.streams, &mut self.truncated)
+        match counted.last.replace(*tag) {
+            Some(last) => counted
+                .scanned
+                .count(input, &last, &self.streams, &mut self.truncated),
+            None => Ok(()),
+        }
     }
 
     /// Reads the tag headers of the whole file, for `scan`, after the tags
-    /// that the walks have counted.
+    /// that the walks have read.
     fn scan(&mut self, input: &mut Input<'_>) -> input::Result<Scanned> {
         let Counted {
             mut scanned,
             last,
             next,
         } = self.counted.take().unwrap_or_default();
-        // The tag after the last counted tag, with the check of its
+        // The tag after the last walked tag, with the check of its
         // `PreviousTagSize`, unless the walk that read it has done it.
         let start = match (last, next) {
             (None, _) => Some(self.first_tag),
@@ -1071,13 +1075,19 @@ impl Flv {
             (Some(last), None) => self.next_tag(input, &last)?,
         };
         let known = self.streams.clone();
+        if let Some(last) = last {
+            scanned.count(input, &last, &known, &mut self.truncated)?;
+        }
         if let Some(mut pos) = start
             && input.can_read(pos)
         {
             while let Some(tag) = self.tag_header(input, pos)? {
                 input.tick(TAG_HEADER)?;
+                // Look for the next tag first: on a forward-only input,
+                // reading up to it can make the input size known.
+                let next = self.next_tag(input, &tag)?;
                 scanned.count(input, &tag, &known, &mut self.truncated)?;
-                match self.next_tag(input, &tag)? {
+                match next {
                     Some(next) => pos = next,
                     None => break,
                 }
@@ -1374,13 +1384,13 @@ fn resync(input: &mut Input<'_>, pos: u64) -> io::Result<Option<u64>> {
     Ok(None)
 }
 
-/// The tags that the walks before `scan` have counted, for `scan` on a
+/// The tags that the walks before `scan` have read, for `scan` on a
 /// forward-only input.
 #[derive(Clone, Debug, Default)]
 struct Counted {
-    /// The counts of the tags.
+    /// The counts of the tags before `last`.
     scanned: Scanned,
-    /// The last counted tag.
+    /// The last tag that a walk has read. It is not counted yet.
     last: Option<TagHeader>,
     /// The offset of the tag after `last`, when a walk has found it.
     /// `Some(None)` when no tag follows.
