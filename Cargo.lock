@@ -344,10 +344,6 @@ dependencies = [
 [[package]]
 name = "anyfiles_video"
 version = "0.3.0"
-dependencies = [
- "anyfiles",
- "flate2",
-]
 
 [[package]]
 name = "anyfiles_video_node"
@@ -356,7 +352,6 @@ dependencies = [
  "anyfiles",
  "anyfiles_malloc",
  "anyfiles_napi",
- "anyfiles_video",
  "napi",
  "napi-build",
  "napi-derive",
@@ -368,7 +363,6 @@ version = "0.3.0"
 dependencies = [
  "anyfiles",
  "anyfiles_malloc",
- "anyfiles_video",
  "pyo3",
  "pyo3-build-config",
 ]

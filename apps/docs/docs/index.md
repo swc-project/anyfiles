@@ -30,7 +30,7 @@ features:
     details: Reads the duration, sample rate, channels, bitrate, tags, and cover art of MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, and Opus files without decoding the audio.
     link: /api/audio
   - title: Video
-    details: Reads the duration, codecs, dimensions, rotation, frame rates, color and HDR metadata, audio channels, languages, tags, and chapters of MP4, MOV, WebM, Matroska, AVI, FLV, MPEG-TS, and MPEG-PS files without decoding the media data.
+    details: Identifies MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, and MPEG-PS files from their leading bytes.
     link: /api/video
   - title: Font
     details: Inspect fonts, extract collection faces, and build WOFF and WOFF2 subsets.

@@ -2,8 +2,8 @@
 
 Each format family is one package for Node.js and one package for Python. The
 two packages of a family have the same functions and options. Most Node.js
-functions also have a synchronous form with the `Sync` suffix, and the image,
-audio, and video families also have the constant `formatSupport`
+functions also have a synchronous form with the `Sync` suffix, and the image
+and audio families also have the constant `formatSupport`
 (`FORMAT_SUPPORT` in Python).
 
 | Reference | What it covers |
@@ -11,7 +11,7 @@ audio, and video families also have the constant `formatSupport`
 | [Any format](./anyfiles) | Detect the format of a file across all families. |
 | [Image](./image) | Detect formats, read metadata, decode and encode, compare and transform images, compute hashes, and work with palettes. |
 | [Audio](./audio) | Detect formats and read audio properties and tags. |
-| [Video](./video) | Detect formats and read container and stream metadata. |
+| [Video](./video) | Detect video formats. |
 | [Font](./font) | Detect formats, inspect faces and glyphs, convert containers, and subset fonts. |
 | [Archive](./archive) | Detect formats and read, create, or extract archives. |
 | [PDF](./pdf) | Detect PDFs, read metadata, and select, merge, split, or rotate pages. |
@@ -65,13 +65,6 @@ The functions whose names end with `Stream` (Python: `_stream`), for example
 - In Python, the input is a seekable binary file object. The function seeks
   back to the position before the call. For an object that cannot seek, read
   the prefix that `detect_prefix_len` asks for and call `detect`.
-
-The video family also has `readVideoInfoStream` (Python:
-`read_video_info_stream`), which reads the info of a whole video file from a
-stream, and `readVideoInfoSource` (Python: `read_video_info_source`), which
-reads it from a random-access source, for example an object in S3. In
-Python, `read_video_info_stream` also accepts a file object that cannot
-seek. See [`readVideoInfoStream`](/api/video/reading#readvideoinfostream).
 
 `detectPrefixLenSync` (Python: `detect_prefix_len`) tells how many leading bytes
 `detect` needs for an input. The value can grow when more bytes are
