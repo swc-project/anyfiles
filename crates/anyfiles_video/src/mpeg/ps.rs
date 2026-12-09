@@ -61,6 +61,9 @@ struct Ps {
     streams: HashMap<u32, usize>,
     /// New streams are not made (a read to the end in one pass).
     skip_changes: bool,
+    /// The largest end offset that a packet length declares. A source
+    /// without a size knows its size only after the read reaches the end.
+    declared_end: u64,
 }
 
 /// Reads an MPEG-PS file.
@@ -76,6 +79,7 @@ pub(crate) fn read(
         dvd: false,
         streams: HashMap::new(),
         skip_changes: false,
+        declared_end: 0,
     };
     let mut offset = 0;
     if input.peek(0, 6)? == b"Sofdec" {
@@ -84,7 +88,7 @@ pub(crate) fn read(
     }
     let mut at_end = false;
     while !session.head_done() {
-        let Some((packet, next)) = ps.next(input, &mut session, offset)? else {
+        let Some((packet, next)) = ps.next(input, offset)? else {
             at_end = true;
             break;
         };
@@ -100,7 +104,7 @@ pub(crate) fn read(
     let mut timings;
     if options.scan {
         if !at_end {
-            while let Some((packet, next)) = ps.next(input, &mut session, offset)? {
+            while let Some((packet, next)) = ps.next(input, offset)? {
                 offset = next;
                 ps.packet(input, &mut session, packet, true)?;
             }
@@ -121,7 +125,7 @@ pub(crate) fn read(
     } else {
         ps.skip_changes = true;
         while !at_end {
-            match ps.next(input, &mut session, offset)? {
+            match ps.next(input, offset)? {
                 Some((packet, next)) => {
                     offset = next;
                     ps.packet(input, &mut session, packet, false)?;
@@ -142,6 +146,9 @@ pub(crate) fn read(
         })?;
     }
     let size = input.size();
+    if size.is_some_and(|size| ps.declared_end > size) {
+        session.truncated = true;
+    }
     Ok(session.finish(timings, size))
 }
 
@@ -150,12 +157,7 @@ impl Ps {
     /// `mpegps_read_packet`: finds the next PES packet at or after
     /// `offset`. Returns it and the offset after it, or `None` at the end
     /// of the input.
-    fn next(
-        &mut self,
-        input: &mut Input<'_>,
-        session: &mut Session<'_>,
-        offset: u64,
-    ) -> input::Result<Option<(Packet, u64)>> {
+    fn next(&mut self, input: &mut Input<'_>, offset: u64) -> input::Result<Option<(Packet, u64)>> {
         let mut pos = offset;
         loop {
             let Some((code, at)) = find_start_code(input, pos)? else {
@@ -189,9 +191,7 @@ impl Ps {
                         pos = end;
                         continue;
                     }
-                    if end > input.size().unwrap_or(u64::MAX) {
-                        session.truncated = true;
-                    }
+                    self.declared_end = self.declared_end.max(end);
                     let packet = Packet {
                         id: PRIVATE_STREAM_2,
                         pts: None,
@@ -237,9 +237,7 @@ impl Ps {
                         }
                     }
                     let end = payload_start + len as u64;
-                    if end > input.size().unwrap_or(u64::MAX) {
-                        session.truncated = true;
-                    }
+                    self.declared_end = self.declared_end.max(end);
                     let packet = Packet {
                         id,
                         pts,
@@ -424,7 +422,7 @@ impl Ps {
     ) -> input::Result<Vec<EndPacket>> {
         session.end = Default::default();
         let mut offset = start;
-        while let Some((packet, next)) = self.next(input, session, offset)? {
+        while let Some((packet, next)) = self.next(input, offset)? {
             offset = next;
             self.packet(input, session, packet, false)?;
         }
@@ -702,6 +700,7 @@ mod tests {
             dvd: false,
             streams: HashMap::new(),
             skip_changes: false,
+            declared_end: 0,
         };
         let mut pci = vec![0u8; 980];
         pci[0x11] = 1;
