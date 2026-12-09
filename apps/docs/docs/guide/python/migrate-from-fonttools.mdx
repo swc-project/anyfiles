@@ -73,6 +73,19 @@ functions are in `anyfiles-font` 0.3.0 or later.
 
 ## Subset to WOFF2
 
+Before running these examples, check that the input font's license permits
+subsetting and web distribution. Read the OpenType embedding flags from the input font.
+
+```python
+import anyfiles_font as fonts
+
+flags = fonts.read_font_info("Inter.ttf").embedding_flags
+print("No OS/2 table" if flags is None else hex(flags))
+```
+
+See [Check embedding permissions](/api/font/processing#check-embedding-permissions)
+to interpret restricted embedding and the no-subsetting bit.
+
 With `pyftsubset`:
 
 ```sh

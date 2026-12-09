@@ -5,7 +5,9 @@ Font format detection for Python, written in Rust. `anyfiles-font` identifies
 OTF), font collections (TTC), WOFF, WOFF2, and Embedded OpenType (EOT).
 
 Inspect font metadata and Unicode coverage, extract collection faces, and build
-SFNT, WOFF, and WOFF2 subsets.
+SFNT, WOFF, and WOFF2 subsets. Before you use the example below, check that
+the license for `source.ttf` permits subsetting and web distribution. See
+[Check embedding permissions](https://anyfiles.swc.rs/api/font/processing#check-embedding-permissions).
 
 ```python
 from pathlib import Path
