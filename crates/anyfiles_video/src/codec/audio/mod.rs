@@ -102,6 +102,19 @@ pub(crate) fn mpeg_audio_layer(data: &[u8]) -> Option<u8> {
     mpa::layer(data)
 }
 
+/// The FFmpeg name of the native channel layout `mask`, for example
+/// `"stereo"`, or `None` for an empty mask. The MP4 demuxer uses it for
+/// the `chan` box.
+pub(crate) fn channel_layout_name(mask: u64) -> Option<String> {
+    Layout::Mask(mask).name()
+}
+
+/// The FFmpeg name of the default layout of `channels` channels
+/// (`av_channel_layout_default`), or `None` when FFmpeg has none.
+pub(crate) fn default_channel_layout(channels: u32) -> Option<String> {
+    layout::default_layout(channels).name()
+}
+
 /// Changes the codec of `stream`, as an FFmpeg parser that finds another
 /// codec in the bitstream does (AC-3 to E-AC-3, or another MPEG audio
 /// layer).
