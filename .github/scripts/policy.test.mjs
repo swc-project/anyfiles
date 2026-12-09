@@ -113,6 +113,33 @@ describe('violations', () => {
   }
 })
 
+describe('port notices', () => {
+  it('checks both binding copies when a family adds notices', () => {
+    const root = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), 'port-notices-'))
+    try {
+      for (const dir of ['crates/anyfiles_x', 'bindings/node/x', 'bindings/python/x']) {
+        mkdirSync(join(root, dir), { recursive: true })
+      }
+      writeFileSync(join(root, 'crates/anyfiles_x/Cargo.toml'), '[package]\nname = "anyfiles_x"\n')
+      const nodeCopy = 'bindings/node/x/THIRD_PARTY_NOTICES.md'
+      const pythonCopy = 'bindings/python/x/THIRD_PARTY_NOTICES.md'
+      const check = () => CHECKS['port-notices'](root)
+      assert.deepEqual(check(), [])
+
+      writeFileSync(join(root, 'crates/anyfiles_x/THIRD_PARTY_NOTICES.md'), 'Component notice\n')
+      writeFileSync(join(root, pythonCopy), 'Old notice\n')
+      const errors = check()
+      assert.ok(errors.some((error) => error.startsWith(nodeCopy)))
+      assert.ok(errors.some((error) => error.startsWith(pythonCopy)))
+
+      for (const copy of [nodeCopy, pythonCopy]) writeFileSync(join(root, copy), 'Component notice\n')
+      assert.deepEqual(check(), [])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('the change check', () => {
   const manifest = '[package]\nname = "anyfiles_x"\nversion = "0.1.0"\n\n[lints]\nworkspace = true\n'
   const bench = '[dev-dependencies]\ndivan = { workspace = true }\n\n[[bench]]\nname = "x"\nharness = false\n'

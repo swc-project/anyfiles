@@ -126,7 +126,10 @@ fact, write "unknown".
 - **Rust feasibility**: the pure Rust crates that can do the work, for example
   `image`, `resvg`, `symphonia`, `lopdf`, or `calamine`. Check that each
   crate is maintained and has a compatible license (anyfiles uses
-  Apache-2.0). Note any part that needs C code or a system library. Such a
+  Apache-2.0). If you propose a port, identify the original upstream
+  release or commit and the files you would port. Check their licenses
+  under the Licenses section of `AGENTS.md`, including components bundled
+  in a wrapper. Note any part that needs C code or a system library. Such a
   part removes the install benefit. When the candidate must give the same
   results as a program under a copyleft license (GPL, LGPL, AGPL, or MPL),
   for example ffprobe of FFmpeg, note that the implementation must come
