@@ -300,8 +300,14 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Option<Sps> {
     }
     let coded_width = u32::try_from(r.ue()?).ok()?;
     let coded_height = u32::try_from(r.ue()?).ok()?;
+    // `av_image_check_size2`. Each side is at most `INT32_MAX`, so the
+    // padded area fits in 64 bits.
+    let side = 1..=i32::MAX as u32;
+    if !side.contains(&coded_width) || !side.contains(&coded_height) {
+        return None;
+    }
     let area = (u64::from(coded_width) + 128) * (u64::from(coded_height) + 128);
-    if coded_width == 0 || coded_height == 0 || area >= (i32::MAX / 8) as u64 {
+    if area >= (i32::MAX / 8) as u64 {
         return None;
     }
     let mut window = [0u64; 4];
@@ -756,8 +762,9 @@ fn apply_pic_struct(video: &mut crate::info::VideoDetails, pic_struct: u8) {
 /// Reads the SPS ID of an `active_parameter_sets` payload.
 fn active_sps(payload: &[u8]) -> Option<u32> {
     let mut r = BitReader::new(payload);
-    r.skip(6)?; // active_video_parameter_set_id, self_contained_cvs_flag
-    r.skip(1)?; // no_parameter_set_update_flag
+    // active_video_parameter_set_id (4 bits), self_contained_cvs_flag,
+    // no_parameter_set_update_flag.
+    r.skip(6)?;
     if r.ue()? > 15 {
         return None;
     }
@@ -1161,6 +1168,48 @@ mod tests {
     }
 
     #[test]
+    fn rejects_huge_pictures() {
+        // The SPS RBSP of HEVC_MAIN_CONFIG, without the NAL unit header and
+        // the emulation prevention bytes. The coded size starts at bit 108:
+        // ue(320) has 17 bits, and ue(240) has 15 bits.
+        const SPS: &[u8] = &[
+            0x01, 0x60, 0x00, 0x00, 0x00, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3c, 0xa0,
+            0x0a, 0x08, 0x0f, 0x16, 0x59, 0x59, 0xa4, 0x93, 0x2b, 0xc0, 0x5a, 0x02, 0x00, 0x00,
+            0x00, 0x02, 0x00, 0x00, 0x00, 0x32, 0x10,
+        ];
+        /// The bits of `data`, as `pack` takes them.
+        fn bits(data: &[u8]) -> String {
+            data.iter().map(|byte| format!("{byte:08b}")).collect()
+        }
+        /// The bits of an Exp-Golomb code (`ue(v)`).
+        fn ue(value: u64) -> String {
+            let code = value + 1;
+            let len = (u64::BITS - code.leading_zeros()) as usize;
+            format!("{}{code:b}", "0".repeat(len - 1))
+        }
+        /// The SPS with the coded size `width`x`height`.
+        fn sps(width: u64, height: u64) -> Vec<u8> {
+            let template = bits(SPS);
+            pack(&format!(
+                "{}{}{}{}",
+                &template[..108],
+                ue(width),
+                ue(height),
+                &template[140..]
+            ))
+        }
+        let sps_320 = parse_sps(&sps(320, 240)).unwrap();
+        assert_eq!((sps_320.width, sps_320.height), (320, 240));
+        assert_eq!(parse_sps(&sps(320, 240)), parse_sps(SPS));
+        // The padded area of these sizes does not fit in 64 bits. FFmpeg
+        // rejects a side above `INT32_MAX` (`av_image_check_size2`).
+        let huge = u64::from(u32::MAX) - 127;
+        assert_eq!(parse_sps(&sps(huge, huge)), None);
+        assert_eq!(parse_sps(&sps(huge + 126, huge + 126)), None);
+        assert_eq!(parse_sps(&sps(1 << 31, 1)), None);
+    }
+
+    #[test]
     fn reads_time_code_and_dolby_vision() {
         // num_clock_ts 1, clock_timestamp_flag 1, units_field_based 0,
         // counting_type 4, full 1, discontinuity 0, cnt_dropped 1,
@@ -1179,6 +1228,16 @@ mod tests {
         assert_eq!(probe.state.video.timecode.as_deref(), Some("01:56:34;12"));
         assert!(probe.state.video.dolby_vision_rpu);
         assert_eq!(video(&probe).hdr_formats, [HdrFormat::DolbyVision]);
+    }
+
+    #[test]
+    fn reads_active_parameter_sets() {
+        // active_video_parameter_set_id 0, self_contained_cvs_flag 0,
+        // no_parameter_set_update_flag 0, num_sps_ids_minus1 0,
+        // active_seq_parameter_set_id 1, and the stop bit: 0x02 0xA0.
+        assert_eq!(active_sps(&pack("0000 0 0 1 010 10000")), Some(1));
+        // num_sps_ids_minus1 16.
+        assert_eq!(active_sps(&pack("0000 0 0 000010001 1")), None);
     }
 
     #[test]
