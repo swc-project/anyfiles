@@ -338,9 +338,17 @@ impl<'a> Input<'a> {
                 Ok(0) => break,
                 Ok(n) => {
                     filled += n.min(buf.len() - filled);
-                    // A remote source returns fewer bytes only at its end,
-                    // so another request would only confirm the end.
-                    if kind == SourceKind::Remote {
+                    // Make no request after a known end of the input. A
+                    // remote source returns fewer bytes only at its end
+                    // (`VideoSource::read_at`), so without a size another
+                    // request would only confirm the end. With a size, a
+                    // short read before the end breaks that contract: read
+                    // the rest at the next offset.
+                    let at_end = match self.size {
+                        Some(size) => offset + filled as u64 >= size,
+                        None => kind == SourceKind::Remote,
+                    };
+                    if at_end {
                         break;
                     }
                 }
@@ -630,6 +638,75 @@ mod tests {
         assert_eq!(input.size(), None);
         assert_eq!(input.find_size().unwrap(), 10_000);
         assert_eq!(input.read(9_000, 5_000).unwrap().len(), 1_000);
+    }
+
+    /// A remote source in memory that returns at most 4 bytes for each read.
+    struct ShortReads<'a> {
+        data: &'a [u8],
+        size: Option<u64>,
+        /// The offset and the length of each result.
+        reads: Vec<(u64, usize)>,
+    }
+
+    impl VideoSource for ShortReads<'_> {
+        fn size(&self) -> Option<u64> {
+            self.size
+        }
+
+        fn kind(&self) -> SourceKind {
+            SourceKind::Remote
+        }
+
+        fn block_size(&self) -> usize {
+            4096
+        }
+
+        fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+            let len = buf.len().min(4);
+            let mut slice = self.data;
+            let n = anyfiles::source::ByteSource::read_at(&mut slice, offset, &mut buf[..len])?;
+            self.reads.push((offset, n));
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn continues_short_remote_reads() {
+        let data: Vec<u8> = (0..=255u8).cycle().take(100_000).collect();
+        let mut remote = ShortReads {
+            data: &data,
+            size: Some(100_000),
+            reads: Vec::new(),
+        };
+        let mut input = Input::new(&mut remote, None);
+        assert_eq!(input.peek(10, 4).unwrap(), &data[10..14]);
+        assert_eq!(input.peek(4094, 4).unwrap(), &data[4094..4098]);
+        assert_eq!(input.read(0, 50_000).unwrap(), data[..50_000]);
+        assert_eq!(input.read(99_990, 100).unwrap(), data[99_990..]);
+        drop(input);
+        // Each byte is read once, and no read is made at the end of the
+        // input.
+        let mut reads = remote.reads.clone();
+        reads.sort_unstable();
+        for pair in reads.windows(2) {
+            let [(offset, len), (next, _)] = pair else {
+                unreachable!()
+            };
+            assert!(offset + *len as u64 <= *next, "{pair:?}");
+        }
+        assert!(remote.reads.iter().all(|(_, n)| *n > 0));
+
+        // Without a size, a short read is the end of the input.
+        let mut remote = ShortReads {
+            data: &data,
+            size: None,
+            reads: Vec::new(),
+        };
+        let mut input = Input::new(&mut remote, None);
+        assert_eq!(input.peek(0, 8).unwrap(), &data[..4]);
+        assert_eq!(input.size(), Some(4));
+        drop(input);
+        assert_eq!(remote.reads, [(0, 4)]);
     }
 
     #[test]

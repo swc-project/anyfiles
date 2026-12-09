@@ -42,6 +42,13 @@ pub trait VideoSource {
     /// bytes read. A return value of 0 for a non-empty `buf` means that
     /// `offset` is at or after the end of the input.
     ///
+    /// A [`SourceKind::Remote`] source returns fewer than `buf.len()` bytes
+    /// only at the end of the input, so that each request is an aligned
+    /// block. When the source has no [`size`](Self::size), a shorter result
+    /// is the end of the input. When it has a size, the read functions ask
+    /// for the rest of a shorter result before the end at the next offset.
+    /// Other sources can return fewer bytes at any offset.
+    ///
     /// For a [`SourceKind::Forward`] source, `offset` is at or after the end
     /// of the previous read. The source skips the bytes before `offset`.
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize>;
