@@ -11,3 +11,24 @@
 /guide/migrate-from-pixelmatch-py.html /guide/python/migrate-from-pixelmatch-py 301
 /api/anyformat /api/anyfiles 301
 /api/anyformat.html /api/anyfiles 301
+# The video pages that described the removed metadata reader.
+/api/video/reading /api/video 301
+/api/video/metadata /api/video 301
+/api/video/behavior /api/video 301
+/guide/node/migrate-from-fluent-ffmpeg /api/video 301
+/guide/node/migrate-from-mediainfo-js /api/video 301
+/guide/node/migrate-from-mp4box /api/video 301
+/guide/node/migrate-from-remotion-media-parser /api/video 301
+/guide/python/migrate-from-ffmpeg-python /api/video 301
+/guide/python/migrate-from-pyav /api/video 301
+/guide/python/migrate-from-pymediainfo /api/video 301
+/api/video/reading.html /api/video 301
+/api/video/metadata.html /api/video 301
+/api/video/behavior.html /api/video 301
+/guide/node/migrate-from-fluent-ffmpeg.html /api/video 301
+/guide/node/migrate-from-mediainfo-js.html /api/video 301
+/guide/node/migrate-from-mp4box.html /api/video 301
+/guide/node/migrate-from-remotion-media-parser.html /api/video 301
+/guide/python/migrate-from-ffmpeg-python.html /api/video 301
+/guide/python/migrate-from-pyav.html /api/video 301
+/guide/python/migrate-from-pymediainfo.html /api/video 301

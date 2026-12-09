@@ -1,49 +1,25 @@
 # Video
 
 The video family identifies video formats from the leading bytes of a file.
-It also reads the container metadata and the stream metadata of MP4, MOV,
-3GP, WebM, Matroska, AVI, FLV, MPEG-TS, and MPEG-PS files, without decoding
-the media data. See [`readVideoInfo`](/api/video/reading#readvideoinfo).
-
-- The values follow ffprobe of FFmpeg 7.0.2: the codec names, the profiles,
-  the frame rates, the color names, the tags, and the stream order are the
-  values that ffprobe prints. The variable-frame-rate flag follows
-  MediaInfo.
-- The functions read a file path, bytes, a forward-only stream, or a
-  random-access source, for example an object in S3. They need no FFmpeg or
-  MediaInfo installation.
-- For this task, they replace fluent-ffmpeg (`ffprobe`), mp4box,
-  @remotion/media-parser, and mediainfo.js in Node.js, and ffmpeg-python
-  (`ffmpeg.probe`), PyAV, and pymediainfo in Python. See the
-  [migration guides](#migration-guides).
 
 | Language | Package               | Module                |
 | -------- | --------------------- | --------------------- |
 | Node.js  | `@swc/anyfiles-video` | `@swc/anyfiles-video` |
 | Python   | `anyfiles-video`      | `anyfiles_video`      |
 
-## Reference pages
-
-- [Read video metadata](/api/video/reading)
-- [Video metadata and streams](/api/video/metadata)
-- [Video reader behavior](/api/video/behavior)
-
 ## Supported formats
 
-| Identifier | MIME type          | Format                          | FFmpeg long name                    | Read info |
-| ---------- | ------------------ | ------------------------------- | ----------------------------------- | --------- |
-| `mp4`      | `video/mp4`        | MPEG-4 Part 14                  | `QuickTime / MOV`                   | Yes       |
-| `mov`      | `video/quicktime`  | QuickTime File Format           | `QuickTime / MOV`                   | Yes       |
-| `3gp`      | `video/3gpp`       | 3GPP and 3GPP2 multimedia files | `QuickTime / MOV`                   | Yes       |
-| `webm`     | `video/webm`       | WebM                            | `Matroska / WebM`                   | Yes       |
-| `mkv`      | `video/x-matroska` | Matroska                        | `Matroska / WebM`                   | Yes       |
-| `avi`      | `video/x-msvideo`  | Audio Video Interleave          | `AVI (Audio Video Interleaved)`     | Yes       |
-| `flv`      | `video/x-flv`      | Flash Video                     | `FLV (Flash Video)`                 | Yes       |
-| `ts`       | `video/mp2t`       | MPEG transport stream           | `MPEG-TS (MPEG-2 Transport Stream)` | Yes       |
-| `mpg`      | `video/mpeg`       | MPEG program stream             | `MPEG-PS (MPEG-2 Program Stream)`   | Yes       |
-
-The read functions accept more MP4 files than `detect`. See
-[Containers](/api/video/behavior#containers).
+| Identifier | MIME type          | Format                          |
+| ---------- | ------------------ | ------------------------------- |
+| `mp4`      | `video/mp4`        | MPEG-4 Part 14                  |
+| `mov`      | `video/quicktime`  | QuickTime File Format           |
+| `3gp`      | `video/3gpp`       | 3GPP and 3GPP2 multimedia files |
+| `webm`     | `video/webm`       | WebM                            |
+| `mkv`      | `video/x-matroska` | Matroska                        |
+| `avi`      | `video/x-msvideo`  | Audio Video Interleave          |
+| `flv`      | `video/x-flv`      | Flash Video                     |
+| `ts`       | `video/mp2t`       | MPEG transport stream           |
+| `mpg`      | `video/mpeg`       | MPEG program stream             |
 
 ## `detect`
 
@@ -265,45 +241,3 @@ import anyfiles_video
 anyfiles_video.supported_formats()
 # => ['mp4', 'mov', '3gp', 'webm', 'mkv', 'avi', 'flv', 'ts', 'mpg']
 ```
-
-## `formatSupport`
-
-Tells which operations are available for each format that `detect`
-identifies. Node.js has the constant `formatSupport`, and Python has the
-constant `FORMAT_SUPPORT`.
-
-| Node.js    | Python      | Type          | Description                                              |
-| ---------- | ----------- | ------------- | -------------------------------------------------------- |
-| `format`   | `format`    | `VideoFormat` | The format identifier.                                   |
-| `mimeType` | `mime_type` | `string`      | The MIME type of the format.                             |
-| `longName` | `long_name` | `string`      | The FFmpeg long name, for example `'QuickTime / MOV'`.   |
-| `readInfo` | `read_info` | `boolean`     | `readVideoInfo` can read files of the format.            |
-
-```js
-import { formatSupport } from '@swc/anyfiles-video'
-
-formatSupport.filter((entry) => entry.readInfo).map((entry) => entry.format)
-// => ['mp4', 'mov', '3gp', 'webm', 'mkv', 'avi', 'flv', 'ts', 'mpg']
-```
-
-```python
-import anyfiles_video
-
-[entry.format for entry in anyfiles_video.FORMAT_SUPPORT if entry.read_info]
-# => ['mp4', 'mov', '3gp', 'webm', 'mkv', 'avi', 'flv', 'ts', 'mpg']
-```
-
-## Migration guides
-
-The guides map the API of other packages to this API and list the
-differences in the results:
-
-- Node.js:
-  [Migrate from fluent-ffmpeg](../guide/node/migrate-from-fluent-ffmpeg),
-  [Migrate from @remotion/media-parser](../guide/node/migrate-from-remotion-media-parser),
-  [Migrate from mp4box](../guide/node/migrate-from-mp4box), and
-  [Migrate from mediainfo.js](../guide/node/migrate-from-mediainfo-js).
-- Python:
-  [Migrate from ffmpeg-python](../guide/python/migrate-from-ffmpeg-python),
-  [Migrate from PyAV](../guide/python/migrate-from-pyav), and
-  [Migrate from pymediainfo](../guide/python/migrate-from-pymediainfo).

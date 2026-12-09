@@ -101,22 +101,6 @@ export default defineConfig({
               link: '/guide/node/migrate-from-music-metadata',
             },
             {
-              text: 'Migrate from fluent-ffmpeg',
-              link: '/guide/node/migrate-from-fluent-ffmpeg',
-            },
-            {
-              text: 'Migrate from @remotion/media-parser',
-              link: '/guide/node/migrate-from-remotion-media-parser',
-            },
-            {
-              text: 'Migrate from mp4box',
-              link: '/guide/node/migrate-from-mp4box',
-            },
-            {
-              text: 'Migrate from mediainfo.js',
-              link: '/guide/node/migrate-from-mediainfo-js',
-            },
-            {
               text: 'Migrate from pdf-lib',
               link: '/guide/node/migrate-from-pdf-lib',
             },
@@ -183,18 +167,6 @@ export default defineConfig({
               link: '/guide/python/migrate-from-mutagen',
             },
             {
-              text: 'Migrate from ffmpeg-python',
-              link: '/guide/python/migrate-from-ffmpeg-python',
-            },
-            {
-              text: 'Migrate from PyAV',
-              link: '/guide/python/migrate-from-pyav',
-            },
-            {
-              text: 'Migrate from pymediainfo',
-              link: '/guide/python/migrate-from-pymediainfo',
-            },
-            {
               text: 'Migrate from pypdf',
               link: '/guide/python/migrate-from-pypdf',
             },
@@ -243,16 +215,7 @@ export default defineConfig({
             { text: 'Metadata', link: '/api/audio/metadata' },
           ],
         },
-        {
-          text: 'Video',
-          collapsed: true,
-          items: [
-            { text: 'Overview and detection', link: '/api/video' },
-            { text: 'Read metadata', link: '/api/video/reading' },
-            { text: 'Metadata and streams', link: '/api/video/metadata' },
-            { text: 'Reader behavior', link: '/api/video/behavior' },
-          ],
-        },
+        { text: 'Video', link: '/api/video' },
         {
           text: 'Font',
           collapsed: true,
