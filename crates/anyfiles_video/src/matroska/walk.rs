@@ -6,7 +6,7 @@
 
 use std::io;
 
-use super::blocks::{BlockHeader, parse_block_header};
+use super::blocks::{BlockHeader, max_lace_header, parse_block_header};
 use super::ebml::{self, Header, children, id, read_header, uint};
 use crate::input::Input;
 
@@ -42,6 +42,9 @@ pub(super) struct Block {
     /// through their headers: a forward-only input may no longer have its
     /// data.
     pub(super) behind: bool,
+    /// The first bytes of the data of a laced block that is `behind`, read
+    /// before the later children: enough for the lacing header.
+    pub(super) lace_head: Option<Vec<u8>>,
 }
 
 /// What the walk gives.
@@ -234,6 +237,7 @@ impl Walk {
                     additions: Vec::new(),
                     payload: None,
                     behind: false,
+                    lace_head: None,
                 })))
             }
             id::BLOCK_GROUP => {
@@ -309,6 +313,12 @@ fn read_group(input: &mut Input<'_>, body: u64, end: u64) -> io::Result<Option<B
                     let len = u64::from(block_header.len);
                     let mut block = block_of(block_header, child + len, size - len);
                     block.behind = true;
+                    // A forward-only input passes the data before the
+                    // later children.
+                    if block_header.lacing() != 0 {
+                        let head = usize::try_from(max_lace_header(size - len)).unwrap_or(0);
+                        block.lace_head = Some(input.peek(child + len, head)?.to_vec());
+                    }
                     group.block = Some(block);
                 }
             } else if matches!(
@@ -352,6 +362,7 @@ fn block_of(header: BlockHeader, data_offset: u64, data_size: u64) -> Block {
         additions: Vec::new(),
         payload: None,
         behind: false,
+        lace_head: None,
     }
 }
 

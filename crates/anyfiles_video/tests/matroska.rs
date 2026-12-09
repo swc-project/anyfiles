@@ -660,6 +660,60 @@ fn scans_laced_blocks_without_the_lacing_header() {
 }
 
 #[test]
+fn scans_a_laced_block_group_larger_than_a_megabyte() {
+    fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(body.len()).unwrap();
+        assert!(size < 0x0FFF_FFFF);
+        let mut out = id.to_vec();
+        out.extend((0x1000_0000 | size).to_be_bytes());
+        out.extend(body);
+        out
+    }
+    // A BlockGroup of more than 1 MiB whose BlockDuration comes after the
+    // Block, with fixed-size lacing: 2 frames of 600000 bytes.
+    let mut block = vec![0x81, 0, 0, 0x04, 1];
+    block.resize(5 + 1_200_000, b'x');
+    let mut group = element(&[0xA1], &block);
+    group.extend(element(&[0x9B], &[0x64]));
+    let mut cluster = element(&[0xE7], &[0]);
+    cluster.extend(element(&[0xA0], &group));
+    let mut track = element(&[0xD7], &[1]);
+    track.extend(element(&[0x73, 0xC5], &[1]));
+    track.extend(element(&[0x83], &[0x11]));
+    track.extend(element(&[0x86], b"S_TEXT/UTF8"));
+    let mut segment = element(
+        &[0x15, 0x49, 0xA9, 0x66],
+        &element(&[0x2A, 0xD7, 0xB1], &[0x0F, 0x42, 0x40]),
+    );
+    segment.extend(element(
+        &[0x16, 0x54, 0xAE, 0x6B],
+        &element(&[0xAE], &track),
+    ));
+    segment.extend(element(&[0x1F, 0x43, 0xB6, 0x75], &cluster));
+    let mut file = element(
+        &[0x1A, 0x45, 0xDF, 0xA3],
+        &element(&[0x42, 0x82], b"matroska"),
+    );
+    file.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_video_info(&file, &options).unwrap().unwrap();
+    // ffprobe -count_packets: 2 packets of 600000 bytes.
+    assert_eq!(info.streams[0].frame_count, Some(2));
+    assert_eq!(info.streams[0].size, Some(1_200_000));
+    for block_size in [4096, 1 << 18] {
+        let mut forward = ForwardSource::new(file.as_slice()).with_block_size(block_size);
+        let from_forward = read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from_forward.streams, info.streams, "forward {block_size}");
+    }
+}
+
+#[test]
 fn skips_the_first_packets() {
     let options = ReadVideoInfoOptions {
         first_packets: false,

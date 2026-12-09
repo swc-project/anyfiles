@@ -625,8 +625,8 @@ impl Reader<'_> {
         let lacing = block.header.lacing();
         let mut lace_count = 1u64;
         if lacing != 0 {
-            let first = match &block.payload {
-                Some(payload) => payload.first().copied(),
+            let first = match block.payload.as_ref().or(block.lace_head.as_ref()) {
+                Some(head) => head.first().copied(),
                 None => input.peek(block.data_offset, 1)?.first().copied(),
             };
             lace_count = u64::from(first.unwrap_or(0)) + 1;
@@ -1190,8 +1190,8 @@ fn block_frames(input: &mut Input<'_>, block: &Block) -> input::Result<Option<(u
     let Ok(len) = usize::try_from(block.data_size) else {
         return Ok(None);
     };
-    let sizes = match &block.payload {
-        Some(payload) => lace_sizes(payload, len, lacing),
+    let sizes = match block.payload.as_ref().or(block.lace_head.as_ref()) {
+        Some(head) => lace_sizes(head, len, lacing),
         None if lacing == 0 => lace_sizes(&[], len, lacing),
         None => {
             let head = usize::try_from(max_lace_header(block.data_size)).unwrap_or(len);
