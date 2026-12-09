@@ -163,13 +163,17 @@ struct Walked {
     truncated: bool,
     /// The first-packet step ran.
     probed: bool,
+    /// The number of video tracks whose MediaInfo walk needs more blocks.
+    vfr_pending: usize,
 }
 
 impl Reader<'_> {
+    /// A decode error of the format.
     fn invalid<T>(&self, message: &str) -> input::Result<T> {
         input::invalid(self.format, message)
     }
 
+    /// A limit error of the format.
     fn limit(&self, message: &str) -> input::Failure {
         VideoError::limit(self.format, message).into()
     }
@@ -182,6 +186,7 @@ impl Reader<'_> {
         Ok(input.read(body, size)?)
     }
 
+    /// Reads the EBML header at the start of the input.
     fn read_ebml_header(&self, input: &mut Input<'_>) -> input::Result<EbmlValues> {
         let Some(header) = read_header(input, 0)?.filter(|h| h.id == id::EBML) else {
             return self.invalid("EBML header not found");
@@ -357,6 +362,7 @@ impl Reader<'_> {
         Ok(files)
     }
 
+    /// Reads an AttachedFile element whose data is `size` bytes at `body`.
     fn read_attached_file(
         &self,
         input: &mut Input<'_>,
@@ -526,14 +532,16 @@ impl Reader<'_> {
                     .is_none_or(|i| i.duration.is_none())
                 && !self.has_duration_tags());
         let mut walk = Walk::new(first, self.segment.end);
+        if options.first_packets {
+            walked.vfr_pending = session
+                .streams
+                .iter()
+                .filter(|s| s.stream.kind() == StreamKind::Video)
+                .count();
+        }
         loop {
             let probing = !probe.done();
-            let vfr_pending = options.first_packets
-                && session.tracks.iter().enumerate().any(|(index, track)| {
-                    session.streams[index].stream.kind() == StreamKind::Video
-                        && track.vfr_timestamps.len() < MATROSKA_VFR_TIMESTAMPS
-                });
-            if !probing && !vfr_pending && !to_end {
+            if !probing && walked.vfr_pending == 0 && !to_end {
                 break;
             }
             let Some(item) = walk.next(input)? else {
@@ -615,6 +623,9 @@ impl Reader<'_> {
         if options.first_packets && is_video && track.vfr_timestamps.len() < MATROSKA_VFR_TIMESTAMPS
         {
             track.vfr_timestamps.push(ticks);
+            if track.vfr_timestamps.len() == MATROSKA_VFR_TIMESTAMPS {
+                walked.vfr_pending = walked.vfr_pending.saturating_sub(1);
+            }
             if let Some(duration) = block.duration
                 && track.block_durations.len() < 3
                 && !track.block_durations.contains(&duration)

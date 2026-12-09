@@ -308,6 +308,7 @@ fn flag(value: &[u8], default: bool) -> bool {
     uint(value).map_or(default, |v| v != 0)
 }
 
+/// Parses the data of a TrackEntry element.
 fn parse_track(data: &[u8]) -> Track {
     let mut track = Track::default();
     for (element, value) in children(data) {
@@ -359,6 +360,7 @@ fn parse_track(data: &[u8]) -> Track {
     track
 }
 
+/// Parses the data of a BlockAdditionMapping element.
 fn parse_mapping(data: &[u8]) -> BlockAdditionMapping {
     let mut mapping = BlockAdditionMapping {
         value: 0,
@@ -376,6 +378,7 @@ fn parse_mapping(data: &[u8]) -> BlockAdditionMapping {
     mapping
 }
 
+/// Parses the data of a ContentEncoding element.
 fn parse_encoding(data: &[u8]) -> ContentEncoding {
     let mut encoding = ContentEncoding {
         scope: 1,
@@ -410,6 +413,8 @@ fn parse_encoding(data: &[u8]) -> ContentEncoding {
     encoding
 }
 
+/// Parses the data of a Video element into `video`. A repeated element
+/// overwrites the earlier values, as FFmpeg.
 fn parse_video(data: &[u8], video: &mut VideoTrack) {
     for (element, value) in children(data) {
         match element {
@@ -430,6 +435,7 @@ fn parse_video(data: &[u8], video: &mut VideoTrack) {
     }
 }
 
+/// Parses the data of a Colour element.
 fn parse_colour(data: &[u8]) -> Colour {
     let mut colour = Colour::default();
     for (element, value) in children(data) {
@@ -462,6 +468,7 @@ fn parse_colour(data: &[u8]) -> Colour {
     colour
 }
 
+/// Parses the data of a Projection element.
 fn parse_projection(data: &[u8]) -> Projection {
     let mut projection = Projection::default();
     for (element, value) in children(data) {
@@ -477,6 +484,7 @@ fn parse_projection(data: &[u8]) -> Projection {
     projection
 }
 
+/// Parses the data of an Audio element into `audio`.
 fn parse_audio(data: &[u8], audio: &mut AudioTrack) {
     for (element, value) in children(data) {
         match element {
@@ -634,6 +642,7 @@ pub(super) fn parse_tags(data: &[u8]) -> Result<Vec<Tag>, &'static str> {
     Ok(list)
 }
 
+/// Parses the data of a Targets element.
 fn parse_targets(data: &[u8]) -> Targets {
     let mut targets = Targets::default();
     for (element, value) in children(data) {
@@ -648,6 +657,8 @@ fn parse_targets(data: &[u8]) -> Targets {
     targets
 }
 
+/// Parses the data of a SimpleTag element and its nested tags. `count`
+/// counts the tags of the Tag element.
 fn parse_simple_tag(
     data: &[u8],
     depth: usize,

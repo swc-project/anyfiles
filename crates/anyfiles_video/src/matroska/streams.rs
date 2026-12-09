@@ -65,10 +65,13 @@ const STEREO_MODE_NAMES: [&str; 15] = [
     "block_rl",
 ];
 
-/// The track types of FFmpeg.
+/// The video track type.
 const TRACK_VIDEO: u64 = 1;
+/// The audio track type.
 const TRACK_AUDIO: u64 = 2;
+/// The subtitle track type.
 const TRACK_SUBTITLE: u64 = 0x11;
+/// The metadata track type.
 const TRACK_METADATA: u64 = 0x21;
 
 /// `INT_MAX`.
@@ -124,6 +127,7 @@ pub(super) fn av_reduce(num: i128, den: i128, max: i128) -> (i64, i64) {
     (if sign { -num } else { num }, den)
 }
 
+/// The greatest common divisor of `a` and `b`.
 fn gcd(mut a: i128, mut b: i128) -> i128 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -748,14 +752,15 @@ fn aac_config(codec_id: &str, sampling: f64, output: f64, channels: u64) -> Vec<
 }
 
 /// The mime types of the attachments that FFmpeg shows as attached
-/// pictures (`mkv_image_mime_tags`), and of the other attachments
-/// (`mkv_mime_tags`). FFmpeg compares the start of the mime type.
+/// pictures (`mkv_image_mime_tags`). FFmpeg compares the start of the mime
+/// type.
 const IMAGE_MIME_TYPES: [(&str, &str); 4] = [
     ("image/gif", "gif"),
     ("image/jpeg", "mjpeg"),
     ("image/png", "png"),
     ("image/tiff", "tiff"),
 ];
+/// The codecs of the other attachments (`mkv_mime_tags`).
 const MIME_TYPES: [(&str, &str); 4] = [
     ("application/x-truetype-font", "ttf"),
     ("application/x-font", "ttf"),

@@ -366,6 +366,7 @@ struct Group {
 }
 
 impl Group {
+    /// Reads a child of the BlockGroup other than the Block.
     fn child(&mut self, element: u32, value: &[u8]) {
         match element {
             id::BLOCK_DURATION => self.duration = uint(value),
