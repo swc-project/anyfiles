@@ -33,7 +33,7 @@ impl<'a> FileType<'a> {
         let major_brand = read_fourcc(data, 8)?;
         let minor_version = read_u32_be(data, 12)?;
         let end = size.min(data.len());
-        let compatible_brands = &data[16..end];
+        let compatible_brands = data.get(16..end)?;
 
         Some(Self {
             major_brand,

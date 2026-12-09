@@ -28,3 +28,6 @@ font-test-data = { workspace = true }
 [[bench]]
 name = "font"
 harness = false
+
+[lints]
+workspace = true

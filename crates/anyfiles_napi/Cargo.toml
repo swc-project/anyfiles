@@ -16,3 +16,6 @@ test = false
 
 [dependencies]
 napi = { workspace = true }
+
+[lints]
+workspace = true

@@ -104,8 +104,8 @@ impl<'a> LocalEntries<'a> {
 
         let has_size = flags & FLAG_DATA_DESCRIPTOR == 0 || compressed_size != 0;
         let data_end = data_start.checked_add(compressed_size)?;
-        let (contents, rest) = match data.get(data_start..data_end) {
-            Some(contents) if has_size => (contents, &data[data_end..]),
+        let (contents, rest) = match data.get(data_start..data_end).zip(data.get(data_end..)) {
+            Some(split) if has_size => split,
             // The entry can still be identified by its name, but the next
             // header cannot be found.
             _ => (&[][..], &[][..]),

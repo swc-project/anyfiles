@@ -40,7 +40,10 @@ impl ByteSource for &[u8] {
             return Ok(0);
         };
         let n = rest.len().min(buf.len());
-        buf[..n].copy_from_slice(&rest[..n]);
+        let (Some(dst), Some(src)) = (buf.get_mut(..n), rest.get(..n)) else {
+            return Ok(0);
+        };
+        dst.copy_from_slice(src);
         Ok(n)
     }
 }
@@ -172,7 +175,11 @@ pub fn read_to<S: ByteSource + ?Sized>(
     let mut filled = data.len();
     data.resize(target.max(filled), 0);
     while filled < target {
-        match source.read_at(filled as u64, &mut data[filled..target]) {
+        // `data` has at least `target` bytes, so the range is always valid.
+        let Some(buf) = data.get_mut(filled..target) else {
+            break;
+        };
+        match source.read_at(filled as u64, buf) {
             Ok(0) => break,
             Ok(n) => filled += n,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}

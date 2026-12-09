@@ -113,11 +113,12 @@ fn detect_isobmff(ftyp: &FileType<'_>) -> Option<VideoFormat> {
 
 /// Reads the EBML `DocType` element to tell WebM from Matroska.
 fn detect_ebml(data: &[u8]) -> VideoFormat {
-    let header = &data[..data.len().min(64)];
+    let header = data.get(..64).unwrap_or(data);
     let doc_type = header
         .windows(EBML_DOC_TYPE_ID.len())
         .position(|window| window == EBML_DOC_TYPE_ID)
-        .and_then(|pos| read_ebml_string(&header[pos + EBML_DOC_TYPE_ID.len()..]));
+        .and_then(|pos| header.get(pos + EBML_DOC_TYPE_ID.len()..))
+        .and_then(read_ebml_string);
     match doc_type {
         Some(b"webm") => VideoFormat::Webm,
         _ => VideoFormat::Matroska,
