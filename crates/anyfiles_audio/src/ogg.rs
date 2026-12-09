@@ -4,7 +4,7 @@
 use crate::PictureMode;
 use crate::info::{Codec, Context, Stream, bitrate};
 use crate::input::{Reader, Result};
-use crate::tags::{ParsedBlock, TagBlockKind};
+use crate::tags::{ParsedBlock, Picture, TagBlockKind};
 use crate::{flac, vorbis};
 
 /// The size of an Ogg page header without its segment table.
@@ -68,10 +68,75 @@ fn read_page(cx: &mut Context<'_, '_>, offset: u64) -> Result<Option<Page>> {
 /// short in each codec: at most 276 bytes for Opus.
 const FIRST_PACKET_MAX: usize = 64 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PacketMode {
+    Skip,
+    Full,
+    PictureInfo,
+}
+
+struct Packet {
+    bytes: Vec<u8>,
+    len: u64,
+    mode: PacketMode,
+    prefix_complete: bool,
+}
+
+impl Packet {
+    fn new(mode: PacketMode) -> Self {
+        Self {
+            bytes: Vec::new(),
+            len: 0,
+            mode,
+            prefix_complete: false,
+        }
+    }
+
+    fn picture(&self, pictures: PictureMode) -> Option<Picture> {
+        let block = self.bytes.get(4..)?;
+        if self.mode == PacketMode::Full {
+            return vorbis::picture_block(block, pictures);
+        }
+        let header = vorbis::picture_header(block)?;
+        let end = header.data_offset as u64 + u64::from(header.data_len);
+        if end > self.len.checked_sub(4)? {
+            return None;
+        }
+        let prefix = block.get(header.data_offset..)?;
+        let prefix = &prefix[..prefix.len().min(header.data_len as usize)];
+        let mut picture = Picture::new(
+            header.picture_type,
+            header.mime_type,
+            header.description,
+            prefix,
+            false,
+        );
+        picture.size = u64::from(header.data_len);
+        Some(picture)
+    }
+}
+
+/// Checks the picture fields and any image bytes that MIME detection needs.
+/// The packet starts with a four-byte FLAC metadata block header.
+fn has_picture_prefix(packet: &[u8]) -> bool {
+    let mut reader = Reader::new(packet);
+    let prefix = (|| {
+        reader.skip(8)?;
+        let mime_len = reader.u32_be()? as usize;
+        reader.skip(mime_len)?;
+        let description_len = reader.u32_be()? as usize;
+        reader.skip(description_len)?;
+        reader.skip(16)?;
+        let data_len = reader.u32_be()? as usize;
+        Some((reader.rest(), data_len))
+    })();
+    prefix
+        .is_some_and(|(data, len)| data.len() >= len.min(anyfiles::image::detect_prefix_len(data)))
+}
+
 /// Reads the header packets of the logical stream `serial`. For each
 /// packet, `want` gets the index and the first byte of the packet, and
-/// returns `Some(true)` to keep the packet, `Some(false)` to skip it, or
-/// `None` to stop. Returns the kept packets and the offset after the page
+/// returns how much of it to keep, or `None` to stop. Returns the kept packets and the offset after the page
 /// where the last packet ends. Stops early at the end
 /// of the file or at a page that is not valid.
 ///
@@ -82,12 +147,12 @@ fn read_packets(
     cx: &mut Context<'_, '_>,
     start: u64,
     serial: u32,
-    mut want: impl FnMut(usize, u8) -> Option<bool>,
-) -> Result<(Vec<Vec<u8>>, u64)> {
+    mut want: impl FnMut(usize, u8) -> Option<PacketMode>,
+) -> Result<(Vec<Packet>, u64)> {
     let mut packets = Vec::new();
     let mut packets_end = start;
     // The current packet, when it is kept.
-    let mut current: Option<Vec<u8>> = None;
+    let mut current: Option<Packet> = None;
     let mut index = 0;
     let mut in_packet = false;
     let mut offset = start;
@@ -102,30 +167,38 @@ fn read_packets(
             pos += u64::from(len);
             if !in_packet {
                 let first = cx.input.peek(segment, 1)?.first().copied().unwrap_or(0);
-                let Some(keep) = (if len == 0 {
-                    Some(false)
+                let Some(mode) = (if len == 0 {
+                    Some(PacketMode::Skip)
                 } else {
                     want(index, first)
                 }) else {
                     break 'pages;
                 };
-                current = keep.then(Vec::new);
+                current = (mode != PacketMode::Skip).then(|| Packet::new(mode));
                 in_packet = true;
             }
             if let Some(packet) = &mut current {
+                packet.len += u64::from(len);
                 if index == 0 {
-                    if packet.len() + usize::from(len) > FIRST_PACKET_MAX {
+                    if packet.len > FIRST_PACKET_MAX as u64 {
                         break 'pages;
                     }
                 } else {
-                    cx.check_limit((packet.len() + usize::from(len)) as u64)?;
+                    cx.check_limit(packet.len)?;
                 }
-                let data = cx.input.read(segment, u64::from(len))?;
                 // A packet that the end of the file cuts is not complete.
-                if data.len() < usize::from(len) {
+                if pos > cx.input.len() {
                     break 'pages;
                 }
-                packet.extend(data);
+                if !packet.prefix_complete {
+                    let data = cx.input.peek(segment, usize::from(len))?;
+                    if data.len() < usize::from(len) {
+                        break 'pages;
+                    }
+                    packet.bytes.extend_from_slice(data);
+                    packet.prefix_complete =
+                        packet.mode == PacketMode::PictureInfo && has_picture_prefix(&packet.bytes);
+                }
             }
             if len < 255 {
                 packets.extend(current.take());
@@ -297,7 +370,10 @@ fn chain_links(cx: &mut Context<'_, '_>, start: u64) -> Result<Vec<Link>> {
 /// packets of a stream and keeps the ones that the options need: the
 /// identification header, and the comment and picture packets when the
 /// options ask for tags.
-fn header_packets(tags: bool, pictures: PictureMode) -> impl FnMut(usize, u8) -> Option<bool> {
+fn header_packets(
+    tags: bool,
+    pictures: PictureMode,
+) -> impl FnMut(usize, u8) -> Option<PacketMode> {
     let mut is_flac = false;
     let mut last_block = false;
     let mut header_count = 1;
@@ -311,7 +387,7 @@ fn header_packets(tags: bool, pictures: PictureMode) -> impl FnMut(usize, u8) ->
                 b'O' | b'S' => 2,
                 _ => 1,
             };
-            return Some(true);
+            return Some(PacketMode::Full);
         }
         if is_flac {
             // Ogg FLAC: one metadata block in each packet, up to the block
@@ -320,24 +396,26 @@ fn header_packets(tags: bool, pictures: PictureMode) -> impl FnMut(usize, u8) ->
                 return None;
             }
             last_block = first & 0x80 != 0;
-            return Some(
-                tags && match first & 0x7f {
-                    4 => true,
-                    6 => pictures != PictureMode::None,
-                    _ => false,
-                },
-            );
+            return Some(match (tags, first & 0x7f, pictures) {
+                (true, 4, _) | (true, 6, PictureMode::Data) => PacketMode::Full,
+                (true, 6, PictureMode::Info) => PacketMode::PictureInfo,
+                _ => PacketMode::Skip,
+            });
         }
         // Keep the comment header when the options ask for tags.
-        (index < header_count).then_some(tags && index == 1)
+        (index < header_count).then_some(if tags && index == 1 {
+            PacketMode::Full
+        } else {
+            PacketMode::Skip
+        })
     }
 }
 
 /// Returns the tag block of the header packets of a stream: its comment
 /// header, and the picture blocks of Ogg FLAC.
-fn tag_block(packets: &[Vec<u8>], pictures: PictureMode) -> Option<ParsedBlock> {
-    let first = packets.first()?;
-    let second = packets.get(1).map(Vec::as_slice);
+fn tag_block(packets: &[Packet], pictures: PictureMode) -> Option<ParsedBlock> {
+    let first = &packets.first()?.bytes;
+    let second = packets.get(1).map(|packet| packet.bytes.as_slice());
     let mut flac_pictures = Vec::new();
     let comment = if first.starts_with(b"\x01vorbis") {
         second.and_then(|p| p.strip_prefix(b"\x03vorbis"))
@@ -345,10 +423,8 @@ fn tag_block(packets: &[Vec<u8>], pictures: PictureMode) -> Option<ParsedBlock> 
         second.and_then(|p| p.strip_prefix(b"OpusTags"))
     } else if first.starts_with(b"\x7fFLAC") {
         for packet in &packets[1..] {
-            if packet.first().map(|b| b & 0x7f) == Some(6)
-                && let Some(picture) = packet
-                    .get(4..)
-                    .and_then(|block| vorbis::picture_block(block, pictures))
+            if packet.bytes.first().map(|b| b & 0x7f) == Some(6)
+                && let Some(picture) = packet.picture(pictures)
             {
                 flac_pictures.push(picture);
             }
@@ -356,8 +432,8 @@ fn tag_block(packets: &[Vec<u8>], pictures: PictureMode) -> Option<ParsedBlock> 
         // The VORBIS_COMMENT metadata block.
         packets[1..]
             .iter()
-            .find(|p| p.first().map(|b| b & 0x7f) == Some(4))
-            .and_then(|p| p.get(4..))
+            .find(|p| p.bytes.first().map(|b| b & 0x7f) == Some(4))
+            .and_then(|p| p.bytes.get(4..))
     } else if first.starts_with(b"Speex   ") {
         second
     } else {
@@ -383,7 +459,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     // Go through all the header packets, so that the bitrate does not
     // count them. Skip the packets that the options do not need.
     let (packets, headers_end) = read_packets(cx, start, serial, header_packets(tags, pictures))?;
-    let Some(first) = packets.first() else {
+    let Some(first) = packets.first().map(|packet| packet.bytes.as_slice()) else {
         return cx.invalid("the identification header is not complete");
     };
     let mut stream = Stream::default();
@@ -519,13 +595,23 @@ mod tests {
             }
             segments.push(len as u8);
         }
+        laced_page(header_type, granule, serial, &segments, packets)
+    }
+
+    fn laced_page(
+        header_type: u8,
+        granule: u64,
+        serial: u32,
+        segments: &[u8],
+        packets: &[&[u8]],
+    ) -> Vec<u8> {
         let mut out = b"OggS\0".to_vec();
         out.push(header_type);
         out.extend(granule.to_le_bytes());
         out.extend(serial.to_le_bytes());
         out.extend([0; 8]);
         out.push(segments.len() as u8);
-        out.extend(segments);
+        out.extend_from_slice(segments);
         for packet in packets {
             out.extend(*packet);
         }
@@ -678,6 +764,77 @@ mod tests {
         let info = read_info(&data, &options).unwrap();
         assert!(info.pictures.is_empty());
         assert_eq!(info.tags[&TagKey::Album], ["Ogg FLAC"]);
+    }
+
+    #[test]
+    fn reads_ogg_flac_picture_metadata_without_the_bulk_payload() {
+        use crate::read_info_source;
+        use anyfiles::source::CountingSource;
+
+        let mut head = b"\x7fFLAC\x01\x00\x00\x02fLaC\x00\x00\x00\x22".to_vec();
+        head.extend(flac::tests::stream_info(0, 0));
+        let mut tags = vec![0x04, 0, 0, 0];
+        tags.extend(comment(&["ALBUM=Ogg FLAC"]));
+        let mut payload = b"\x89PNG\r\n\x1a\n".to_vec();
+        payload.resize(512 * 1024, 0);
+        let block = vorbis::tests::picture("", &payload);
+        let mut picture = (block.len() as u32).to_be_bytes().to_vec();
+        picture[0] = 0x86;
+        picture.extend(block);
+        let mut data = page(0x02, 0, 3, &[&head]);
+        data.extend(page(0, 0, 3, &[&tags]));
+        let (parts, remainder) = picture.as_chunks::<{ 255 * 255 }>();
+        for (index, part) in parts.iter().enumerate() {
+            let flags = u8::from(index != 0);
+            data.extend(laced_page(flags, u64::MAX, 3, &[255; 255], &[part]));
+        }
+        data.extend(page(0x01, 0, 3, &[remainder]));
+        data.extend(page(0x04, 44100, 3, &[&[0; 10]]));
+
+        let options = ReadInfoOptions {
+            max_tag_bytes: picture.len() as u64,
+            ..ReadInfoOptions::default()
+        };
+        let mut source = CountingSource::new(data.as_slice());
+        let info = read_info_source(&mut source, &options).unwrap().unwrap();
+        assert_eq!(info.tags[&TagKey::Album], ["Ogg FLAC"]);
+        assert_eq!(info.pictures.len(), 1);
+        assert_eq!(info.pictures[0].mime_type, "image/png");
+        assert_eq!(info.pictures[0].size, payload.len() as u64);
+        assert_eq!(info.pictures[0].data, None);
+        assert!(
+            source.bytes_read() < (payload.len() / 2) as u64,
+            "{}",
+            source.bytes_read()
+        );
+
+        let with_data = ReadInfoOptions {
+            pictures: PictureMode::Data,
+            ..options.clone()
+        };
+        let picture_data = &read_info(&data, &with_data).unwrap().pictures[0];
+        assert_eq!(picture_data.data.as_deref(), Some(payload.as_slice()));
+        assert_eq!(picture_data.description, info.pictures[0].description);
+        assert_eq!(picture_data.picture_type, info.pictures[0].picture_type);
+
+        let no_pictures = ReadInfoOptions {
+            pictures: PictureMode::None,
+            ..options.clone()
+        };
+        assert!(read_info(&data, &no_pictures).unwrap().pictures.is_empty());
+        let no_tags = ReadInfoOptions {
+            tags: false,
+            ..options.clone()
+        };
+        assert!(read_info(&data, &no_tags).unwrap().pictures.is_empty());
+        let over_limit = ReadInfoOptions {
+            max_tag_bytes: options.max_tag_bytes - 1,
+            ..options
+        };
+        assert_eq!(
+            read_info(&data, &over_limit).unwrap_err().code(),
+            "ERR_AUDIO_LIMIT"
+        );
     }
 
     #[test]
