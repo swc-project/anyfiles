@@ -653,10 +653,24 @@ impl Reader<'_> {
                 track.block_durations.push(duration);
             }
         }
+        // The data that the first-packet step reads. It is read before
+        // the lacing header of `scan`, so that a forward-only input reads
+        // the data once.
+        let payload = match &block.payload {
+            _ if !probing || !probe.wants(index) => None,
+            Some(payload) => Some(payload.clone()),
+            None if block.data_size <= options.max_header_bytes
+                && input.can_read(block.data_offset)
+                && !(block.behind && input.kind() == SourceKind::Forward) =>
+            {
+                Some(input.read(block.data_offset, block.data_size)?)
+            }
+            None => None,
+        };
         // FFmpeg makes a packet of each frame, without the lacing header,
         // and drops a block whose lacing is not valid.
         if options.scan
-            && let Some((frames, bytes)) = block_frames(input, block)?
+            && let Some((frames, bytes)) = block_frames(input, block, payload.as_deref())?
         {
             track.packets += frames;
             track.bytes += bytes;
@@ -675,18 +689,8 @@ impl Reader<'_> {
         if track.first_pts.is_none() {
             track.first_pts = pts;
         }
-        if !probe.wants(index) {
+        let Some(payload) = payload else {
             return Ok(());
-        }
-        let payload = match &block.payload {
-            Some(payload) => payload.clone(),
-            None if block.data_size <= options.max_header_bytes
-                && input.can_read(block.data_offset)
-                && !(block.behind && input.kind() == SourceKind::Forward) =>
-            {
-                input.read(block.data_offset, block.data_size)?
-            }
-            None => return Ok(()),
         };
         let Some(frames) = laces(&payload, lacing) else {
             return Ok(());
@@ -1184,13 +1188,21 @@ fn block_pts(cluster: u64, relative: i16, track: &TrackInfo) -> Option<i64> {
 }
 
 /// The number of frames of `block` and the sum of their sizes, without the
-/// lacing header, or `None` when its lacing is not valid.
-fn block_frames(input: &mut Input<'_>, block: &Block) -> input::Result<Option<(u64, u64)>> {
+/// lacing header, or `None` when its lacing is not valid. `payload` is the
+/// block data when it has been read.
+fn block_frames(
+    input: &mut Input<'_>,
+    block: &Block,
+    payload: Option<&[u8]>,
+) -> input::Result<Option<(u64, u64)>> {
     let lacing = block.header.lacing();
     let Ok(len) = usize::try_from(block.data_size) else {
         return Ok(None);
     };
-    let sizes = match block.payload.as_ref().or(block.lace_head.as_ref()) {
+    let head = payload
+        .or(block.payload.as_deref())
+        .or(block.lace_head.as_deref());
+    let sizes = match head {
         Some(head) => lace_sizes(head, len, lacing),
         None if lacing == 0 => lace_sizes(&[], len, lacing),
         None => {
