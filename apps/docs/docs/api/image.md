@@ -3060,9 +3060,9 @@ times larger, so the minimum is more lenient there.
 
 With `quality.target`, `quantize` first builds the palette of `colors`
 colors. When its MSE is more than 2/3 of the MSE of the target, it uses this
-palette. Otherwise it searches, in at most 8 binary steps from 2 (or the
-number of fixed colors plus 1) to `colors`, for the fewest colors whose MSE
-is at most 2/3 of the MSE of the target. So `quality.target: 100` costs one
+palette. Otherwise it uses a binary search from 2 (or the number of fixed
+colors plus 1) to `colors` to find the smallest palette that meets the same
+MSE goal. So `quality.target: 100` costs one
 build on a photo. The 2/3 goal gives about the color counts and file sizes
 of imagequant for the same target. For targets from 50 to 80 on photos, the
 result has 0.82 to 1.25 times the colors and 0.82 to 1.07 times the PNG
