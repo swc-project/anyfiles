@@ -1079,10 +1079,15 @@ impl Flv {
                 return Ok(None);
             };
             let size = u64::from(u32::from_be_bytes(bytes));
-            if size == 0 || size >= fsize || !input.can_read(fsize - 4 - size) {
+            // The tag starts `size` bytes before the four bytes of
+            // `PreviousTagSize`.
+            let Some(start) = fsize.checked_sub(4 + size) else {
+                return Ok(None);
+            };
+            if size == 0 || !input.can_read(start) {
                 return Ok(None);
             }
-            let head = input.peek(fsize - 4 - size, 8)?;
+            let head = input.peek(start, 8)?;
             if head.len() < 8 {
                 return Ok(None);
             }

@@ -381,6 +381,25 @@ fn reads_truncated_files() {
 }
 
 #[test]
+fn ignores_a_trailing_tag_size_past_the_start() {
+    // No metadata duration, and a last `PreviousTagSize` that is smaller
+    // than the file but points before its start.
+    let mut data = sorenson(&[0, 40, 80]);
+    let len = data.len();
+    let size = u32::try_from(len - 2).unwrap();
+    data[len - 4..].copy_from_slice(&size.to_be_bytes());
+    let options = ReadVideoInfoOptions::default();
+    let info = read_video_info(&data, &options).unwrap().unwrap();
+    assert_eq!(info.duration, None);
+    assert!(info.truncated);
+    let mut forward = ForwardSource::new(data.as_slice()).with_block_size(4096);
+    let from_forward = read_video_info_source(&mut forward, &options)
+        .unwrap()
+        .unwrap();
+    assert_eq!(from_forward.duration, None);
+}
+
+#[test]
 fn survives_damaged_files() {
     let options = ReadVideoInfoOptions {
         scan: true,
