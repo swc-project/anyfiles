@@ -9,6 +9,7 @@ use std::f64::consts::PI;
 
 use fearless_simd::{Level, Simd};
 
+use crate::error::ImageError;
 use crate::raw::RawImageRef;
 use crate::simd::dispatch;
 
@@ -20,18 +21,35 @@ pub(crate) struct Gray {
     pub(crate) data: Vec<u8>,
 }
 
+fn allocation_error() -> ImageError {
+    ImageError::invalid_image("cannot allocate memory for image hashing")
+}
+
+fn buffer<T>(len: usize) -> Result<Vec<T>, ImageError> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(len)
+        .map_err(|_| allocation_error())?;
+    Ok(data)
+}
+
+fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, ImageError> {
+    let mut data = buffer(len)?;
+    data.resize(len, value);
+    Ok(data)
+}
+
 /// `convert("L")` of an RGBA image: ITU-R 601-2 luma with the fixed-point
 /// weights of Pillow. The alpha channel has no effect.
-pub(crate) fn luma(image: RawImageRef<'_>) -> Gray {
+pub(crate) fn luma(image: RawImageRef<'_>) -> Result<Gray, ImageError> {
     let width = image.width() as usize;
     let height = image.height() as usize;
-    let mut data = vec![0; width * height];
+    let mut data = filled(image.data().len() / 4, 0)?;
     dispatch!(Level::new(), simd => luma_into(simd, image.data(), &mut data));
-    Gray {
+    Ok(Gray {
         width,
         height,
         data,
-    }
+    })
 }
 
 // The loops below are plain scalar code. `dispatch!` compiles each of them
@@ -128,12 +146,12 @@ struct LanczosCache {
 impl LanczosCache {
     const EMPTY: u64 = u64::MAX;
 
-    fn new() -> Self {
-        Self {
-            entries: vec![(Self::EMPTY, 0.0); 64],
+    fn new() -> Result<Self, ImageError> {
+        Ok(Self {
+            entries: filled(64, (Self::EMPTY, 0.0))?,
             len: 0,
             shift: 64 - 6,
-        }
+        })
     }
 
     fn slot(key: u64, shift: u32) -> usize {
@@ -142,11 +160,11 @@ impl LanczosCache {
 
     #[cold]
     #[inline(never)]
-    fn grow(&mut self) {
+    fn grow(&mut self) -> Result<(), ImageError> {
         let new_len = self.entries.len() * 2;
         let new_shift = self.shift - 1;
         let mask = new_len - 1;
-        let mut next = vec![(Self::EMPTY, 0.0); new_len];
+        let mut next = filled(new_len, (Self::EMPTY, 0.0))?;
         for &(k, v) in &self.entries {
             if k != Self::EMPTY {
                 let mut i = Self::slot(k, new_shift);
@@ -158,25 +176,26 @@ impl LanczosCache {
         }
         self.entries = next;
         self.shift = new_shift;
+        Ok(())
     }
 
-    fn get_or_insert(&mut self, argument: f64) -> f64 {
+    fn get_or_insert(&mut self, argument: f64) -> Result<f64, ImageError> {
         let key = argument.to_bits();
         if self.len * 2 >= self.entries.len() {
-            self.grow();
+            self.grow()?;
         }
         let mask = self.entries.len() - 1;
         let mut i = Self::slot(key, self.shift);
         loop {
             let (k, v) = self.entries[i];
             if k == key {
-                return v;
+                return Ok(v);
             }
             if k == Self::EMPTY {
                 let value = lanczos(argument);
                 self.entries[i] = (key, value);
                 self.len += 1;
-                return value;
+                return Ok(value);
             }
             i = (i + 1) & mask;
         }
@@ -185,25 +204,29 @@ impl LanczosCache {
 
 /// `precompute_coeffs` and `normalize_coeffs_8bpc` of Pillow, for the box
 /// `(0, in_size)`.
-fn coefficients(in_size: usize, out_size: usize) -> Coefficients {
+fn coefficients(in_size: usize, out_size: usize) -> Result<Coefficients, ImageError> {
     // Pillow keeps the box in `float`.
     let in1 = in_size as f32;
     let in0 = 0.0f32;
     let scale = f64::from(in1 - in0) / out_size as f64;
     let filterscale = scale.max(1.0);
     let support = 3.0 * filterscale;
-    let ksize = support.ceil() as usize * 2 + 1;
+    let ksize = (support.ceil() as usize)
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(allocation_error)?;
     let inv_filterscale = 1.0 / filterscale;
 
-    let mut bounds = Vec::with_capacity(out_size);
-    let mut kk = vec![0i32; out_size * ksize];
-    let mut weights = vec![0.0f64; ksize];
+    let coefficient_count = out_size.checked_mul(ksize).ok_or_else(allocation_error)?;
+    let mut bounds = buffer(out_size)?;
+    let mut kk = filled(coefficient_count, 0i32)?;
+    let mut weights = filled(ksize, 0.0f64)?;
     // The exact `sin` of `lanczos` is slow, and the output pixels share most
     // of the filter arguments. For example, when the scale is an exact binary
     // fraction, the arguments repeat after a few output pixels. Keep the
     // result for each argument. The key is the bits of the argument, so a
     // kept value is the value that a new call gives.
-    let mut lanczos_values = LanczosCache::new();
+    let mut lanczos_values = LanczosCache::new()?;
     for xx in 0..out_size {
         let center = f64::from(in0) + (xx as f64 + 0.5) * scale;
         // `(int)` truncates toward zero.
@@ -214,7 +237,7 @@ fn coefficients(in_size: usize, out_size: usize) -> Coefficients {
         let mut ww = 0.0;
         for (x, weight) in weights.iter_mut().enumerate().take(xmax) {
             let argument = ((x + xmin) as f64 - center + 0.5) * inv_filterscale;
-            let w = lanczos_values.get_or_insert(argument);
+            let w = lanczos_values.get_or_insert(argument)?;
             *weight = w;
             ww += w;
         }
@@ -230,7 +253,7 @@ fn coefficients(in_size: usize, out_size: usize) -> Coefficients {
         }
         bounds.push((xmin, xmax));
     }
-    Coefficients { ksize, bounds, kk }
+    Ok(Coefficients { ksize, bounds, kk })
 }
 
 #[inline]
@@ -244,9 +267,12 @@ fn resample_horizontal(
     first_row: usize,
     out_height: usize,
     coefficients: &Coefficients,
-) -> Gray {
+) -> Result<Gray, ImageError> {
     let out_width = coefficients.bounds.len();
-    let mut data = vec![0u8; out_width * out_height];
+    let len = out_width
+        .checked_mul(out_height)
+        .ok_or_else(allocation_error)?;
+    let mut data = filled(len, 0u8)?;
     let rows = &src.data[first_row * src.width..(first_row + out_height) * src.width];
     dispatch!(Level::new(), simd => resample_horizontal_into(
         simd,
@@ -255,11 +281,11 @@ fn resample_horizontal(
         coefficients,
         &mut data,
     ));
-    Gray {
+    Ok(Gray {
         width: out_width,
         height: out_height,
         data,
-    }
+    })
 }
 
 /// The loop of [`resample_horizontal`]. `rows` holds the input rows with
@@ -291,11 +317,16 @@ fn resample_horizontal_into<S: Simd>(
 
 /// The vertical pass. `shift` is subtracted from the first input row of
 /// each output row.
-fn resample_vertical(src: &Gray, coefficients: &Coefficients, shift: usize) -> Gray {
+fn resample_vertical(
+    src: &Gray,
+    coefficients: &Coefficients,
+    shift: usize,
+) -> Result<Gray, ImageError> {
     let width = src.width;
     let out_height = coefficients.bounds.len();
-    let mut data = vec![0u8; width * out_height];
-    let mut sums = vec![0i32; width];
+    let len = width.checked_mul(out_height).ok_or_else(allocation_error)?;
+    let mut data = filled(len, 0u8)?;
+    let mut sums = filled(width, 0i32)?;
     dispatch!(Level::new(), simd => resample_vertical_into(
         simd,
         src,
@@ -304,11 +335,11 @@ fn resample_vertical(src: &Gray, coefficients: &Coefficients, shift: usize) -> G
         &mut sums,
         &mut data,
     ));
-    Gray {
+    Ok(Gray {
         width,
         height: out_height,
         data,
-    }
+    })
 }
 
 /// The loop of [`resample_vertical`]. `sums` is scratch space of `src.width`
@@ -344,9 +375,15 @@ fn resample_vertical_into<S: Simd>(
 
 /// `Image.resize((width, height), Image.Resampling.LANCZOS)` of an `L`
 /// image: `ImagingResampleInner` with the 8-bit passes.
-pub(crate) fn resize_lanczos(src: &Gray, width: usize, height: usize) -> Gray {
+pub(crate) fn resize_lanczos(src: &Gray, width: usize, height: usize) -> Result<Gray, ImageError> {
     if src.width == width && src.height == height {
-        return src.clone();
+        let mut data = buffer(src.data.len())?;
+        data.extend_from_slice(&src.data);
+        return Ok(Gray {
+            width,
+            height,
+            data,
+        });
     }
     let need_horizontal = width != src.width;
     let need_vertical = height != src.height;
@@ -357,7 +394,8 @@ pub(crate) fn resize_lanczos(src: &Gray, width: usize, height: usize) -> Gray {
     let horizontal_first = !(dy > 0 && dy > dx * 2);
 
     let vertical = ((need_horizontal && horizontal_first) || need_vertical)
-        .then(|| coefficients(src.height, height));
+        .then(|| coefficients(src.height, height))
+        .transpose()?;
     if horizontal_first {
         let mut image = None;
         let mut shift = 0;
@@ -367,27 +405,26 @@ pub(crate) fn resize_lanczos(src: &Gray, width: usize, height: usize) -> Gray {
             let (last_min, last_count) = vertical.bounds[height - 1];
             let last = last_min + last_count;
             shift = first;
-            let horizontal = coefficients(src.width, width);
-            image = Some(resample_horizontal(src, first, last - first, &horizontal));
+            let horizontal = coefficients(src.width, width)?;
+            image = Some(resample_horizontal(src, first, last - first, &horizontal)?);
         }
-        let image = image.as_ref().unwrap_or(src);
         if need_vertical {
             let vertical = vertical.as_ref().expect("computed above");
-            return resample_vertical(image, vertical, shift);
+            return resample_vertical(image.as_ref().unwrap_or(src), vertical, shift);
         }
-        image.clone()
+        Ok(image.expect("resampled horizontally"))
     } else {
         let mut image = None;
         if need_vertical {
             let vertical = vertical.as_ref().expect("computed above");
-            image = Some(resample_vertical(src, vertical, 0));
+            image = Some(resample_vertical(src, vertical, 0)?);
         }
-        let image = image.as_ref().unwrap_or(src);
         if need_horizontal {
-            let horizontal = coefficients(src.width, width);
+            let horizontal = coefficients(src.width, width)?;
+            let image = image.as_ref().unwrap_or(src);
             return resample_horizontal(image, 0, image.height, &horizontal);
         }
-        image.clone()
+        Ok(image.expect("resampled vertically"))
     }
 }
 
@@ -438,6 +475,11 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_coefficient_table_that_cannot_fit() {
+        assert!(coefficients(10, usize::MAX / 7).is_err());
+    }
+
+    #[test]
     fn keeps_a_constant_image() {
         let src = Gray {
             width: 37,
@@ -445,7 +487,7 @@ mod tests {
             data: vec![77; 37 * 23],
         };
         for (width, height) in [(8, 8), (9, 8), (8, 9), (32, 32), (64, 50), (3, 40)] {
-            let out = resize_lanczos(&src, width, height);
+            let out = resize_lanczos(&src, width, height).unwrap();
             assert_eq!((out.width, out.height), (width, height));
             assert!(out.data.iter().all(|&value| value == 77));
         }
@@ -453,10 +495,10 @@ mod tests {
 
     #[test]
     fn lanczos_cache_distributes_past_65536_entries() {
-        let mut cache = LanczosCache::new();
+        let mut cache = LanczosCache::new().unwrap();
         for i in 0..70_000u32 {
             let arg = f64::from(i) * (3.0 / 70_000.0);
-            let value = cache.get_or_insert(arg);
+            let value = cache.get_or_insert(arg).unwrap();
             assert_eq!(value.to_bits(), lanczos(arg).to_bits());
         }
         assert!(cache.entries.len() > 65_536);
