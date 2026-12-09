@@ -21,6 +21,8 @@ const VOS: u8 = 0xb0;
 const VISUAL_OBJECT: u8 = 0xb5;
 /// The start code of a video object plane.
 const VOP: u8 = 0xb6;
+/// The `vop_coding_type` of a B-VOP.
+const B_VOP: u8 = 2;
 
 /// The video object type of the Simple profile.
 const SIMPLE_VO_TYPE: u32 = 1;
@@ -74,12 +76,18 @@ pub(crate) fn inspect_packet(stream: &mut Stream, state: &mut CodecState, data: 
 }
 
 /// Returns what the FFmpeg MPEG-4 parser reports for a packet: it sets no
-/// `repeat_pict`.
+/// `repeat_pict`. Records a B picture in `state.video.b_pictures`: the
+/// parser gives the `vop_coding_type` of the first VOP of the packet.
 pub(crate) fn parse_packet(
     _stream: &Stream,
-    _state: &mut CodecState,
-    _data: &[u8],
+    state: &mut CodecState,
+    data: &[u8],
 ) -> Option<ParsedPacket> {
+    let b_picture = start_codes(data)
+        .find(|(code, _)| *code == VOP)
+        .and_then(|(_, rest)| rest.first())
+        .is_some_and(|byte| byte >> 6 == B_VOP);
+    state.video.b_pictures |= b_picture;
     Some(ParsedPacket { repeat_pict: 0 })
 }
 
@@ -292,6 +300,8 @@ fn read_vol(stream: &mut Stream, state: &mut CodecState, data: &[u8]) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::Framing;
+    use crate::codec::video::testing;
     use crate::info::StreamKind;
 
     /// The DecoderSpecificInfo of `ffmpeg -f lavfi -i
@@ -320,6 +330,15 @@ mod tests {
         0x00, 0x00, 0x01, 0xb0, 0xf1, 0x00, 0x00, 0x01, 0xb5, 0xa9, 0x13, 0x00, 0x00, 0x01, 0x00,
         0x00, 0x00, 0x01, 0x20, 0x08, 0xd4, 0xf8, 0x20, 0x1d, 0x08, 0x00, 0xcd, 0x0a, 0x04, 0x1e,
         0x1c, 0x10, 0x3f, 0x00, 0x00, 0x01, 0xb6, 0x10, 0x60,
+    ];
+
+    /// The headers of `-bf 2` at 160x120 and 25/1 in a raw `m4v` stream,
+    /// with the VOL rewritten without `vol_control_parameters`. ffprobe of
+    /// the stream in MPEG-PS: Advanced Simple Profile, `has_b_frames` 1 (the
+    /// parser sees the B-VOPs); the decoder alone assumes low delay.
+    const ASP_NO_VOL_CONTROL: &[u8] = &[
+        0x00, 0x00, 0x01, 0xb0, 0xf1, 0x00, 0x00, 0x01, 0xb5, 0xa9, 0x13, 0x00, 0x00, 0x01, 0x00,
+        0x00, 0x00, 0x01, 0x20, 0x08, 0xd4, 0x88, 0x80, 0x0c, 0xd0, 0x50, 0x40, 0xf1, 0x41, 0x03,
     ];
 
     fn mpeg4_stream() -> Stream {
@@ -377,6 +396,35 @@ mod tests {
         assert_eq!(video.interlaced, Some(true));
         assert_eq!(video.field_order, None);
         assert_eq!(state.frame_rate, Rational::new(25, 1));
+    }
+
+    #[test]
+    fn records_b_vops() {
+        // An I-VOP and a P-VOP: the VOL assumes low delay.
+        let i_vop: &[u8] = &[0x00, 0x00, 0x01, 0xb6, 0x10, 0x60];
+        let p_vop: &[u8] = &[0x00, 0x00, 0x01, 0xb6, 0x51, 0xf0];
+        let b_vop: &[u8] = &[0x00, 0x00, 0x01, 0xb6, 0x90, 0xe0];
+        let config = || CodecConfig::Mpeg4Visual(ASP_NO_VOL_CONTROL.to_vec());
+        let probe = testing::probe("mpeg4", config(), Framing::Raw, None, &[i_vop, p_vop]);
+        assert_eq!(probe.stream.video().unwrap().has_b_frames, Some(false));
+        // The parser gives the type of the first VOP of a packet: a B-VOP
+        // raises `has_b_frames`.
+        let probe = testing::probe(
+            "mpeg4",
+            config(),
+            Framing::Raw,
+            None,
+            &[i_vop, p_vop, b_vop],
+        );
+        assert_eq!(probe.stream.video().unwrap().has_b_frames, Some(true));
+        assert_eq!(
+            probe.parsed.last(),
+            Some(&Some(ParsedPacket { repeat_pict: 0 }))
+        );
+        // A packet of a P-VOP and a B-VOP (packed bitstream) is a P picture.
+        let packed = [p_vop, b_vop].concat();
+        let probe = testing::probe("mpeg4", config(), Framing::Raw, None, &[i_vop, &packed]);
+        assert_eq!(probe.stream.video().unwrap().has_b_frames, Some(false));
     }
 
     #[test]

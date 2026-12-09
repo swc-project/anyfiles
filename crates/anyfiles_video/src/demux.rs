@@ -213,11 +213,26 @@ impl Probe {
         }
         // A demuxer can give the `repeat_pict` that the FFmpeg analysis
         // sees (MPEG-TS/PS: the parser state after the whole PES packet).
-        let parsed =
-            codec::parse_packet(&state.stream, &mut state.codec, data).map(|p| p.repeat_pict);
-        // The Matroska demuxer of FFmpeg sets no `need_parsing` for HEVC.
-        let unparsed = matches!(self.format, VideoFormat::Matroska | VideoFormat::Webm)
-            && state.stream.codec.as_deref() == Some("hevc");
+        let codec = state.stream.codec.as_deref();
+        // FFmpeg runs no parser when the demuxer sets no `need_parsing` for
+        // the codec: the Matroska demuxer for HEVC, and the MOV and FLV
+        // demuxers for MPEG-4 Part 2. (The MOV demuxer parses a video
+        // track with an empty `stss` box, which is not modelled.)
+        let unparsed = match codec {
+            Some("hevc") => matches!(self.format, VideoFormat::Matroska | VideoFormat::Webm),
+            Some("mpeg4") => matches!(
+                self.format,
+                VideoFormat::Mp4 | VideoFormat::Mov | VideoFormat::ThreeGp | VideoFormat::Flv
+            ),
+            _ => false,
+        };
+        // Without the parser, FFmpeg sees no VOP types: a B-VOP does not
+        // raise `has_b_frames`.
+        let parsed = if unparsed && codec == Some("mpeg4") {
+            None
+        } else {
+            codec::parse_packet(&state.stream, &mut state.codec, data).map(|p| p.repeat_pict)
+        };
         time.repeat_pict = time.repeat_pict.or(parsed).filter(|_| !unparsed);
         time.size = u32::try_from(data.len()).unwrap_or(u32::MAX);
         match timing::push_packet(
@@ -434,6 +449,26 @@ mod tests {
         assert_eq!(info.mime_type, "audio/mp4");
         assert_eq!(info.video, None);
         assert!(info.tags.is_empty());
+    }
+
+    #[test]
+    fn parses_b_vops_where_ffmpeg_has_a_parser() {
+        let b_vop: &[u8] = &[0x00, 0x00, 0x01, 0xb6, 0x90, 0xe0];
+        for (format, parsed) in [
+            (VideoFormat::Avi, true),
+            (VideoFormat::Matroska, true),
+            (VideoFormat::MpegPs, true),
+            (VideoFormat::Mp4, false),
+            (VideoFormat::Mov, false),
+            (VideoFormat::Flv, false),
+        ] {
+            let mut video = StreamState::new(StreamKind::Video);
+            video.stream.codec = Some("mpeg4".into());
+            let mut streams = vec![video];
+            let mut probe = Probe::new(format, &ReadVideoInfoOptions::default(), &streams);
+            probe.feed(&mut streams, 0, b_vop, PacketTime::default());
+            assert_eq!(streams[0].codec.video.b_pictures, parsed, "{format:?}");
+        }
     }
 
     #[test]
