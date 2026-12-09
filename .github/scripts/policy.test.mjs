@@ -71,6 +71,8 @@ describe('violations', () => {
     ['rust-sources', 'bindings/node/audio/src/lib.rs', (t) => `${t}\nfn f() { AsyncTask::new(x) }\n`, /async_task/],
     ['benchmarks', 'crates/anyfiles_audio/benches/audio.rs', (t) => t.replace('use anyfiles_malloc as _;', ''), /anyfiles_malloc as _/],
     ['benchmarks', 'crates/anyfiles_audio/Cargo.toml', (t) => t.replace('harness = false', 'harness = true'), /harness = false/],
+    ['benchmarks', 'crates/anyfiles_audio/benches/audio.rs', (t) => t.replace('fn audio_read_info_default(', 'fn read_info_default('), /read_info_default with the family/],
+    ['benchmarks', 'crates/anyfiles/benches/detect.rs', (t) => t.replace('fn any_detect(', 'fn detect('), /detect with the family/],
     ['benchmarks', 'crates/anyfiles_audio/benches/audio.rs', (t) => `${t}\nconst P: &str = "tests/data/a.bin";\n`, /ignores changes to tests/],
     ['benchmarks', 'crates/anyfiles_audio/benches/audio.rs', (t) => `${t}\nconst P: &str = "../README.md";\n`, /Markdown/],
     ['benchmarks', 'crates/anyfiles_audio/benches/audio.rs', (t) => `${t}\nconst P: &str = "../tests/fixtures/a.mp3";\n`, /Git LFS/],
