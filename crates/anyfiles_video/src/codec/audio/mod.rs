@@ -95,13 +95,6 @@ impl Values {
     }
 }
 
-/// The layer (1, 2, or 3) of the first MPEG audio frame header in `data`.
-/// A demuxer uses it to pick the codec name of an MPEG audio stream:
-/// `mp1`, `mp2`, or `mp3`.
-pub(crate) fn mpeg_audio_layer(data: &[u8]) -> Option<u8> {
-    mpa::layer(data)
-}
-
 /// The FFmpeg name of the native channel layout `mask`, for example
 /// `"stereo"`, or `None` for an empty mask. The MP4 demuxer uses it for
 /// the `chan` box.

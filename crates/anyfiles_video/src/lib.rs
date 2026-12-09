@@ -9,9 +9,6 @@
 //! and MediaInfo for the variable-frame-rate rule.
 
 #![deny(unsafe_code)]
-// The demuxers of the next changes use the shared code of the crate.
-// TODO: remove this attribute with the last demuxer.
-#![allow(dead_code)]
 
 mod avi;
 mod codec;
@@ -73,8 +70,6 @@ pub const fn format_support(format: VideoFormat) -> FormatSupport {
 }
 
 /// Returns `true` when the read functions can read files of `format`.
-///
-/// The demuxers of the next changes add their formats.
 const fn readable(format: VideoFormat) -> bool {
     matches!(
         format,

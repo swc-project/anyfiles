@@ -14,7 +14,6 @@ pub(super) mod id {
     pub(in crate::matroska) const DOC_TYPE_VERSION: u32 = 0x4287;
     pub(in crate::matroska) const EBML_MAX_ID_LENGTH: u32 = 0x42F2;
     pub(in crate::matroska) const EBML_MAX_SIZE_LENGTH: u32 = 0x42F3;
-    pub(in crate::matroska) const VOID: u32 = 0xEC;
     pub(in crate::matroska) const CRC32: u32 = 0xBF;
 
     pub(in crate::matroska) const SEGMENT: u32 = 0x1853_8067;
