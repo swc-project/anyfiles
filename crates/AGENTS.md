@@ -94,11 +94,13 @@ benchmarks in `benches/`. CodSpeed runs them in CI
   `anyfiles_malloc` to the `[dev-dependencies]` of the crate. The benchmarks
   then use the same allocator as the bindings.
 - Declare each benchmark file in `[[bench]]` of the crate with
-  `harness = false`, and add a new benchmarked crate to `matrix.crate` in
-  `.github/workflows/benchmark.yml`.
+  `harness = false`. The `Benchmark` workflow finds each crate that has a
+  `benches` directory, so a new benchmarked crate needs no workflow change.
 - Make the inputs in the benchmark, for example synthetic images or audio
   files. Do not read the Git LFS fixtures: the benchmark job does not fetch
-  them.
+  them. Do not read files in `tests/` or Markdown files: for a pull request,
+  the workflow ignores changes to them
+  (`.github/scripts/benchmark-changes.mjs`).
 - Make the inputs outside the measured closure, for example in a
   `LazyLock`. Check once that each input gives the expected result, so that
   a benchmark does not measure an error path.

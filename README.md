@@ -269,8 +269,9 @@ cargo bench -p anyfiles_image --bench image -- hash  # only the hash benchmarks
 
 The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the
 benchmarks on [CodSpeed](https://codspeed.io) for each push to `main` and for
-each pull request that changes Rust code. CodSpeed reports the performance
-change on the pull request.
+each pull request that changes Rust code. A pull request runs only the
+benchmarks of the changed crates and the crates that depend on them. CodSpeed
+reports the performance change on the pull request.
 
 `benchmarks/` has the comparison benchmarks. They compare the Node.js and
 Python bindings with the packages that the migration guides replace, for

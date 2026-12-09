@@ -207,7 +207,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26.14.0
-      - run: node --test .github/scripts/release.test.mjs .github/scripts/ci-changes.test.mjs
+      - run: node --test .github/scripts/release.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/benchmark-changes.test.mjs
       - run: node .github/scripts/release.mjs check
 
   done:

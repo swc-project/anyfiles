@@ -280,7 +280,10 @@ Git LFS stores binary sample files, for example test fixtures.
   it.
 - The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the Rust
   benchmarks on CodSpeed for each push to `main` and for each pull request
-  that changes Rust code. CodSpeed comments on the pull request with the
+  that changes Rust code. For a pull request, its `Changes` job runs
+  `.github/scripts/benchmark-changes.mjs`, which uses `cargo mono changed` to
+  select the crates whose benchmarks the change can affect. A push to `main`
+  runs every benchmark. CodSpeed comments on the pull request with the
   performance change.
 - The `Binary size` workflow (`.github/workflows/binary-size.yml`) builds the
   native module of each binding package and the WebAssembly module of each
