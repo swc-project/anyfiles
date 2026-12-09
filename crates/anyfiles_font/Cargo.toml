@@ -21,4 +21,10 @@ fontoxide-varlib = { workspace = true }
 fontoxide-ttlib = { workspace = true }
 
 [dev-dependencies]
+anyfiles_malloc = { workspace = true }
+divan = { workspace = true }
 font-test-data = { workspace = true }
+
+[[bench]]
+name = "font"
+harness = false

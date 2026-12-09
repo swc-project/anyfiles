@@ -162,7 +162,9 @@ name = "anyfiles_font"
 version = "0.2.4"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "brotli",
+ "codspeed-divan-compat",
  "font-test-data",
  "fontoxide-encodings",
  "fontoxide-misc",
