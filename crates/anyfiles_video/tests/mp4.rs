@@ -528,6 +528,38 @@ fn reads_an_m4a_with_a_cover() {
 }
 
 #[test]
+fn tells_explicit_parametric_stereo_from_mp3_on_mp4() {
+    // Replace the AudioSpecificConfig of the AAC stream (5 bytes) with a
+    // config of the same size. ffprobe values of the changed files.
+    let original = data("cover.m4a");
+    let esds = original.windows(4).position(|w| w == b"esds").unwrap();
+    let dsi = esds
+        + original[esds..]
+            .windows(4)
+            .position(|w| w == [5, 0x80, 0x80, 0x80])
+            .unwrap()
+        + 5;
+    assert_eq!(&original[dsi..dsi + 5], b"\x11\x88\x56\xe5\x00");
+    let read = |config: &[u8]| {
+        let mut data = original.clone();
+        data[dsi..dsi + 5].copy_from_slice(config);
+        read_video_info(&data, &ReadVideoInfoOptions::default())
+            .unwrap()
+            .unwrap()
+    };
+    // Explicit PS (AOT 29) over AAC LC at 24 kHz mono, with SBR to 48 kHz.
+    let info = read(b"\xeb\x09\x88\x00\x00");
+    let stream = &info.streams[0];
+    assert_eq!(stream.codec.as_deref(), Some("aac"));
+    let audio = stream.audio().unwrap();
+    assert_eq!(audio.sample_rate, Some(48000));
+    assert_eq!(audio.channel_layout.as_deref(), Some("stereo"));
+    // The old MP3onMP4 draft also uses AOT 29.
+    let info = read(b"\xe9\x93\x00\x00\x00");
+    assert_eq!(info.streams[0].codec.as_deref(), Some("mp3on4"));
+}
+
+#[test]
 fn reads_a_3gp() {
     let info = read("h263-amr.3gp");
     assert_eq!(info.format, VideoFormat::ThreeGp);
