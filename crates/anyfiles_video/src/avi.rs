@@ -261,12 +261,20 @@ pub(crate) fn demux(
         .iter()
         .map(|avi| make_stream(avi, &header, file_size, seekable, options.first_packets))
         .collect();
+    // A forward-only input cannot return to the start of `movi` after the
+    // first-packet walk, so that walk counts the chunks for `scan` too.
+    let mut counted = None;
     if options.first_packets {
-        truncated |= read_first_packets(input, options, &header, &mut streams)?;
+        let mut counter = (options.scan && !seekable).then(|| ScanCounter::new(&header));
+        let walked = read_first_packets(input, options, &header, &mut streams, counter.as_mut())?;
+        if let Some((walk, walk_truncated)) = walked {
+            truncated |= walk_truncated;
+            counted = counter.map(|counter| (counter, walk));
+        }
     }
     let mut scanned = None;
     if options.scan {
-        scanned = Some(scan(input, &header)?);
+        scanned = Some(scan(input, &header, counted)?);
     }
     for (state, avi) in streams.iter_mut().zip(&header.streams) {
         if let (Some(sar), Some(video)) = (avi.sample_aspect_ratio, state.stream.video_mut()) {
@@ -1631,15 +1639,18 @@ fn calculate_bitrates(header: &mut Header, file_size: u64) {
 }
 
 /// Reads the first chunks of `movi` and gives them to the first-packet
-/// step.
+/// step, and to `counter` when it is given. Returns the walk at the chunk
+/// after the last one that it read, and whether a chunk ends after the end
+/// of the input, or `None` when `movi` cannot be read.
 fn read_first_packets(
     input: &mut Input<'_>,
     options: &ReadVideoInfoOptions,
     header: &Header,
     streams: &mut [StreamState],
-) -> input::Result<bool> {
+    mut counter: Option<&mut ScanCounter>,
+) -> input::Result<Option<(ChunkWalk, bool)>> {
     if !header.has_movi || !input.can_read(header.movi_list + 4) {
-        return Ok(false);
+        return Ok(None);
     }
     let mut probe = Probe::new(VideoFormat::Avi, options, streams);
     let mut walk = ChunkWalk::new(header);
@@ -1649,6 +1660,9 @@ fn read_first_packets(
         let Some(chunk) = walk.next(input, &mut truncated)? else {
             break;
         };
+        if let Some(counter) = counter.as_deref_mut() {
+            counter.add(input, header, &chunk);
+        }
         let Some(avi) = header.streams.get(chunk.stream) else {
             continue;
         };
@@ -1674,7 +1688,7 @@ fn read_first_packets(
         };
         probe.feed(streams, chunk.stream, &data, time);
     }
-    Ok(truncated)
+    Ok(Some((walk, truncated)))
 }
 
 /// The result of `scan` for one stream.
@@ -1693,49 +1707,90 @@ struct Scanned {
     truncated: bool,
 }
 
-/// Reads the chunk headers of every `movi` list.
-fn scan(input: &mut Input<'_>, header: &Header) -> input::Result<Scanned> {
-    let mut result = Scanned {
-        streams: vec![ScannedStream::default(); header.streams.len()],
-        truncated: false,
-    };
-    if !header.has_movi || !input.can_read(header.movi_list + 4) {
-        return Ok(result);
+/// The `scan` statistics of the chunks that a walk has read.
+struct ScanCounter {
+    result: Scanned,
+    /// The DTS after the last chunk of each stream.
+    offsets: Vec<i64>,
+}
+
+impl ScanCounter {
+    fn new(header: &Header) -> Self {
+        Self {
+            result: Scanned {
+                streams: vec![ScannedStream::default(); header.streams.len()],
+                truncated: false,
+            },
+            offsets: header.streams.iter().map(|s| s.first_offset).collect(),
+        }
     }
-    let mut offsets: Vec<i64> = header.streams.iter().map(|s| s.first_offset).collect();
-    let mut walk = ChunkWalk::new(header);
-    walk.fsize = input.size().map_or(header.fsize, |s| s.max(header.fsize));
-    while let Some(chunk) = walk.next(input, &mut result.truncated)? {
-        let (Some(avi), Some(scanned)) = (
+
+    /// Counts a chunk.
+    fn add(&mut self, input: &Input<'_>, header: &Header, chunk: &StreamChunk) {
+        let (Some(avi), Some(scanned), Some(offset)) = (
             header.streams.get(chunk.stream),
-            result.streams.get_mut(chunk.stream),
+            self.result.streams.get_mut(chunk.stream),
+            self.offsets.get_mut(chunk.stream),
         ) else {
-            continue;
+            return;
         };
         let mut size = u64::from(chunk.size);
         if let Some(file_size) = input.size() {
             let available = file_size.saturating_sub(chunk.pos + 8);
             if available < size {
-                result.truncated = true;
+                self.result.truncated = true;
                 size = available;
             }
         }
-        offsets[chunk.stream] = offsets[chunk.stream].saturating_add(avi.duration_of(size));
+        *offset = offset.saturating_add(avi.duration_of(size));
         if size == 0 {
-            continue;
+            return;
         }
         scanned.packets += avi.packets_of(size);
         scanned.bytes += size;
     }
-    for ((scanned, avi), offset) in result.streams.iter_mut().zip(&header.streams).zip(offsets) {
-        let end = if avi.sample_size != 0 {
-            offset / i64::from(avi.sample_size)
-        } else {
-            offset
-        };
-        scanned.duration = end.saturating_sub(i64::try_from(avi.start).unwrap_or(0));
+
+    /// Returns the result with the duration of each stream.
+    fn finish(mut self, header: &Header) -> Scanned {
+        for ((scanned, avi), offset) in self
+            .result
+            .streams
+            .iter_mut()
+            .zip(&header.streams)
+            .zip(self.offsets)
+        {
+            let end = if avi.sample_size != 0 {
+                offset / i64::from(avi.sample_size)
+            } else {
+                offset
+            };
+            scanned.duration = end.saturating_sub(i64::try_from(avi.start).unwrap_or(0));
+        }
+        self.result
     }
-    Ok(result)
+}
+
+/// Reads the chunk headers of every `movi` list, after the chunks that
+/// `counted` has counted when it is given.
+fn scan(
+    input: &mut Input<'_>,
+    header: &Header,
+    counted: Option<(ScanCounter, ChunkWalk)>,
+) -> input::Result<Scanned> {
+    let (mut counter, mut walk) = match counted {
+        Some(counted) => counted,
+        None => {
+            if !header.has_movi || !input.can_read(header.movi_list + 4) {
+                return Ok(ScanCounter::new(header).result);
+            }
+            (ScanCounter::new(header), ChunkWalk::new(header))
+        }
+    };
+    walk.fsize = input.size().map_or(header.fsize, |s| s.max(header.fsize));
+    while let Some(chunk) = walk.next(input, &mut counter.result.truncated)? {
+        counter.add(input, header, &chunk);
+    }
+    Ok(counter.finish(header))
 }
 
 #[cfg(test)]
