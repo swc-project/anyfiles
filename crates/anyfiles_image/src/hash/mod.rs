@@ -552,12 +552,15 @@ impl<'a> Images<'a> {
         }
     }
 
-    fn gray(&mut self) -> &Gray {
+    fn gray(&mut self) -> Result<&Gray, ImageError> {
         let image = self.image;
-        self.gray.get_or_insert_with(|| luma(image))
+        if self.gray.is_none() {
+            self.gray = Some(luma(image)?);
+        }
+        Ok(self.gray.as_ref().expect("initialized above"))
     }
 
-    fn resized(&mut self, width: usize, height: usize) -> &Gray {
+    fn resized(&mut self, width: usize, height: usize) -> Result<&Gray, ImageError> {
         let index = match self
             .resized
             .iter()
@@ -565,19 +568,19 @@ impl<'a> Images<'a> {
         {
             Some(index) => index,
             None => {
-                let resized = resize_lanczos(self.gray(), width, height);
+                let resized = resize_lanczos(self.gray()?, width, height)?;
                 self.resized.push(resized);
                 self.resized.len() - 1
             }
         };
-        &self.resized[index]
+        Ok(&self.resized[index])
     }
 
     fn hash(&mut self, plan: &Plan, algorithm: HashAlgorithm) -> Result<ImageHash, ImageError> {
         let (rows, columns, bits) = match *plan {
             Plan::Average { hash_size } => {
                 let n = hash_size as usize;
-                let pixels = &self.resized(n, n).data;
+                let pixels = &self.resized(n, n)?.data;
                 let sum: u64 = pixels.iter().map(|&p| u64::from(p)).sum();
                 let count = pixels.len() as u64;
                 // `pixels > numpy.mean(pixels)`. The sum is exact, and the
@@ -592,10 +595,10 @@ impl<'a> Images<'a> {
             } => {
                 let n = hash_size as usize;
                 let bits: Vec<bool> = if vertical {
-                    let pixels = &self.resized(n, n + 1).data;
+                    let pixels = &self.resized(n, n + 1)?.data;
                     (0..n * n).map(|i| pixels[i + n] > pixels[i]).collect()
                 } else {
-                    let pixels = &self.resized(n + 1, n).data;
+                    let pixels = &self.resized(n + 1, n)?.data;
                     (0..n * n)
                         .map(|i| {
                             let (row, column) = (i / n, i % n);
@@ -611,7 +614,7 @@ impl<'a> Images<'a> {
                 simple,
             } => {
                 let n = hash_size as usize;
-                let pixels = &self.resized(size, size).data;
+                let pixels = &self.resized(size, size)?.data;
                 let bits = if simple {
                     perceptual_simple(pixels, size, n)
                 } else {
@@ -642,7 +645,7 @@ impl<'a> Images<'a> {
                     }
                 };
                 let s = scale as usize;
-                let pixels = &self.resized(s, s).data;
+                let pixels = &self.resized(s, s)?.data;
                 let values = wavelet::from_u8(pixels)?;
                 let mut data = Array2 {
                     rows: s,
@@ -662,7 +665,7 @@ impl<'a> Images<'a> {
             Plan::Color { bin_bits } => {
                 if self.color.is_none() {
                     let image = self.image;
-                    let counts = ColorCounts::new(image, &self.gray().data);
+                    let counts = ColorCounts::new(image, &self.gray()?.data);
                     self.color = Some(counts);
                 }
                 let bits = self.color.as_ref().expect("counted above").bits(bin_bits);
