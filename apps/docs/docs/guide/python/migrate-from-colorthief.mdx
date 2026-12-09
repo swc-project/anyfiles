@@ -6,7 +6,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 color-thief-py project) finds the dominant color and a color palette of an
 image. It opens the image with Pillow and builds the palette with modified
 median cut quantization (MMCQ) in pure Python.
-[`extract_palette`](../../api/image#extractpalette) of `anyfiles-image`
+[`extract_palette`](/api/image/palettes#extractpalette) of `anyfiles-image`
 builds the same palette when you give it the preset `"colorthief-py"`:
 
 - For the same pixels, it gives the same colors in the same order as
@@ -14,7 +14,7 @@ builds the same palette when you give it the preset `"colorthief-py"`:
   [Compatibility](#compatibility).
 - It decodes PNG and JPEG files itself. For other formats, give it the pixels
   that Pillow decodes.
-- Each color is a [`PaletteColor`](../../api/image#palettecolor): a sequence
+- Each color is a [`PaletteColor`](/api/image/palettes#palettecolor): a sequence
   `(r, g, b)` that also has the number of pixels that the color represents,
   the hex form, and the HSL values.
 - It returns an empty list when no pixel passes the filters. colorthief
@@ -24,8 +24,8 @@ builds the same palette when you give it the preset `"colorthief-py"`:
   pixels, use a region, make the image smaller first, use other algorithms,
   and map the pixels of the image to the palette.
 
-See [Palettes and quantization](../../api/image#palettes-and-quantization)
-and [`extract_palette`](../../api/image#extractpalette) in the image API
+See [Palettes and quantization](/api/image/palettes#palettes-and-quantization)
+and [`extract_palette`](/api/image/palettes#extractpalette) in the image API
 reference for the full API. To migrate from colorthief on npm in Node.js,
 read [Migrate from colorthief (Node.js)](../node/migrate-from-colorthief).
 
@@ -34,7 +34,7 @@ read [Migrate from colorthief (Node.js)](../node/migrate-from-colorthief).
 `anyfiles-image` does not replace the MMCQ classes of colorthief. Keep
 colorthief for code that uses `MMCQ`, `VBox`, `CMap`, or `PQueue` directly,
 for example code that reads the volume of a box.
-[`nearest_color`](../../api/image#nearestcolorsync) replaces
+[`nearest_color`](/api/image/palettes#nearestcolorsync) replaces
 `CMap.nearest`, and a one-row raw image replaces `MMCQ.quantize` on a list
 of pixels. See [Give the image](#give-the-image).
 
@@ -88,7 +88,7 @@ Most tuple idioms also work on a `PaletteColor` without `.rgb`. See
 
 The preset sets the defaults of the other options to the behavior of
 colorthief 0.2.1. An option that you give replaces the value of the preset.
-See [Presets](../../api/image#presets).
+See [Presets](/api/image/palettes#presets).
 
 | Option            | Value of the preset                       | colorthief 0.2.1                                         |
 | ----------------- | ----------------------------------------- | -------------------------------------------------------- |
@@ -173,7 +173,7 @@ image is BGR, so reverse its channels:
 palette = [c.rgb for c in ai.extract_palette(bgr[..., ::-1], preset="colorthief-py", colors=6)]
 ```
 
-See [NumPy arrays](../../api/image#numpy-arrays) in the image API reference.
+See [NumPy arrays](/api/image/pixels#numpy-arrays) in the image API reference.
 
 ### A list of pixels
 
@@ -193,7 +193,7 @@ palette = [
 ## Choose the pixels
 
 colorthief has only `quality`. `extract_palette` has more options to select
-the pixels. See [Sample options](../../api/image#sample-options).
+the pixels. See [Sample options](/api/image/palettes#sample-options).
 
 | Task                                 | colorthief                               | `anyfiles-image`                                     |
 | ------------------------------------ | ---------------------------------------- | ----------------------------------------------------- |
@@ -285,7 +285,7 @@ to 7e-15. `c.hsl.h / 360` can differ from the hue of `colorsys` by up to
 ## Map the pixels to the palette
 
 `CMap.nearest` of colorthief returns the palette color that is nearest to a
-color. [`nearest_color`](../../api/image#nearestcolorsync) returns its index
+color. [`nearest_color`](/api/image/palettes#nearestcolorsync) returns its index
 and the distance:
 
 ```python
@@ -300,7 +300,7 @@ the palette, so the distance is the distance that `CMap.nearest` computes. A
 tie goes to the lowest index, as in `CMap.nearest`.
 
 colorthief has no function that maps every pixel of an image to the palette.
-[`quantize`](../../api/image#quantize) builds the palette and maps each pixel
+[`quantize`](/api/image/quantization#quantize) builds the palette and maps each pixel
 to the nearest color in one call. With the preset, the palette is the
 palette of colorthief:
 
@@ -354,11 +354,11 @@ dominant = palette[0].rgb if palette else (255, 255, 255)
 - Without a preset, `extract_palette` uses Xiaolin Wu's quantizer and sorts
   the colors by population. It returns up to `colors` colors, and it accepts
   `colors=1`.
-- [`extract_swatches`](../../api/image#extractswatches) selects named colors
+- [`extract_swatches`](/api/image/swatches#extractswatches) selects named colors
   (Vibrant, Muted, and the dark and light forms) from a palette.
   `generator="colorthief3"` gives the swatches of colorthief 3.
 
-See [Palette algorithms](../../api/image#palette-algorithms).
+See [Palette algorithms](/api/image/palettes#palette-algorithms).
 
 ## Forks of colorthief
 
@@ -398,7 +398,7 @@ of `anyfiles-image` gives other pixels for these files:
 
 - **JPEG files.** The JPEG decoder is not the libjpeg-turbo decoder of
   Pillow, so a sample can differ by a few values. See
-  [`decode`](../../api/image#decode).
+  [`decode`](/api/image/codecs#decode).
 - **16-bit PNG files.** The decoder rounds each 16-bit sample to 8 bits.
   Pillow keeps the high byte of 16-bit color samples and clips 16-bit gray
   samples to 255, so a 16-bit gray file is almost white in colorthief.
@@ -426,7 +426,7 @@ The preset does not apply the EXIF orientation, as Pillow does not. A raw
 image is used as it is, so decode a file with `orientation="ignore"` before
 you give the raw image. `decode=ai.DecodeOptions(max_pixels=...)` keeps the
 orientation of the preset. See
-[Decoders of other packages](../../api/image#decoders-of-other-packages).
+[Decoders of other packages](/api/image/palettes#decoders-of-other-packages).
 
 ## Differences
 

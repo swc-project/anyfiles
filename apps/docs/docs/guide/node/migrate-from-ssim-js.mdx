@@ -16,7 +16,7 @@ similarity (SSIM) of two images in JavaScript. `ssim` of
   uses all CPU cores. On a 1920 × 1080 image, it was about 32 times faster
   than ssim.js 5 with `downsample: false` (see [Performance](#performance)).
 
-See [`ssim`](../../api/image#ssim) in the image API reference for the full
+See [`ssim`](/api/image/comparison#ssim) in the image API reference for the full
 API. To migrate from scikit-image in Python, read
 [Migrate SSIM from scikit-image](../python/migrate-from-scikit-image).
 
@@ -125,7 +125,7 @@ before. Do these steps:
 2. Set new thresholds from the scores of `ssim`.
 
 If you cannot set new thresholds now, downsample the images with
-[`resize`](../../api/image#resize) before you call `ssim`. This gives scores
+[`resize`](/api/image/transforms#resize) before you call `ssim`. This gives scores
 close to the defaults of ssim.js 5, but not the same scores. On the test
 images above, the difference was 0.003 or less. There is no replacement for
 the `'weber'` algorithm, which is the default of ssim.js 3.
@@ -183,7 +183,7 @@ values in different ways:
   [Scores](#scores) come from the rounding.
 
 `ssim` does not compare colors. Two images with the same luma give 1. To
-find changes in color, use [`compareImages`](../../api/image#compareimages).
+find changes in color, use [`compareImages`](/api/image/comparison#compareimages).
 
 ## The map
 

@@ -12,7 +12,7 @@ colors of an image in pure Python, on top of Pillow:
 - extcolors 1.0.0 counts each distinct color. Then it merges the colors that
   are nearer than a tolerance (the CIE76 distance in the Lab color space).
 
-[`extract_palette`](../../api/image#extractpalette) of `anyfiles-image`
+[`extract_palette`](/api/image/palettes#extractpalette) of `anyfiles-image`
 gives the same colors with the preset `"colorgram"` or `"extcolors"`:
 
 - For the same pixels, it gives the same colors in the same order as
@@ -20,7 +20,7 @@ gives the same colors with the preset `"colorgram"` or `"extcolors"`:
   the files that give other pixels, see [Compatibility](#compatibility).
 - It decodes PNG and JPEG files itself. For other formats, give it the pixels
   that Pillow decodes.
-- Each color is a [`PaletteColor`](../../api/image#palettecolor) with the
+- Each color is a [`PaletteColor`](/api/image/palettes#palettecolor) with the
   number of pixels that it represents (`population`) and its `proportion`.
   `c.rgb` and `c.proportion` work as in colorgram.py.
 - The extcolors merge compares each color with the later colors, so its
@@ -31,8 +31,8 @@ gives the same colors with the preset `"colorgram"` or `"extcolors"`:
 - It also builds one palette from several images, and it has options to
   skip transparent, white, or dark pixels.
 
-See [Palettes and quantization](../../api/image#palettes-and-quantization)
-and [`extract_palette`](../../api/image#extractpalette) in the image API
+See [Palettes and quantization](/api/image/palettes#palettes-and-quantization)
+and [`extract_palette`](/api/image/palettes#extractpalette) in the image API
 reference for the full API. To migrate from colorthief, read
 [Migrate from colorthief](./migrate-from-colorthief).
 
@@ -93,7 +93,7 @@ scale. See [The HSL of colorgram.py](#the-hsl-of-colorgrampy).
 
 The preset sets the defaults of the other options to the behavior of
 colorgram.py. An option that you give replaces the value of the preset.
-See [Presets](../../api/image#presets).
+See [Presets](/api/image/palettes#presets).
 
 | Option      | Value of the preset    | colorgram.py 1.2.0                         |
 | ----------- | ---------------------- | ------------------------------------------ |
@@ -263,7 +263,7 @@ colors = ai.extract_palette([Path(p).read_bytes() for p in paths], preset="color
 
 colorgram.py uses every pixel, and extcolors skips only the pixels with
 alpha 0. `extract_palette` has more options. See
-[Sample options](../../api/image#sample-options).
+[Sample options](/api/image/palettes#sample-options).
 
 | Task                                    | Option                                                  |
 | --------------------------------------- | ------------------------------------------------------- |
@@ -326,8 +326,8 @@ On Windows, a large image makes it raise `OverflowError`.
 ## Find where each color is
 
 colorgram.py and extcolors give only the colors.
-[`quantize`](../../api/image#quantize) maps each pixel to a palette color. The
-result is an [`IndexedImage`](../../api/image#indexedimage): `data` has the
+[`quantize`](/api/image/quantization#quantize) maps each pixel to a palette color. The
+result is an [`IndexedImage`](/api/image/quantization#indexedimage): `data` has the
 palette index of each pixel, row by row:
 
 ```python
@@ -340,7 +340,7 @@ print(indexed.palette[0].rgb, len(pixels_of_first))
 
 Without a preset, `extract_palette` and `quantize` use Xiaolin Wu's
 quantizer. It builds up to `colors` colors and is not limited to 64 groups.
-See [Palette algorithms](../../api/image#palette-algorithms).
+See [Palette algorithms](/api/image/palettes#palette-algorithms).
 
 ## Threads and processes
 
@@ -402,7 +402,7 @@ are the same. Both packages decode with Pillow. The decoder of
 
 - **JPEG files.** The JPEG decoder is not the libjpeg-turbo decoder of
   Pillow, so a sample can differ by a few values. See
-  [`decode`](../../api/image#decode).
+  [`decode`](/api/image/codecs#decode).
 - **16-bit PNG files.** The decoder rounds each 16-bit sample to 8 bits.
   Pillow keeps the high byte of 16-bit color samples and clips 16-bit gray
   samples to 255, so a 16-bit gray file is almost white in colorgram.py and
@@ -431,7 +431,7 @@ The presets do not apply the EXIF orientation, as Pillow does not. A raw
 image is used as it is, so decode a file with `orientation="ignore"` before
 you give the raw image. `decode=ai.DecodeOptions(max_pixels=...)` keeps the
 orientation of the preset. See
-[Decoders of other packages](../../api/image#decoders-of-other-packages).
+[Decoders of other packages](/api/image/palettes#decoders-of-other-packages).
 
 ## Differences
 

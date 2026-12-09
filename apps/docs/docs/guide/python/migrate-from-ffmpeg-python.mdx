@@ -3,7 +3,7 @@
 [ffmpeg-python](https://github.com/kkroening/ffmpeg-python) runs the FFmpeg
 command-line tools from Python. Its `ffmpeg.probe` function runs the
 `ffprobe` binary and returns its JSON output as a `dict`.
-[`read_video_info_file`](../../api/video#readvideoinfofile) and the other read
+[`read_video_info_file`](/api/video/reading#readvideoinfofile) and the other read
 functions of `anyfiles-video` read the same metadata in native code:
 
 - They read the container and the streams: the duration, the bitrate, the
@@ -114,7 +114,7 @@ with open("clip.mp4", "rb") as f:
 ```
 
 A file object that cannot seek gives some values that differ from the values
-of a file. See [`read_video_info_stream`](../../api/video#readvideoinfostream).
+of a file. See [`read_video_info_stream`](/api/video/reading#readvideoinfostream).
 
 The functions release the GIL while they parse. To read many files, use a
 thread pool, not a process pool:
@@ -185,7 +185,7 @@ The function asks for aligned blocks of at least `block_size` bytes and
 keeps recent blocks, so a fast-start MP4 file needs only a few requests. It
 calls `read` from the calling thread with the GIL held. An exception that
 `read` raises passes through unchanged. For boto3, see the example of
-[`read_video_info_source`](../../api/video#readvideoinfosource).
+[`read_video_info_source`](/api/video/reading#readvideoinfosource).
 
 For a fragmented MP4 file, a source gives the values of the first fragment
 only, because each fragment would cost one request. ffprobe treats an HTTP
@@ -227,7 +227,7 @@ fields in camel case.
 | `int(format["bit_rate"])`                                   | `info.bitrate`                                                                                 |
 | `format["nb_streams"]`                                      | `len(info.streams)`                                                                            |
 | `format["probe_score"]`                                     | No replacement                                                                                 |
-| `format["tags"]`                                            | `info.tags`, with the same keys and values. See [Tags](../../api/video#tags)                   |
+| `format["tags"]`                                            | `info.tags`, with the same keys and values. See [Tags](/api/video/behavior#tags)                   |
 | `format["tags"]["creation_time"]`                           | `info.creation_time`, a `datetime` in UTC. `tags["creation_time"]` keeps the ffprobe string    |
 | `format["tags"]["major_brand"]`, `["compatible_brands"]`    | `info.major_brand`, `info.compatible_brands` for MP4. The tags also stay                       |
 | `chapters` (with `show_chapters`)                           | `info.chapters`: `id`, `start`, `end` (seconds as `float`), `title`, and `tags`                |
@@ -302,7 +302,7 @@ change. A `tmcd` track has `codec` `None`, as ffprobe gives no `codec_name`;
 `codec_tag` is `"tmcd"`.
 
 The audio family uses other names. `read_audio_info` of
-[`anyfiles-audio`](../../api/audio#audioinfo) gives `"pcm"` for all integer
+[`anyfiles-audio`](/api/audio/metadata#audioinfo) gives `"pcm"` for all integer
 PCM layouts, `"pcm-float"` for float PCM, and `"alaw"` and `"ulaw"`. The
 video family gives the FFmpeg names, because the PCM layout matters for a
 video file:
@@ -330,7 +330,7 @@ print(video.rotation, video.width, video.height, video.display_width, video.disp
 
 `display_width` and `display_height` are already swapped for 90 and 270.
 Code that swapped `width` and `height` when `abs(rotation) == 90` can use
-them. See [Rotation and display size](../../api/video#rotation-and-display-size).
+them. See [Rotation and display size](/api/video/behavior#rotation-and-display-size).
 
 ### HDR
 
@@ -351,7 +351,7 @@ The function also reads the mastering display and the content light level
 from the SEI messages of the first packet, and the HDR10+ and Dolby Vision
 data. `ffmpeg.probe` gives these values only when the container stores them.
 For the SEI values, you had to run ffprobe with `show_frames` and
-`read_intervals="%+#1"`. See [HDR](../../api/video#hdr).
+`read_intervals="%+#1"`. See [HDR](/api/video/behavior#hdr).
 
 ### Closed captions
 
@@ -376,7 +376,7 @@ print([s.frame_count for s in info.streams], info.duration_exact)
 `scan` reads the packet headers of the whole file. It does not decode
 frames, so it cannot replace `count_frames` for codecs whose packets hold
 more than one frame. See
-[Frame counts, sizes, and bitrates](../../api/video#frame-counts-sizes-and-bitrates).
+[Frame counts, sizes, and bitrates](/api/video/behavior#frame-counts-sizes-and-bitrates).
 
 For a fragmented MP4 file, `nb_frames` of ffprobe counts only the samples in
 the `moov` box. For a usual fragmented file, `moov` has no samples, and
@@ -404,7 +404,7 @@ if info.fragmented and not info.all_fragments_read:
 
 With a covering `sidx`, the values with `scan=True` are the values of the
 whole file, so they differ from the values of ffprobe. See
-[Fragmented MP4](../../api/video#fragmented-mp4).
+[Fragmented MP4](/api/video/behavior#fragmented-mp4).
 
 ### JSON
 
@@ -440,7 +440,7 @@ except TimeoutError:
 
 `TimeoutError` is a subclass of `OSError`. Put `except TimeoutError` before
 `except OSError`. See
-[Cancellation and timeouts](../../api/video#cancellation-and-timeouts).
+[Cancellation and timeouts](/api/video/reading#cancellation-and-timeouts).
 
 ## Errors
 
@@ -458,7 +458,7 @@ exceptions:
 
 `UnsupportedFormatError`, `VideoDecodeError`, and `VideoLimitError` are
 subclasses of `VideoError`, which is a subclass of `ValueError`. See
-[Errors](../../api/video#errors).
+[Errors](/api/video/reading#errors).
 
 ### Route the files that the package cannot read
 

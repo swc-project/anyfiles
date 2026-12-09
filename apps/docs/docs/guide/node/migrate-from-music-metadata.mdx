@@ -4,8 +4,8 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 
 [music-metadata](https://github.com/Borewit/music-metadata) reads the format
 properties and the tags of audio files in JavaScript.
-[`readAudioInfoFile`](../../api/audio#readaudioinfofile) and
-[`readAudioInfo`](../../api/audio#readaudioinfo) of `@swc/anyfiles-audio`
+[`readAudioInfoFile`](/api/audio/metadata#readaudioinfofile) and
+[`readAudioInfo`](/api/audio/metadata#readaudioinfo) of `@swc/anyfiles-audio`
 read the same data in native code:
 
 - They read the codec, the duration, the sample rate, the channels, the bit
@@ -88,7 +88,7 @@ The result is flat: the stream properties are at the top level, not in
 - `tagBlocks` has each tag block of the file with its native keys, for
   example `TIT2` or `©nam`. It replaces `native`.
 
-See [Tags](../../api/audio#tags) for the keys of each view.
+See [Tags](/api/audio/metadata#tags) for the keys of each view.
 
 ## Read a buffer, a stream, or a Blob
 
@@ -146,7 +146,7 @@ use `readAudioInfoFile`: it reads only the byte ranges that it needs.
 | An error of a parser, for example `FlacContentError` | An error with `code` `ERR_AUDIO_DECODE`                                 |
 
 The package does not export error classes. Check the `code` property of the
-error. See [Errors](../../api/audio#errors).
+error. See [Errors](/api/audio/metadata#errors).
 
 ## Result mapping
 
@@ -171,7 +171,7 @@ error. See [Errors](../../api/audio#errors).
 | `format.hasAudio`, `format.hasVideo` | No replacement. `readAudioInfo` reads only audio files                                     |
 
 An MP3 result also has `mpegVersion`, `layer`, `channelMode`, `vbrHeader`, and
-`encoder`. A FLAC result also has `md5`. See [`AudioInfo`](../../api/audio#audioinfo).
+`encoder`. A FLAC result also has `md5`. See [`AudioInfo`](/api/audio/metadata#audioinfo).
 
 ### `common`
 

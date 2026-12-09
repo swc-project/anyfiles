@@ -96,11 +96,11 @@ describe('violations', () => {
     ['binding-api', 'bindings/node/audio/index.d.ts', (t) => t.replace(/export declare function readAudioInfo\(([^)]*)\): Promise<AudioInfo>/, 'export declare function readAudioInfo($1): AudioInfo'), /name it readAudioInfoSync/],
     ['binding-api', 'bindings/python/audio/python/anyfiles_audio/__init__.py', (t) => t.replace(/\s*"read_audio_info_file",/, ''), /add read_audio_info_file/],
     ['binding-api', 'bindings/node/audio/index.d.ts', (t) => `${t}\nexport declare function trimAudio(data: Uint8Array): Promise<Uint8Array>\n`, /trimAudio|trim_audio/],
-    ['binding-api', 'apps/docs/docs/api/audio.md', (t) => t.replaceAll('readAudioInfoFile', 'readFile'), /document readAudioInfoFile/],
+    ['binding-api', 'apps/docs/docs/api/audio/metadata.md', (t) => t.replaceAll('readAudioInfoFile', 'readFile'), /document readAudioInfoFile/],
     ['families', 'Cargo.toml', (t) => t.replace('    "bindings/python/video",\n', ''), /bindings\/python\/video/],
     ['families', 'README.md', (t) => t.replaceAll('`@swc/anyfiles-video`', 'video'), /@swc\/anyfiles-video/],
-    ['families', 'apps/docs/rspress.config.ts', (t) => t.replace(", 'office']", ']'), /office/],
-    ['docs-sidebar', 'apps/docs/rspress.config.ts', (t) => t.replace("link: '/guide/node/webassembly'", "link: '/guide/node/wasm'"), /webassembly/],
+    ['families', 'apps/docs/rspress.config.ts', (t) => t.replace("link: '/api/office'", "link: '/api/documents'"), /office/],
+    ['docs-sidebar', 'apps/docs/rspress.config.ts', (t) => t.replace("link: '/api/image/hashing'", "link: '/api/image/hashes'"), /image\/hashing/],
   ]
   for (const [check, file, edit, pattern] of cases) {
     it(`${check}: ${file} ${pattern}`, () => {
@@ -191,7 +191,7 @@ describe('helpers', () => {
     assert.equal(stripJs("const a = 'x;' // y;\n"), "const a = '' \n")
     const items = rustAttributedItems('#[napi(catch_unwind)]\npub fn a() {}\n#[napi]\npub struct B {}\n', 'napi')
     assert.deepEqual(items.map((i) => i.item), ['pub fn a() {}', 'pub struct B {}'])
-    const links = sidebarLinks("const families = ['image', 'pdf']\n{ link: '/guide/a' }\nlink: `/api/${family}`")
-    assert.deepEqual([...links].sort(), ['/api/image', '/api/pdf', '/guide/a'])
+    const links = sidebarLinks("{ link: '/api/' }, { text: 'Image', items: [{ link: '/api/image' }, { link: '/api/image/hashing' }] }")
+    assert.deepEqual([...links], ['/api/', '/api/image', '/api/image/hashing'])
   })
 })

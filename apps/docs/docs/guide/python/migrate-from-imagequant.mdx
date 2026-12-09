@@ -5,7 +5,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 [imagequant](https://github.com/wanadev/imagequant-python) is a Python
 binding of libimagequant, the quantizer of pngquant. It reduces an RGBA image
 to 256 colors or fewer, with quality limits and a dithering level.
-[`quantize`](../../api/image#quantize) of `anyfiles-image` does the same
+[`quantize`](/api/image/quantization#quantize) of `anyfiles-image` does the same
 tasks:
 
 - `quality_min` and `quality_target` use the error unit of libimagequant and
@@ -24,8 +24,8 @@ tasks:
 The palette and the pixels are not the palette and the pixels of
 libimagequant. See [Differences](#differences).
 
-See [`quantize`](../../api/image#quantize) and
-[Quality](../../api/image#quality) in the image API reference for the full
+See [`quantize`](/api/image/quantization#quantize) and
+[Quality](/api/image/quantization#quality) in the image API reference for the full
 API. For Pillow `Image.quantize`, read
 [Migrate from Pillow quantize](./migrate-from-pillow-quantize).
 
@@ -104,7 +104,7 @@ no quality minimum, a target of 100, and alpha. imagequant dithers at level
 in the example to dither.
 
 The PNG file is indexed and keeps the palette order. Without `output`,
-`quantize` returns an [`IndexedImage`](../../api/image#indexedimage).
+`quantize` returns an [`IndexedImage`](/api/image/quantization#indexedimage).
 `ai.encode(q, ai.PngEncodeOptions())` writes it as a PNG file.
 
 ## Dithering level
@@ -121,7 +121,7 @@ q = ai.quantize(png, colors=16, dither=ai.DitherOptions("floyd-steinberg", stren
 `strength` applies the curve of libimagequant first and then the factor
 15/16. For `dithering_level=0`, pass `dither="none"`, or leave out `dither`.
 
-See [Dithering](../../api/image#dithering) for the other kernels and
+See [Dithering](/api/image/quantization#dithering) for the other kernels and
 options.
 
 ## Quality limits
@@ -250,7 +250,7 @@ pixels = palette[np.frombuffer(q.data, np.uint8).reshape(q.height, q.width)]
 
 `output="raw"` returns these pixels as a `RawImage`.
 
-`q.palette` has the same colors as [`PaletteColor`](../../api/image#palettecolor)
+`q.palette` has the same colors as [`PaletteColor`](/api/image/palettes#palettecolor)
 objects, with `population`, the number of pixels that use the color.
 A `PaletteColor` iterates over r, g, and b only, so
 `for r, g, b, a in q.palette` fails. Use `c.rgba`:
@@ -374,8 +374,8 @@ checks the Pillow mode, `im.mode == "P"`, can keep that check.
 
 imagequant quantizes one image at a time. To use one palette for several
 frames, build the palette from all frames with
-[`extract_palette`](../../api/image#extractpalette) and map each frame with
-[`apply_palette`](../../api/image#applypalette):
+[`extract_palette`](/api/image/palettes#extractpalette) and map each frame with
+[`apply_palette`](/api/image/quantization#applypalette):
 
 ```python
 frames = [ai.RawImage(width, height, f) for f in frame_bytes]
@@ -425,10 +425,10 @@ these exceptions:
 - **Gray and RGB PNG files with a `tRNS` chunk.** `decode` makes the pixels
   of the transparent color `(0, 0, 0, 0)`. Pillow keeps the color.
 - **JPEG files.** The decoder can give sample values that differ by a few
-  levels from the values of Pillow. See [`decode`](../../api/image#decode).
+  levels from the values of Pillow. See [`decode`](/api/image/codecs#decode).
 
 For the pixels of Pillow, give `pil_to_raw(Image.open(path))`. See
-[Raw images](../../api/image#raw-images).
+[Raw images](/api/image/pixels#raw-images).
 
 ## Differences
 

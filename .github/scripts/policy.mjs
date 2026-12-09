@@ -409,7 +409,7 @@ export function checkPythonPackages(root) {
 }
 
 // The public functions of each family must exist in both languages, follow the
-// asynchronous-by-default naming of Node.js, and appear in the API page.
+// asynchronous-by-default naming of Node.js, and appear in the API reference.
 export function checkBindingApi(root, ts = loadTypeScript(root)) {
   const errors = []
   if (!ts) return ['typescript is not installed: run pnpm install']
@@ -451,12 +451,16 @@ export function checkBindingApi(root, ts = loadTypeScript(root)) {
       errors.push(`${page}: add the API page of the family`)
       continue
     }
-    const doc = read(root, page)
+    const topics = `apps/docs/docs/api/${family}`
+    const topicPages = existsSync(join(root, topics))
+      ? walk(root, topics, (path) => /\.mdx?$/.test(path))
+      : []
+    const doc = [page, ...topicPages].map((path) => read(root, path)).join('\n')
     // A function with only a Sync form is documented under its Sync name.
     const documented = (n) => (nodeFunctions.includes(n.replace(/Sync$/, '')) ? n.replace(/Sync$/, '') : n)
     const names = new Set([...nodeFunctions.map(documented), ...pyFunctions])
     for (const name of names) {
-      if (!new RegExp(`\\b${name}\\b`).test(doc)) errors.push(`${page}: document ${name}`)
+      if (!new RegExp(`\\b${name}\\b`).test(doc)) errors.push(`${page} and its topic pages: document ${name}`)
     }
   }
   return errors
@@ -477,7 +481,7 @@ export function checkFamilies(root) {
     }
     const npm = family === 'anyfiles' ? '@swc/anyfiles' : `@swc/anyfiles-${family}`
     if (!readme.includes(`\`${npm}\``)) errors.push(`README.md: add ${npm} to the package tables`)
-    if (!sidebarLinks(sidebar).has(`/api/${family}`)) errors.push(`apps/docs/rspress.config.ts: add ${family} to the sidebar (the families list)`)
+    if (!sidebarLinks(sidebar).has(`/api/${family}`)) errors.push(`apps/docs/rspress.config.ts: add ${family} to the sidebar`)
     if (!apiIndex.includes(`${family}`)) errors.push(`apps/docs/docs/api/index.md: add the ${family} family`)
     if (!intro.includes(npm)) errors.push(`apps/docs/docs/guide/introduction.md: add ${npm}`)
     if (family === 'anyfiles') continue
@@ -488,15 +492,8 @@ export function checkFamilies(root) {
   return errors
 }
 
-// The links of the sidebar. `families.map(...)` in the configuration expands
-// to one /api/<family> link for each name in the `families` array.
 export function sidebarLinks(config) {
-  const links = new Set([...config.matchAll(/link:\s*['"]([^'"]+)['"]/g)].map((m) => m[1]))
-  const families = /const families = \[([^\]]*)\]/.exec(config)?.[1] ?? ''
-  if (/link:\s*`\/api\/\$\{family\}`/.test(config)) {
-    for (const m of families.matchAll(/'([a-z]+)'/g)) links.add(`/api/${m[1]}`)
-  }
-  return links
+  return new Set([...config.matchAll(/link:\s*['"]([^'"]+)['"]/g)].map((m) => m[1]))
 }
 
 export function checkDocsSidebar(root) {

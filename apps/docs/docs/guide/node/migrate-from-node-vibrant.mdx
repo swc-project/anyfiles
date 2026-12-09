@@ -5,7 +5,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 [node-vibrant](https://github.com/Vibrant-Colors/node-vibrant) finds the
 prominent colors of an image and selects six swatches from them: Vibrant,
 DarkVibrant, LightVibrant, Muted, DarkMuted, and LightMuted.
-[`extractSwatches`](../../api/image#extractswatches) of
+[`extractSwatches`](/api/image/swatches#extractswatches) of
 `@swc/anyfiles-image` does the same:
 
 - With the default options, it gives the same swatches as node-vibrant 4
@@ -15,9 +15,9 @@ DarkVibrant, LightVibrant, Muted, DarkMuted, and LightMuted.
   weights of 0. For node-vibrant 3.1, see
   [node-vibrant 3](#node-vibrant-3).
 - It decodes PNG and JPEG files itself. It does not use jimp.
-- [`extractPalette`](../../api/image#extractpalette) with the preset
+- [`extractPalette`](/api/image/palettes#extractpalette) with the preset
   `'node-vibrant'` gives the colors behind the swatches, and
-  [`selectSwatchesSync`](../../api/image#selectswatchessync) selects the
+  [`selectSwatchesSync`](/api/image/swatches#selectswatchessync) selects the
   swatches from any palette.
 - It can select the swatches of a region, of pixels that another library
   decoded, and of several images together.
@@ -25,8 +25,8 @@ DarkVibrant, LightVibrant, Muted, DarkMuted, and LightMuted.
 - The results are plain objects, so `JSON.stringify`, `structuredClone`, and
   `postMessage` keep every field.
 
-See [`extractSwatches`](../../api/image#extractswatches) and
-[Swatch generators](../../api/image#swatch-generators) in the image API
+See [`extractSwatches`](/api/image/swatches#extractswatches) and
+[Swatch generators](/api/image/swatches#swatch-generators) in the image API
 reference for the full API. In Python, use `extract_swatches` and
 `select_swatches`. A Python swatch is `swatches["Vibrant"]` or
 `swatches.vibrant`, and its text colors are `title_text_color` and
@@ -111,7 +111,7 @@ has no synchronous form.
 `extractSwatches` takes the options of node-vibrant as one object. Its
 defaults are the defaults of node-vibrant: the generator `'node-vibrant'`
 uses the preset `'node-vibrant'` for the palette. See
-[Presets](../../api/image#presets).
+[Presets](/api/image/palettes#presets).
 
 | node-vibrant                                                                    | `extractSwatches`                                                   |
 | ------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
@@ -132,7 +132,7 @@ uses the preset `'node-vibrant'` for the palette. See
 The resize is the area average of jimp 0.22, as in node-vibrant, with the
 same sizes. `downscale` and `maxDimension` follow the rules of node-vibrant:
 1 or less does not resize, and `maxDimension` greater than 0 replaces
-`downscale`. See [Sample options](../../api/image#sample-options).
+`downscale`. See [Sample options](/api/image/palettes#sample-options).
 
 The function ignores unknown option names, so `colorCount` or `quality` has
 no effect and gives no error. Use the names in this table.
@@ -225,7 +225,7 @@ as in node-vibrant.
 ## Order of the roles
 
 The keys of the result are in the order of
-[`swatchRoles`](../../api/image#extractswatches): `Vibrant`, `DarkVibrant`,
+[`swatchRoles`](/api/image/swatches#extractswatches): `Vibrant`, `DarkVibrant`,
 `LightVibrant`, `Muted`, `DarkMuted`, `LightMuted`. This is the order of
 node-vibrant 3.2 and 4, so `Object.entries` and `for...in` give the same
 order.
@@ -272,7 +272,7 @@ With one decode, you get the swatches and the colors. This replaces a copy
 of the generator that also returns the colors. When there is no sampled
 pixel, `colors` is `[]` and `selectSwatchesSync` gives `null` for every role.
 
-The items are [`PaletteColor`](../../api/image#palettecolor) objects. In
+The items are [`PaletteColor`](/api/image/palettes#palettecolor) objects. In
 node-vibrant, they are `Swatch` objects with text colors and `getYiq()`. A
 `PaletteColor` has neither. Compute them with the formula of node-vibrant:
 
@@ -359,10 +359,10 @@ The filters of node-vibrant run on the pixels after the resize. The sample
 options of `extractSwatches` also run after the resize. If your filter skips
 near-white, near-black, transparent, or gray pixels, use these options:
 `whiteThreshold`, `blackThreshold`, `minAlpha`, and `minSaturation` (the HSV
-saturation). See [Sample options](../../api/image#sample-options).
+saturation). See [Sample options](/api/image/palettes#sample-options).
 
 For another filter, resize the image with the `'jimp'` filter of
-[`resize`](../../api/image#resize), make the pixels that your filter rejects
+[`resize`](/api/image/transforms#resize), make the pixels that your filter rejects
 transparent, and select the swatches without a second resize:
 
 ```js
@@ -410,7 +410,7 @@ const swatches = await extractSwatches(file, { region: { x: 0, y: 0, width: 100,
 ```
 
 To use pixels that another library decoded, give a
-[raw image](../../api/image#raw-images). You do not need to encode the image
+[raw image](/api/image/pixels#raw-images). You do not need to encode the image
 again:
 
 ```js
@@ -429,7 +429,7 @@ the same time.
 
 node-vibrant decodes with jimp 0.22, and the swatches are equal only for the
 same pixels. See also
-[Decoders of other packages](../../api/image#decoders-of-other-packages).
+[Decoders of other packages](/api/image/palettes#decoders-of-other-packages).
 
 - **PNG.** jimp decodes PNG files with pngjs, and `decode` gives the same
   pixels as pngjs. Give the bytes of the file. One exception: `decode`
@@ -499,7 +499,7 @@ note these differences:
 ## Nearest color of a list
 
 `Vibrant.Util.hexDiff` calculates the CIE94 difference of two colors.
-[`nearestColorSync`](../../api/image#nearestcolorsync) finds the color of a
+[`nearestColorSync`](/api/image/palettes#nearestcolorsync) finds the color of a
 list that is nearest to a swatch:
 
 ```js

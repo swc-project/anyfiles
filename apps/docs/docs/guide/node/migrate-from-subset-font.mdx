@@ -6,7 +6,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 font with the WebAssembly build of HarfBuzz
 ([harfbuzzjs](https://github.com/harfbuzz/harfbuzzjs)). It writes WOFF and
 WOFF2 with [fontverter](https://github.com/papandreou/fontverter).
-[`subsetFont`](../../api/font#web-font-processing) of `@swc/anyfiles-font`
+[`subsetFont`](/api/font/processing#web-font-processing) of `@swc/anyfiles-font`
 does the same work in native code:
 
 - One function selects the characters, instances the variation axes, and
@@ -304,7 +304,7 @@ Both packages keep the hinting by default. `hinting: false` removes the
 
 `subsetFont` also has `retainGlyphIds`, which keeps the glyph IDs of the
 input, `bidiClosure`, `allVariationSequences`, `updateInstanceNames`, and
-`downgradeCff2`. See the [subset options](../../api/font#subset-options).
+`downgradeCff2`. See the [subset options](/api/font/processing#subset-options).
 
 ## Make many subsets of one font
 

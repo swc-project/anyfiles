@@ -4,7 +4,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 
 [colorthief](https://github.com/lokesh/color-thief) (Color Thief) finds the
 dominant color and the color palette of an image with modified median cut
-quantization (MMCQ). [`extractPalette`](../../api/image#extractpalette) of
+quantization (MMCQ). [`extractPalette`](/api/image/palettes#extractpalette) of
 `@swc/anyfiles-image` builds the same palettes:
 
 - With the preset `'colorthief3'` or `'colorthief2'`, it gives the same
@@ -13,7 +13,7 @@ quantization (MMCQ). [`extractPalette`](../../api/image#extractpalette) of
   of colorthief. For the other files, see [Decoders](#decoders).
 - It decodes PNG and JPEG files itself. colorthief needs sharp, or
   get-pixels in versions 2.4.0 and earlier.
-- [`extractSwatches`](../../api/image#extractswatches) with the generator
+- [`extractSwatches`](/api/image/swatches#extractswatches) with the generator
   `'colorthief3'` gives the swatches of `getSwatches`.
 - One call can build one palette from several images.
 - Each function has a synchronous form that also accepts encoded files.
@@ -21,7 +21,7 @@ quantization (MMCQ). [`extractPalette`](../../api/image#extractpalette) of
 - The results are plain objects with properties, not objects with methods.
   See [Color objects](#color-objects).
 
-See [Palettes and quantization](../../api/image#palettes-and-quantization)
+See [Palettes and quantization](/api/image/palettes#palettes-and-quantization)
 in the image API reference for the full API. To migrate from colorthief on
 PyPI in Python, read
 [Migrate from colorthief (Python)](../python/migrate-from-colorthief).
@@ -199,8 +199,8 @@ const [mostCommon] = await extractPalette(file, { algorithm: 'exact', colors: 1 
 The options of `extractPalette` have other names than the options of
 colorthief. The function ignores unknown option names, so `colorCount` or
 `quality` has no effect and gives no error. Use the names in this table. The
-presets set the defaults of colorthief. See [Presets](../../api/image#presets)
-and [Sample options](../../api/image#sample-options).
+presets set the defaults of colorthief. See [Presets](/api/image/palettes#presets)
+and [Sample options](/api/image/palettes#sample-options).
 
 | colorthief                                | `extractPalette`                                                                  |
 | ----------------------------------------- | --------------------------------------------------------------------------------- |
@@ -318,7 +318,7 @@ for example `step`, also apply. The swatches are different in these ways:
 
 `classifySwatches` of `colorthief/internals` selects the swatches from a
 palette that you have. Use
-[`selectSwatchesSync`](../../api/image#selectswatchessync):
+[`selectSwatchesSync`](/api/image/swatches#selectswatchessync):
 
 ```js
 import { getPalette } from 'colorthief'
@@ -340,7 +340,7 @@ To get the swatches of node-vibrant, read
 ## Color objects
 
 colorthief 3 returns `Color` objects with methods. `extractPalette` returns
-[`PaletteColor`](../../api/image#palettecolor) objects with properties.
+[`PaletteColor`](/api/image/palettes#palettecolor) objects with properties.
 They are plain objects, so `JSON.stringify`, `structuredClone`, and
 `postMessage` keep every field.
 
@@ -392,7 +392,7 @@ position of the input in the array.
 ## Pixels that you decoded
 
 colorthief 3 reads pixels from a custom `loader`. `extractPalette` accepts a
-[raw image](../../api/image#raw-images): an object with `width`, `height`,
+[raw image](/api/image/pixels#raw-images): an object with `width`, `height`,
 and `data`, 4 bytes (RGBA) for each pixel. The synchronous form returns the
 palette directly:
 
@@ -413,7 +413,7 @@ const palette = extractPaletteSync({ data, width, height }, { preset: 'colorthie
 
 Each version of colorthief uses its own decoder, and the colors are equal
 only for the same pixels. See also
-[Decoders of other packages](../../api/image#decoders-of-other-packages).
+[Decoders of other packages](/api/image/palettes#decoders-of-other-packages).
 
 ### colorthief 3
 

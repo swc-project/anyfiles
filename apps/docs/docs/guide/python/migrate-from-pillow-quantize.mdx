@@ -7,21 +7,21 @@ Python code often reduces the colors of an image with
 `convert("P")`, `getcolors`, and `remap_palette`. `anyfiles-image` has
 functions for the same tasks:
 
-- [`quantize`](../../api/image#quantize) builds a palette and maps the pixels
+- [`quantize`](/api/image/quantization#quantize) builds a palette and maps the pixels
   to it. With `preset="pillow"`, it uses the median cut, maximum coverage,
   and fast octree methods of Pillow 13 `Image.quantize`, with the defaults
   and the pixel mapping of Pillow. For the same pixels, the palette and the
   indices are those of `Image.quantize(colors)`.
-- [`apply_palette`](../../api/image#applypalette) maps an image to a
+- [`apply_palette`](/api/image/quantization#applypalette) maps an image to a
   palette that you give, for example a game palette or the Pillow WEB
   palette.
-- [`extract_palette`](../../api/image#extractpalette) returns only the
+- [`extract_palette`](/api/image/palettes#extractpalette) returns only the
   palette, with the number of pixels of each color. With
   `algorithm="exact"`, it counts the colors as `getcolors` does.
-- [`remap_palette`](../../api/image#remappalettesync) reorders a palette as
+- [`remap_palette`](/api/image/quantization#remappalettesync) reorders a palette as
   Pillow `remap_palette` does.
 - The functions decode the file themselves and return an
-  [`IndexedImage`](../../api/image#indexedimage). `encode` writes it as an
+  [`IndexedImage`](/api/image/quantization#indexedimage). `encode` writes it as an
   indexed PNG file in palette order. You do not need Pillow to read or write
   the file.
 - The functions release the GIL, so Python threads can quantize files in
@@ -30,7 +30,7 @@ functions for the same tasks:
 The dithered pixels are not the pixels of Pillow. See
 [Differences](#differences).
 
-See [Palettes and quantization](../../api/image#palettes-and-quantization) in
+See [Palettes and quantization](/api/image/palettes#palettes-and-quantization) in
 the image API reference for the full API. For the quality limits of
 `Image.Quantize.LIBIMAGEQUANT` and the `imagequant` package, read
 [Migrate from imagequant](./migrate-from-imagequant). To migrate from
@@ -105,7 +105,7 @@ when a palette color has alpha.
 `quantize(16)` in Pillow, so it has the same migration.
 
 Without `output`, `quantize` returns an `IndexedImage`. `q.palette` is a list
-of [`PaletteColor`](../../api/image#palettecolor) objects, and `q.data` has
+of [`PaletteColor`](/api/image/palettes#palettecolor) objects, and `q.data` has
 one palette index for each pixel. `population` is the number of pixels of
 the result that use the color.
 
@@ -127,8 +127,8 @@ the value of the preset.
 | `decode.orientation`       | `"ignore"` when `decode` does not set `orientation`  | Pillow does not apply the EXIF orientation         |
 
 The preset also turns off the rule that keeps an image with few colors
-unchanged (see [Quality](../../api/image#quality)), so the method of Pillow
-always builds the palette. See [Presets](../../api/image#presets) for all
+unchanged (see [Quality](/api/image/quantization#quality)), so the method of Pillow
+always builds the palette. See [Presets](/api/image/palettes#presets) for all
 the presets.
 
 ### The `alpha` choice
@@ -181,7 +181,7 @@ twice. Pass `dither` to one `quantize` call:
 q = ai.quantize(png, preset="pillow", alpha=False, colors=16, dither="floyd-steinberg")
 ```
 
-See [Dithering](../../api/image#dithering) for the kernels and their options.
+See [Dithering](/api/image/quantization#dithering) for the kernels and their options.
 
 ## Select the method
 
@@ -227,7 +227,7 @@ used = sum(1 for c in q.palette if c.population > 0)
 repeats until N - 1 or fewer pixels change their color. Octree ignores it, as
 in Pillow. A negative `kmeans` raises `ValueError` and a float raises
 `TypeError`, as in Pillow. See
-[Palette algorithms](../../api/image#palette-algorithms).
+[Palette algorithms](/api/image/palettes#palette-algorithms).
 
 ### The palette only
 
@@ -282,7 +282,7 @@ Path("out.png").write_bytes(out)
 ```
 
 `color_type` is only on `PngInfo`, so check the class first. See
-[`ImageInfo`](../../api/image#imageinfo).
+[`ImageInfo`](/api/image/codecs#imageinfo).
 
 For an RGB or L file with a `tRNS` chunk, Pillow also writes `tRNS` for the
 index of the transparent color, and it can add an unused 227th WEB entry.
@@ -324,7 +324,7 @@ Pillow does not, so pass `preset="pillow"` or
 ### The WEB palette
 
 `ai.WEB_PALETTE` has the 226 colors of the Pillow WEB palette, in Pillow's
-order. See [`webPalette`](../../api/image#webpalette).
+order. See [`webPalette`](/api/image/quantization#webpalette).
 
 ```python
 # Pillow: im.convert("RGB").convert("P")
@@ -417,7 +417,7 @@ The rules are the rules of Pillow, with these exceptions:
 
 A duplicate entry repeats the color, and the pixels go to the last
 position, as in Pillow. See
-[`remapPaletteSync`](../../api/image#remappalettesync).
+[`remapPaletteSync`](/api/image/quantization#remappalettesync).
 
 ## Use Pillow images
 
@@ -505,7 +505,7 @@ Path("x.png").write_bytes(ai.encode(ai.IndexedImage(q.width, q.height, q.data, p
 ```
 
 To find the index of a color, as `q.palette.colors[(255, 255, 255)]`, use
-[`nearest_color`](../../api/image#nearestcolorsync) and check that the
+[`nearest_color`](/api/image/palettes#nearestcolorsync) and check that the
 distance is 0:
 
 ```python
@@ -582,7 +582,7 @@ as Pillow for most PNG files, with these exceptions:
   of the transparent color `(0, 0, 0, 0)`. Pillow opens these files as L or
   RGB and uses the color as an ordinary color.
 - **JPEG files.** The decoder can give sample values that differ by a few
-  levels from the values of Pillow. See [`decode`](../../api/image#decode).
+  levels from the values of Pillow. See [`decode`](/api/image/codecs#decode).
 
 For these files, decode with Pillow and give the pixels as a raw image. With
 the preset, also pass `alpha`, because a `RawImage` gives `alpha=False`:
@@ -595,7 +595,7 @@ q = ai.quantize(raw, preset="pillow", alpha=im.mode == "RGBA", colors=16)
 
 Every preset ignores the EXIF orientation, as Pillow does. A raw image is
 used as it is. See
-[Decoders of other packages](../../api/image#decoders-of-other-packages).
+[Decoders of other packages](/api/image/palettes#decoders-of-other-packages).
 
 ## Differences
 
@@ -606,7 +606,7 @@ These behaviors are different from Pillow:
   `quantize` call with a dither find the nearest color for each pixel, so
   some pixels get other indices. Without a dither, `quantize` with the
   preset uses the mapping of the method, which gives the indices of
-  `Image.quantize(colors)`. See [Remapping](../../api/image#remapping).
+  `Image.quantize(colors)`. See [Remapping](/api/image/quantization#remapping).
 - **The mapping of the method.** The preset sets `mapping="algorithm"`.
   This mapping needs every pixel and no dither. When you set an option that
   conflicts with it, the mapping changes to `"nearest"`. These options

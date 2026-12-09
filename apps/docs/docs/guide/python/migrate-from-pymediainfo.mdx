@@ -3,7 +3,7 @@
 [pymediainfo](https://github.com/sbraz/pymediainfo) is a Python wrapper of
 the MediaInfo library (libmediainfo). It reads the metadata of media files
 and gives the fields of MediaInfo, for example `format`, `frame_rate`, and
-`hdr_format`. [`read_video_info_file`](../../api/video#readvideoinfofile) and
+`hdr_format`. [`read_video_info_file`](/api/video/reading#readvideoinfofile) and
 the other read functions of `anyfiles-video` read the metadata of video files
 in native code:
 
@@ -107,8 +107,8 @@ and the durations are in seconds.
 
 ## Read a file object or a remote file
 
-For bytes, use [`read_video_info`](../../api/video#readvideoinfo). For a
-file object, use [`read_video_info_stream`](../../api/video#readvideoinfostream).
+For bytes, use [`read_video_info`](/api/video/reading#readvideoinfo). For a
+file object, use [`read_video_info_stream`](/api/video/reading#readvideoinfostream).
 pymediainfo needs `seek` and `tell` to read a file object.
 `read_video_info_stream` seeks when it can, and reads forward when the
 object cannot seek, for example a pipe:
@@ -127,7 +127,7 @@ info = anyfiles_video.read_video_info(data)
 ```
 
 For a file on an HTTP server or in S3, give
-[`read_video_info_source`](../../api/video#readvideoinfosource) a function
+[`read_video_info_source`](/api/video/reading#readvideoinfosource) a function
 that reads `length` bytes at `offset`. The function asks for aligned blocks
 of at least `block_size` bytes and keeps recent blocks, so it makes few
 requests:
@@ -152,7 +152,7 @@ info = anyfiles_video.read_video_info_source(read, size=size, block_size=1 << 20
 
 An exception that `read` raises passes through unchanged. To stop a long
 read, pass `timeout` in seconds. The functions then raise `TimeoutError`.
-See [Cancellation and timeouts](../../api/video#cancellation-and-timeouts).
+See [Cancellation and timeouts](/api/video/reading#cancellation-and-timeouts).
 
 ## Read many files
 
@@ -190,7 +190,7 @@ except anyfiles_video.UnsupportedFormatError as error:
 
 `UnsupportedFormatError`, `VideoDecodeError`, and `VideoLimitError` are
 subclasses of `VideoError`, which is a subclass of `ValueError`. See
-[Errors](../../api/video#errors).
+[Errors](/api/video/reading#errors).
 
 ## API mapping
 
@@ -229,7 +229,7 @@ subclasses of `VideoError`, which is a subclass of `ValueError`. See
 | `codec_id`                               | `info.major_brand`, with its padding, for example `"qt  "`                                          |
 | `codecid_compatible` (`"isom/iso2/avc1/mp41"`) | `info.compatible_brands` (`("isom", "iso2", "avc1", "mp41")`)                                 |
 | `file_size`                              | `info.size`                                                                                        |
-| `duration` (ms)                          | `info.duration` (s), and `info.duration_exact`. See [Duration](../../api/video#duration)            |
+| `duration` (ms)                          | `info.duration` (s), and `info.duration_exact`. See [Duration](/api/video/behavior#duration)            |
 | `overall_bit_rate`                       | `info.bitrate`                                                                                     |
 | `frame_rate`, `frame_count`              | `info.video.frame_rate`, `info.video.frame_count`                                                  |
 | `count_of_video_streams`, `count_of_audio_streams` | `sum(isinstance(s, anyfiles_video.VideoStream) for s in info.streams)`, and so on          |
@@ -239,7 +239,7 @@ subclasses of `VideoError`, which is a subclass of `ValueError`. See
 | `writing_application`                    | Matroska: `info.writing_app`. AVI: `info.tags["software"]`. MP4: `info.tags["encoder"]`             |
 | `writing_library`                        | Matroska: `info.muxing_app`                                                                        |
 | `title`, `movie_name`                    | `info.tags["title"]`                                                                               |
-| `performer`, `recorded_date`, `comment`  | `info.tags["artist"]`, `info.tags["date"]`, `info.tags["comment"]`. See [Tags](../../api/video#tags) |
+| `performer`, `recorded_date`, `comment`  | `info.tags["artist"]`, `info.tags["date"]`, `info.tags["comment"]`. See [Tags](/api/video/behavior#tags) |
 | `location` (`"+48.8584+002.2945/"`)      | `info.location` (`Location(latitude=48.8584, longitude=2.2945, altitude=None)`)                     |
 | `cover`                                  | The stream with `disposition.attached_picture`, and its `attachment`                               |
 | `time_code_of_first_frame`               | `info.timecode`                                                                                    |
@@ -315,7 +315,7 @@ at each access.
 
 `codec` is the FFmpeg codec name, as ffprobe `codec_name` and PyAV
 `codec.canonical_name`. The audio family uses other names for some codecs:
-the `codec` of [`anyfiles-audio`](../../api/audio#audioinfo) is `"pcm"`
+the `codec` of [`anyfiles-audio`](/api/audio/metadata#audioinfo) is `"pcm"`
 where this package gives `"pcm_s16le"` or `"pcm_s24be"`, because this
 package keeps the sample layout.
 
@@ -372,7 +372,7 @@ The color attributes have the FFmpeg names, as ffprobe prints them:
 ffprobe (`avg_frame_rate`). For most files, it is the same value as
 `frame_rate` of MediaInfo. For some files, the two programs compute it
 differently. See [Differences](#differences) and
-[Frame rates](../../api/video#frame-rates).
+[Frame rates](/api/video/behavior#frame-rates).
 
 `base_frame_rate` is the `r_frame_rate` of ffprobe, and
 `guessed_frame_rate` is the rate of `av_guess_frame_rate`.
@@ -406,7 +406,7 @@ duration, which is `frame_count / duration` above.
 for `"VFR"`, `False` for `"CFR"`, and `None` when MediaInfo gives no mode. On
 the 44 test files with video of this package, `variable_frame_rate` was the
 same as `frame_rate_mode` of pymediainfo 7.0.1 (libmediainfo 24.12) for
-every file. See [Variable frame rate](../../api/video#variable-frame-rate).
+every file. See [Variable frame rate](/api/video/behavior#variable-frame-rate).
 
 The libmediainfo of pymediainfo 7.0.1 is version 24.12. A newer
 libmediainfo can give a different `frame_rate_mode` for some files, and
@@ -468,7 +468,7 @@ print(info.video.frame_count)
 # => 25
 ```
 
-See [Fragmented MP4](../../api/video#fragmented-mp4).
+See [Fragmented MP4](/api/video/behavior#fragmented-mp4).
 
 ### Soft telecine
 
@@ -503,7 +503,7 @@ MediaInfo gives no `hdr_format` for an HLG stream. `hdr_formats` has
 `"hlg"`. A PQ stream without a mastering display has no `"hdr10"`; check
 `color_transfer == "smpte2084"` for it. HDR10+ and the mastering display of
 an MPEG-TS file come from the first packets, so they need the default
-`first_packets=True`. See [HDR](../../api/video#hdr).
+`first_packets=True`. See [HDR](/api/video/behavior#hdr).
 
 ```python
 import anyfiles_video
@@ -537,7 +537,7 @@ from the first sample of a QuickTime `tmcd` track (MediaInfo: the
 `time_code_of_first_frame` of the Other track), the Matroska `TIMECODE` tag
 (MediaInfo: `time_code_of_first_frame` of the General track), the first GOP
 header of MPEG-2 video, or the timecode SEI of H.264 and HEVC. See
-[Timecode](../../api/video#timecode).
+[Timecode](/api/video/behavior#timecode).
 
 ### Channel layouts
 

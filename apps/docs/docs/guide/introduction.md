@@ -82,7 +82,7 @@ the rotation, the frame rates, the color and HDR metadata, the audio
 channels, the languages, the tags, and the chapters. The values follow
 ffprobe. It replaces the metadata reads of fluent-ffmpeg, @remotion/media-parser,
 mp4box, and mediainfo.js in Node.js, and of ffmpeg-python, PyAV, and
-pymediainfo in Python. See [`readVideoInfo`](../api/video#readvideoinfo) and
+pymediainfo in Python. See [`readVideoInfo`](/api/video/reading#readvideoinfo) and
 the migration guides:
 
 - Node.js: [Migrate from fluent-ffmpeg](./node/migrate-from-fluent-ffmpeg),
@@ -98,7 +98,7 @@ and rotates the pages of PDF files, and reads the page count, the page
 boxes, and the page rotations. It keeps the outlines, links, page labels,
 and form fields of the copied pages, and it opens encrypted files. It
 replaces the page operations of pdf-lib in Node.js and of pypdf in Python.
-See [Page functions](../api/pdf#page-functions) and the migration guides:
+See [Page functions](/api/pdf/page-operations#page-functions) and the migration guides:
 
 - Node.js: [Migrate from pdf-lib](./node/migrate-from-pdf-lib) and
   [Migrate from pdf-merger-js](./node/migrate-from-pdf-merger-js).

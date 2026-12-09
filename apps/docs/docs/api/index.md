@@ -6,22 +6,16 @@ functions also have a synchronous form with the `Sync` suffix, and the image,
 audio, and video families also have the constant `formatSupport`
 (`FORMAT_SUPPORT` in Python).
 
-| Family             | Node.js functions                                                                                                                                                                         | Python functions                                                                                                                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Image](./image)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readImageInfo`, `readImageInfoFile`, `decode`, `decodeFile`, `encode`, `compareImages`, `ssim`, `resize`, `crop`, `alphaBounds`, `hashImage`, `hashDistanceSync`, `extractPalette`, `extractSwatches`, `selectSwatchesSync`, `applyPalette`, `quantize`, `nearestColorSync`, `remapPaletteSync` | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_image_info`, `read_image_info_file`, `decode`, `decode_file`, `encode`, `compare_images`, `ssim`, `resize`, `crop`, `alpha_bounds`, `hash_image`, `hash_distance`, `extract_palette`, `extract_swatches`, `select_swatches`, `apply_palette`, `quantize`, `nearest_color`, `remap_palette` |
-| [Audio](./audio)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readAudioInfo`, `readAudioInfoFile`                                                                       | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_audio_info`, `read_audio_info_file`                                                                         |
-| [Video](./video)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readVideoInfo`, `readVideoInfoFile`, `readVideoInfoStream`, `readVideoInfoSource` | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_video_info`, `read_video_info_file`, `read_video_info_stream`, `read_video_info_source` |
-| [Font](./font) | Detection, `openFont`, `listFontFaces`, `readFontInfo`, `readFontCoverage`, `readFontGlyphs`, `convertFont`, `subsetFont` | Detection, `open_font`, `list_font_faces`, `read_font_info`, `read_font_coverage`, `read_font_glyphs`, `convert_font`, `subset_font` |
-| [Archive](./archive) | `openArchive`, `scanArchive`, `createArchiveFile`, `extractArchive`, format detection | `open_archive`, `scan_archive`, `create_archive_file`, `extract_archive`, format detection |
-| [PDF](./pdf)       | `isPdf`, `detectVersion`, `isPdfFile`, `detectVersionFile`, `isPdfStream`, `readPdfInfo`, `mergePdfs`, `selectPages`, `removePages`, `splitPdf`, `rotatePages`, `parsePageRanges`             | `is_pdf`, `detect_version`, `is_pdf_file`, `detect_version_file`, `is_pdf_stream`, `read_pdf_info`, `merge_pdfs`, `select_pages`, `remove_pages`, `split_pdf`, `rotate_pages`, `parse_page_ranges` |
-| [Office](./office) | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
-
-The `anyfiles` package detects the format of a file of any family. It is one
-package for Node.js and one package for Python, like a family.
-
-| Package                  | Node.js                                                                                      | Python                                                                             |
-| ------------------------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| [Any format](./anyfiles) | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats` (constant) | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `SUPPORTED_FORMATS` |
+| Reference | What it covers |
+| --- | --- |
+| [Any format](./anyfiles) | Detect the format of a file across all families. |
+| [Image](./image) | Detect formats, read metadata, decode and encode, compare and transform images, compute hashes, and work with palettes. |
+| [Audio](./audio) | Detect formats and read audio properties and tags. |
+| [Video](./video) | Detect formats and read container and stream metadata. |
+| [Font](./font) | Detect formats, inspect faces and glyphs, convert containers, and subset fonts. |
+| [Archive](./archive) | Detect formats and read, create, or extract archives. |
+| [PDF](./pdf) | Detect PDFs, read metadata, and select, merge, split, or rotate pages. |
+| [Office](./office) | Detect office document formats. |
 
 ## Input
 
@@ -77,7 +71,7 @@ The video family also has `readVideoInfoStream` (Python:
 stream, and `readVideoInfoSource` (Python: `read_video_info_source`), which
 reads it from a random-access source, for example an object in S3. In
 Python, `read_video_info_stream` also accepts a file object that cannot
-seek. See [`readVideoInfoStream`](./video#readvideoinfostream).
+seek. See [`readVideoInfoStream`](/api/video/reading#readvideoinfostream).
 
 `detectPrefixLenSync` (Python: `detect_prefix_len`) tells how many leading bytes
 `detect` needs for an input. The value can grow when more bytes are
