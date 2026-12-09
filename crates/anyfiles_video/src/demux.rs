@@ -111,6 +111,42 @@ impl Probe {
         }
     }
 
+    /// Sets the needs of stream `index` again from `state`, or adds the
+    /// stream when `index` is the number of streams. MPEG-TS and MPEG-PS
+    /// find streams while they read packets, and learn the codec of some
+    /// streams from their first packets.
+    pub(crate) fn set_stream(
+        &mut self,
+        index: usize,
+        options: &ReadVideoInfoOptions,
+        state: &StreamState,
+    ) {
+        let kind = state.stream.kind();
+        let inspect =
+            options.first_packets && matches!(kind, StreamKind::Video | StreamKind::Audio);
+        let open = options.first_packets
+            && kind == StreamKind::Video
+            && !state.stream.disposition.attached_picture
+            && timing::needs_window(&state.timing);
+        let window = if open {
+            WindowState::Open
+        } else {
+            WindowState::Complete
+        };
+        if index == self.inspect.len() {
+            self.inspect.push(inspect);
+            self.window.push(window);
+        } else if let (Some(slot), Some(window_slot)) =
+            (self.inspect.get_mut(index), self.window.get_mut(index))
+        {
+            *slot = inspect;
+            *window_slot = window;
+        }
+        if self.format == VideoFormat::MpegPs && open {
+            self.reads_on = true;
+        }
+    }
+
     /// Returns `true` when the step has ended: every stream has what it
     /// needs, the stream-time limit was reached, or `probe_size` bytes were
     /// read.
@@ -148,7 +184,8 @@ impl Probe {
 
     /// Gives a packet of stream `index` to the codec parsers and to the
     /// analysis window. `time` has the timestamps of the packet in the time
-    /// base of the stream; `repeat_pict` and `size` are filled here.
+    /// base of the stream; `size` is filled here, and `repeat_pict` when it
+    /// is `None`.
     pub(crate) fn feed(
         &mut self,
         streams: &mut [StreamState],
@@ -174,11 +211,14 @@ impl Probe {
         {
             return;
         }
-        let parsed = codec::parse_packet(&state.stream, &mut state.codec, data);
+        // A demuxer can give the `repeat_pict` that the FFmpeg analysis
+        // sees (MPEG-TS/PS: the parser state after the whole PES packet).
+        let parsed =
+            codec::parse_packet(&state.stream, &mut state.codec, data).map(|p| p.repeat_pict);
         // The Matroska demuxer of FFmpeg sets no `need_parsing` for HEVC.
         let unparsed = matches!(self.format, VideoFormat::Matroska | VideoFormat::Webm)
             && state.stream.codec.as_deref() == Some("hevc");
-        time.repeat_pict = parsed.filter(|_| !unparsed).map(|p| p.repeat_pict);
+        time.repeat_pict = time.repeat_pict.or(parsed).filter(|_| !unparsed);
         time.size = u32::try_from(data.len()).unwrap_or(u32::MAX);
         match timing::push_packet(
             self.format,

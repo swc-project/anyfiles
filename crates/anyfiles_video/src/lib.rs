@@ -24,6 +24,7 @@ mod input;
 mod lang;
 mod matroska;
 mod mp4;
+mod mpeg;
 mod riff_tags;
 mod source;
 mod tags;
@@ -84,6 +85,8 @@ const fn readable(format: VideoFormat) -> bool {
             | VideoFormat::Matroska
             | VideoFormat::Avi
             | VideoFormat::Flv
+            | VideoFormat::MpegTs
+            | VideoFormat::MpegPs
     )
 }
 
@@ -161,6 +164,8 @@ fn demux(
         VideoFormat::Webm | VideoFormat::Matroska => matroska::demux(input, format, options),
         VideoFormat::Avi => avi::demux(input, options),
         VideoFormat::Flv => flv::demux(input, options),
+        VideoFormat::MpegTs => mpeg::read_ts(input, options),
+        VideoFormat::MpegPs => mpeg::read_ps(input, options),
         _ => Err(VideoError::UnsupportedFormat {
             format: Some(format),
             detected: None,
@@ -176,6 +181,11 @@ fn demux(
 fn sniff(prefix: &[u8]) -> Option<VideoFormat> {
     if let Some(format) = anyfiles::video::detect(prefix) {
         return Some(format);
+    }
+    // MPEG-TS with 204-byte packets (16 Reed-Solomon bytes after each
+    // packet), which the detector does not know.
+    if [0, 204, 408].iter().all(|&i| prefix.get(i) == Some(&0x47)) {
+        return Some(VideoFormat::MpegTs);
     }
     (prefix.get(4..8) == Some(b"ftyp")).then_some(VideoFormat::Mp4)
 }
