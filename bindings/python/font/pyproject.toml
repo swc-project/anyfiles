@@ -7,6 +7,7 @@ name = "anyfiles-font"
 description = "Inspect, convert, and subset web fonts in Python"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = ["typing-extensions>=4.12"]
 requires-python = ">=3.10"
 keywords = [
@@ -58,6 +59,7 @@ exclude = ["python/**/__pycache__/**"]
 # Rebuild the extension when Rust sources change.
 cache-keys = [
     { file = "pyproject.toml" },
+    { file = "LICENSE" },
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
     { file = "../../../Cargo.toml" },

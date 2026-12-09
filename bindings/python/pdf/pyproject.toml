@@ -7,6 +7,7 @@ name = "anyfiles-pdf"
 description = "PDF page operations for Python, written in Rust: merge, split, select, remove, reorder, and rotate pages, read page boxes, and detect PDF files"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 keywords = [
     "pdf",
@@ -58,6 +59,7 @@ exclude = ["python/**/__pycache__/**"]
 # Rebuild the extension when Rust sources change.
 cache-keys = [
     { file = "pyproject.toml" },
+    { file = "LICENSE" },
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
     { file = "../../../Cargo.toml" },

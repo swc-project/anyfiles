@@ -21,6 +21,7 @@ on:
   pull_request:
     paths:
       - .github/release-build.env
+      - .github/scripts/check-python-licenses.py
       - .github/scripts/release.mjs
       - .github/workflows/publish.yml
       - bindings/node/*/package.json
@@ -417,6 +418,8 @@ jobs:
               build --interpreter "python$python"
             done
           done
+      - name: Check the wheel licenses
+        run: python .github/scripts/check-python-licenses.py dist/*.whl
       - uses: actions/upload-artifact@v7
         with:
           name: python-${{ matrix.target }}
@@ -442,6 +445,8 @@ jobs:
             uvx --from 'maturin>=1.16,<2' maturin sdist \
               --manifest-path "$manifest" --out dist
           done
+      - name: Check the source distribution licenses
+        run: python3 .github/scripts/check-python-licenses.py dist/*.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: python-sdist
