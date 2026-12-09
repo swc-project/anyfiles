@@ -230,7 +230,8 @@ mod tests {
         assert!(error.to_string().contains("png"), "{error}");
     }
 
-    /// A remote source in memory that returns at most 4 bytes for each read.
+    /// A remote source in memory that returns at most 4 bytes for each read,
+    /// against the contract of `VideoSource::read_at`.
     struct ShortReads<'a> {
         data: &'a [u8],
         size: Option<u64>,
@@ -252,6 +253,7 @@ mod tests {
         }
     }
 
+    /// With a known size, short reads before the end give the same result.
     #[test]
     fn reads_sources_with_short_reads() {
         let movie = std::fs::read(
@@ -262,11 +264,12 @@ mod tests {
         let options = ReadVideoInfoOptions::default();
         for data in [movie.as_slice(), png] {
             let expected = read_video_info(data, &options).unwrap();
-            for size in [None, Some(data.len() as u64)] {
-                let mut source = ShortReads { data, size };
-                let info = read_video_info_source(&mut source, &options).unwrap();
-                assert_eq!(info, expected, "{size:?}");
-            }
+            let mut source = ShortReads {
+                data,
+                size: Some(data.len() as u64),
+            };
+            let info = read_video_info_source(&mut source, &options).unwrap();
+            assert_eq!(info, expected);
         }
     }
 
