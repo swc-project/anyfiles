@@ -3,7 +3,7 @@
 use std::io;
 use std::path::Path;
 
-use crate::source::{ByteSource, FileSource, read_prefix};
+use crate::source::{ByteSource, FileSource, MAX_PREFIX_LEN, read_prefix};
 use crate::{FourCc, isobmff::FileType, read_fourcc, read_u32_be, riff};
 
 crate::macros::define_formats! {
@@ -61,16 +61,24 @@ const MOVIE_CHILD_BOXES: [FourCc; 7] = [
     *b"mvhd", *b"trak", *b"udta", *b"cmov", *b"prfl", *b"iods", *b"meta",
 ];
 
-/// The number of leading bytes that [`detect`] needs: the sync bytes of the
-/// first four M2TS packets.
+/// The number of leading bytes that [`detect`] needs for most files: the
+/// sync bytes of the first four M2TS packets.
 const DETECT_PREFIX_LEN: usize = 4 + M2TS_PACKET_SIZE * 3 + 1;
 
 /// The number of leading bytes that [`detect`] needs to give its final result
-/// for this input. The value is always 581 bytes. The other families have a
-/// function with the same name whose value can grow when more bytes are
-/// available.
-pub fn detect_prefix_len(_data: &[u8]) -> usize {
-    DETECT_PREFIX_LEN
+/// for this input. The value can grow when more bytes are available.
+///
+/// The value is 581 bytes, or the size of the `ftyp` box and the header of
+/// the next box when `data` starts with a longer `ftyp` box. The maximum
+/// value is 16 MiB.
+pub fn detect_prefix_len(data: &[u8]) -> usize {
+    let ftyp_end = match (read_u32_be(data, 0), read_fourcc(data, 4)) {
+        (Some(size), Some(box_type)) if &box_type == b"ftyp" => usize::try_from(size)
+            .unwrap_or(usize::MAX)
+            .saturating_add(8),
+        _ => 0,
+    };
+    ftyp_end.clamp(DETECT_PREFIX_LEN, MAX_PREFIX_LEN)
 }
 
 /// Identifies the video format of `source`. Reads only the leading bytes that
@@ -87,7 +95,9 @@ pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<VideoFormat>> {
 
 /// Identifies the video format of `data` from its leading bytes.
 ///
-/// 581 bytes are enough for every supported format. MPEG transport streams
+/// 581 bytes are enough for every supported format, except for an ISO BMFF
+/// file with a longer `ftyp` box: [`detect`] reads the whole box and the
+/// type of the next box (see [`detect_prefix_len`]). MPEG transport streams
 /// need at least two packets to be identified: 377 bytes for 188-byte
 /// packets, and 389 bytes for the 192-byte packets of M2TS, which start with
 /// a 4-byte arrival timestamp. `detect` checks the sync byte of up to four
@@ -301,6 +311,28 @@ mod tests {
             assert_eq!(detect(&data), Some(format), "{format}");
             assert_eq!(detect_source(&mut &data[..]).unwrap(), Some(format));
         }
+    }
+
+    #[test]
+    fn reads_long_file_type_boxes() {
+        // A 600-byte `ftyp` box with an unknown brand, then a `moov` box.
+        let mut data = 600u32.to_be_bytes().to_vec();
+        data.extend(b"ftypNIKO\0\0\0\0");
+        while data.len() < 600 {
+            data.extend(b"NIKO");
+        }
+        data.extend(b"\0\0\0\x08moov");
+        data.resize(4096, 0);
+        assert_eq!(detect(&data), Some(VideoFormat::Mp4));
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), Some(VideoFormat::Mp4));
+        assert_eq!(source.bytes_read(), 608);
+
+        // A video brand first, and an image brand at the end of the box.
+        data[16..20].copy_from_slice(b"isom");
+        data[596..600].copy_from_slice(b"avif");
+        assert_eq!(detect(&data), None);
+        assert_eq!(detect_source(&mut data.as_slice()).unwrap(), None);
     }
 
     #[test]
