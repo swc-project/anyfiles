@@ -522,7 +522,7 @@ impl Reader<'_> {
         let forward = input.kind() == SourceKind::Forward;
         // A forward-only input reads to the end for a duration that the
         // header does not give. The DURATION tags before the Clusters can
-        // give it.
+        // give it, when `finish` can use one of them.
         let to_end = options.scan
             || (forward
                 && self
@@ -530,7 +530,9 @@ impl Reader<'_> {
                     .info
                     .as_ref()
                     .is_none_or(|i| i.duration.is_none())
-                && !self.has_duration_tags());
+                && !tag_durations(&self.track_dicts(&session.tracks))
+                    .iter()
+                    .any(Option::is_some));
         let mut walk = Walk::new(first, self.segment.end);
         if options.first_packets {
             walked.vfr_pending = session
@@ -707,19 +709,22 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// Returns `true` when the tags of a track have a `DURATION` tag.
-    fn has_duration_tags(&self) -> bool {
-        let tracks = self.segment.tracks.as_deref().unwrap_or_default();
-        self.segment.tags.iter().any(|tag| {
-            tag.targets.track_uid != 0
-                && tracks.iter().any(|t| t.uid == tag.targets.track_uid)
-                && tag.tags.iter().any(|simple| {
-                    simple
-                        .name
-                        .as_deref()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("DURATION"))
-                })
-        })
+    /// The tags of each track: its own values, then the tags that target
+    /// it, as `matroska_convert_tags`.
+    fn track_dicts(&self, tracks: &[TrackState]) -> Vec<Dict> {
+        let mut dicts: Vec<Dict> = tracks.iter().map(|t| t.info.tags.clone()).collect();
+        for tag in &self.segment.tags {
+            let targets = &tag.targets;
+            if targets.attachment_uid != 0 || targets.chapter_uid != 0 || targets.track_uid == 0 {
+                continue;
+            }
+            for (dict, track) in dicts.iter_mut().zip(tracks) {
+                if track.info.uid == targets.track_uid {
+                    convert_tags(dict, &tag.tags, None);
+                }
+            }
+        }
+        dicts
     }
 
     /// Makes the result.
@@ -748,7 +753,7 @@ impl Reader<'_> {
         );
 
         // The attachments come after the tracks.
-        let mut dicts: Vec<Dict> = tracks.iter().map(|t| t.info.tags.clone()).collect();
+        let mut dicts = self.track_dicts(&tracks);
         let mut attachment_uids = Vec::new();
         for file in self.segment.attachments.as_deref().unwrap_or_default() {
             if let Some((state, dict)) = attachment_stream(file) {
@@ -810,11 +815,7 @@ impl Reader<'_> {
                     convert_tags(&mut chapter.2, &tag.tags, None);
                 }
             } else if targets.track_uid != 0 {
-                for (index, track) in tracks.iter().enumerate() {
-                    if track.info.uid == targets.track_uid {
-                        convert_tags(&mut dicts[index], &tag.tags, None);
-                    }
-                }
+                // `track_dicts` has these.
             } else {
                 convert_tags(&mut segment_dict, &tag.tags, targets.kind.as_deref());
             }
@@ -851,11 +852,7 @@ impl Reader<'_> {
         // The duration.
         let mut duration_exact = false;
         let mut duration = None;
-        let track_durations: Vec<Option<f64>> = dicts
-            .iter()
-            .take(tracks.len())
-            .map(|d| d.get_any_language("DURATION").and_then(parse_duration))
-            .collect();
+        let track_durations = tag_durations(dicts.get(..tracks.len()).unwrap_or_default());
         if self.options.scan {
             let starts = tracks
                 .iter()
@@ -1166,6 +1163,14 @@ fn block_pts(cluster: u64, relative: i16, track: &TrackInfo) -> Option<i64> {
     let cluster = (cluster as f64 / track.timestamp_scale) as u64;
     let pts = i128::from(cluster) + i128::from(relative) - i128::from(track.codec_delay);
     i64::try_from(pts).ok()
+}
+
+/// The `DURATION` tag of each track dict in seconds, when it is valid.
+fn tag_durations(dicts: &[Dict]) -> Vec<Option<f64>> {
+    dicts
+        .iter()
+        .map(|d| d.get_any_language("DURATION").and_then(parse_duration))
+        .collect()
 }
 
 /// The duration of a block in `TimestampScale` units: `BlockDuration`,

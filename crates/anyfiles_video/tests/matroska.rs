@@ -685,6 +685,75 @@ fn finds_the_last_cluster() {
 }
 
 #[test]
+fn reads_to_the_end_for_duration_tags_that_give_no_duration() {
+    fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let size = u16::try_from(body.len()).unwrap();
+        assert!(size < 0x3FFF);
+        let mut out = id.to_vec();
+        out.extend((0x4000 | size).to_be_bytes());
+        out.extend(body);
+        out
+    }
+    fn track(uid: u8, codec: &[u8]) -> Vec<u8> {
+        let mut track = element(&[0xD7], &[uid]);
+        track.extend(element(&[0x73, 0xC5], &[uid]));
+        track.extend(element(&[0x83], &[0x11]));
+        track.extend(element(&[0x86], codec));
+        element(&[0xAE], &track)
+    }
+    // A DURATION tag of the track `uid`, and no Info Duration.
+    fn file(uid: u8, duration: &[u8]) -> Vec<u8> {
+        let mut segment = element(
+            &[0x15, 0x49, 0xA9, 0x66],
+            &element(&[0x2A, 0xD7, 0xB1], &[0x0F, 0x42, 0x40]),
+        );
+        // FFmpeg makes no stream of the track 2: its CodecID does not fit
+        // its type.
+        let mut tracks = track(1, b"S_TEXT/UTF8");
+        tracks.extend(track(2, b"V_UNKNOWN"));
+        segment.extend(element(&[0x16, 0x54, 0xAE, 0x6B], &tracks));
+        let mut simple = element(&[0x45, 0xA3], b"DURATION");
+        simple.extend(element(&[0x44, 0x87], duration));
+        let mut tag = element(&[0x63, 0xC0], &element(&[0x63, 0xC5], &[uid]));
+        tag.extend(element(&[0x67, 0xC8], &simple));
+        segment.extend(element(
+            &[0x12, 0x54, 0xC3, 0x67],
+            &element(&[0x73, 0x73], &tag),
+        ));
+        // Clusters at 0, 1, and 2 s with a block of 500 ms each.
+        for second in 0..3u32 {
+            let mut cluster = element(&[0xE7], &(second * 1000).to_be_bytes());
+            let mut group = element(&[0xA1], &[0x81, 0, 0, 0, b'x']);
+            group.extend(element(&[0x9B], &[0x01, 0xF4]));
+            cluster.extend(element(&[0xA0], &group));
+            segment.extend(element(&[0x1F, 0x43, 0xB6, 0x75], &cluster));
+        }
+        let mut file = element(
+            &[0x1A, 0x45, 0xDF, 0xA3],
+            &element(&[0x42, 0x82], b"matroska"),
+        );
+        file.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+        file
+    }
+
+    let options = ReadVideoInfoOptions::default();
+    // A value that is not a duration, and a tag of a track without a
+    // stream.
+    for file in [file(1, b"garbage"), file(2, b"00:00:09.000000000")] {
+        let info = read_video_info(&file, &options).unwrap().unwrap();
+        // The last Cluster at 2 s plus the block duration.
+        assert_eq!(info.duration, Some(2.5));
+        for block_size in [4096, 1 << 18] {
+            let mut forward = ForwardSource::new(file.as_slice()).with_block_size(block_size);
+            let from_forward = read_video_info_source(&mut forward, &options)
+                .unwrap()
+                .unwrap();
+            assert_eq!(from_forward.duration, info.duration, "forward {block_size}");
+        }
+    }
+}
+
+#[test]
 fn reports_errors_and_limits() {
     let options = ReadVideoInfoOptions {
         max_header_bytes: 64,
