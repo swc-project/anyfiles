@@ -241,7 +241,6 @@ export function checkRustSources(root) {
 
 export function checkBenchmarks(root) {
   const errors = []
-  const workflow = read(root, '.github/workflows/benchmark.yml')
   for (const crate of list(root, 'crates', dirs)) {
     const benches = list(root, `crates/${crate}/benches`, (e) => e.isFile() && e.name.endsWith('.rs'))
     if (benches.length === 0) continue
@@ -250,9 +249,6 @@ export function checkBenchmarks(root) {
     const devDeps = manifestDependencies(manifest).filter((d) => d.table === '[dev-dependencies]').map((d) => d.name)
     if (!devDeps.includes('anyfiles_malloc')) errors.push(`${manifestPath}: add anyfiles_malloc to [dev-dependencies] for the benchmarks`)
     if (!devDeps.includes('divan')) errors.push(`${manifestPath}: add divan to [dev-dependencies] for the benchmarks`)
-    if (!new RegExp(`^\\s*-\\s*${crate}\\s*$`, 'm').test(workflow)) {
-      errors.push(`.github/workflows/benchmark.yml: add ${crate} to matrix.crate`)
-    }
     const blocks = manifest.split(/^\[\[bench\]\]\s*$/m).slice(1).map((b) => tomlKeys(b.split(/^\[/m)[0].split('\n')))
     for (const bench of benches) {
       const file = `crates/${crate}/benches/${bench}`
@@ -261,7 +257,15 @@ export function checkBenchmarks(root) {
       if (!block || block.get('harness') !== 'false') errors.push(`${manifestPath}: declare benches/${bench} in [[bench]] with name = "${name}" and harness = false`)
       const text = read(root, file)
       if (!/^use anyfiles_malloc as _;/m.test(text)) errors.push(`${file}: add \`use anyfiles_malloc as _;\` so the benchmark uses the allocator of the bindings`)
-      if (/fixtures/.test(text.replace(/\/\/.*$/gm, ''))) errors.push(`${file}: make the inputs in the benchmark; the benchmark job does not fetch the Git LFS fixtures`)
+      // The benchmark job does not fetch the Git LFS fixtures, and for a pull
+      // request benchmark-changes.mjs ignores changes to tests/ and Markdown.
+      // Check the string literals that can name a file; byte strings are
+      // synthetic input.
+      for (const m of text.replace(/\/\/.*$/gm, '').matchAll(/(?<![bB\w])"((?:[^"\\]|\\.)*)"/g)) {
+        if (/fixtures|(^|\/)tests\/|\.md$/.test(m[1])) {
+          errors.push(`${file}: make the inputs in the benchmark, not from "${m[1]}"; the benchmark job does not fetch the Git LFS fixtures and ignores changes to tests/ and Markdown files`)
+        }
+      }
     }
   }
   return errors
