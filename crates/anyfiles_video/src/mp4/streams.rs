@@ -313,9 +313,12 @@ pub(super) fn build_track(cx: &Context<'_>, index: usize) -> Built {
     {
         duration = Some(end);
     }
+    // The last `sidx` of the track that was read: `mov_read_sidx` sets the
+    // duration again for each one, and the walk stops after a `sidx` that
+    // covers the file.
     if let Some(sidx) = track
         .id
-        .and_then(|id| cx.sidx.iter().find(|s| s.track_id == id))
+        .and_then(|id| cx.sidx.iter().rfind(|s| s.track_id == id))
         && let Some(end) = rescale(
             sidx.end_time,
             i64::from(timescale),
