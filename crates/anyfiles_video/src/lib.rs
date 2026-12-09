@@ -20,6 +20,7 @@ mod error;
 mod info;
 mod input;
 mod lang;
+mod mp4;
 mod source;
 mod tags;
 mod timing;
@@ -70,8 +71,10 @@ pub const fn format_support(format: VideoFormat) -> FormatSupport {
 ///
 /// The demuxers of the next changes add their formats.
 const fn readable(format: VideoFormat) -> bool {
-    let _ = format;
-    false
+    matches!(
+        format,
+        VideoFormat::Mp4 | VideoFormat::Mov | VideoFormat::ThreeGp
+    )
 }
 
 /// Reads the info of the video file in `data`.
@@ -137,15 +140,20 @@ fn read(input: &mut Input<'_>, options: &ReadVideoInfoOptions) -> input::Result<
 
 /// Calls the demuxer of `format`.
 fn demux(
-    _input: &mut Input<'_>,
+    input: &mut Input<'_>,
     format: VideoFormat,
-    _options: &ReadVideoInfoOptions,
+    options: &ReadVideoInfoOptions,
 ) -> input::Result<demux::Demuxed> {
-    Err(VideoError::UnsupportedFormat {
-        format: Some(format),
-        detected: None,
+    match format {
+        VideoFormat::Mp4 | VideoFormat::Mov | VideoFormat::ThreeGp => {
+            mp4::demux(input, format, options)
+        }
+        _ => Err(VideoError::UnsupportedFormat {
+            format: Some(format),
+            detected: None,
+        }
+        .into()),
     }
-    .into())
 }
 
 /// Identifies the container of a file from its leading bytes. An ISO BMFF
