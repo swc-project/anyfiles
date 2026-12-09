@@ -7,6 +7,11 @@ name: Benchmark
 #
 # The action authenticates with the OpenID Connect token of the job, so the
 # repository needs no CodSpeed token secret.
+#
+# For a pull request, the `changes` job selects only the crates whose
+# benchmarks the change can affect: the changed crates and the crates that
+# depend on them. A push to `main` and a manual run benchmark every crate, so
+# that CodSpeed has a full baseline. See .github/scripts/benchmark-changes.mjs.
 
 on:
   push:
@@ -14,6 +19,8 @@ on:
   pull_request:
     paths:
       - .cargo/**
+      - .github/actions/install-cargo-mono/action.yml
+      - .github/scripts/benchmark-changes.mjs
       - .github/workflows/benchmark.yml
       - Cargo.lock
       - Cargo.toml
@@ -36,17 +43,42 @@ defaults:
     shell: bash
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      crates: ${{ steps.select.outputs.crates }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+      - uses: ./.github/actions/install-cargo-mono
+      # cargo-mono runs `cargo metadata`, which works with the stable
+      # toolchain of the runner. This skips the install of the nightly
+      # toolchain in rust-toolchain.toml.
+      - id: select
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          ALL: ${{ github.event_name != 'pull_request' }}
+        run: |
+          if [ "$ALL" = true ]; then
+            node .github/scripts/benchmark-changes.mjs --all
+          else
+            node .github/scripts/benchmark-changes.mjs --base HEAD^1
+          fi
+
   codspeed:
     name: CodSpeed (${{ matrix.crate }})
+    needs: changes
+    if: needs.changes.outputs.crates != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        crate:
-          - anyfiles
-          - anyfiles_image
-          - anyfiles_audio
-          - anyfiles_pdf
+        crate: ${{ fromJSON(needs.changes.outputs.crates) }}
     permissions:
       contents: read
       id-token: write
