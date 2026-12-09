@@ -74,6 +74,13 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
         (b"docProps/app.xml", b"<Properties/>"),
         (b"xl/workbook.xml", b"<workbook/>"),
     ]);
+    let custom_properties = b"<property name=\"Report\">Quarterly report</property>".repeat(512);
+    let xlsx_long_prefix = zip_archive(&[
+        (b"[Content_Types].xml", b"<Types/>"),
+        (b"_rels/.rels", b"<Relationships/>"),
+        (b"docProps/custom.xml", &custom_properties),
+        (b"xl/workbook.xml", b"<workbook/>"),
+    ]);
     let odt = zip_archive(&[
         (b"mimetype", b"application/vnd.oasis.opendocument.text"),
         (b"content.xml", b"<office:document-content/>"),
@@ -106,6 +113,9 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
     opus.push(19);
     opus.extend_from_slice(b"OpusHead\x01\x02\0\0\x80\xbb\0\0\0\0\0");
     let opus = padded(&opus);
+    let mut eot = vec![0; 4096];
+    eot[8..12].copy_from_slice(&0x0002_0001u32.to_le_bytes());
+    eot[34..36].copy_from_slice(b"LP");
     let text = b"Plain text that matches no format. ".repeat(128);
     let samples = vec![
         sample(
@@ -161,6 +171,12 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
             Some(Format::Font(FontFormat::Woff2)),
         ),
         sample(
+            "ttf",
+            padded(b"\0\x01\0\0\0\x0f\0\x80"),
+            Some(Format::Font(FontFormat::Ttf)),
+        ),
+        sample("eot", eot, Some(Format::Font(FontFormat::Eot))),
+        sample(
             "gzip",
             padded(b"\x1f\x8b\x08\0\0\0\0\0\0\x03"),
             Some(Format::Archive(ArchiveFormat::Gzip)),
@@ -175,6 +191,11 @@ static SAMPLES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
         sample("pdf_offset", pdf_offset, Some(Format::Pdf(PdfFormat::Pdf))),
         sample("docx", docx, Some(Format::Office(OfficeFormat::Docx))),
         sample("xlsx", xlsx, Some(Format::Office(OfficeFormat::Xlsx))),
+        sample(
+            "xlsx_long_prefix",
+            xlsx_long_prefix,
+            Some(Format::Office(OfficeFormat::Xlsx)),
+        ),
         sample("odt", odt, Some(Format::Office(OfficeFormat::Odt))),
         // Every family runs all of its checks before `detect` gives up.
         sample("unknown", text, None),
@@ -230,6 +251,12 @@ fn detect_video_family(sample: &Sample) -> Option<Format> {
     Family::Video.detect(black_box(&sample.data))
 }
 
+/// Detects the format with the font family only.
+#[divan::bench(args = find_samples(&["ttf", "woff2", "eot", "unknown"]))]
+fn detect_font_family(sample: &Sample) -> Option<Format> {
+    Family::Font.detect(black_box(&sample.data))
+}
+
 /// Detects the format with the archive family only.
 #[divan::bench(args = find_samples(&["gzip", "zip", "tar", "docx", "unknown"]))]
 fn detect_archive_family(sample: &Sample) -> Option<Format> {
@@ -237,7 +264,7 @@ fn detect_archive_family(sample: &Sample) -> Option<Format> {
 }
 
 /// Detects the format with the office family only.
-#[divan::bench(args = find_samples(&["docx", "xlsx", "odt", "unknown"]))]
+#[divan::bench(args = find_samples(&["docx", "xlsx", "xlsx_long_prefix", "odt", "unknown"]))]
 fn detect_office_family(sample: &Sample) -> Option<Format> {
     Family::Office.detect(black_box(&sample.data))
 }
@@ -249,8 +276,14 @@ fn detect_pdf_version(sample: &Sample) -> Option<anyfiles::PdfVersion> {
 }
 
 /// Detects the format through the streaming `ByteSource` prefix reader.
-#[divan::bench(args = find_samples(&["png", "mp3", "mp4", "pdf", "docx", "unknown"]))]
-fn detect_source(sample: &Sample) -> Option<Format> {
-    let mut slice = black_box(sample.data.as_slice());
-    anyfiles::detect_source(&mut slice).unwrap()
+#[divan::bench(args = find_samples(&[
+    "png", "mp3", "mp4", "woff2", "pdf", "zip", "docx", "xlsx_long_prefix", "unknown",
+]))]
+fn detect_source(bencher: divan::Bencher, sample: &Sample) {
+    let data = sample.data.as_slice();
+    assert_eq!(
+        anyfiles::detect_source(&mut &*data).unwrap(),
+        sample.expected
+    );
+    bencher.bench(|| anyfiles::detect_source(&mut black_box(data)).unwrap());
 }

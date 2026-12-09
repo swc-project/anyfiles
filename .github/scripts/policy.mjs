@@ -547,9 +547,27 @@ export function componentsOfFile(file, families) {
   return null
 }
 
+// Compare the parts of a crate manifest that can affect a release. Keep the
+// full text when a multiline string could contain something that looks like
+// a table header.
+function releaseManifest(text) {
+  if (/"""|'''/.test(text)) return text
+  let releaseTable = true
+  const lines = []
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*\[/.test(line)) {
+      releaseTable = !/^\s*(?:\[dev-dependencies\]|\[\[bench\]\])\s*(?:#.*)?$/.test(line)
+    }
+    if (releaseTable && line.trim()) lines.push(line)
+  }
+  return lines.join('\n')
+}
+
 export function checkChange(root, base) {
   const errors = []
-  const diff = execFileSync('git', ['diff', '--name-status', '--find-renames', `${base}...HEAD`], { cwd: root, encoding: 'utf8' })
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
+  const mergeBase = git('merge-base', base, 'HEAD').trim()
+  const diff = git('diff', '--name-status', '--find-renames', `${mergeBase}..HEAD`)
     .split('\n')
     .filter(Boolean)
     .map((line) => line.split('\t'))
@@ -564,6 +582,10 @@ export function checkChange(root, base) {
       for (const m of front.matchAll(/^([a-z][a-z0-9-]*):/gm)) covered.add(m[1])
     }
     for (const path of paths) {
+      if (status === 'M' && /^crates\/[^/]+\/Cargo\.toml$/.test(path)) {
+        const manifestAt = (ref) => git('show', `${ref}:${path}`)
+        if (releaseManifest(manifestAt(mergeBase)) === releaseManifest(manifestAt('HEAD'))) continue
+      }
       for (const component of componentsOfFile(path, families) ?? []) {
         if (!required.has(component)) required.set(component, path)
       }

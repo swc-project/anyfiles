@@ -255,11 +255,13 @@ builds wheels.
 
 ### Benchmarks
 
-The Rust crates `anyfiles`, `anyfiles_image`, and `anyfiles_audio` have
-benchmarks in their `benches` directory. They use
+The Rust crates `anyfiles`, `anyfiles_archive`, `anyfiles_audio`,
+`anyfiles_font`, `anyfiles_image`, and `anyfiles_pdf` have benchmarks in
+their `benches` directories. They use
 [Divan](https://github.com/nvzqz/divan) through the CodSpeed compatibility
-layer `codspeed-divan-compat`. The inputs are synthetic files that the
-benchmarks make at startup, so they do not need the Git LFS samples.
+layer `codspeed-divan-compat`. The benchmarks prepare inputs at startup.
+The font benchmarks repackage sample fonts from a Cargo dependency. The
+benchmarks run without the Git LFS samples.
 
 ```sh
 cargo bench -p anyfiles_image                        # all benchmarks of one crate
