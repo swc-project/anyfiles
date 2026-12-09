@@ -251,6 +251,49 @@ fn scans_forward_streams_after_a_long_first_packet_walk() {
     // An MJPEG stream whose frames give no parameters, so that the
     // first-packet walk reads up to `probe_size`, and a PCM stream whose
     // chunks start after 4.5 MB.
+    let mut movi = Vec::new();
+    for n in 0..160 {
+        chunk(&mut movi, b"00dc", &[0; 30000]);
+        if n >= 150 {
+            chunk(&mut movi, b"01wb", &[0x80; 800]);
+        }
+    }
+    let data = mjpeg_and_pcm(&movi);
+
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let values = |info: &VideoInfo| {
+        let streams: Vec<_> = info
+            .streams
+            .iter()
+            .map(|s| (s.frame_count, s.size))
+            .collect();
+        (info.duration, info.duration_exact, streams)
+    };
+    let info = read_video_info(&data, &options).unwrap().unwrap();
+    // ffprobe -count_packets and the sums of -show_packets sizes.
+    assert_eq!(
+        values(&info),
+        (
+            Some(6.4),
+            true,
+            vec![(Some(160), Some(4_800_000)), (Some(10), Some(8000))]
+        )
+    );
+    for block_size in [4096, 1 << 18] {
+        let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+        let from_forward = read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(values(&from_forward), values(&info), "forward {block_size}");
+    }
+}
+
+/// An AVI file with an MJPEG stream and a PCM stream (8000 Hz, mono, 8
+/// bits), whose `movi` list has the chunks `movi`.
+fn mjpeg_and_pcm(movi: &[u8]) -> Vec<u8> {
     let mut avih = vec![0u8; 56];
     avih[..4].copy_from_slice(&40000u32.to_le_bytes());
     avih[16..20].copy_from_slice(&160u32.to_le_bytes());
@@ -286,19 +329,21 @@ fn scans_forward_streams_after_a_long_first_packet_walk() {
     chunk(&mut hdrl, b"avih", &avih);
     list(&mut hdrl, b"LIST", b"strl", &video);
     list(&mut hdrl, b"LIST", b"strl", &audio);
-    let mut movi = Vec::new();
-    for n in 0..160 {
-        chunk(&mut movi, b"00dc", &[0; 30000]);
-        if n >= 150 {
-            chunk(&mut movi, b"01wb", &[0x80; 800]);
-        }
-    }
     let mut body = Vec::new();
     list(&mut body, b"LIST", b"hdrl", &hdrl);
-    list(&mut body, b"LIST", b"movi", &movi);
+    list(&mut body, b"LIST", b"movi", movi);
     let mut data = Vec::new();
     list(&mut data, b"RIFF", b"AVI ", &body);
+    data
+}
 
+/// The packet count and the size of each stream, the duration, and
+/// `truncated`.
+type ScanValues = (Vec<(Option<u64>, Option<u64>)>, Option<f64>, bool);
+
+/// The `scan` values of `data` from bytes and from forward-only streams,
+/// which must be the same.
+fn scan_everywhere(data: &[u8]) -> ScanValues {
     let options = ReadVideoInfoOptions {
         scan: true,
         ..ReadVideoInfoOptions::default()
@@ -309,25 +354,34 @@ fn scans_forward_streams_after_a_long_first_packet_walk() {
             .iter()
             .map(|s| (s.frame_count, s.size))
             .collect();
-        (info.duration, info.duration_exact, streams)
+        (streams, info.duration, info.truncated)
     };
-    let info = read_video_info(&data, &options).unwrap().unwrap();
-    // ffprobe -count_packets and the sums of -show_packets sizes.
-    assert_eq!(
-        values(&info),
-        (
-            Some(6.4),
-            true,
-            vec![(Some(160), Some(4_800_000)), (Some(10), Some(8000))]
-        )
-    );
+    let info = values(&read_video_info(data, &options).unwrap().unwrap());
     for block_size in [4096, 1 << 18] {
-        let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+        let mut forward = ForwardSource::new(data).with_block_size(block_size);
         let from_forward = read_video_info_source(&mut forward, &options)
             .unwrap()
             .unwrap();
-        assert_eq!(values(&from_forward), values(&info), "forward {block_size}");
+        assert_eq!(values(&from_forward), info, "forward {block_size}");
     }
+    info
+}
+
+#[test]
+fn scans_a_forward_chunk_that_the_input_cuts() {
+    // The last PCM chunk declares 30000 bytes, and the file ends after
+    // 10000 of them.
+    let mut movi = Vec::new();
+    for _ in 0..5 {
+        chunk(&mut movi, b"00dc", &[0; 1000]);
+    }
+    chunk(&mut movi, b"01wb", &[0x80; 30000]);
+    let mut data = mjpeg_and_pcm(&movi);
+    data.truncate(data.len() - 20000);
+    let (streams, _, truncated) = scan_everywhere(&data);
+    // ffprobe -count_packets and the sums of -show_packets sizes.
+    assert_eq!(streams, [(Some(5), Some(5000)), (Some(1), Some(10000))]);
+    assert!(truncated);
 }
 
 /// Writes a RIFF chunk.

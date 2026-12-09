@@ -1433,6 +1433,7 @@ struct ChunkWalk {
 }
 
 /// A chunk of a stream that the walk found.
+#[derive(Clone, Copy)]
 struct StreamChunk {
     stream: usize,
     pos: u64,
@@ -1712,6 +1713,10 @@ struct ScanCounter {
     result: Scanned,
     /// The DTS after the last chunk of each stream.
     offsets: Vec<i64>,
+    /// The last chunk, which is counted with the next one or at the end:
+    /// a forward-only input may learn its size only when a read reaches
+    /// the end inside this chunk.
+    pending: Option<StreamChunk>,
 }
 
 impl ScanCounter {
@@ -1722,11 +1727,19 @@ impl ScanCounter {
                 truncated: false,
             },
             offsets: header.streams.iter().map(|s| s.first_offset).collect(),
+            pending: None,
         }
     }
 
-    /// Counts a chunk.
+    /// Adds a chunk, and counts the chunk before it.
     fn add(&mut self, input: &Input<'_>, header: &Header, chunk: &StreamChunk) {
+        if let Some(last) = self.pending.replace(*chunk) {
+            self.count(input, header, &last);
+        }
+    }
+
+    /// Counts a chunk, up to the end of the input when it is known.
+    fn count(&mut self, input: &Input<'_>, header: &Header, chunk: &StreamChunk) {
         let (Some(avi), Some(scanned), Some(offset)) = (
             header.streams.get(chunk.stream),
             self.result.streams.get_mut(chunk.stream),
@@ -1750,8 +1763,12 @@ impl ScanCounter {
         scanned.bytes += size;
     }
 
-    /// Returns the result with the duration of each stream.
-    fn finish(mut self, header: &Header) -> Scanned {
+    /// Counts the last chunk and returns the result with the duration of
+    /// each stream.
+    fn finish(mut self, input: &Input<'_>, header: &Header) -> Scanned {
+        if let Some(last) = self.pending.take() {
+            self.count(input, header, &last);
+        }
         for ((scanned, avi), offset) in self
             .result
             .streams
@@ -1790,7 +1807,7 @@ fn scan(
     while let Some(chunk) = walk.next(input, &mut counter.result.truncated)? {
         counter.add(input, header, &chunk);
     }
-    Ok(counter.finish(header))
+    Ok(counter.finish(input, header))
 }
 
 #[cfg(test)]
