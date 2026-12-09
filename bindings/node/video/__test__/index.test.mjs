@@ -411,6 +411,41 @@ test('an abort stops a pending read of a source', async () => {
   assert.equal(calls, 1)
 })
 
+test('an abort fails a read that the native code sends after the abort', async () => {
+  const data = fixtureData('h264-aac.mp4')
+  const controller = new AbortController()
+  let lateReads = 0
+  let calls = 0
+  const source = {
+    size: data.length,
+    blockSize: 4096,
+    read(offset, length) {
+      calls++
+      if (controller.signal.aborted) {
+        lateReads++
+        // A read that never ends.
+        return new Promise(() => {})
+      }
+      if (calls === 1) {
+        // Abort after the native thread got the first block and sent the
+        // next read, but before that read gets to JavaScript.
+        let next = Promise.resolve()
+        for (let i = 0; i < 10; i++) next = next.then(() => {})
+        next.then(() => {
+          const end = Date.now() + 200
+          while (Date.now() < end) {}
+          controller.abort()
+        })
+        return data.subarray(offset, offset + length)
+      }
+      return new Promise(() => {})
+    },
+  }
+  await assert.rejects(readVideoInfoSource(source, { signal: controller.signal }), { name: 'AbortError' })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(lateReads, 0)
+})
+
 test('an abort stops a pending read of a stream and cancels the stream', async () => {
   let canceled = false
   const stream = new ReadableStream({

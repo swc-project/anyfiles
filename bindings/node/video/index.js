@@ -221,10 +221,17 @@ module.exports.readVideoInfoFileSync = wrap(
 // unchanged.
 function sourceReads(read) {
   const pending = new Set()
+  let aborted = false
   const reads = {
     failed: false,
     error: undefined,
     callback(request, offset, length) {
+      // The native thread can send a read before it sees the interrupt.
+      // Fail it here: a read after the abort could never end.
+      if (aborted) {
+        request.reject()
+        return
+      }
       pending.add(request)
       new Promise((resolve) => resolve(read(offset, length))).then(
         (data) => {
@@ -248,8 +255,10 @@ function sourceReads(read) {
       }
       request.reject()
     },
-    // Fails the pending reads, so that the native thread ends.
+    // Fails the pending reads and the reads that come later, so that the
+    // native thread ends.
     abort() {
+      aborted = true
       for (const request of pending) request.reject()
       pending.clear()
     },
