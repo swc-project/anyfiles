@@ -241,3 +241,23 @@ import anyfiles_video
 anyfiles_video.supported_formats()
 # => ['mp4', 'mov', '3gp', 'webm', 'mkv', 'avi', 'flv', 'ts', 'mpg']
 ```
+
+## Licensing correction for video 0.3.0
+
+The video metadata reader in the Git tag `video@v0.3.0` included code and
+tables from FFmpeg 7.0.2 (LGPL-2.1-or-later). The tagged source listed the
+project's Apache-2.0 license and omitted the FFmpeg notice. The reader provided
+the `readVideoInfo*` functions in Node.js and the `read_video_info*` functions
+in Python. The project removed the reader from `main` in
+[PR #279](https://github.com/swc-project/anyfiles/pull/279).
+
+If you have a copy of 0.3.0 and use it only for format detection, pin version
+0.2.4 in your project.
+
+- For Node.js, run `npm install --save-exact @swc/anyfiles-video@0.2.4`.
+- For Python, specify `anyfiles-video==0.2.4` in your requirements file.
+
+Version 0.2.4 has no metadata reader. On December 9, 2026, npm and PyPI both
+listed 0.2.4 as the latest version and returned HTTP 404 for version 0.3.0.
+The [0.3.0 Git tag](https://github.com/swc-project/anyfiles/tree/video%40v0.3.0)
+remained available on that date.
