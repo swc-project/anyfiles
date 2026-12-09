@@ -29,7 +29,7 @@ mod walk;
 use std::collections::HashMap;
 use std::io;
 
-use self::blocks::{decode_frame, laces};
+use self::blocks::{decode_frame, lace_sizes, laces, max_lace_header};
 use self::ebml::{Header, id, read_header, uint};
 use self::header::{
     ChapterAtom, Info, MAX_ITEMS, Seek, Tag, Track, parse_chapters, parse_cues, parse_ebml_header,
@@ -633,12 +633,12 @@ impl Reader<'_> {
                 track.block_durations.push(duration);
             }
         }
-        if options.scan {
-            track.packets += lace_count;
-            let mut bytes = block.data_size;
-            if lacing != 0 {
-                bytes = bytes.saturating_sub(1);
-            }
+        // FFmpeg makes a packet of each frame, without the lacing header,
+        // and drops a block whose lacing is not valid.
+        if options.scan
+            && let Some((frames, bytes)) = block_frames(input, block)?
+        {
+            track.packets += frames;
             track.bytes += bytes;
             if let Some(pts) = pts {
                 if is_video {
@@ -1166,6 +1166,24 @@ fn block_pts(cluster: u64, relative: i16, track: &TrackInfo) -> Option<i64> {
     let cluster = (cluster as f64 / track.timestamp_scale) as u64;
     let pts = i128::from(cluster) + i128::from(relative) - i128::from(track.codec_delay);
     i64::try_from(pts).ok()
+}
+
+/// The number of frames of `block` and the sum of their sizes, without the
+/// lacing header, or `None` when its lacing is not valid.
+fn block_frames(input: &mut Input<'_>, block: &Block) -> input::Result<Option<(u64, u64)>> {
+    let lacing = block.header.lacing();
+    let Ok(len) = usize::try_from(block.data_size) else {
+        return Ok(None);
+    };
+    let sizes = match &block.payload {
+        Some(payload) => lace_sizes(payload, len, lacing),
+        None if lacing == 0 => lace_sizes(&[], len, lacing),
+        None => {
+            let head = usize::try_from(max_lace_header(block.data_size)).unwrap_or(len);
+            lace_sizes(input.peek(block.data_offset, head)?, len, lacing)
+        }
+    };
+    Ok(sizes.map(|(_, sizes)| (sizes.len() as u64, sizes.iter().map(|&s| s as u64).sum())))
 }
 
 /// The duration of a block in `TimestampScale` units: `BlockDuration`,
