@@ -3,7 +3,7 @@
 use crate::PictureMode;
 use crate::input::Reader;
 use crate::tags::{ParsedBlock, Picture, PictureType, TagBlockKind, TagKey, push, push_pair};
-use crate::text::utf8;
+use crate::text::{trim_end, utf8};
 
 /// The size of the header and of the footer of an APE tag.
 pub(crate) const FOOTER_LEN: u64 = 32;
@@ -63,7 +63,7 @@ pub(crate) fn parse(footer: &Footer, items: &[u8], pictures: PictureMode) -> Par
         let (key, flags, value) = item;
         match (flags >> 1) & 0b11 {
             0 => {
-                let values: Vec<String> = value.split(|&b| b == 0).map(utf8).collect();
+                let values = text_values(value);
                 map(&mut parsed, &key, &values);
                 parsed.push_entry(&key, values);
             }
@@ -92,6 +92,18 @@ pub(crate) fn parse(footer: &Footer, items: &[u8], pictures: PictureMode) -> Par
         }
     }
     parsed
+}
+
+/// Decodes the values that can appear in the normalized or native tags.
+fn text_values(value: &[u8]) -> Vec<String> {
+    value
+        .split(|&byte| byte == 0)
+        .filter_map(|bytes| {
+            let text = String::from_utf8_lossy(bytes);
+            let text = trim_end(&text);
+            (!text.is_empty()).then(|| text.to_owned())
+        })
+        .collect()
 }
 
 /// Reads one item: the key, the flags, and the value.
@@ -177,6 +189,17 @@ pub(crate) mod tests {
         out.extend(body);
         out.extend(block(0x8000_0000));
         out
+    }
+
+    #[test]
+    fn does_not_collect_empty_text_values() {
+        let mut value = vec![0; 256];
+        value.extend_from_slice(" \t\0　\0".as_bytes());
+        let empty = text_values(&value);
+        assert!(empty.is_empty());
+        assert_eq!(empty.capacity(), 0);
+        value.extend_from_slice(b"A  \0\0B\0");
+        assert_eq!(text_values(&value), ["A", "B"]);
     }
 
     #[test]
