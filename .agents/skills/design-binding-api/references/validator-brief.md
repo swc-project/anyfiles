@@ -42,6 +42,9 @@ evidence.
   `<package>` to read its types or source, install it in a new directory in
   the working directory, with `npm install --ignore-scripts` or
   `pip download --only-binary=:all:`.
+- Before you inspect an implementation, check the license of the original
+  component at the version and paths you would read. A wrapper can bundle
+  code under a separate license.
 - Do not read the source code of a project under a copyleft license (GPL,
   LGPL, AGPL, or MPL), for example FFmpeg. To get expected values, run the
   program and read its output and its documentation. Report a behavior as

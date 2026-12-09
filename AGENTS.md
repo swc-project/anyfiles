@@ -26,15 +26,22 @@ test, not to this file.
 anyfiles is licensed under Apache-2.0, and its packages ship compiled
 binaries. Code that you port into it must allow that.
 
+- Before you read an implementation for a port, trace the files you need
+  to their original upstream project. A wrapper can bundle or translate a
+  component with a different license. For each component you plan to port,
+  check the license files, notices, and file headers that apply to those
+  paths at the exact upstream release or commit.
 - Do not read, port, or copy code, tables, or strings from a project under a
   copyleft license (GPL, LGPL, AGPL, or MPL), for example FFmpeg,
   libimagequant, mutagen, MuPDF, or Poppler. To give the same results as
   such a project, implement from public specifications, and compare with the
   output of the program, not with its source.
-- You can port code from a project under a permissive license, for example
-  MIT, BSD, or Apache-2.0. Name the project, the ported parts, and the
-  license text in the `THIRD_PARTY_NOTICES.md` of the family crate, and ship
-  the file in the Node.js and Python packages, as the image family does.
+- For a permissive port (for example MIT, BSD, or Apache-2.0), record the
+  upstream URL, release or commit, and ported file paths in the family
+  crate's `THIRD_PARTY_NOTICES.md`. Preserve the applicable license text,
+  copyright notices, and required attributions from the original component
+  and any wrapper code you port. Ship the same file in the family's
+  Node.js and Python packages.
 - If you are not sure about the license of a source, stop and ask the
   human.
 
