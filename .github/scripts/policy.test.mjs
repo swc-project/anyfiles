@@ -108,11 +108,15 @@ describe('violations', () => {
 })
 
 describe('the change check', () => {
+  const manifest = '[package]\nname = "anyfiles_x"\nversion = "0.1.0"\n\n[lints]\nworkspace = true\n'
+  const bench = '[dev-dependencies]\ndivan = { workspace = true }\n\n[[bench]]\nname = "x"\nharness = false\n'
+
   // A small Git repository with one family, `x`.
   function repo() {
     const dir = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), 'policy-git-'))
     const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
     for (const d of ['bindings/node/x', 'bindings/python/x', 'crates/anyfiles_x/src', '.github/scripts', '.changeset']) mkdirSync(join(dir, d), { recursive: true })
+    writeFileSync(join(dir, 'crates/anyfiles_x/Cargo.toml'), manifest)
     writeFileSync(join(dir, 'crates/anyfiles_x/src/lib.rs'), '//! x\n')
     writeFileSync(join(dir, '.github/scripts/policy.mjs'), 'export const A = 1\n')
     git('init', '-q', '-b', 'main')
@@ -134,6 +138,25 @@ describe('the change check', () => {
     assert.ok(checkChange(dir, base).some((e) => /lists `x`/.test(e)))
     commit({ '.changeset/x.md': '---\nx: patch\n---\n\nFix.\n' })
     assert.deepEqual(checkChange(dir, base), [])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('allows benchmark-only manifest edits alongside the policy fix', () => {
+    const { dir, base, commit } = repo()
+    commit({
+      'crates/anyfiles_x/Cargo.toml': manifest.replace('[lints]', `${bench}\n[lints]`),
+      '.github/scripts/policy.mjs': 'export const A = 2\n',
+    })
+    assert.deepEqual(checkChange(dir, base), [])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('requires a changeset for a runtime dependency added alongside a benchmark', () => {
+    const { dir, base, commit } = repo()
+    commit({
+      'crates/anyfiles_x/Cargo.toml': `${manifest}\n${bench}\n[dependencies]\nanyfiles = { workspace = true }\n`,
+    })
+    assert.ok(checkChange(dir, base).some((e) => /lists `x`/.test(e)))
     rmSync(dir, { recursive: true, force: true })
   })
 
