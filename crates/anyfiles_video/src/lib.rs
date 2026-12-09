@@ -22,6 +22,7 @@ mod input;
 mod lang;
 mod matroska;
 mod mp4;
+mod riff_tags;
 mod source;
 mod tags;
 mod timing;
