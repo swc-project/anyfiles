@@ -203,6 +203,10 @@ test('the file functions report errors of the file system', async () => {
   const missing = fileURLToPath(new URL('fixtures/missing.mp4', import.meta.url))
   await assert.rejects(readVideoInfoFile(missing), { code: 'ENOENT', path: missing })
   assert.throws(() => readVideoInfoFileSync(missing), { code: 'ENOENT', path: missing })
+})
+
+// Windows does not open a directory as a file: it reports EACCES.
+test('the file functions report a directory', { skip: process.platform === 'win32' }, async () => {
   await assert.rejects(readVideoInfoFile(tmpdir()), { code: 'EISDIR' })
   assert.throws(() => readVideoInfoFileSync(tmpdir()), { code: 'EISDIR' })
 })
