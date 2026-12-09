@@ -127,7 +127,10 @@ fact, write "unknown".
   `image`, `resvg`, `symphonia`, `lopdf`, or `calamine`. Check that each
   crate is maintained and has a compatible license (anyfiles uses
   Apache-2.0). Note any part that needs C code or a system library. Such a
-  part removes the install benefit.
+  part removes the install benefit. When the candidate must give the same
+  results as a program under a copyleft license (GPL, LGPL, AGPL, or MPL),
+  for example ffprobe of FFmpeg, note that the implementation must come
+  from public specifications and the program's output, not from its source.
 - **API surface**: the functions that a migration needs. Note the behavior
   that is hard to match exactly, for example output that must be equal byte
   for byte.
