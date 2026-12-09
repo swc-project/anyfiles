@@ -64,8 +64,14 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         let body = pos + 8;
         match &id {
             b"COMM" => common = parse_common(&cx.input.read(body, size.min(64))?, aifc),
-            // The offset and the block size come before the sound data.
-            b"SSND" => sound_len = Some(size.min(len - body.min(len)).saturating_sub(8)),
+            b"SSND" => {
+                let available = size.min(len - body.min(len));
+                let offset = match cx.input.peek(body, available.min(8) as usize)? {
+                    &[a, b, c, d, ..] => u64::from(u32::from_be_bytes([a, b, c, d])),
+                    _ => 0,
+                };
+                sound_len = Some(available.saturating_sub(8 + offset));
+            }
             b"NAME" | b"AUTH" | b"(c) " | b"ANNO" if cx.tags() => {
                 let key = String::from_utf8_lossy(&id).into_owned();
                 text_len = text_len.saturating_add(size);
@@ -272,6 +278,32 @@ mod tests {
             };
             let result = read_info(&data, &options);
             assert_eq!(result.is_ok(), ok, "{max_tag_bytes}");
+        }
+    }
+
+    #[test]
+    fn excludes_sound_alignment_from_aifc_bitrate() {
+        let mut comm = 1u16.to_be_bytes().to_vec();
+        comm.extend(1u32.to_be_bytes());
+        comm.extend(16u16.to_be_bytes());
+        comm.extend(RATE_44100);
+        comm.extend(b"ima4\x0cIMA ADPCM 4:1\0");
+        for offset in [0u32, 128] {
+            let mut ssnd = offset.to_be_bytes().to_vec();
+            ssnd.extend(0u32.to_be_bytes());
+            ssnd.resize(8 + offset as usize + 34, 0);
+            let data = file(
+                b"AIFC",
+                &comm,
+                &[
+                    chunk(b"FVER", &0xa280_5140u32.to_be_bytes()),
+                    chunk(b"SSND", &ssnd),
+                ],
+            );
+            let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+            assert_eq!(info.sample_frames, Some(64));
+            assert_eq!(info.duration, Some(64.0 / 44_100.0));
+            assert_eq!(info.bitrate, Some(187_425));
         }
     }
 
