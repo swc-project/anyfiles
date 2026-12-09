@@ -624,3 +624,11 @@ have been licensed under extremely permissive terms.
 
 Copyright notices are retained in src/* files where relevant.
 ```
+
+## Independent JPEG Group
+
+The `jpeg-encoder` 0.7.1 dependency uses code from the Independent JPEG Group
+in its forward discrete cosine transform, including the AVX2 implementation.
+The IJG license terms for those portions are in the dependency’s `LICENSE-IJG` file.
+
+This software is based in part on the work of the Independent JPEG Group.

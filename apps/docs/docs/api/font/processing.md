@@ -24,6 +24,42 @@ Each Node.js operation returns a promise. Append `Sync` to run it on the
 calling thread. Python runs the native font operation with the GIL released.
 Conversion and subsetting return a Node.js `Buffer` or Python `bytes`.
 
+### Check embedding permissions
+
+Before you subset a font or serve it with CSS `@font-face`, check the license
+that came with the input font. The Apache-2.0 license covers anyfiles. Each
+input font has its own license, which determines whether you may modify it
+and distribute it as a web font.
+
+Read the `fsType` field of the input face's OpenType `OS/2` table. In a
+collection, select the same face you intend to embed. These examples read
+the default face (index 0).
+
+| API | Read the raw flags | Result if the table is absent |
+| --- | --- | --- |
+| Rust (`anyfiles_font`) | `FontFile::open(path)?.info(&FontInfoOptions::default())?.embedding_flags` | `None` (`Option<u16>`) |
+| Node.js | `(await readFontInfo('Inter.ttf')).embeddingFlags` | `null` |
+| Python (`import anyfiles_font as fonts`) | `fonts.read_font_info("Inter.ttf").embedding_flags` | `None` |
+
+When the field is present, read the usage permissions and the additional
+restrictions separately.
+
+- If `fsType & 0x000F` equals `0x0002`, the font specifies restricted license
+  embedding. Obtain explicit permission from the rights holder before you
+  modify, embed, or distribute the font.
+- A usage value of zero means installable embedding. The other defined values
+  are preview and print (`0x0004`) and editable embedding (`0x0008`). These
+  describe document embedding. Check the font license for web distribution
+  even when the usage value is zero.
+- In `OS/2` version 2 or later, if `fsType & 0x0100` is nonzero, skip
+  subsetting before embedding. Check the other restrictions and the font
+  license before embedding the full font. In those versions, the
+  `0x0200` bit restricts embedding to bitmaps in the font.
+
+A successful conversion or subset does not establish permission to publish
+the result. See the
+[OpenType specification for `fsType` and version differences](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fstype).
+
 ### Node.js
 
 ```js

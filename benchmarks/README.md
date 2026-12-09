@@ -41,14 +41,19 @@ the audio inputs, install the `ffmpeg` command with the libmp3lame, libopus,
 and libvorbis encoders. To prepare only the other inputs, pass `--skip-audio`
 to `prepare_inputs.py`. Run the commands from the repository root.
 
-1. Make the input files. The script downloads a photo, PDF
-   files, fonts, and npm tarballs. It makes the other images with Pillow,
-   and the other archives with the gzip, tarfile, and zipfile modules of
-   Python. It checks the SHA-256 of each download. The files go to
-   `benchmarks/inputs`, which Git ignores.
+1. Make the input files. The script downloads a photo, fonts, and npm
+   tarballs and checks the SHA-256 of each download. It generates the audio
+   and PDF files locally, creates images with Pillow, and creates archives
+   with Python. The files go to `benchmarks/inputs`, which Git ignores.
 
    ```sh
    uv run --project benchmarks/python python benchmarks/python/prepare_inputs.py
+   ```
+
+   To prepare only the PDF inputs, run this command.
+
+   ```sh
+   uv run --project benchmarks/python python benchmarks/python/prepare_pdf_inputs.py
    ```
 
 2. Run the Node.js benchmarks. Build the native modules with the release
@@ -127,10 +132,31 @@ run one script at a time.
 | `astronaut-1920x1080*.png`                   | The astronaut photo of `skimage.data` (public domain), enlarged, and a copy at JPEG quality 30 | ssim.js, scikit-image           |
 | `screenshot-a.png`, `screenshot-b.png`       | A synthetic screenshot with text and boxes, and a changed copy      | pngjs and pixelmatch, pixelmatch-py |
 | `audio-tones-v1/*`                           | A generated 440 Hz tone in 10 files. Three contain a generated PNG cover. | music-metadata, tinytag, mutagen |
-| `pdf/progit.pdf`                             | [Pro Git](https://github.com/progit/progit2/releases/tag/2.1.450) by Scott Chacon and Ben Straub (CC BY-NC-SA 3.0), 501 pages, release 2.1.450 | pdf-lib, pdf-merger-js, pypdf, PyMuPDF |
+| `pdf/synthetic-book.pdf`, `pdf/synthetic-paper.pdf` | Generated text and grayscale images (Apache-2.0). The book has 501 pages and 123 outline items. The paper has 14 pages. | pdf-lib, pdf-merger-js, pypdf, PyMuPDF |
 | `font/Inter.ttf`, `font/NotoSansKR.ttf`      | The variable fonts Inter 4 and Noto Sans KR of [google/fonts](https://github.com/google/fonts) (OFL-1.1) | subset-font, fontTools |
 | `archive/lodash.*`, `archive/typescript.*`   | The npm tarballs of lodash 4.17.21 (MIT, 1054 files, 1.4 MB) and typescript 5.9.3 (Apache-2.0, 132 files, 24 MB), the same files without gzip, as ZIP files that zipfile wrote, and extracted | adm-zip, archiver, node-tar, zipfile, tarfile |
-| `pdf/tracemonkey.pdf`                        | The TraceMonkey paper, 14 pages, a test file of [pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0) | pdf-lib, pdf-merger-js, pypdf, PyMuPDF |
+
+### Historical PDF measurements
+
+The PDF migration guides report measurements on two earlier inputs. The
+current generator preserves their page counts and the book's outline count.
+The page contents and PDF structures differ. Compare timings from runs on
+the same files.
+
+- Scott Chacon and Ben Straub license *Pro Git*, second edition, under
+  CC BY-NC-SA 3.0. See the [license for release 2.1.450](https://github.com/progit/progit2/blob/2.1.450/LICENSE.asc).
+- *Trace-based Just-in-Time Type Specialization for Dynamic Languages*
+  carries a 2009 ACM notice on page 1. It permits personal or classroom
+  copies that retain the notice and full citation on the first page and
+  are made and distributed without profit or commercial advantage.
+  Other copying, republication, posting on servers, or redistribution to
+  lists requires prior specific permission and/or a fee. See [page 1 of the benchmark copy](https://github.com/mozilla/pdf.js/blob/b2e1cb14d05866fd5a59d0b06bac549b76d82e50/test/pdfs/tracemonkey.pdf)
+  and the [ACM publication record](https://doi.org/10.1145/1542476.1542528).
+
+For a historical comparison, use local copies only if the terms or separate
+permission cover your use. The [earlier benchmark scripts](https://github.com/swc-project/anyfiles/tree/12e32c9347b7e40de0765fd76964b5d6fa12472e/benchmarks)
+read `progit.pdf` and `tracemonkey.pdf` from `benchmarks/inputs/pdf/`.
+Keep those copies out of commits and packages.
 
 ### Audio inputs and published results
 

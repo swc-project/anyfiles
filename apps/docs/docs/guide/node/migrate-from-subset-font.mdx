@@ -60,6 +60,19 @@ The font processing functions are in `@swc/anyfiles-font` 0.3.0 or later.
 
 ## Subset to WOFF2
 
+Before running these examples, check that the input font's license permits
+subsetting and web distribution. Read the OpenType embedding flags from the input font.
+
+```js
+import { readFontInfo } from '@swc/anyfiles-font'
+
+const { embeddingFlags } = await readFontInfo('Inter.ttf')
+console.log(embeddingFlags === null ? 'No OS/2 table' : '0x' + embeddingFlags.toString(16))
+```
+
+See [Check embedding permissions](/api/font/processing#check-embedding-permissions)
+to interpret restricted embedding and the no-subsetting bit.
+
 With subset-font:
 
 ```js

@@ -274,6 +274,24 @@ export function checkSourceLicenses(root) {
   return errors
 }
 
+export function checkPortNotices(root) {
+  const errors = []
+  for (const { crateDir, nodeBindingDir, pythonBindingDir } of discoverComponents(root).values()) {
+    if (!crateDir) continue
+    const source = `${crateDir}/THIRD_PARTY_NOTICES.md`
+    if (!existsSync(join(root, source))) continue
+    const notices = readFileSync(join(root, source))
+    for (const dir of [nodeBindingDir, pythonBindingDir]) {
+      const copy = `${dir}/THIRD_PARTY_NOTICES.md`
+      const path = join(root, copy)
+      if (!existsSync(path) || !readFileSync(path).equals(notices)) {
+        errors.push(`${copy}: copy ${source} here so both bindings have the family crate's port notices`)
+      }
+    }
+  }
+  return errors
+}
+
 export function checkBenchmarks(root) {
   const errors = []
   const families = [...discoverComponents(root).values()].filter((c) => c.kind === 'family').map((c) => c.name)
@@ -679,6 +697,7 @@ export const CHECKS = {
   dependencies: checkDependencies,
   'rust-sources': checkRustSources,
   'source-licenses': checkSourceLicenses,
+  'port-notices': checkPortNotices,
   benchmarks: checkBenchmarks,
   'binding-crates': checkBindingCrates,
   'node-packages': checkNodePackages,

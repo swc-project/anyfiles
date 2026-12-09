@@ -353,3 +353,36 @@ changesets in the checkout, without pushing or publishing.
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+### Patent grant and format support
+
+Under section 3, each contributor grants a worldwide, royalty-free patent
+license to make, have made, use, offer to sell, sell, import, and otherwise
+transfer the work. The grant covers only claims the contributor can license
+that their contribution necessarily infringes, either alone or in combination
+with the work to which they submitted it. Patent claims that only a third
+party can license fall outside this grant.
+
+If you file patent litigation against any entity alleging that the work or an
+incorporated contribution constitutes direct or contributory patent
+infringement, the patent licenses granted to you under Apache-2.0 for that
+work terminate on the filing date. This includes cross-claims and counterclaims.
+
+When adding or using a feature, identify the operation and the dependencies
+that implement it. Consult the relevant specification and published patent
+disclosures. Whether a claim applies depends on the implementation, the
+intended use, and the countries where you use or distribute the software.
+
+- **Detection and metadata.** The detector recognizes AVIF brands in the
+  `ftyp` box. The audio package can read MP3 tags without decoding audio
+  samples.
+- **Image codecs.** The image package decodes PNG and JPEG files into pixels
+  and encodes pixels in both formats. See the [PNG specification](https://www.w3.org/TR/png-3/)
+  and [JPEG standard (ITU-T T.81)](https://www.itu.int/rec/T-REC-T.81/en).
+- **WOFF2 fonts.** The detector checks the `wOF2` signature. The font package
+  also decompresses font data and can write subsets with Brotli compression.
+  See the [WOFF2 specification](https://www.w3.org/TR/WOFF2/) and the
+  [W3C Web Fonts Working Group patent disclosures](https://www.w3.org/groups/wg/webfonts/ipr/).
+- **Image comparison.** The image package calculates structural similarity
+  (SSIM) from the luma of two images. For encoded inputs, it first decodes
+  the pixels. See the [authors' description of SSIM](https://ece.uwaterloo.ca/~z70wang/research/ssim/).

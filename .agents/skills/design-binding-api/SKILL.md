@@ -130,7 +130,9 @@ Rules for the design:
 - Prefer a small set of functions that combine well to many special-purpose
   functions.
 - Make the API possible to implement in Rust with the crates that the family
-  can use. If a part needs a new crate, write it down.
+  can use. If a part needs a new crate, write it down. If it needs a port,
+  identify the original upstream release or commit and files. Check their
+  licenses as described in `AGENTS.md`, including any bundled components.
 - Write each behavior rule from a public specification or from the observed
   output of a program. Do not write a rule as a port of the source of a
   project under a copyleft license (GPL, LGPL, AGPL, or MPL), for example

@@ -20,9 +20,9 @@ from pypdf import PdfReader, PdfWriter
 import anyfiles_pdf
 from measure import input_path, measure, report, versions
 
-# A book with 501 pages and an outline, and a paper with 14 pages.
-BOOK_PATH = input_path("pdf", "progit.pdf")
-PAPER_PATH = input_path("pdf", "tracemonkey.pdf")
+# Generated PDFs with 501 pages and 123 outline items (book) and 14 pages (paper).
+BOOK_PATH = input_path("pdf", "synthetic-book.pdf")
+PAPER_PATH = input_path("pdf", "synthetic-paper.pdf")
 BOOK = BOOK_PATH.read_bytes()
 PAPER = PAPER_PATH.read_bytes()
 BOOK_PAGES = 501
@@ -191,7 +191,7 @@ def main() -> None:
     check_results()
 
     report(
-        f"Read the page count and the page sizes of the book ({BOOK_PAGES} pages)",
+        f"Read the page count and the page sizes of the synthetic book ({BOOK_PAGES} pages)",
         measure(
             {
                 "pypdf": lambda: pypdf_info(BOOK),
@@ -201,7 +201,7 @@ def main() -> None:
         ),
     )
     report(
-        f"Merge the book and the paper ({BOOK_PAGES + PAPER_PAGES} pages)",
+        f"Merge the synthetic book and paper ({BOOK_PAGES + PAPER_PAGES} pages)",
         measure(
             {
                 "pypdf": lambda: pypdf_merge([BOOK, PAPER]),
@@ -211,7 +211,7 @@ def main() -> None:
         ),
     )
     report(
-        f"Copy the first {SELECTED} pages of the book to a new file",
+        f"Copy the first {SELECTED} pages of the synthetic book to a new file",
         measure(
             {
                 "pypdf": lambda: pypdf_select(BOOK, range(SELECTED)),
@@ -221,7 +221,7 @@ def main() -> None:
         ),
     )
     report(
-        f"Split the paper into {PAPER_PAGES} files",
+        f"Split the synthetic paper into {PAPER_PAGES} files",
         measure(
             {
                 "pypdf": lambda: pypdf_split(PAPER),
@@ -231,7 +231,7 @@ def main() -> None:
         ),
     )
     report(
-        "Rotate all pages of the book by 90 degrees",
+        "Rotate all pages of the synthetic book by 90 degrees",
         measure(
             {
                 "pypdf": lambda: pypdf_rotate(BOOK),
@@ -243,13 +243,11 @@ def main() -> None:
 
     # Many files. PyMuPDF does not support threads, so it uses processes, as
     # its documentation recommends. The pools start before the measurement.
-    # pypdf takes several seconds for each call, so this group has 3 runs of
-    # at least 3 calls.
     paths = [PAPER_PATH] * COPIES
     with ThreadPoolExecutor(THREADS) as threads, ProcessPoolExecutor(THREADS) as processes:
         list(processes.map(pymupdf_drop_first_page, paths))
         report(
-            f"Remove the first page of {COPIES} copies of the paper, {THREADS} threads or processes",
+            f"Remove the first page of {COPIES} copies of the synthetic paper, {THREADS} threads or processes",
             measure(
                 {
                     "pypdf, threads": lambda: list(threads.map(pypdf_drop_first_page, paths)),
