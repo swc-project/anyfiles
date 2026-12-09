@@ -355,3 +355,11 @@ Font errors have the codes `ERR_FONT_PARSE`, `ERR_FONT_FACE`,
 `ERR_FONT_UNSUPPORTED`, and `ERR_FONT_LIMIT`. Python exposes
 `FontParseError`, `FontFaceError`, `UnsupportedFontError`, and `FontLimitError`
 under the common `FontError` base. File errors include the source path.
+
+## Migration guides
+
+The guides map the API of other packages to this API and list the
+differences in the results:
+
+- Node.js: [Migrate from subset-font](../guide/node/migrate-from-subset-font).
+- Python: [Migrate from fontTools](../guide/python/migrate-from-fonttools).

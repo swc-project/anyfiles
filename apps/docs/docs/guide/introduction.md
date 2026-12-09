@@ -87,6 +87,26 @@ See [Page functions](../api/pdf#page-functions) and the migration guides:
 - Python: [Migrate from pypdf](./python/migrate-from-pypdf) and
   [Migrate from PyMuPDF](./python/migrate-from-pymupdf).
 
+The font family also reads the names, metrics, variation axes, and
+Unicode coverage of fonts, extracts the faces of font collections, converts
+between TrueType, WOFF, and WOFF2, and makes subsets for web delivery. It
+replaces subset-font in Node.js, and the subsetter and the WOFF2 conversion
+of fontTools in Python. See the migration guides:
+
+- Node.js: [Migrate from subset-font](./node/migrate-from-subset-font).
+- Python: [Migrate from fontTools](./python/migrate-from-fonttools).
+
+The archive family also lists, reads, creates, and extracts ZIP, tar, and
+tar.gz files. Extraction rejects unsafe member paths and links. It replaces
+adm-zip, archiver, and node-tar in Node.js, and zipfile and tarfile in
+Python. See the migration guides:
+
+- Node.js: [Migrate from adm-zip](./node/migrate-from-adm-zip),
+  [Migrate from archiver](./node/migrate-from-archiver), and
+  [Migrate from node-tar](./node/migrate-from-tar).
+- Python:
+  [Migrate from zipfile and tarfile](./python/migrate-from-zipfile-and-tarfile).
+
 Decoding, encoding, and conversion will be added to the other families.
 
 ## One API for Node.js and Python
