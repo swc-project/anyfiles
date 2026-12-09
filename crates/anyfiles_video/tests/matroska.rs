@@ -754,6 +754,91 @@ fn reads_to_the_end_for_duration_tags_that_give_no_duration() {
 }
 
 #[test]
+fn reads_only_indexed_elements_after_the_clusters() {
+    fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let size = u16::try_from(body.len()).unwrap();
+        assert!(size < 0x3FFF);
+        let mut out = id.to_vec();
+        out.extend((0x4000 | size).to_be_bytes());
+        out.extend(body);
+        out
+    }
+    // Tags after the Clusters, listed in the SeekHead or not.
+    fn file(indexed: bool) -> Vec<u8> {
+        let mut body = element(
+            &[0x15, 0x49, 0xA9, 0x66],
+            &element(&[0x2A, 0xD7, 0xB1], &[0x0F, 0x42, 0x40]),
+        );
+        let mut track = element(&[0xD7], &[1]);
+        track.extend(element(&[0x73, 0xC5], &[1]));
+        track.extend(element(&[0x83], &[0x11]));
+        track.extend(element(&[0x86], b"S_TEXT/UTF8"));
+        body.extend(element(
+            &[0x16, 0x54, 0xAE, 0x6B],
+            &element(&[0xAE], &track),
+        ));
+        for second in 0..3u32 {
+            let mut cluster = element(&[0xE7], &(second * 1000).to_be_bytes());
+            cluster.extend(element(&[0xA3], &[0x81, 0, 0, 0x80, b'x']));
+            body.extend(element(&[0x1F, 0x43, 0xB6, 0x75], &cluster));
+        }
+        // The SeekHead has the same size in both files: an entry for the
+        // Tags, or a Cues entry for their position, which FFmpeg does not
+        // parse.
+        let seek_head_len = 30;
+        let position = (seek_head_len + body.len()) as u64;
+        let id: &[u8] = if indexed {
+            &[0x12, 0x54, 0xC3, 0x67]
+        } else {
+            &[0x1C, 0x53, 0xBB, 0x6B]
+        };
+        let mut seek = element(&[0x53, 0xAB], id);
+        seek.extend(element(&[0x53, 0xAC], &position.to_be_bytes()));
+        let mut segment = element(&[0x11, 0x4D, 0x9B, 0x74], &element(&[0x4D, 0xBB], &seek));
+        assert_eq!(segment.len(), seek_head_len);
+        segment.extend(body);
+        let mut simple = element(&[0x45, 0xA3], b"FOO");
+        simple.extend(element(&[0x44, 0x87], b"bar"));
+        let mut tag = element(&[0x63, 0xC0], &[]);
+        tag.extend(element(&[0x67, 0xC8], &simple));
+        segment.extend(element(
+            &[0x12, 0x54, 0xC3, 0x67],
+            &element(&[0x73, 0x73], &tag),
+        ));
+        let mut file = element(
+            &[0x1A, 0x45, 0xDF, 0xA3],
+            &element(&[0x42, 0x82], b"matroska"),
+        );
+        file.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+        file
+    }
+
+    // ffprobe 7.0.2 shows FOO for the indexed file only. A forward-only
+    // input gives the result of a seekable one.
+    for indexed in [true, false] {
+        let file = file(indexed);
+        for scan in [false, true] {
+            let options = ReadVideoInfoOptions {
+                scan,
+                ..ReadVideoInfoOptions::default()
+            };
+            let info = read_video_info(&file, &options).unwrap().unwrap();
+            assert_eq!(info.tags.get("FOO").is_some(), indexed, "{indexed} {scan}");
+            for block_size in [4096, 1 << 18] {
+                let mut forward = ForwardSource::new(file.as_slice()).with_block_size(block_size);
+                let from_forward = read_video_info_source(&mut forward, &options)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    from_forward.tags, info.tags,
+                    "{indexed} {scan} forward {block_size}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn reports_errors_and_limits() {
     let options = ReadVideoInfoOptions {
         max_header_bytes: 64,

@@ -463,6 +463,21 @@ impl Reader<'_> {
         Ok(())
     }
 
+    /// Returns `true` when a SeekHead entry that `execute_seek_heads` parses
+    /// points to the level-1 element at `offset`. It only records the
+    /// position of a Cues entry.
+    fn is_seek_target(&self, offset: u64) -> bool {
+        self.segment
+            .seeks
+            .iter()
+            .take(MAX_ITEMS)
+            .any(|&(element, position)| {
+                valid_seek_id(element)
+                    && !matches!(element, id::CLUSTER | id::CUES)
+                    && self.segment.start.checked_add(position) == Some(offset)
+            })
+    }
+
     /// Makes the streams of the tracks.
     fn make_streams(&mut self) -> input::Result<Session> {
         let info = self.segment.info.clone().unwrap_or_else(|| parse_info(&[]));
@@ -555,7 +570,10 @@ impl Reader<'_> {
                     if probing {
                         probe.count(u64::from(header.len) + header.size.unwrap_or(0));
                     }
-                    if forward {
+                    // A seekable input reads only the elements that a
+                    // SeekHead lists after the first Cluster
+                    // (`execute_seek_heads`); FFmpeg ignores the others.
+                    if forward && self.is_seek_target(offset) {
                         self.read_element(input, offset, header)?;
                     }
                 }
