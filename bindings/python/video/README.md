@@ -80,6 +80,9 @@ recognized, it returns `None`.
 
 - [Getting started](https://anyfiles.swc.rs/guide/python/getting-started)
 - [API reference](https://anyfiles.swc.rs/api/video)
+- [Migrate from ffmpeg-python](https://anyfiles.swc.rs/guide/python/migrate-from-ffmpeg-python)
+- [Migrate from PyAV](https://anyfiles.swc.rs/guide/python/migrate-from-pyav)
+- [Migrate from pymediainfo](https://anyfiles.swc.rs/guide/python/migrate-from-pymediainfo)
 
 ## Requirements
 

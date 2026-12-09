@@ -103,6 +103,22 @@ export default defineConfig({
               link: '/guide/node/migrate-from-music-metadata',
             },
             {
+              text: 'Migrate from fluent-ffmpeg',
+              link: '/guide/node/migrate-from-fluent-ffmpeg',
+            },
+            {
+              text: 'Migrate from @remotion/media-parser',
+              link: '/guide/node/migrate-from-remotion-media-parser',
+            },
+            {
+              text: 'Migrate from mp4box',
+              link: '/guide/node/migrate-from-mp4box',
+            },
+            {
+              text: 'Migrate from mediainfo.js',
+              link: '/guide/node/migrate-from-mediainfo-js',
+            },
+            {
               text: 'Migrate from pdf-lib',
               link: '/guide/node/migrate-from-pdf-lib',
             },
@@ -167,6 +183,18 @@ export default defineConfig({
             {
               text: 'Migrate from mutagen',
               link: '/guide/python/migrate-from-mutagen',
+            },
+            {
+              text: 'Migrate from ffmpeg-python',
+              link: '/guide/python/migrate-from-ffmpeg-python',
+            },
+            {
+              text: 'Migrate from PyAV',
+              link: '/guide/python/migrate-from-pyav',
+            },
+            {
+              text: 'Migrate from pymediainfo',
+              link: '/guide/python/migrate-from-pymediainfo',
             },
             {
               text: 'Migrate from pypdf',

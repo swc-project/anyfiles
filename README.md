@@ -71,7 +71,9 @@ a file path, bytes, a stream, or a random-access source such as an object in
 S3, and it needs no FFmpeg installation. It replaces the metadata reads of
 fluent-ffmpeg, @remotion/media-parser, mp4box, and mediainfo.js in Node.js,
 and of ffmpeg-python, PyAV, and pymediainfo in Python. See the
-[video API reference](https://anyfiles.swc.rs/api/video).
+[video API reference](https://anyfiles.swc.rs/api/video),
+[Migrate from fluent-ffmpeg](https://anyfiles.swc.rs/guide/node/migrate-from-fluent-ffmpeg),
+and [Migrate from ffmpeg-python](https://anyfiles.swc.rs/guide/python/migrate-from-ffmpeg-python).
 
 The font family reads metadata and Unicode coverage, extracts collection faces,
 and produces standalone SFNT, WOFF, and WOFF2 subsets. See the [font API reference](https://anyfiles.swc.rs/api/font).

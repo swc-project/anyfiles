@@ -1,0 +1,624 @@
+# Migrate from pymediainfo
+
+[pymediainfo](https://github.com/sbraz/pymediainfo) is a Python wrapper of
+the MediaInfo library (libmediainfo). It reads the metadata of media files
+and gives the fields of MediaInfo, for example `format`, `frame_rate`, and
+`hdr_format`. [`read_video_info_file`](../../api/video#readvideoinfofile) and
+the other read functions of `anyfiles-video` read the metadata of video files
+in native code:
+
+- They read the container, the duration, the bitrate, the tags, the
+  chapters, and each stream: the codec, the profile and the level, the size,
+  the rotation, the frame rates, the color and HDR metadata, the audio
+  channels, and the language. They do not decode media data.
+- The values follow ffprobe (FFmpeg 7.0.2), not MediaInfo. For example, the
+  codec of an H.264 stream is `"h264"`, not `"AVC"`. The tables below map
+  the MediaInfo fields to the new attributes. Two attributes use the rules
+  of MediaInfo: `variable_frame_rate` (`frame_rate_mode`) and `hdr_formats`
+  (`hdr_format`).
+- The package has no other dependency. You do not install libmediainfo.
+- The functions release the GIL while they parse, so threads read files in
+  parallel. The result classes are frozen, and you can pickle them and
+  compare them with `==`.
+
+See the [video API reference](../../api/video) for the full API. To migrate
+from mediainfo.js in Node.js, read
+[Migrate from mediainfo.js](../node/migrate-from-mediainfo-js). Other guides
+for the video family: [ffmpeg-python](./migrate-from-ffmpeg-python) and
+[PyAV](./migrate-from-pyav).
+
+## Before you migrate
+
+`anyfiles-video` does not do all of the tasks of pymediainfo. Keep
+pymediainfo for these tasks:
+
+- **Reports.** `MediaInfo.parse(path, output="")` and the other `output`
+  values give the MediaInfo report as text, XML, JSON, or a template. The
+  `other_*` attributes give display strings, for example
+  `other_duration`. `anyfiles-video` returns values only. Make the strings
+  that you show from the values.
+- **Encoder settings.** `anyfiles-video` does not read `encoding_settings`
+  (for example the x264 options), `format_settings__cabac`, or
+  `format_settings__reference_frames`.
+- **Other formats.** `anyfiles-video` reads MP4, M4A, MOV, 3GP, WebM,
+  Matroska, AVI, FLV, MPEG-TS (and M2TS), and MPEG-PS. MediaInfo also reads
+  Ogg, ASF (WMV), MXF, DV, raw elementary streams, DVD and Blu-ray
+  structures, and images. For MP3, FLAC, WAV, and other audio files, use
+  [`anyfiles-audio`](../../api/audio). Use
+  [`FORMAT_SUPPORT`](../../api/video#formatsupport) to find the formats that
+  the package can read.
+- **URLs.** A libmediainfo built with curl reads URLs. `anyfiles-video`
+  does not make network requests. Give it a `read` function, see
+  [Read a file object or a remote file](#read-a-file-object-or-a-remote-file).
+- **Byte counts of the container.** `headersize`, `datasize`, `footersize`,
+  and the `stream_size` of the General track have no replacement. The
+  `size` of each stream is available.
+
+Install the package:
+
+```sh
+pip install anyfiles-video
+```
+
+`anyfiles-video` requires Python 3.10 or later. pymediainfo 7.0.1 requires
+Python 3.9 or later.
+
+## Read a file
+
+With pymediainfo:
+
+```python
+from pymediainfo import MediaInfo
+
+media_info = MediaInfo.parse("clip.mp4")
+general = media_info.general_tracks[0]
+video = media_info.video_tracks[0]
+print(general.duration, video.format, video.width, video.height, video.frame_rate)
+# => 1000 AVC 160 120 25.000
+```
+
+With `anyfiles-video`:
+
+```python
+import anyfiles_video
+
+info = anyfiles_video.read_video_info_file("clip.mp4")
+video = info.video
+print(info.duration, video.codec, video.width, video.height, video.frame_rate)
+# => 1.0 h264 160 120 25.0
+```
+
+The result is one object:
+
+- The fields of the General track are attributes of the result, for
+  example `info.duration` and `info.bitrate`.
+- `info.streams` has every stream in the order of FFmpeg. Each stream is a
+  `VideoStream`, an `AudioStream`, a `SubtitleStream`, a `DataStream`, or an
+  `AttachmentStream`. `stream.index` is the FFmpeg stream index.
+- `info.video` and `info.audio` are the default video and audio streams.
+- For an MP4, M4A, MOV, or 3GP file, the result is an `Mp4Info`. For a
+  Matroska or WebM file, it is a `MatroskaInfo`. These classes add the
+  fields of the container.
+
+pymediainfo gives most values as strings, for example `frame_rate` is
+`"25.000"` and `rotation` is `"90.000"`, and the durations in milliseconds.
+The new attributes are numbers, `Fraction` objects, or `datetime` objects,
+and the durations are in seconds.
+
+## Read a file object or a remote file
+
+For bytes, use [`read_video_info`](../../api/video#readvideoinfo). For a
+file object, use [`read_video_info_stream`](../../api/video#readvideoinfostream).
+pymediainfo needs `seek` and `tell` to read a file object.
+`read_video_info_stream` seeks when it can, and reads forward when the
+object cannot seek, for example a pipe:
+
+```python
+import anyfiles_video
+
+# pymediainfo: MediaInfo.parse(f)
+with open("clip.mp4", "rb") as f:
+    info = anyfiles_video.read_video_info_stream(f)
+
+# pymediainfo: MediaInfo.parse(io.BytesIO(data))
+with open("clip.mp4", "rb") as f:
+    data = f.read()
+info = anyfiles_video.read_video_info(data)
+```
+
+For a file on an HTTP server or in S3, give
+[`read_video_info_source`](../../api/video#readvideoinfosource) a function
+that reads `length` bytes at `offset`. The function asks for aligned blocks
+of at least `block_size` bytes and keeps recent blocks, so it makes few
+requests:
+
+```python
+import urllib.request
+
+import anyfiles_video
+
+
+def read(offset, length):
+    end = min(offset + length, size) - 1
+    request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-{end}"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        if response.status != 206:
+            raise OSError(f"range request failed: {response.status}")
+        return response.read()
+
+
+info = anyfiles_video.read_video_info_source(read, size=size, block_size=1 << 20)
+```
+
+An exception that `read` raises passes through unchanged. To stop a long
+read, pass `timeout` in seconds. The functions then raise `TimeoutError`.
+See [Cancellation and timeouts](../../api/video#cancellation-and-timeouts).
+
+## Read many files
+
+pymediainfo says that you must not call `MediaInfo.parse` from many threads
+with different parameters. The functions of `anyfiles-video` have no shared
+state, and they release the GIL while they parse:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import anyfiles_video
+
+paths = sorted(Path("videos").glob("*.mp4"))
+with ThreadPoolExecutor() as pool:
+    infos = list(pool.map(anyfiles_video.read_video_info_file, paths))
+```
+
+## Files that are not video files
+
+pymediainfo returns a result for every file, for example a General track
+only. `anyfiles-video` raises `UnsupportedFormatError` for a file that it
+cannot read. The `detected` attribute tells what the file is, when
+`anyfiles` knows it:
+
+```python
+import anyfiles_video
+
+try:
+    anyfiles_video.read_video_info_file("song.mp3")
+except anyfiles_video.UnsupportedFormatError as error:
+    print(error.detected)
+    # => DetectedFile(family='audio', format='mp3', mime_type='audio/mpeg')
+```
+
+`UnsupportedFormatError`, `VideoDecodeError`, and `VideoLimitError` are
+subclasses of `VideoError`, which is a subclass of `ValueError`. See
+[Errors](../../api/video#errors).
+
+## API mapping
+
+| pymediainfo                                        | `anyfiles-video`                                                                     |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `MediaInfo.parse(path)`                            | `read_video_info_file(path)`                                                         |
+| `MediaInfo.parse(file_object)`                     | `read_video_info_stream(f)`, or `read_video_info(data)` for bytes                    |
+| `MediaInfo.parse(url)`                             | `read_video_info_source(read, size=...)`                                             |
+| `MediaInfo.parse(path, output="JSON")`             | `json.dumps(info.to_dict())`. The shape is different                                 |
+| `MediaInfo.parse(path, output="")`, `"XML"`, templates | No replacement                                                                   |
+| `parse_speed=1`                                    | `scan=True`. See [Frame counts](#frame-counts)                                       |
+| `cover_data=True`                                  | `attachment_data=True`. The data is `bytes` in `stream.attachment.data`, not base64   |
+| `full=False`, `legacy_stream_display`              | No option. The result has values, not display strings                                |
+| `buffer_size`                                      | `block_size` of `read_video_info_source`                                             |
+| `library_file`, `MediaInfo.can_parse()`            | No replacement. The package has no external library                                  |
+| `mediainfo_options`, `encoding_errors`             | No replacement                                                                       |
+| `media_info.to_data()`, `media_info.to_json()`     | `info.to_dict()`, `json.dumps(info.to_dict())`                                       |
+| `media_info.tracks`                                | `info.streams`                                                                       |
+| `media_info.general_tracks[0]`                     | `info`                                                                               |
+| `media_info.video_tracks`                          | `[s for s in info.streams if isinstance(s, anyfiles_video.VideoStream) and not s.disposition.attached_picture]` |
+| `media_info.audio_tracks`                          | `[s for s in info.streams if isinstance(s, anyfiles_video.AudioStream)]`             |
+| `media_info.text_tracks`                           | The `SubtitleStream` objects of `info.streams`                                       |
+| `media_info.other_tracks` (a time code)            | The `DataStream` objects, for example with `codec_tag == "tmcd"`, and `info.timecode` |
+| `media_info.image_tracks` (a cover)                | The `VideoStream` objects with `disposition.attached_picture`                       |
+| `media_info.menu_tracks`                           | `info.chapters`                                                                      |
+| `track.to_data()`                                  | `stream.to_dict()`                                                                   |
+
+## Attribute mapping
+
+### General
+
+| pymediainfo (General)                    | `anyfiles-video`                                                                                    |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `format` (`"MPEG-4"`, `"Matroska"`, `"WebM"`, `"AVI"`, `"Flash Video"`, `"MPEG-TS"`, `"BDAV"`, `"MPEG-PS"`) | `info.format` (`"mp4"`, `"mov"`, `"3gp"`, `"mkv"`, `"webm"`, `"avi"`, `"flv"`, `"ts"`, `"mpg"`) and `info.format_long_name` |
+| `format_profile` (`"QuickTime"`, `"Base Media"`, `"3GPP Media Release 4"`) | `info.format`: `"mov"`, `"mp4"`, or `"3gp"`                                  |
+| `codec_id`                               | `info.major_brand`, with its padding, for example `"qt  "`                                          |
+| `codecid_compatible` (`"isom/iso2/avc1/mp41"`) | `info.compatible_brands` (`("isom", "iso2", "avc1", "mp41")`)                                 |
+| `file_size`                              | `info.size`                                                                                        |
+| `duration` (ms)                          | `info.duration` (s), and `info.duration_exact`. See [Duration](../../api/video#duration)            |
+| `overall_bit_rate`                       | `info.bitrate`                                                                                     |
+| `frame_rate`, `frame_count`              | `info.video.frame_rate`, `info.video.frame_count`                                                  |
+| `count_of_video_streams`, `count_of_audio_streams` | `sum(isinstance(s, anyfiles_video.VideoStream) for s in info.streams)`, and so on          |
+| `isstreamable`                           | `info.fast_start` for MP4                                                                          |
+| `encoded_date` (`"2024-05-01 12:34:56 UTC"`) | `info.creation_time`, a `datetime` in UTC                                                      |
+| `tagged_date`                            | `info.modification_time`                                                                           |
+| `writing_application`                    | Matroska: `info.writing_app`. AVI: `info.tags["software"]`. MP4: `info.tags["encoder"]`             |
+| `writing_library`                        | Matroska: `info.muxing_app`                                                                        |
+| `title`, `movie_name`                    | `info.tags["title"]`                                                                               |
+| `performer`, `recorded_date`, `comment`  | `info.tags["artist"]`, `info.tags["date"]`, `info.tags["comment"]`. See [Tags](../../api/video#tags) |
+| `location` (`"+48.8584+002.2945/"`)      | `info.location` (`Location(latitude=48.8584, longitude=2.2945, altitude=None)`)                     |
+| `cover`                                  | The stream with `disposition.attached_picture`, and its `attachment`                               |
+| `time_code_of_first_frame`               | `info.timecode`                                                                                    |
+| `headersize`, `datasize`, `footersize`, `stream_size` | No replacement                                                                         |
+
+`info.tags` has the keys of the FFmpeg metadata dictionary, as ffprobe
+prints them, for example `title`, `artist`, `date`, and `encoder`. Matroska
+tags keep their case, for example `ARTIST`. `info.tags` returns a new `dict`
+at each access.
+
+### Video
+
+| pymediainfo (Video)                        | `VideoStream`                                                                            |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `streamorder` (a string)                   | `index`                                                                                  |
+| `track_id`                                 | `id`                                                                                     |
+| `format`                                   | `codec`. See [Codec names](#codec-names)                                                 |
+| `format_profile` (`"High@L4.1"`, `"Main 10@L5.1@High"`) | `profile` (`"High"`, `"Main 10"`), `level` (`"4.1"`, `"5.1"`), and `tier` (`"high"`) |
+| `codec_id`                                 | `codec_tag`. `codec_string` has the RFC 6381 codec string, for example `"avc1.64000b"`   |
+| `width`, `height`                          | `width`, `height`                                                                        |
+| `stored_height`, `sampled_width`           | No replacement                                                                           |
+| `pixel_aspect_ratio` (`"1.000"`)           | `sample_aspect_ratio` (`Fraction(1, 1)`)                                                  |
+| `display_aspect_ratio` (`"1.333"`)         | `display_aspect_ratio` (`Fraction(4, 3)`)                                                 |
+| `rotation` (`"90.000"`)                    | `rotation` (`90`). See [Rotation](#rotation)                                             |
+| `frame_rate` (`"25.000"`)                  | `frame_rate` (`25.0`). See [Frame rates](#frame-rates)                                   |
+| `framerate_num`, `framerate_den`           | `frame_rate_rational` (`Fraction(25, 1)`)                                                |
+| `frame_rate_mode` (`"CFR"`, `"VFR"`)       | `variable_frame_rate` (`False`, `True`)                                                  |
+| `frame_count`                              | `frame_count`. See [Frame counts](#frame-counts)                                         |
+| `duration` (ms), `bit_rate`, `stream_size` | `duration` (s), `bitrate`, `size`                                                        |
+| `bit_depth`, `chroma_subsampling`          | `bit_depth`, `chroma_subsampling`                                                        |
+| `color_space` (`"YUV"`)                    | `pixel_format`, for example `"yuv420p"`                                                  |
+| `scan_type` (`"Progressive"`, `"Interlaced"`) | `interlaced`, and `field_order` (`"progressive"`, `"tt"`, `"bb"`, `"tb"`, `"bt"`)     |
+| `scan_order` (`"TFF"`, `"BFF"`)            | `field_order` (`"tt"`, `"bb"`)                                                           |
+| `scan_order` `"2:3 Pulldown"`              | No replacement. See [Soft telecine](#soft-telecine)                                      |
+| `color_range`, `color_primaries`, `transfer_characteristics`, `matrix_coefficients` | `color_range`, `color_primaries`, `color_transfer`, `color_space`. See [Color](#color) |
+| `hdr_format`, `hdr_format_compatibility`   | `hdr_formats`. See [HDR](#hdr)                                                           |
+| `hdr_format_profile`, `hdr_format_level`, `hdr_format_settings` | `dolby_vision`                                                    |
+| `mastering_display_color_primaries`, `mastering_display_luminance` | `mastering_display`: the chromaticity of each primary, and `min_luminance` and `max_luminance` in cd/m² |
+| `maximum_content_light_level`, `maximum_frameaverage_light_level` (`"1000 cd/m2"`) | `content_light_level.max_cll`, `content_light_level.max_fall` (`1000`) |
+| `language`                                 | `language_tag`, and `language`. See [Language](#language)                                |
+| `title`                                    | `title`                                                                                  |
+| `default`, `forced` (`"Yes"`, `"No"`)      | `disposition.default`, `disposition.forced`                                              |
+| `time_code_of_first_frame`                 | `info.timecode`. See [Timecode](#timecode)                                               |
+| `writing_library`                          | `tags["encoder"]`, when the container has the tag                                        |
+| `encoding_settings`, `format_settings__*`  | No replacement                                                                           |
+
+### Audio
+
+| pymediainfo (Audio)                   | `AudioStream`                                                                                 |
+| ------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `format`                              | `codec`. See [Codec names](#codec-names)                                                       |
+| `format_additionalfeatures` (`"LC"`)  | `profile` (`"LC"`, `"HE-AAC"`, `"HE-AACv2"`)                                                    |
+| `commercial_name` (`"Dolby Digital"`) | No replacement. `profile` names the variant, for example `"Dolby Digital Plus + Dolby Atmos"`, `"Dolby TrueHD + Dolby Atmos"`, `"DTS-HD MA"`, or `"DTS-HD MA + DTS:X"`. `codec_long_name` has the FFmpeg long name |
+| `channel_s`                           | `channels`                                                                                    |
+| `channel_positions`, `channel_layout` | `channel_layout`. See [Channel layouts](#channel-layouts)                                     |
+| `sampling_rate`                       | `sample_rate`                                                                                 |
+| `bit_depth`                           | `bits_per_sample`. It is `None` for lossy codecs                                               |
+| `bit_rate`, `stream_size`, `duration` | `bitrate`, `size`, `duration` (s)                                                             |
+| `format_settings__endianness`, `format_settings__sign` | Part of `codec`, for example `"pcm_s16le"`                                   |
+| `language`, `title`, `default`, `forced` | `language_tag` and `language`, `title`, `disposition.default`, `disposition.forced`        |
+
+### Text, Other, and Menu
+
+| pymediainfo                                        | `anyfiles-video`                                                                        |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Text track                                         | A `SubtitleStream`                                                                     |
+| Text `format` `"UTF-8"`, `"ASS"`, `"Timed Text"`   | `codec` `"subrip"`, `"ass"`, `"mov_text"`                                               |
+| Other track with `type` `"Time code"`              | A `DataStream` with `codec_tag == "tmcd"`, and `info.timecode`                          |
+| Menu track (attributes such as `00_00_00400`)      | `info.chapters`: `Chapter(id, start, end, title, tags)`, with `start` and `end` in seconds |
+| Attachments of a Matroska file                     | `AttachmentStream` objects with `attachment.file_name`, `attachment.mime_type`, `attachment.size` |
+
+### Codec names
+
+`codec` is the FFmpeg codec name, as ffprobe `codec_name` and PyAV
+`codec.canonical_name`. The audio family uses other names for some codecs:
+the `codec` of [`anyfiles-audio`](../../api/audio#audioinfo) is `"pcm"`
+where this package gives `"pcm_s16le"` or `"pcm_s24be"`, because this
+package keeps the sample layout.
+
+| MediaInfo `format`                          | `codec`                           |
+| ------------------------------------------- | --------------------------------- |
+| `AVC`                                       | `"h264"`                          |
+| `HEVC`                                      | `"hevc"`                          |
+| `AV1`                                       | `"av1"`                           |
+| `VP8`, `VP9`                                | `"vp8"`, `"vp9"`                  |
+| `MPEG Video`, `format_version` `"Version 2"` | `"mpeg2video"`                   |
+| `MPEG Video`, `format_version` `"Version 1"` | `"mpeg1video"`                   |
+| `MPEG-4 Visual`, and `xvid` in AVI          | `"mpeg4"`. A Microsoft MPEG-4 stream, for example `MP42` in Matroska, is `"msmpeg4v2"` |
+| `H.263`                                     | `"h263"`                          |
+| `Sorenson Spark`                            | `"flv1"`                          |
+| `JPEG` (in AVI)                             | `"mjpeg"`                         |
+| `AAC`                                       | `"aac"`                           |
+| `AC-3`, `E-AC-3`                            | `"ac3"`, `"eac3"`                 |
+| `MPEG Audio`, `format_profile` `"Layer 3"`  | `"mp3"`                           |
+| `MPEG Audio`, `format_profile` `"Layer 2"`  | `"mp2"`                           |
+| `Opus`, `Vorbis`, `FLAC`, `ALAC`            | `"opus"`, `"vorbis"`, `"flac"`, `"alac"` |
+| `PCM` (Little, Signed, 16 bits)             | `"pcm_s16le"`                     |
+| `AMR` (Narrow band)                         | `"amr_nb"`                        |
+
+Some profile names are different too:
+
+| MediaInfo profile (before `@`) | `profile`          |
+| ------------------------------ | ------------------ |
+| `High`, `Main 10`              | `"High"`, `"Main 10"` |
+| `Format Range` (HEVC, libmediainfo 24.12; newer versions give `Main 4:4:4`) | `"Rext"` |
+| `Simple` (MPEG-4 Visual)       | `"Simple Profile"` |
+| `0` (VP9)                      | `"Profile 0"`      |
+
+### Color
+
+The color attributes have the FFmpeg names, as ffprobe prints them:
+
+| MediaInfo                                              | `anyfiles-video`                                     |
+| ------------------------------------------------------ | ---------------------------------------------------- |
+| `color_range` `"Limited"`, `"Full"`                    | `color_range` `"tv"`, `"pc"`                          |
+| `color_primaries` `"BT.709"`, `"BT.2020"`              | `color_primaries` `"bt709"`, `"bt2020"`               |
+| `color_primaries` `"BT.601 NTSC"`, `"BT.601 PAL"`      | `color_primaries` `"smpte170m"`, `"bt470bg"`          |
+| `color_primaries` `"Display P3"`                       | `color_primaries` `"smpte432"`                        |
+| `transfer_characteristics` `"BT.709"`, `"BT.601"`      | `color_transfer` `"bt709"`, `"smpte170m"`             |
+| `transfer_characteristics` `"PQ"`, `"HLG"`             | `color_transfer` `"smpte2084"`, `"arib-std-b67"`      |
+| `matrix_coefficients` `"BT.709"`, `"BT.601"`           | `color_space` `"bt709"`, `"smpte170m"`                |
+| `matrix_coefficients` `"BT.470 System B/G"`            | `color_space` `"bt470bg"`                             |
+| `matrix_coefficients` `"BT.2020 non-constant"`         | `color_space` `"bt2020nc"`                            |
+
+## Notes
+
+### Frame rates
+
+`frame_rate` and `frame_rate_rational` are the average frame rate of
+ffprobe (`avg_frame_rate`). For most files, it is the same value as
+`frame_rate` of MediaInfo. For some files, the two programs compute it
+differently. See [Differences](#differences) and
+[Frame rates](../../api/video#frame-rates).
+
+`base_frame_rate` is the `r_frame_rate` of ffprobe, and
+`guessed_frame_rate` is the rate of `av_guess_frame_rate`.
+
+For a WebM file without `DefaultDuration`, for example a browser
+MediaRecorder file, `frame_rate` comes from the timestamps of the first
+packets. When the timestamps are not regular, `frame_rate` is `None`, as
+ffprobe gives `0/0`. MediaInfo with the default `parse_speed` also gave no
+`frame_rate` for such a file. To get a rate for the whole file, call again
+with `scan=True`:
+
+```python
+import anyfiles_video
+
+info = anyfiles_video.read_video_info_file("recording.webm")
+if info.video is not None and info.video.frame_rate is None:
+    info = anyfiles_video.read_video_info_file("recording.webm", scan=True)
+print(info.video.frame_rate, info.video.frame_count / info.duration)
+# => 29.885829415715246 30.221625251846874
+```
+
+With `scan=True`, `frame_rate` is (the number of distinct timestamps − 1) /
+(the last timestamp − the first timestamp). MediaInfo with `parse_speed=1`
+gave `frame_rate` `"30.222"` for this file: the frame count divided by the
+duration, which is `frame_count / duration` above.
+
+### Variable frame rate
+
+`variable_frame_rate` follows the `FrameRate_Mode` rules of MediaInfoLib
+26.10, with the jitter test of MediaInfoLib master commit 2d8698be: `True`
+for `"VFR"`, `False` for `"CFR"`, and `None` when MediaInfo gives no mode. On
+the 44 test files with video of this package, `variable_frame_rate` was the
+same as `frame_rate_mode` of pymediainfo 7.0.1 (libmediainfo 24.12) for
+every file. See [Variable frame rate](../../api/video#variable-frame-rate).
+
+The libmediainfo of pymediainfo 7.0.1 is version 24.12. A newer
+libmediainfo can give a different `frame_rate_mode` for some files, and
+`variable_frame_rate` follows the newer rules.
+
+`scan=True` does not change `variable_frame_rate`, with one exception: a
+fragmented MP4 file whose `all_fragments_read` is `False`. Then `scan=True`
+also uses the fragments after the first one. See
+[Fragmented MP4](#fragmented-mp4).
+
+### Frame counts
+
+`frame_count` is never an estimate. It comes from the container, for
+example the MP4 sample table, the Matroska `NUMBER_OF_FRAMES` tag, or the
+AVI index, or from `scan=True`. Otherwise, it is `None`. MediaInfo gives an
+estimate when the container does not store the count. To get the same
+estimate, use the duration and the frame rate:
+
+```python
+import anyfiles_video
+
+info = anyfiles_video.read_video_info_file("movie.mkv")
+video = info.video
+duration = video.duration if video.duration is not None else info.duration
+frames = video.frame_count
+if frames is None and duration is not None and video.frame_rate is not None:
+    frames = round(duration * video.frame_rate)
+```
+
+Use the duration of the video stream when it is known, as MediaInfo does.
+The duration of the file can be longer, for example when the audio stream
+is longer.
+
+To count the frames, pass `scan=True`, as `parse_speed=1` of pymediainfo.
+The function then reads the packet headers of the whole file. The time of
+the call grows with the size of the file.
+
+### Fragmented MP4
+
+MediaInfo ignores the `sidx` box and reads every fragment of a fragmented
+MP4 file. `anyfiles-video` reads every fragment of a local file, unless a
+`sidx` box covers the file, as FFmpeg does. For `read_video_info_source`
+and for a file object that cannot seek, it reads the first fragment only,
+because each fragment would cost one more request.
+
+`all_fragments_read` tells which case applies. When it is `False`, the
+frame count is `None`, and the average frame rate, the stream bitrates, the
+stream sizes, and `variable_frame_rate` come from the first fragment. To get
+the values of every fragment, as MediaInfo does, call again with
+`scan=True`:
+
+```python
+import anyfiles_video
+
+info = anyfiles_video.read_video_info_file("fragmented.mp4")
+if isinstance(info, anyfiles_video.Mp4Info) and not info.all_fragments_read:
+    info = anyfiles_video.read_video_info_file("fragmented.mp4", scan=True)
+print(info.video.frame_count)
+# => 25
+```
+
+See [Fragmented MP4](../../api/video#fragmented-mp4).
+
+### Soft telecine
+
+For MPEG-2 video with 2:3 pulldown flags (soft telecine), MediaInfo gives
+the film rate, `frame_rate` `"23.976"`, and `scan_order` `"2:3 Pulldown"`.
+`frame_rate_rational` is the average rate of ffprobe, which is not the film
+rate. To get the film rate, divide the counted frames by the duration. The
+result is close to the film rate for a file of more than a few seconds:
+
+```python
+import anyfiles_video
+
+info = anyfiles_video.read_video_info_file("film.mpg", scan=True)
+print(info.video.frame_rate_rational, info.video.frame_count / info.duration)
+# => 175/6 24.05622420721711
+```
+
+### HDR
+
+`hdr_formats` lists every HDR format of a stream. Its `"hdr10"` rule is the
+rule of MediaInfo: PQ transfer, BT.2020 primaries, a bit depth of 10 or
+more, and a mastering display.
+
+| MediaInfo                                                        | `hdr_formats`       |
+| ---------------------------------------------------------------- | ------------------- |
+| `hdr_format` `"SMPTE ST 2086"`, `hdr_format_compatibility` `"HDR10"` | `"hdr10"`        |
+| `hdr_format` `"SMPTE ST 2094 App 4"` (HDR10+)                    | `"hdr10+"`          |
+| `hdr_format` `"Dolby Vision"`                                    | `"dolby-vision"`    |
+| No `hdr_format`, `transfer_characteristics` `"HLG"`              | `"hlg"`             |
+
+MediaInfo gives no `hdr_format` for an HLG stream. `hdr_formats` has
+`"hlg"`. A PQ stream without a mastering display has no `"hdr10"`; check
+`color_transfer == "smpte2084"` for it. HDR10+ and the mastering display of
+an MPEG-TS file come from the first packets, so they need the default
+`first_packets=True`. See [HDR](../../api/video#hdr).
+
+```python
+import anyfiles_video
+
+info = anyfiles_video.read_video_info_file("hdr.mp4")
+print(info.video.hdr_formats, info.video.content_light_level)
+# => ('hdr10',) ContentLightLevel(max_cll=1000, max_fall=400)
+```
+
+### Rotation
+
+`rotation` is the same number as `rotation` of MediaInfo, for example 90 for
+a portrait phone video, as an `int`. ffprobe shows −90 for the same file.
+`display_width` and `display_height` are the size after the rotation and
+the sample aspect ratio. A Matroska `ProjectionPoseRoll` also sets
+`rotation`; MediaInfo does not read it.
+
+### Language
+
+MediaInfo gives the shortest language code, for example `"en"` or
+`"pt-BR"`. `language_tag` is the same normalized BCP 47 tag. `language` is
+the ISO 639-2 code, for example `"eng"`, with the bibliographic codes, for
+example `"ger"` and `"fre"`. `other_language` of
+pymediainfo has the terminology code, for example `"deu"`. `language_tag`
+is `None` for `"und"`.
+
+### Timecode
+
+`info.timecode` is the start timecode, for example `"01:00:00:00"`. It comes
+from the first sample of a QuickTime `tmcd` track (MediaInfo: the
+`time_code_of_first_frame` of the Other track), the Matroska `TIMECODE` tag
+(MediaInfo: `time_code_of_first_frame` of the General track), the first GOP
+header of MPEG-2 video, or the timecode SEI of H.264 and HEVC. See
+[Timecode](../../api/video#timecode).
+
+### Channel layouts
+
+`channel_layout` is the FFmpeg layout name. MediaInfo gives the positions
+(`channel_positions`) and the channels in stream order (`channel_layout`).
+This table gives the positions of each FFmpeg name. `L`, `C`, and `R` are
+left, center, and right.
+
+| `channel_layout` | Positions                                  |
+| ---------------- | ------------------------------------------ |
+| `mono`           | Front: C                                   |
+| `stereo`         | Front: L R                                 |
+| `2.1`            | Front: L R, LFE                            |
+| `3.0`            | Front: L C R                               |
+| `3.0(back)`      | Front: L R, Back: C                        |
+| `4.0`            | Front: L C R, Back: C                      |
+| `quad`           | Front: L R, Back: L R                      |
+| `quad(side)`     | Front: L R, Side: L R                      |
+| `3.1`            | Front: L C R, LFE                          |
+| `4.1`            | Front: L C R, Back: C, LFE                 |
+| `5.0`            | Front: L C R, Back: L R                    |
+| `5.0(side)`      | Front: L C R, Side: L R                    |
+| `5.1`            | Front: L C R, Back: L R, LFE               |
+| `5.1(side)`      | Front: L C R, Side: L R, LFE               |
+| `6.0`            | Front: L C R, Side: L R, Back: C           |
+| `6.1`            | Front: L C R, Side: L R, Back: C, LFE      |
+| `7.0`            | Front: L C R, Side: L R, Back: L R         |
+| `7.1`            | Front: L C R, Side: L R, Back: L R, LFE    |
+| `7.1(wide)`      | Front: L Lc C Rc R, Back: L R, LFE         |
+| `7.1(wide-side)` | Front: L Lc C Rc R, Side: L R, LFE         |
+| `5.1.2`          | Front: L C R, Back: L R, Top front: L R, LFE |
+| `7.1.4`          | Front: L C R, Side: L R, Back: L R, Top front: L R, Top back: L R, LFE |
+
+The two programs can name a surround pair differently. For AAC 5.1,
+MediaInfo gave `Front: L C R, Side: L R, LFE`, and `channel_layout` was
+`"5.1"`, which has back speakers, as ffprobe. When FFmpeg has no name for
+the layout, `channel_layout` is `None` and `channels` has the number of
+channels.
+
+## Differences
+
+These differences were found with pymediainfo 7.0.1 (libmediainfo 24.12),
+mediainfo.js 0.3.9 (MediaInfoLib 26.10), and ffprobe 7.0.2 on the test
+files of `anyfiles-video` and on files that FFmpeg made. For most files, the
+codec, the size, the duration, the sample rate, the frame rate, and
+`frame_rate_mode` were the same.
+
+- **MP4 frame count.** For a variable frame rate MP4 file with 24 samples,
+  MediaInfo gave `frame_count` 21 and `frame_rate` 15.441. `frame_count` was
+  24, the number of samples, and `frame_rate` was 16.667 (50/3), as ffprobe.
+- **Estimated frame counts.** For a Matroska file without statistics tags,
+  MediaInfo gave `frame_count` 25. `frame_count` was `None`, and 25 with
+  `scan=True`. For a DVD file (MPEG-PS), MediaInfo gave 30, and
+  `frame_count` was `None`, and 30 with `scan=True`.
+- **Matroska without `DefaultDuration`.** For a 30000/1001 H.264 file,
+  MediaInfo gave 30.048, and for a 30000/1001 HEVC file, 29.97.
+  `frame_rate_rational` was 1000/33 (30.303) for both, as ffprobe.
+- **FLV without a frame rate.** For a 23.976 H.264 FLV file without a
+  `framerate` value, MediaInfo gave 23.976. `frame_rate_rational` was 293/12
+  (24.417), as ffprobe. The timestamps of FLV have a precision of 1 ms.
+- **MediaRecorder WebM.** For a WebM file with Clusters of unknown size,
+  MediaInfo gave no duration and no frame rate. `duration` was 1.501 with
+  `duration_exact=False`, and `frame_rate` was 30.0.
+- **MPEG-TS duration.** MediaInfo gave 1.145 s for a 1-second MPEG-TS file.
+  `duration` was 1.021: the last timestamp minus the first timestamp.
+- **AVI.** `duration` is the end of the longest stream, as FFmpeg. For an
+  MPEG-4 and MP3 file, MediaInfo gave 1045 ms and `duration` was 1.044898.
+  For the same file, MediaInfo gave `frame_count` 26 from the stream header.
+  `frame_count` was 25: the index has one empty chunk, and `frame_count`
+  counts the chunks with data, as `ffprobe -count_packets`. The `ISFT` value
+  (MediaInfo `writing_application`) is in `info.tags["software"]`.
+- **AAC in FLV.** For a mono AAC stream whose FLV tag header says stereo,
+  MediaInfo gave 2 channels. `channels` was 1, from the AAC configuration,
+  as ffprobe.
+- **Opus bit depth.** MediaInfo gave `bit_depth` 16 for Opus.
+  `bits_per_sample` is `None` for lossy codecs.
+- **HLG.** MediaInfo gave no `hdr_format` for an HLG stream. `hdr_formats`
+  was `("hlg",)`.
+- **Matroska rotation.** For a Matroska file with a `ProjectionPoseRoll`,
+  MediaInfo gave no rotation. `rotation` was 270.
+- **Soft telecine.** For a 20-second MPEG-2 file with 2:3 pulldown,
+  MediaInfo gave `frame_rate` 23.976 and `frame_count` 478.
+  `frame_rate_rational` was 175/6, as ffprobe, and `frame_count` with
+  `scan=True` was 480.
