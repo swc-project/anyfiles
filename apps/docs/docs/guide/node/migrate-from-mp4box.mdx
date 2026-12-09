@@ -4,7 +4,7 @@
 MP4 files in JavaScript. Many programs use only `createFile`, `onReady`, and
 the `Movie` object of `onReady` to read the duration, the codecs, and the
 track properties of a file.
-[`readVideoInfoFile`](../../api/video#readvideoinfofile) and the other read
+[`readVideoInfoFile`](/api/video/reading#readvideoinfofile) and the other read
 functions of `@swc/anyfiles-video` read the same data in native code:
 
 - They read MP4, MOV, 3GP, and M4A files, and also WebM, Matroska, AVI,
@@ -112,14 +112,14 @@ const fromStream = await readVideoInfoStream(createReadStream('clip.mp4'))
 const fromBlob = await readVideoInfoSource(await openAsBlob('clip.mp4'))
 ```
 
-- [`readVideoInfo`](../../api/video#readvideoinfo) replaces one
+- [`readVideoInfo`](/api/video/reading#readvideoinfo) replaces one
   `appendBuffer` of the whole file and `flush`.
-- [`readVideoInfoStream`](../../api/video#readvideoinfostream) replaces a
+- [`readVideoInfoStream`](/api/video/reading#readvideoinfostream) replaces a
   loop that appends chunks with `fileStart` until `onReady`. When the
   function has the info, it cancels the stream. When the `moov` box is at
   the end of the file, it reads to the end, but it does not keep the media
   data in memory.
-- [`readVideoInfoSource`](../../api/video#readvideoinfosource) reads a
+- [`readVideoInfoSource`](/api/video/reading#readvideoinfosource) reads a
   `Blob`, or a random-access source with a `read(offset, length)` function,
   for example an object in S3 that you read with HTTP range requests. It
   replaces the use of the return value of `appendBuffer`, which tells the
@@ -134,7 +134,7 @@ thread.
 | mp4box.js                                                  | `@swc/anyfiles-video`                                                                             |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `createFile()`, `appendBuffer(buffer)`, `flush()`, `onReady` | `readVideoInfo(data)`, `readVideoInfoFile(path)`, `readVideoInfoStream(stream)`, or `readVideoInfoSource(source)` |
-| `onError`                                                  | The promise rejects. See [Errors](../../api/video#errors)                                          |
+| `onError`                                                  | The promise rejects. See [Errors](/api/video/reading#errors)                                          |
 | `onError` for a file that is not an MP4 file               | An error with `code` `ERR_UNSUPPORTED_FORMAT`. `error.detected` tells what the file is, for example a PNG or an MP3 file |
 | `MP4BoxBuffer.fromArrayBuffer(buffer, fileStart)`          | No replacement. The functions take a `Uint8Array`, a path, a stream, or a source                   |
 | The return value of `appendBuffer` (the next position)     | `readVideoInfoSource` asks for the ranges that it needs                                            |
@@ -149,7 +149,7 @@ thread.
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | `duration / timescale`                     | `info.duration`, in seconds                                                                                  |
 | `duration`, `timescale`                    | `Math.round(info.duration * info.timescale)` and `info.timescale` give the `mvhd` duration and time scale    |
-| `fragment_duration` (fragmented file)      | `info.duration`. For a fragmented file, it comes from `mehd`, `sidx`, or `mfra`. See [Duration](../../api/video#duration) |
+| `fragment_duration` (fragmented file)      | `info.duration`. For a fragmented file, it comes from `mehd`, `sidx`, or `mfra`. See [Duration](/api/video/behavior#duration) |
 | `isFragmented`                             | `info.fragmented`: the `moov` box has an `mvex` box                                                         |
 | `isProgressive`                            | `info.fastStart`                                                                                             |
 | `hasMoov`                                  | No field. A file without `moov` is an `ERR_VIDEO_DECODE` error whose message has "moov box not found"        |
@@ -193,7 +193,7 @@ thread.
 A stream also has values that mp4box.js does not give, for example
 `profile`, `level`, `frameRate`, `pixelFormat`, `colorTransfer`,
 `hdrFormats`, `channelLayout`, and `tags`. See
-[Streams](../../api/video#streams).
+[Streams](/api/video/metadata#streams).
 
 The rotation of a phone video is the same number that the common
 calculation from `matrix` gives:
@@ -270,7 +270,7 @@ the bibliographic code:
 The other codes are the same, for example `eng`, `spa`, and `jpn`. To
 compare languages, use `languageTag`: it is the BCP 47 tag with the shortest
 subtags, for example `'fr'`, and it is `null` for `und`. See
-[Language](../../api/video#language).
+[Language](/api/video/behavior#language).
 
 ## Fragmented MP4
 
@@ -308,7 +308,7 @@ of every fragment, the same as `nb_samples` of mp4box.js after one
 
 An init segment, a file with `moov` and no fragments, has
 `duration: null` and `frameCount: 0`. See
-[Fragmented MP4](../../api/video#fragmented-mp4).
+[Fragmented MP4](/api/video/behavior#fragmented-mp4).
 
 ## Differences
 

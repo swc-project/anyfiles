@@ -19,8 +19,6 @@ const description =
   'High-performance processing for the file formats of the web, written in Rust and published for Node.js and Python.'
 const docsDir = path.dirname(fileURLToPath(import.meta.url))
 
-const families = ['image', 'audio', 'video', 'font', 'archive', 'pdf', 'office']
-
 export default defineConfig({
   root: 'docs',
   outDir: 'dist',
@@ -57,7 +55,7 @@ export default defineConfig({
   themeConfig: {
     nav: [
       { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/' },
-      { text: 'API', link: '/api/' },
+      { text: 'API', link: '/api/', activeMatch: '^/api/' },
     ],
     sidebar: {
       '/guide/': [
@@ -220,20 +218,69 @@ export default defineConfig({
         },
       ],
       '/api/': [
+        { text: 'Overview', link: '/api/' },
+        { text: 'Any format', link: '/api/anyfiles' },
         {
-          text: 'API',
+          text: 'Image',
+          collapsed: true,
           items: [
-            { text: 'Overview', link: '/api/' },
-            { text: 'Any format', link: '/api/anyfiles' },
-            ...families.map((family) => ({
-              text:
-                family === 'pdf'
-                  ? 'PDF'
-                  : family[0].toUpperCase() + family.slice(1),
-              link: `/api/${family}`,
-            })),
+            { text: 'Overview and detection', link: '/api/image' },
+            { text: 'Raw images and NumPy arrays', link: '/api/image/pixels' },
+            { text: 'Metadata and codecs', link: '/api/image/codecs' },
+            { text: 'Comparison', link: '/api/image/comparison' },
+            { text: 'Transforms', link: '/api/image/transforms' },
+            { text: 'Hashing', link: '/api/image/hashing' },
+            { text: 'Palettes', link: '/api/image/palettes' },
+            { text: 'Swatches', link: '/api/image/swatches' },
+            { text: 'Quantization', link: '/api/image/quantization' },
           ],
         },
+        {
+          text: 'Audio',
+          collapsed: true,
+          items: [
+            { text: 'Overview and detection', link: '/api/audio' },
+            { text: 'Metadata', link: '/api/audio/metadata' },
+          ],
+        },
+        {
+          text: 'Video',
+          collapsed: true,
+          items: [
+            { text: 'Overview and detection', link: '/api/video' },
+            { text: 'Read metadata', link: '/api/video/reading' },
+            { text: 'Metadata and streams', link: '/api/video/metadata' },
+            { text: 'Reader behavior', link: '/api/video/behavior' },
+          ],
+        },
+        {
+          text: 'Font',
+          collapsed: true,
+          items: [
+            { text: 'Overview and detection', link: '/api/font' },
+            { text: 'Inspection and conversion', link: '/api/font/processing' },
+          ],
+        },
+        {
+          text: 'Archive',
+          collapsed: true,
+          items: [
+            { text: 'Overview and detection', link: '/api/archive' },
+            { text: 'Read and extract', link: '/api/archive/reading' },
+            { text: 'Create archives', link: '/api/archive/writing' },
+          ],
+        },
+        {
+          text: 'PDF',
+          collapsed: true,
+          items: [
+            { text: 'Overview and detection', link: '/api/pdf' },
+            { text: 'Metadata', link: '/api/pdf/metadata' },
+            { text: 'Page operations', link: '/api/pdf/page-operations' },
+            { text: 'Output, encryption, and errors', link: '/api/pdf/file-handling' },
+          ],
+        },
+        { text: 'Office', link: '/api/office' },
       ],
     },
     socialLinks: [{ icon: 'github', mode: 'link', content: repository }],

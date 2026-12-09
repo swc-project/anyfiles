@@ -3,7 +3,7 @@
 [mediainfo.js](https://github.com/buzz/mediainfo.js) is MediaInfoLib
 compiled to WebAssembly. It reads the metadata of media files and returns
 the fields of MediaInfo, for example `Format`, `FrameRate`, and
-`HDR_Format`. [`readVideoInfoFile`](../../api/video#readvideoinfofile) and
+`HDR_Format`. [`readVideoInfoFile`](/api/video/reading#readvideoinfofile) and
 the other read functions of `@swc/anyfiles-video` read the metadata of video
 files in native code:
 
@@ -113,7 +113,7 @@ The result is one plain object:
 
 ## Read a buffer, a Blob, a stream, or a remote file
 
-For data in memory, use [`readVideoInfo`](../../api/video#readvideoinfo):
+For data in memory, use [`readVideoInfo`](/api/video/reading#readvideoinfo):
 
 ```js
 import { readFile } from 'node:fs/promises'
@@ -128,7 +128,7 @@ const info = await readVideoInfo(data)
 ```
 
 For a `Blob` or a `File`, for example from `request.formData()`, use
-[`readVideoInfoSource`](../../api/video#readvideoinfosource). It reads only
+[`readVideoInfoSource`](/api/video/reading#readvideoinfosource). It reads only
 the slices that it needs:
 
 ```js
@@ -144,7 +144,7 @@ const info = await readVideoInfoSource(blob)
 ```
 
 For a stream, for example an upload, use
-[`readVideoInfoStream`](../../api/video#readvideoinfostream). It reads the
+[`readVideoInfoStream`](/api/video/reading#readvideoinfostream). It reads the
 stream forward and stops when it has the info:
 
 ```js
@@ -179,16 +179,16 @@ const info = await readVideoInfoSource({
 :::warning
 The arguments are in a different order. The `readChunk` function of
 mediainfo.js is `(size, offset)`. The `read` function of a
-[`VideoSource`](../../api/video#readvideoinfosource) is `(offset, length)`,
+[`VideoSource`](/api/video/reading#readvideoinfosource) is `(offset, length)`,
 the order of `fs.read` positions and of HTTP ranges. If you reuse a
 `readChunk` function, swap its arguments.
 :::
 
-[`readVideoInfoSource`](../../api/video#readvideoinfosource) shows how to
+[`readVideoInfoSource`](/api/video/reading#readvideoinfosource) shows how to
 get the size of a remote file with a range request. An error that `read`
 throws rejects the call unchanged. To stop a read, pass `signal`, for example
 `AbortSignal.timeout(10_000)`. See
-[Cancellation and timeouts](../../api/video#cancellation-and-timeouts).
+[Cancellation and timeouts](/api/video/reading#cancellation-and-timeouts).
 
 `readVideoInfoStream` and `readVideoInfoSource` parse on a separate thread
 and call your stream or your `read` function on the main thread.
@@ -212,7 +212,7 @@ try {
 }
 ```
 
-See [Errors](../../api/video#errors) for the other codes.
+See [Errors](/api/video/reading#errors) for the other codes.
 
 ## API mapping
 
@@ -250,7 +250,7 @@ new fields have the same units, and their values are numbers.
 | `CodecID`                               | `info.majorBrand`, with its padding, for example `'qt  '`                                                 |
 | `CodecID_Compatible` (`'isom/iso2/avc1/mp41'`) | `info.compatibleBrands` (`['isom', 'iso2', 'avc1', 'mp41']`)                                     |
 | `FileSize` (a string)                   | `info.size`                                                                                              |
-| `Duration`                              | `info.duration`, and `info.durationExact`. See [Duration](../../api/video#duration)                       |
+| `Duration`                              | `info.duration`, and `info.durationExact`. See [Duration](/api/video/behavior#duration)                       |
 | `OverallBitRate`                        | `info.bitrate`                                                                                           |
 | `FrameRate`, `FrameCount`               | `info.video?.frameRate`, `info.video?.frameCount`                                                        |
 | `VideoCount`, `AudioCount`, `TextCount` | `info.streams.filter((s) => s.kind === 'video').length`, and so on                                       |
@@ -260,7 +260,7 @@ new fields have the same units, and their values are numbers.
 | `Encoded_Application`                   | Matroska: `info.writingApp`. AVI: `info.tags.software`. MP4: `info.tags.encoder`                         |
 | `Encoded_Library`                       | Matroska: `info.muxingApp`                                                                               |
 | `Title`, `Movie`                        | `info.tags.title`                                                                                        |
-| `Performer`, `Recorded_Date`, `Comment` | `info.tags.artist`, `info.tags.date`, `info.tags.comment`. See [Tags](../../api/video#tags)               |
+| `Performer`, `Recorded_Date`, `Comment` | `info.tags.artist`, `info.tags.date`, `info.tags.comment`. See [Tags](/api/video/behavior#tags)               |
 | `Recorded_Location` (`'48.858398°N 2.294495°E'`) | `info.location` (`{ latitude: 48.8584, longitude: 2.2945, altitude: null }`)                   |
 | `Cover`, `Cover_Mime`                   | The stream with `disposition.attachedPicture`, and its `attachment.mimeType`                             |
 | `extra.TimeCode_FirstFrame`             | `info.timecode`                                                                                          |
@@ -338,7 +338,7 @@ tags keep their case, for example `ARTIST`.
 
 `codec` is the FFmpeg codec name, as ffprobe `codec_name`. The audio family
 uses other names for some codecs: the `codec` of
-[`@swc/anyfiles-audio`](../../api/audio#audioinfo) is `'pcm'` where this
+[`@swc/anyfiles-audio`](/api/audio/metadata#audioinfo) is `'pcm'` where this
 package gives `'pcm_s16le'` or `'pcm_s24be'`, because this package keeps the
 sample layout.
 
@@ -394,7 +394,7 @@ The color fields have the FFmpeg names, as ffprobe prints them:
 `frameRate` and `frameRateRational` are the average frame rate of ffprobe
 (`avg_frame_rate`). For most files, it is the same value as `FrameRate` of
 MediaInfo. For some files, the two programs compute it differently. See
-[Differences](#differences) and [Frame rates](../../api/video#frame-rates).
+[Differences](#differences) and [Frame rates](/api/video/behavior#frame-rates).
 
 `baseFrameRate` is the `r_frame_rate` of ffprobe, and `guessedFrameRate` is
 the rate of `av_guess_frame_rate`.
@@ -429,7 +429,7 @@ with the jitter test of MediaInfoLib master commit 2d8698be: `true` for
 `'VFR'`, `false` for `'CFR'`, and `null` when MediaInfo gives no mode. On the
 44 test files with video of this package, `variableFrameRate` was the same as
 `FrameRate_Mode` of mediainfo.js 0.3.9 (MediaInfoLib 26.10) for every file.
-See [Variable frame rate](../../api/video#variable-frame-rate).
+See [Variable frame rate](/api/video/behavior#variable-frame-rate).
 
 `scan: true` does not change `variableFrameRate`, with one exception: a
 fragmented MP4 file whose `allFragmentsRead` is `false`. Then `scan: true`
@@ -487,7 +487,7 @@ console.log(info.video.frameCount)
 // => 25
 ```
 
-See [Fragmented MP4](../../api/video#fragmented-mp4).
+See [Fragmented MP4](/api/video/behavior#fragmented-mp4).
 
 ### Soft telecine
 
@@ -522,7 +522,7 @@ MediaInfo gives no `HDR_Format` for an HLG stream. `hdrFormats` has
 `'hlg'`. A PQ stream without a mastering display has no `'hdr10'`; check
 `colorTransfer === 'smpte2084'` for it. HDR10+ and the mastering display of
 an MPEG-TS file come from the first packets, so they need the default
-`firstPackets: true`. See [HDR](../../api/video#hdr).
+`firstPackets: true`. See [HDR](/api/video/behavior#hdr).
 
 ```js
 import { readVideoInfoFile } from '@swc/anyfiles-video'
@@ -554,7 +554,7 @@ from the first sample of a QuickTime `tmcd` track (MediaInfo: the
 `TimeCode_FirstFrame` of the Other track), the Matroska `TIMECODE` tag
 (MediaInfo: `extra.TimeCode_FirstFrame` of the General track), the first GOP
 header of MPEG-2 video, or the timecode SEI of H.264 and HEVC. See
-[Timecode](../../api/video#timecode).
+[Timecode](/api/video/behavior#timecode).
 
 ### Channel layouts
 

@@ -3,7 +3,7 @@
 [@remotion/media-parser](https://www.remotion.dev/docs/media-parser/)
 parses video and audio files in JavaScript. `parseMedia` with `fields` reads
 the duration, the dimensions, the codecs, and other metadata of a file.
-[`readVideoInfoFile`](../../api/video#readvideoinfofile) and the other read
+[`readVideoInfoFile`](/api/video/reading#readvideoinfofile) and the other read
 functions of `@swc/anyfiles-video` read the same metadata in native code:
 
 - They read MP4, MOV, 3GP, M4A, WebM, Matroska, AVI, FLV, MPEG-TS, and
@@ -95,7 +95,7 @@ audio stream. `info.streams` has every stream.
 @remotion/media-parser reads a URL with `fetch`. `@swc/anyfiles-video` does
 not read URLs: the network policy, for example authentication, retries, and
 redirects, belongs to your code. Give
-[`readVideoInfoSource`](../../api/video#readvideoinfosource) a `read`
+[`readVideoInfoSource`](/api/video/reading#readvideoinfosource) a `read`
 function that makes HTTP range requests:
 
 ```js
@@ -131,12 +131,12 @@ const info = await readVideoInfoSource(
 - The function asks for aligned blocks of at least `blockSize` bytes and
   keeps the recent blocks, so the small header reads do not become many
   requests. A larger `blockSize` makes fewer, larger requests. See
-  [Reads](../../api/video#reads).
+  [Reads](/api/video/behavior#reads).
 - `firstPackets: false` saves the requests for the first packets of each
   stream. Some fields are then `null`, for example `closedCaptions`, and
   for MPEG-TS, MPEG-PS, AVI, and FLV files, the values that only the
   bitstream has, for example the size and the profile. See
-  [First packets](../../api/video#first-packets).
+  [First packets](/api/video/behavior#first-packets).
 - For a fragmented MP4 file, a source reads only the first fragment. See
   [Number of frames](#number-of-frames-and-bitrates).
 
@@ -151,7 +151,7 @@ const info = await readVideoInfoSource(file)
 ```
 
 For a forward-only stream, for example an upload, use
-[`readVideoInfoStream`](../../api/video#readvideoinfostream). It reads a web
+[`readVideoInfoStream`](/api/video/reading#readvideoinfostream). It reads a web
 `ReadableStream` or a Node.js `Readable`, and it cancels the stream when it
 has the info.
 
@@ -179,7 +179,7 @@ try {
 
 The promise rejects with `signal.reason`. `AbortSignal.timeout(ms)` sets a
 time limit. See
-[Cancellation and timeouts](../../api/video#cancellation-and-timeouts).
+[Cancellation and timeouts](/api/video/reading#cancellation-and-timeouts).
 
 ## Files that are not video files
 
@@ -243,7 +243,7 @@ await inspect('notes.txt') // { family: null, format: null }
 | `size`                        | `info.size`                                                                                                      |
 | `name`                        | No field. Keep the file name                                                                                     |
 | `isHdr`                       | See [HDR](#hdr)                                                                                                  |
-| `metadata`                    | `info.tags` and the `tags` of each stream. See [Tags](../../api/video#tags)                                      |
+| `metadata`                    | `info.tags` and the `tags` of each stream. See [Tags](/api/video/behavior#tags)                                      |
 | `location`                    | `info.location`                                                                                                  |
 | `location.horizontalAccuracy` | `Number(info.tags['com.apple.quicktime.location.accuracy.horizontal'])`                                          |
 | `images`                      | The video streams with `disposition.attachedPicture`. Set `attachmentData: true` for the data                    |
@@ -289,7 +289,7 @@ video, both give 90. ffprobe shows −90 for the same file.
 `frameRate` is the average frame rate of ffprobe (`avg_frame_rate`). It
 comes from the container, for example the `stts` box of an MP4 file, or from
 the FFmpeg rules for the first packets. See
-[Frame rates](../../api/video#frame-rates).
+[Frame rates](/api/video/behavior#frame-rates).
 
 - `fps` (MP4 and MOV): @remotion/media-parser divides the number of
   samples by the `mdhd` duration. `frameRate` divides it by the sum of the
@@ -428,7 +428,7 @@ example the range of a VP9 or AV1 stream. In these cases, `colorRange` is
 primaries, the BT.2020 non-constant-luminance matrix, and the PQ or HLG
 transfer. `hdrFormats` lists the HDR formats of a stream with other rules:
 `'hdr10'` needs a mastering display, as in MediaInfo. See
-[HDR](../../api/video#hdr). A PQ stream without a mastering display gives
+[HDR](/api/video/behavior#hdr). A PQ stream without a mastering display gives
 `isHdr: true` and an empty `hdrFormats`. For the rule of `isHdr`, check the
 colors:
 
@@ -463,7 +463,7 @@ For a fragmented MP4 file, a source (`readVideoInfoSource` with a `read`
 function) and `readVideoInfoStream` read only the first fragment. Then
 `allFragmentsRead` is false, and `frameCount` is `null`. Call again with
 `scan: true` to read every fragment. See
-[Fragmented MP4](../../api/video#fragmented-mp4).
+[Fragmented MP4](/api/video/behavior#fragmented-mp4).
 
 ## Differences
 
@@ -482,7 +482,7 @@ files of `@swc/anyfiles-video` and on files that FFmpeg 7.0.2 made.
   an MPEG-TS file and for a MediaRecorder WebM file. `info.duration` comes
   from the timestamps at the start and the end of an MPEG-TS file, and from
   the last Cluster of a WebM file without a stored duration. See
-  [Duration](../../api/video#duration).
+  [Duration](/api/video/behavior#duration).
 - **Duration of a fragmented MP4 file.** `durationInSeconds` was `null` for
   a fragmented file with an `mehd` box. `info.duration` was 1.08.
 - **Tags.** `metadata` uses its own key names, for example `releaseDate`.

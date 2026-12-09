@@ -13,11 +13,11 @@ encode GIF files, so keep `GIFEncoder` of gifenc to write the file.
 - The algorithm `'pnn'` is `quantize` of gifenc 1.0.3. With
   `preset: 'gifenc'`, the palette has the same colors, in the same order, as
   the palette of gifenc for the same pixels. See
-  [Palette algorithms](../../api/image#palette-algorithms).
+  [Palette algorithms](/api/image/palettes#palette-algorithms).
 - `applyPalette` maps each pixel to the nearest palette color. gifenc keeps
   one result for each bin of similar colors, so its indices differ for some
   pixels. See [The remap](#the-remap).
-- One [`quantize`](../../api/image#quantize) call builds the palette and maps
+- One [`quantize`](/api/image/quantization#quantize) call builds the palette and maps
   the pixels.
 - `extractPalette` builds one palette from several frames. You do not join
   the frames into one buffer.
@@ -26,7 +26,7 @@ encode GIF files, so keep `GIFEncoder` of gifenc to write the file.
 - The asynchronous functions run on the libuv thread pool, so you do not
   need web workers to quantize frames in parallel.
 
-See [Palettes and quantization](../../api/image#palettes-and-quantization)
+See [Palettes and quantization](/api/image/palettes#palettes-and-quantization)
 in the image API reference for the full API. To migrate from image-q, read
 [Migrate from image-q](./migrate-from-image-q).
 
@@ -96,9 +96,9 @@ The differences:
   view is valid as `data`: you do not copy it first.
 - **Result.** `quantize` returns an indexed image. `data` has one palette
   index for each pixel, and `palette` has
-  [`PaletteColor`](../../api/image#palettecolor) objects. gifenc palettes are
+  [`PaletteColor`](/api/image/palettes#palettecolor) objects. gifenc palettes are
   arrays: write `palette.map((c) => c.rgb)`, or `c.rgba` for a palette with
-  alpha. See [`IndexedImage`](../../api/image#indexedimage).
+  alpha. See [`IndexedImage`](/api/image/quantization#indexedimage).
 - **Order.** With the preset, the palette is in the order of gifenc: the
   order of the bins. Without a preset, `quantize` sorts the palette.
 
@@ -194,9 +194,9 @@ images.forEach((image, i) => {
 })
 ```
 
-[`extractPalette`](../../api/image#extractpalette) puts the samples of all
+[`extractPalette`](/api/image/palettes#extractpalette) puts the samples of all
 images into one histogram. The images can have different sizes.
-[`applyPalette`](../../api/image#applypalette) returns an indexed image by
+[`applyPalette`](/api/image/quantization#applypalette) returns an indexed image by
 default, and `data` has the indices.
 
 With one-bit transparency:
@@ -321,7 +321,7 @@ is `posterize: { rgb: 5, alpha: 10 }`. Pass both steps.
 channel. For alpha there is no next channel, so gifenc drops the overflow:
 with the default step 10 and no `oneBitAlpha`, alpha 255 becomes 4. The
 alpha step comes before `oneBitAlpha`, as in gifenc. See
-[Sample options](../../api/image#sample-options).
+[Sample options](/api/image/palettes#sample-options).
 
 ## Find the nearest color
 
@@ -333,7 +333,7 @@ alpha step comes before `oneBitAlpha`, as in gifenc. See
 | `Math.sqrt(distance) <= 5`, or `distance <= 5 ** 2`      | `distance <= 5`                                              |
 | A custom `distanceFn`                                    | The `distance` option, with a formula name                   |
 
-[`nearestColorSync`](../../api/image#nearestcolorsync) gives the distance,
+[`nearestColorSync`](/api/image/palettes#nearestcolorsync) gives the distance,
 not its square. gifenc gives the squared distance, so remove `Math.sqrt`, or
 compare with the threshold and not with its square. A tie goes to the lowest
 index, as in gifenc.
@@ -387,7 +387,7 @@ const result = quantizeSync(image, { preset: 'gifenc', dither: 'floyd-steinberg'
 The kernels scan the rows in alternate directions by default. For a
 Floyd–Steinberg loop that scans each row from left to right, pass
 `dither: { kernel: 'floyd-steinberg', serpentine: false }`. See
-[Dithering](../../api/image#dithering).
+[Dithering](/api/image/quantization#dithering).
 
 ## Many frames in parallel
 
@@ -468,7 +468,7 @@ are no bins.
 
 The distance includes the alpha. With an opaque palette, the alpha adds the
 same amount to the distance of each color, so it does not change the result.
-See [Remapping](../../api/image#remapping).
+See [Remapping](/api/image/quantization#remapping).
 
 ## API mapping
 
@@ -495,7 +495,7 @@ gifenc returns them. Each channel must be an integer from 0 to 255.
   `minAlpha: 0`, `clearTransparent: false`, `alpha: false`, `sort: 'none'`,
   and `distance: 'euclidean'`. It also sets
   `decode: { orientation: 'ignore' }`. An option that you set replaces the
-  value of the preset. See [Presets](../../api/image#presets).
+  value of the preset. See [Presets](/api/image/palettes#presets).
 - **Defaults without a preset.** Without the preset, the algorithm is
   `'wu'`, not `'pnn'`. `extractPalette` builds 10 colors, skips the pixels
   with alpha below 125, and sorts the colors by population. `quantize`
@@ -508,12 +508,12 @@ gifenc returns them. Each channel must be an integer from 0 to 255.
   number of pixels that it represents.
 - **Images with few colors.** Without a preset, `quantize` keeps the colors
   of an image that has `colors` or fewer colors. The preset turns this off
-  and gives the palette of gifenc. See [Quality](../../api/image#quality).
+  and gives the palette of gifenc. See [Quality](/api/image/quantization#quality).
 - **Pixels.** The palettes are equal only for the same pixels. When you give
   an encoded file instead of the pixels that you give to gifenc, the decoder
   can give other pixels, for example in a file with an ICC profile or 16-bit
   samples. See
-  [Decoders of other packages](../../api/image#decoders-of-other-packages).
+  [Decoders of other packages](/api/image/palettes#decoders-of-other-packages).
 - **Empty results.** When no pixel passes the sample options, for example
   with `minAlpha` on a fully transparent frame, `extractPalette` returns an
   empty array. `quantize` then uses a palette of one color, `(0, 0, 0)`, or

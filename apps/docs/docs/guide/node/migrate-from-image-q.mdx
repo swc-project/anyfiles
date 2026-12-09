@@ -17,17 +17,17 @@ distance formulas, and dither kernels in native code:
   image-q.
 - With the same palette, the remap gives the same pixels as image-q
   `NearestColor`, `ErrorDiffusionArray`, and `ErrorDiffusionRiemersma`. See
-  [Remapping](../../api/image#remapping).
+  [Remapping](/api/image/quantization#remapping).
 - The functions take an encoded file or a raw image. You do not make
   `PointContainer` objects.
-- One [`quantize`](../../api/image#quantize) call builds the palette and maps
+- One [`quantize`](/api/image/quantization#quantize) call builds the palette and maps
   the pixels. It returns the palette indices and the palette, a raw RGBA
   image, or an encoded file. A PNG file is indexed and keeps the palette
   order.
 - The asynchronous functions run on the libuv thread pool. The asynchronous
   functions of image-q run on the main thread in small steps.
 
-See [Palettes and quantization](../../api/image#palettes-and-quantization)
+See [Palettes and quantization](/api/image/palettes#palettes-and-quantization)
 in the image API reference for the full API. To migrate from gifenc, read
 [Migrate from gifenc](./migrate-from-gifenc). In Python, the functions are
 `extract_palette`, `apply_palette`, and `quantize`. To migrate from Pillow in
@@ -51,7 +51,7 @@ for these tasks:
   `rgb2hsl`, and the others), the distance between two colors outside of a
   palette lookup, and the helpers in `utils` have no replacement.
   `PaletteColor` has `hex` and `hsl`.
-- **SSIM.** [`ssim`](../../api/image#ssim) of this package uses another
+- **SSIM.** [`ssim`](/api/image/comparison#ssim) of this package uses another
   window than `ssim` of image-q, so the scores are not the same.
 - **More than 65536 colors with NeuQuant or RGBQuant.** `'neuquant'`,
   `'neuquant-float'`, and `'rgbquant'` accept at most 65536 colors. image-q
@@ -104,7 +104,7 @@ await writeFile('out.png', file)
 The file is an indexed PNG file: it has a `PLTE` chunk and one index for each
 pixel, so it is usually smaller than the RGBA file of pngjs. For an RGBA file,
 as before, write `output: { format: 'png', colorType: 'rgba' }`. See
-[PNG options](../../api/image#png-options).
+[PNG options](/api/image/codecs#png-options).
 
 `quantize` decodes the file itself. The pixels of the decoder can differ from
 the pixels of pngjs in some files. See
@@ -189,8 +189,8 @@ const palette = await extractPalette(png, {
 const colors = palette.map((c) => c.rgba)
 ```
 
-[`extractPalette`](../../api/image#extractpalette) returns an array of
-[`PaletteColor`](../../api/image#palettecolor) objects. Each object has `r`,
+[`extractPalette`](/api/image/palettes#extractpalette) returns an array of
+[`PaletteColor`](/api/image/palettes#palettecolor) objects. Each object has `r`,
 `g`, `b`, `a`, the arrays `rgb` and `rgba`, `hex`, `hsl`, and `population`,
 the number of sampled pixels that the color represents. The objects are plain
 data, so `JSON.stringify` and `postMessage` keep every field.
@@ -239,7 +239,7 @@ from 0 to 255. `applyPalette` keeps the order of the palette.
 Without the preset, `applyPalette` treats every pixel with alpha 0 as
 `(0, 0, 0, 0)` when the palette has a color with alpha below 255. image-q
 does not do this. For the pixels of image-q, keep the preset or pass
-`clearTransparent: false`. See [`applyPalette`](../../api/image#applypalette).
+`clearTransparent: false`. See [`applyPalette`](/api/image/quantization#applypalette).
 
 The `output` option selects the result:
 
@@ -295,7 +295,7 @@ const b = applyPaletteSync(png, palette, {
 `(0, 0, 0, 0)` to `(255, 255, 255, 255)`.
 
 `strength` is new. It multiplies the diffused error. The default 1 gives the
-result of image-q. See [Dithering](../../api/image#dithering).
+result of image-q. See [Dithering](/api/image/quantization#dithering).
 
 ## Quantizer classes
 
@@ -347,7 +347,7 @@ results of pngquant or libimagequant.
 `bits` is from 1 to 8, and the default is 5, as in image-q. The Wu tables
 need more memory for each bit. With alpha, which the preset turns on, 7 and 8
 bits fail with `ERR_IMAGE_LIMIT`. See
-[Palette algorithms](../../api/image#palette-algorithms).
+[Palette algorithms](/api/image/palettes#palette-algorithms).
 
 ## Palette indices
 
@@ -369,7 +369,7 @@ const { width, height, data, palette, paletteData } = await quantize(png, {
 With the preset, the palette is in the order of image-q. Without a preset,
 `quantize` puts the colors with alpha below 255 first, and sorts each group by
 population. Pass `sort: 'none'` for the order of the algorithm. See
-[`IndexedImage`](../../api/image#indexedimage).
+[`IndexedImage`](/api/image/quantization#indexedimage).
 
 `population` of each palette color is the number of pixels of the result
 that use the color. `proportion` is the population divided by the number of
@@ -403,7 +403,7 @@ const { index, distance } = nearestColorSync(colors, [r, g, b, 255], { distance:
 const color = colors[index]
 ```
 
-The default `distance` of [`nearestColorSync`](../../api/image#nearestcolorsync)
+The default `distance` of [`nearestColorSync`](/api/image/palettes#nearestcolorsync)
 is `'euclidean'`, so pass the formula of image-q. A tie goes to the lowest
 index, as in image-q. `distance` is the raw value of the formula, as
 `calculateRaw` of image-q. For many colors and a palette of 256 or fewer
@@ -435,7 +435,7 @@ pixel with alpha 0 counts as `(0, 0, 0, 0)`. The colors are in the order of
 first appearance, row by row. Then `sort` applies, and its default without a
 preset is `'transparent-first'`. With `fixedColors`, the fixed colors come
 first, and the image colors that are equal to a fixed color are not counted.
-See [Quality](../../api/image#quality).
+See [Quality](/api/image/quantization#quality).
 
 To count the distinct colors yourself, use the algorithm `'exact'` with one
 color more than the limit:
@@ -458,7 +458,7 @@ const out = await quantize(png, { preset: 'image-q', colors: 64, maxDimension: 5
 
 `downscale` and `maxDimension` resize with the area average of jimp. The
 palette is then not the palette of the full image. See
-[Sample options](../../api/image#sample-options).
+[Sample options](/api/image/palettes#sample-options).
 
 ## Fixed colors
 
@@ -495,7 +495,7 @@ an exact tie, so the RGBA output can differ only at these pixels.
 | A `Palette` that you make with `Point` objects    | An array of colors, for example `[[r, g, b, a], ...]`                        |
 
 The data of a raw image has 4 bytes for each pixel: r, g, b, and a. See
-[Raw images](../../api/image#raw-images).
+[Raw images](/api/image/pixels#raw-images).
 
 ## API mapping
 
@@ -540,7 +540,7 @@ different:
 | EXIF orientation   | Not applied                | Applied when the input is an encoded file                          |
 
 An option that you set replaces the value of the preset. See
-[Presets](../../api/image#presets).
+[Presets](/api/image/palettes#presets).
 
 ## Differences
 
@@ -558,7 +558,7 @@ An option that you set replaces the value of the preset. See
   only for the same pixels. When you give the encoded file instead, the
   decoder can give other pixels, for example in a file with an ICC profile or
   16-bit samples. See
-  [Decoders of other packages](../../api/image#decoders-of-other-packages).
+  [Decoders of other packages](/api/image/palettes#decoders-of-other-packages).
   A raw image from `decode` or `decodeFile` is used as it is. Decode it with
   `orientation: 'ignore'`, or give the bytes of the file.
 - **Threads and buffers.** The asynchronous functions copy their input

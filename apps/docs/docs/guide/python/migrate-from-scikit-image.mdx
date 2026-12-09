@@ -29,7 +29,7 @@ of scikit-image. `ssim` of `anyfiles-image` calculates the same metric:
   settings. With two PNG files, it was about 9 times faster than Pillow and
   scikit-image. See [Performance](#performance).
 
-See [`ssim`](../../api/image#ssim) in the image API reference for the full
+See [`ssim`](/api/image/comparison#ssim) in the image API reference for the full
 API. To migrate from ssim.js in Node.js, read
 [Migrate from ssim.js](../node/migrate-from-ssim-js).
 
@@ -96,7 +96,7 @@ as `0.98`, read [Settings](#settings).
 
 `ssim` accepts NumPy `uint8` arrays directly. A gray array has the shape
 `(height, width)`, and a color array has the shape `(height, width, 3)` or
-`(height, width, 4)`. See [NumPy arrays](../../api/image#numpy-arrays) in the
+`(height, width, 4)`. See [NumPy arrays](/api/image/pixels#numpy-arrays) in the
 image API reference.
 
 ```python
@@ -190,7 +190,7 @@ other formats, decode them with Pillow and give the arrays to `ssim`; see
 - **Color.** With `channel_axis`, scikit-image calculates the SSIM of each
   channel and returns the mean. `ssim` does not compare colors: two images
   with the same luma give 1. To find changes in color, use
-  [`compare_images`](../../api/image#compareimages).
+  [`compare_images`](/api/image/comparison#compareimages).
 - **Alpha.** `ssim` composites each pixel over white before it calculates
   the luma, so a transparent pixel and an opaque white pixel have the same
   luma. scikit-image has no concept of alpha. With `channel_axis` on an RGBA

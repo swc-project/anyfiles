@@ -4,7 +4,7 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 
 [imagehash](https://github.com/JohannesBuchner/imagehash) computes perceptual
 hashes of Pillow images with NumPy, SciPy, and PyWavelets.
-[`hash_image`](../../api/image#hashimage) of `anyfiles-image` computes the
+[`hash_image`](/api/image/hashing#hashimage) of `anyfiles-image` computes the
 same hashes:
 
 - For a raw image and for most PNG files, the bits are the bits of
@@ -20,8 +20,8 @@ same hashes:
   about one third of the time of imagehash for the PNG file, and about two
   thirds for the JPEG file.
 
-See [`hash_image`](../../api/image#hashimage) and
-[`hash_distance`](../../api/image#hashdistancesync) in the image API reference
+See [`hash_image`](/api/image/hashing#hashimage) and
+[`hash_distance`](/api/image/hashing#hashdistancesync) in the image API reference
 for the full API.
 
 ## Before you migrate
@@ -34,7 +34,7 @@ for these tasks:
 - **A custom mean.** `average_hash` of imagehash takes a `mean` function, for
   example `numpy.median`. `hash_image` always uses the mean.
 - **A hash size of 1.** `hash_size` is from 2 to 256. See
-  [Size limits](../../api/image#size-limits) for the other limits.
+  [Size limits](/api/image/hashing#size-limits) for the other limits.
 - **Hashes from imagehash 3.7 or earlier.** `old_hex_to_hash` has no
   replacement.
 
@@ -256,7 +256,7 @@ These are the reasons for different bits:
   with Pillow 13.0, SciPy 1.18, PyWavelets 1.10, and NumPy 2.5 on x86-64
   Linux. Other versions of these libraries can give other bits for some
   images. `hash_image` gives the same bits on every platform. See
-  [Compatibility with imagehash](../../api/image#compatibility-with-imagehash).
+  [Compatibility with imagehash](/api/image/hashing#compatibility-with-imagehash).
 
 These results were measured with `anyfiles-image` 0.2.1 and the versions of
 the reference. For the PNG files and the JPEG photos, each file had 9

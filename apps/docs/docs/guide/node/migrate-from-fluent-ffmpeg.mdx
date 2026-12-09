@@ -3,7 +3,7 @@
 [fluent-ffmpeg](https://github.com/fluent-ffmpeg/node-fluent-ffmpeg) runs the
 FFmpeg command-line tools from Node.js. Its `ffprobe` function runs the
 `ffprobe` binary and parses its output.
-[`readVideoInfoFile`](../../api/video#readvideoinfofile) and the other read
+[`readVideoInfoFile`](/api/video/reading#readvideoinfofile) and the other read
 functions of `@swc/anyfiles-video` read the same metadata in native code:
 
 - They read the container and the streams: the duration, the bitrate, the
@@ -125,7 +125,7 @@ const fromBlob = await readVideoInfoSource(new Blob([await readFile('clip.mp4')]
 the stream. To keep the bytes too, for example to save an upload, pass one
 branch of `Readable.toWeb(stream).tee()`. A stream cannot seek, so some
 values differ from the values of a file. See
-[`readVideoInfoStream`](../../api/video#readvideoinfostream).
+[`readVideoInfoStream`](/api/video/reading#readvideoinfostream).
 
 ## Read a URL
 
@@ -167,7 +167,7 @@ const info = await readVideoInfoSource(
 The function asks for aligned blocks of at least `blockSize` bytes and keeps
 recent blocks, so a fast-start MP4 file needs only a few requests. An error
 that `read` throws passes through unchanged. See
-[Reads](../../api/video#reads).
+[Reads](/api/video/behavior#reads).
 
 For a fragmented MP4 file, a source gives the values of the first fragment
 only, because each fragment would cost one request. ffprobe treats an HTTP
@@ -187,7 +187,7 @@ call again with `scan: true`. See [Fragmented MP4](#fragmented-mp4).
 | `['-count_packets']`, `['-count_frames']`             | `{ scan: true }`, then `stream.frameCount`. `scan` counts packets; it does not decode frames   |
 | `['-probesize', '5000000']`                           | `{ probeSize: 5000000 }`. The default is also 5,000,000 bytes                                  |
 | `ffmpeg.setFfprobePath(path)`, `FFPROBE_PATH`         | Not needed                                                                                     |
-| Kill the ffprobe process after a time                 | `{ signal: AbortSignal.timeout(ms) }`. See [Cancellation and timeouts](../../api/video#cancellation-and-timeouts) |
+| Kill the ffprobe process after a time                 | `{ signal: AbortSignal.timeout(ms) }`. See [Cancellation and timeouts](/api/video/reading#cancellation-and-timeouts) |
 | `err` of the callback (`ffprobe exited with code 1`)  | A rejected promise. See [Errors](#errors)                                                      |
 | `ffmpeg.getAvailableFormats`                          | `formatSupport`                                                                                |
 
@@ -206,7 +206,7 @@ call again with `scan: true`. See [Fragmented MP4](#fragmented-mp4).
 | `format.bit_rate`                                         | `info.bitrate`                                                                               |
 | `format.nb_streams`                                       | `info.streams.length`                                                                        |
 | `format.probe_score`                                      | No replacement                                                                               |
-| `format.tags`                                             | `info.tags`, with the same keys and values. See [Tags](../../api/video#tags)                 |
+| `format.tags`                                             | `info.tags`, with the same keys and values. See [Tags](/api/video/behavior#tags)                 |
 | `format.tags.creation_time`                               | `info.creationTime`, an ISO 8601 string with milliseconds. `tags.creation_time` keeps the ffprobe form |
 | `format.tags.major_brand`, `compatible_brands`            | `info.majorBrand`, `info.compatibleBrands` for MP4. The tags also stay                       |
 | `chapters` (with `-show_chapters`)                        | `info.chapters`: `id`, `start`, `end` (seconds), `title`, and `tags`. fluent-ffmpeg gives `'TAG:title'` |
@@ -287,7 +287,7 @@ change. A `tmcd` track has `codec: null`, as ffprobe gives no `codec_name`;
 `codecTag` is `'tmcd'`.
 
 The audio family uses other names. `readAudioInfo` of
-[`@swc/anyfiles-audio`](../../api/audio#audioinfo) gives `'pcm'` for all
+[`@swc/anyfiles-audio`](/api/audio/metadata#audioinfo) gives `'pcm'` for all
 integer PCM layouts, `'pcm-float'` for float PCM, and `'alaw'` and `'ulaw'`.
 The video family gives the FFmpeg names, because the PCM layout matters for
 a video file:
@@ -314,7 +314,7 @@ console.log(video?.rotation, video?.width, video?.height, video?.displayWidth, v
 
 `displayWidth` and `displayHeight` are already swapped for 90 and 270.
 Code that swapped `width` and `height` when `Math.abs(rotation) === 90` can
-use them. See [Rotation and display size](../../api/video#rotation-and-display-size).
+use them. See [Rotation and display size](/api/video/behavior#rotation-and-display-size).
 
 ### HDR
 
@@ -335,7 +335,7 @@ The function also reads the mastering display and the content light level
 from the SEI messages of the first packet, and the HDR10+ and Dolby Vision
 data. `ffprobe -show_streams` gives these values only when the container
 stores them. For the SEI values, you had to run
-`ffprobe -show_frames -read_intervals %+#1`. See [HDR](../../api/video#hdr).
+`ffprobe -show_frames -read_intervals %+#1`. See [HDR](/api/video/behavior#hdr).
 
 ### Closed captions
 
@@ -360,7 +360,7 @@ console.log(info.streams.map((s) => s.frameCount), info.durationExact)
 `scan` reads the packet headers of the whole file. It does not decode
 frames, so it cannot replace `-count_frames` for codecs whose packets hold
 more than one frame. See
-[Frame counts, sizes, and bitrates](../../api/video#frame-counts-sizes-and-bitrates).
+[Frame counts, sizes, and bitrates](/api/video/behavior#frame-counts-sizes-and-bitrates).
 
 For a fragmented MP4 file, `nb_frames` of ffprobe counts only the samples in
 the `moov` box. For a usual fragmented file, `moov` has no samples, and
@@ -388,7 +388,7 @@ if (info.fragmented && !info.allFragmentsRead) {
 
 With a covering `sidx`, the values with `scan: true` are the values of the
 whole file, so they differ from the values of ffprobe. See
-[Fragmented MP4](../../api/video#fragmented-mp4).
+[Fragmented MP4](/api/video/behavior#fragmented-mp4).
 
 ### JSON
 
@@ -411,7 +411,7 @@ an error that has a `code` property:
 | A header is too large                                  | No error                                                  | `code: 'ERR_VIDEO_LIMIT'`. See `maxHeaderBytes`                   |
 | An `https:` URL as the path, a string or a `URL` object | ffprobe opens it                                          | `code: 'ERR_INVALID_ARG_VALUE'`. Use `readVideoInfoSource`        |
 
-See [Errors](../../api/video#errors).
+See [Errors](/api/video/reading#errors).
 
 ### Route the files that the package cannot read
 

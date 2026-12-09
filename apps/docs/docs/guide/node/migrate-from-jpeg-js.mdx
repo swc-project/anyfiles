@@ -3,8 +3,8 @@ import { BenchmarkBars } from '../../../components/BenchmarkBars'
 # Migrate from jpeg-js
 
 [jpeg-js](https://github.com/eugeneware/jpeg-js) decodes and encodes JPEG files
-in JavaScript. [`decode`](../../api/image#decode) and
-[`encode`](../../api/image#encode) of `@swc/anyfiles-image` do the same work
+in JavaScript. [`decode`](/api/image/codecs#decode) and
+[`encode`](/api/image/codecs#encode) of `@swc/anyfiles-image` do the same work
 in native code:
 
 - At the same quality, the encoder uses the same quantization tables as
@@ -39,7 +39,7 @@ for these tasks:
   bug: it gives wrong pixels for a baseline file with 4:2:0 subsampling and a
   separate scan for each component. Most encoders write one scan for all the
   components of a baseline file. See
-  [JPEG decoding](../../api/image#jpeg-decoding).
+  [JPEG decoding](/api/image/codecs#jpeg-decoding).
 
 Install the package:
 
@@ -76,7 +76,7 @@ file that is already in memory, use `decode(buffer)` or `decodeSync(buffer)`.
 
 The result has `width`, `height`, and `data` with 4 bytes for each pixel, as
 the result of jpeg-js has. It also has `info`, with the metadata of the file.
-See [`ImageInfo`](../../api/image#imageinfo).
+See [`ImageInfo`](/api/image/codecs#imageinfo).
 
 By default, `decode` applies the EXIF orientation of the file, as browsers
 do. jpeg-js ignores it. To get the pixels of jpeg-js, add
@@ -147,7 +147,7 @@ const { diffPixels } = compareImagesSync(expected, actual)
 | `colorTransform`                                 | No option. The decoder selects the transform from the file                                  |
 | `tolerantDecoding`                               | No option                                                                                   |
 | `maxResolutionInMP: 100` (default)               | `maxPixels: 100_000_000`. The default of `maxPixels` is 268435456                           |
-| `maxMemoryUsageInMB`                             | `maxPixels`. See [Memory](../../api/image#memory)                                           |
+| `maxMemoryUsageInMB`                             | `maxPixels`. See [Memory](/api/image/codecs#memory)                                           |
 | `image.exifBuffer`                               | No replacement. The EXIF orientation is in `image.info.orientation`                         |
 | `image.comments`                                 | No replacement                                                                              |
 | `jpeg.encode(image)`                             | `encodeSync(image, { format: 'jpeg', quality: 50, chromaSubsampling: '4:4:4' })`            |

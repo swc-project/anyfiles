@@ -156,8 +156,8 @@ with open("clip.mkv", "rb") as f:
 
   The function calls `read` with the GIL held, from the calling thread. An
   exception that `read` raises passes through unchanged. See
-  [`read_video_info_source`](../../api/video#readvideoinfosource) and
-  [Reads](../../api/video#reads).
+  [`read_video_info_source`](/api/video/reading#readvideoinfosource) and
+  [Reads](/api/video/behavior#reads).
 
 ## API mapping
 
@@ -197,7 +197,7 @@ An MP4 file whose `moov` box is missing, for example an upload that was cut
 before a `moov` box at the end, raises `VideoDecodeError` with the message
 `invalid mov file: moov box not found`. A file that is cut inside the media
 data gives a result with `truncated` set to `True`. See
-[Errors](../../api/video#errors).
+[Errors](/api/video/reading#errors).
 
 ## Container attributes
 
@@ -209,16 +209,16 @@ data gives a result with `truncated` set to `True`. See
 | `start_time`, in microseconds                   | `start_time`, in seconds                                                                                     |
 | `bit_rate`                                      | `bitrate`                                                                                                    |
 | `size`                                          | `size`                                                                                                       |
-| `metadata`                                      | `tags`. The same keys and values as the FFmpeg metadata. See [Tags](../../api/video#tags)                    |
+| `metadata`                                      | `tags`. The same keys and values as the FFmpeg metadata. See [Tags](/api/video/behavior#tags)                    |
 | `metadata["creation_time"]`, a string           | `creation_time`, a `datetime` in UTC. `tags["creation_time"]` has the string                                 |
 | `metadata["major_brand"]`, `["compatible_brands"]` | `major_brand`, `compatible_brands` (a `tuple`) of `Mp4Info`. The tags also have the strings               |
 | `chapters()`                                    | `chapters`. See [Chapters](#chapters)                                                                        |
-| `metadata["timecode"]` and the `tmcd` stream    | `timecode`. See [Timecode](../../api/video#timecode)                                                         |
+| `metadata["timecode"]` and the `tmcd` stream    | `timecode`. See [Timecode](/api/video/behavior#timecode)                                                         |
 
 The result of an MP4, M4A, MOV, or 3GP file is an `Mp4Info`, and the result
 of a Matroska or WebM file is a `MatroskaInfo`. These subclasses of
 `VideoInfo` have the fields of the container, for example `fast_start`,
-`fragmented`, and `doc_type`. See [`VideoInfo`](../../api/video#videoinfo).
+`fragmented`, and `doc_type`. See [`VideoInfo`](/api/video/metadata#videoinfo).
 
 ### Chapters
 
@@ -328,7 +328,7 @@ The audio family uses other codec names. `read_audio_info` of
 `anyfiles-audio` gives `"pcm"` and `"alaw"`, and `anyfiles-video` gives the
 FFmpeg names, for example `"pcm_s16le"`, `"pcm_s16be"`, and `"pcm_alaw"`.
 When a program uses both packages, map the names. See
-[Codec names and codec strings](../../api/video#codec-names-and-codec-strings).
+[Codec names and codec strings](/api/video/behavior#codec-names-and-codec-strings).
 
 ## Rotation
 
@@ -354,7 +354,7 @@ print(info.video.display_width, info.video.display_height)
 `display_width` and `display_height` are the size that a player shows,
 after the sample aspect ratio and the rotation. `mirrored` tells whether the
 display matrix also mirrors the picture. See
-[Rotation and display size](../../api/video#rotation-and-display-size).
+[Rotation and display size](/api/video/behavior#rotation-and-display-size).
 
 ## Frame rates
 
@@ -381,11 +381,11 @@ a Matroska file, the stream `start_time` also comes from the first packets.
 `scan=True` reads the packet headers of the whole file. It does not change a
 frame rate that the container or the first packets give, as `ffprobe
 -count_packets` does not. It fills only a frame rate that no other source
-gives. See [Frame rates](../../api/video#frame-rates).
+gives. See [Frame rates](/api/video/behavior#frame-rates).
 
 `variable_frame_rate` has no equivalent in PyAV. It tells whether the frame
 rate changes, with the rules of MediaInfo. See
-[Variable frame rate](../../api/video#variable-frame-rate).
+[Variable frame rate](/api/video/behavior#variable-frame-rate).
 
 ## Frame counts
 
@@ -440,14 +440,14 @@ print(info.all_fragments_read, info.video.bitrate, info.video.frame_count)
 # => True 67512 25
 ```
 
-See [Fragmented MP4](../../api/video#fragmented-mp4).
+See [Fragmented MP4](/api/video/behavior#fragmented-mp4).
 
 ## Durations
 
 `info.duration` is the duration of FFmpeg, in seconds. `duration_exact` is
 `False` when the value is an estimate, for example the duration of an
 MPEG-TS file from its first and last timestamps. See
-[Duration](../../api/video#duration).
+[Duration](/api/video/behavior#duration).
 
 For a Matroska stream, FFmpeg gives no stream duration, so PyAV
 `stream.duration` is `None`. Programs that use PyAV read the `DURATION` tag
@@ -482,7 +482,7 @@ print([(s.language, s.language_tag) for s in info.streams])
 # => [('und', None), ('und', None), ('fre', 'fr')]
 ```
 
-See [Language](../../api/video#language).
+See [Language](/api/video/behavior#language).
 
 ## Timeout
 
@@ -503,7 +503,7 @@ except OSError as error:
 The function checks the time between reads and after each 64 KiB of
 parsed input. A system read that blocks, for example on a stalled network
 mount, is not interrupted. See
-[Cancellation and timeouts](../../api/video#cancellation-and-timeouts).
+[Cancellation and timeouts](/api/video/reading#cancellation-and-timeouts).
 
 ## Threads
 
