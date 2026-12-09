@@ -354,23 +354,45 @@ pub fn detect_source_in<S: ByteSource + ?Sized>(
     families: &[Family],
 ) -> io::Result<Option<Format>> {
     let data = read_prefix(source, |data| detect_prefix_len_in(data, families))?;
-    let detected = detect_in(&data, families);
-    if matches!(
-        detected,
-        None | Some(Format::Archive(archive::ArchiveFormat::Zip))
-    ) && (families.contains(&Family::Office) || families.contains(&Family::Archive))
-        && let Some(format) = office::detect_directory(source, &data)?
-    {
-        return Ok(Family::ALL
-            .iter()
-            .filter(|family| families.contains(family))
-            .find_map(|family| match family {
-                Family::Archive => None,
-                Family::Office => Some(Format::Office(format)),
-                family => family.detect(&data),
-            }));
+    if data.starts_with(office::LOCAL_FILE_HEADER_SIGNATURE) {
+        return detect_zip_source_in(source, &data, families);
     }
-    Ok(detected)
+    Ok(detect_in(&data, families))
+}
+
+fn detect_zip_source_in<S: ByteSource + ?Sized>(
+    source: &mut S,
+    data: &[u8],
+    families: &[Family],
+) -> io::Result<Option<Format>> {
+    let mut office_format = None;
+    for &family in Family::ALL
+        .iter()
+        .filter(|family| families.contains(family))
+    {
+        match family {
+            Family::Archive => {
+                office_format = office::detect_zip_source(source, data)?;
+                if office_format.is_none() {
+                    return Ok(Some(Format::Archive(ArchiveFormat::Zip)));
+                }
+            }
+            Family::Office => {
+                // Keep the result from the archive check when both families are selected.
+                let format = match office_format {
+                    Some(format) => Some(format),
+                    None => office::detect_zip_source(source, data)?,
+                };
+                return Ok(format.map(Format::Office));
+            }
+            _ => {
+                if let Some(format) = family.detect(data) {
+                    return Ok(Some(format));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Identifies the format of the file at `path`. Reads only the leading bytes
@@ -527,6 +549,31 @@ mod tests {
         tar[257..263].copy_from_slice(b"ustar\0");
         tar[512..521].copy_from_slice(b"%PDF-1.7\n");
         assert_eq!(detect(&tar), Some(Format::Archive(ArchiveFormat::Tar)));
+    }
+
+    #[test]
+    fn detects_a_zip_source_in_family_order() {
+        let pdf_entry = (b"file.pdf".as_slice(), b"%PDF-1.7\n".as_slice());
+        let zip = office::zip_archive(&[pdf_entry]);
+        let docx = office::zip_archive(&[pdf_entry, (b"word/document.xml", b"<w:document/>")]);
+        let families = [Family::Office, Family::Pdf, Family::Archive];
+
+        assert_eq!(
+            detect_source_in(&mut zip.as_slice(), &families).unwrap(),
+            Some(Format::Archive(ArchiveFormat::Zip)),
+        );
+        assert_eq!(
+            detect_source_in(&mut docx.as_slice(), &families).unwrap(),
+            Some(Format::Pdf(PdfFormat::Pdf)),
+        );
+        assert_eq!(
+            detect_source_in(&mut docx.as_slice(), &[Family::Archive]).unwrap(),
+            None,
+        );
+        assert_eq!(
+            detect_source_in(&mut docx.as_slice(), &[Family::Office]).unwrap(),
+            Some(Format::Office(OfficeFormat::Docx)),
+        );
     }
 
     #[test]
