@@ -473,7 +473,9 @@ fn read_extension(state: &mut Mpeg12State, data: &[u8], picture: Option<&mut Opt
                 bits.skip(16 + 2)?; // f_code, intra_dc_precision
                 let picture_structure = bits.u32(2)? as u8;
                 let top_field_first = bits.flag()?;
-                bits.skip(6)?;
+                // frame_pred_frame_dct, concealment_motion_vectors,
+                // q_scale_type, intra_vlc_format, alternate_scan.
+                bits.skip(5)?;
                 let _repeat_first_field = bits.flag()?;
                 bits.skip(1)?; // chroma_420_type
                 let progressive_frame = bits.flag()?;
@@ -840,6 +842,22 @@ mod tests {
                 .repeat_pict,
             1
         );
+    }
+
+    #[test]
+    fn reads_soft_telecine_field_order() {
+        // progressive_sequence 0 and progressive_frame 1: ffprobe gives
+        // field_order progressive, as the FFmpeg parser.
+        let mut stream = video_stream("mpeg2video");
+        let mut state = CodecState::default();
+        assert!(inspect_packet(
+            &mut stream,
+            &mut state,
+            SOFT_TELECINE_SEQUENCE
+        ));
+        let video = stream.video().unwrap();
+        assert_eq!(video.field_order, Some(FieldOrder::Progressive));
+        assert_eq!(video.interlaced, Some(false));
     }
 
     #[test]
