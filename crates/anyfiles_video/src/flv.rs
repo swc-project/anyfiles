@@ -1140,6 +1140,12 @@ impl Flv {
                 if options.first_packets || metadata_rate.is_some_and(|r| r != 0.0) {
                     state.timing.container_vfr =
                         timing::flv_vfr(metadata_rate, &self.video_timestamps);
+                } else {
+                    // Without the timestamp walk the value is null (§5
+                    // First packets), also for an H.264 stream without
+                    // `fixed_frame_rate_flag`, whose codec fallback the
+                    // timing rules would use.
+                    state.codec.fixed_frame_rate = None;
                 }
             }
         }
