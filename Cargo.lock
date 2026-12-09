@@ -343,6 +343,9 @@ dependencies = [
 [[package]]
 name = "anyfiles_video"
 version = "0.2.4"
+dependencies = [
+ "anyfiles",
+]
 
 [[package]]
 name = "anyfiles_video_node"

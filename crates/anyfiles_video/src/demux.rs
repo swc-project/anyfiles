@@ -1,0 +1,245 @@
+//! The shared part of the demuxers: the state of each stream, and the
+//! finish step that fills the fields that every container derives the same
+//! way.
+
+use crate::codec::{self, CodecState};
+use crate::info::{ContainerDetails, Rational, Stream, StreamKind, VideoInfo};
+use crate::timing::{self, TimingState};
+use crate::{ReadVideoInfoOptions, VideoFormat, codecs, lang};
+
+/// The result of a demuxer for one stream.
+#[derive(Clone, Debug)]
+pub(crate) struct StreamState {
+    /// The fields of the stream that the demuxer sets.
+    pub(crate) stream: Stream,
+    /// The input of the codec parsers.
+    pub(crate) codec: CodecState,
+    /// The input of the frame rate rules.
+    pub(crate) timing: TimingState,
+}
+
+impl StreamState {
+    pub(crate) fn new(kind: StreamKind) -> Self {
+        Self {
+            stream: Stream::new(kind),
+            codec: CodecState::default(),
+            timing: TimingState::default(),
+        }
+    }
+}
+
+/// The result of a demuxer.
+#[derive(Clone, Debug)]
+pub(crate) struct Demuxed {
+    /// The fields of the file that the demuxer sets. The finish step adds
+    /// the streams of `streams`.
+    pub(crate) info: VideoInfo,
+    /// The streams in FFmpeg stream order.
+    pub(crate) streams: Vec<StreamState>,
+}
+
+impl Demuxed {
+    pub(crate) fn new(format: VideoFormat, details: ContainerDetails) -> Self {
+        Self {
+            info: VideoInfo::new(format, details),
+            streams: Vec::new(),
+        }
+    }
+}
+
+/// Fills the derived fields and returns the result.
+pub(crate) fn finish(demuxed: Demuxed, options: &ReadVideoInfoOptions) -> VideoInfo {
+    let Demuxed { mut info, streams } = demuxed;
+    info.streams = Vec::with_capacity(streams.len());
+    for (index, state) in streams.into_iter().enumerate() {
+        let StreamState {
+            mut stream,
+            codec,
+            timing,
+        } = state;
+        stream.index = u32::try_from(index).unwrap_or(u32::MAX);
+        codec::finish(&mut stream, &codec);
+        timing::finish(info.format, &mut stream, &codec, &timing);
+        finish_stream(&mut stream);
+        info.streams.push(stream);
+    }
+    finish_info(&mut info);
+    if !options.tags {
+        info.tags.clear();
+        for stream in &mut info.streams {
+            stream.tags.clear();
+        }
+        for chapter in &mut info.chapters {
+            chapter.tags.clear();
+        }
+    }
+    if !options.chapters {
+        info.chapters.clear();
+    }
+    info
+}
+
+/// Fills the fields of a stream that come from its other fields.
+fn finish_stream(stream: &mut Stream) {
+    if stream.codec_long_name.is_none() {
+        stream.codec_long_name = stream.codec.as_deref().and_then(codecs::long_name);
+    }
+    if stream.language_tag.is_none() {
+        stream.language_tag = stream.language.as_deref().and_then(lang::bcp47);
+    }
+    if let (Some(time_base), Some(start_pts), None) =
+        (stream.time_base, stream.start_pts, stream.start_time)
+    {
+        stream.start_time = Some(start_pts as f64 * time_base.as_f64());
+    }
+    if let (Some(time_base), Some(duration_ts), None) =
+        (stream.time_base, stream.duration_ts, stream.duration)
+    {
+        stream.duration = Some(duration_ts as f64 * time_base.as_f64());
+    }
+    if let (None, Some(size), Some(duration)) = (stream.bitrate, stream.size, stream.duration)
+        && duration > 0.0
+    {
+        stream.bitrate = Some((size as f64 * 8.0 / duration).round() as u64);
+    }
+    if let Some(video) = stream.video_mut() {
+        let sar = video
+            .sample_aspect_ratio
+            .filter(|sar| sar.numerator > 0 && sar.denominator > 0);
+        if let (Some(width), Some(height)) = (video.width, video.height)
+            && width > 0
+            && height > 0
+        {
+            if video.display_aspect_ratio.is_none() {
+                let sar = sar.unwrap_or(Rational {
+                    numerator: 1,
+                    denominator: 1,
+                });
+                video.display_aspect_ratio = Rational::new(
+                    i64::from(width) * sar.numerator,
+                    i64::from(height) * sar.denominator,
+                );
+            }
+            let display_width = match sar {
+                Some(sar) => (f64::from(width) * sar.numerator as f64 / sar.denominator as f64)
+                    .round() as u32,
+                None => width,
+            };
+            let (display_width, display_height) = if video.rotation % 180 == 90 {
+                (height, display_width)
+            } else {
+                (display_width, height)
+            };
+            video.display_width.get_or_insert(display_width);
+            video.display_height.get_or_insert(display_height);
+        }
+    }
+}
+
+/// Fills the fields of the file that come from the streams.
+fn finish_info(info: &mut VideoInfo) {
+    info.video = info
+        .streams
+        .iter()
+        .position(|s| {
+            s.kind() == StreamKind::Video
+                && s.disposition.default
+                && !s.disposition.attached_picture
+        })
+        .or_else(|| {
+            info.streams
+                .iter()
+                .position(|s| s.kind() == StreamKind::Video && !s.disposition.attached_picture)
+        });
+    info.audio = info
+        .streams
+        .iter()
+        .position(|s| s.kind() == StreamKind::Audio && s.disposition.default)
+        .or_else(|| {
+            info.streams
+                .iter()
+                .position(|s| s.kind() == StreamKind::Audio)
+        });
+    let codecs: Vec<&str> = info
+        .streams
+        .iter()
+        .filter_map(|s| s.codec_string.as_deref())
+        .collect();
+    if !codecs.is_empty() {
+        info.codecs = Some(codecs.join(","));
+    }
+    if matches!(info.details, ContainerDetails::Mp4(_)) && info.video.is_none() {
+        info.mime_type = "audio/mp4";
+    }
+    if let (None, Some(size), Some(duration)) = (info.bitrate, info.size, info.duration)
+        && duration > 0.0
+    {
+        info.bitrate = Some((size as f64 * 8.0 / duration) as u64);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::info::Mp4Details;
+
+    #[test]
+    fn fills_derived_fields() {
+        let mut demuxed = Demuxed::new(
+            VideoFormat::Mp4,
+            ContainerDetails::Mp4(Mp4Details::default()),
+        );
+        let mut audio = StreamState::new(StreamKind::Audio);
+        audio.stream.codec = Some("aac".into());
+        audio.stream.language = Some("ger".into());
+        audio.stream.codec_string = Some("mp4a.40.2".into());
+        demuxed.streams.push(audio);
+        let mut video = StreamState::new(StreamKind::Video);
+        video.stream.codec = Some("h264".into());
+        video.stream.codec_string = Some("avc1.64001f".into());
+        let details = video.stream.video_mut().unwrap();
+        details.width = Some(1920);
+        details.height = Some(1080);
+        details.rotation = 90;
+        details.sample_aspect_ratio = Rational::new(4, 3);
+        demuxed.streams.push(video);
+        demuxed.info.size = Some(1_000_000);
+        demuxed.info.duration = Some(8.0);
+
+        let info = finish(demuxed, &ReadVideoInfoOptions::default());
+        assert_eq!(info.video, Some(1));
+        assert_eq!(info.audio, Some(0));
+        assert_eq!(info.codecs.as_deref(), Some("mp4a.40.2,avc1.64001f"));
+        assert_eq!(info.mime_type, "video/mp4");
+        assert_eq!(info.bitrate, Some(1_000_000));
+        let audio = &info.streams[0];
+        assert_eq!(audio.codec_long_name, Some("AAC (Advanced Audio Coding)"));
+        assert_eq!(audio.language_tag.as_deref(), Some("de"));
+        let video = info.streams[1].video().unwrap();
+        assert_eq!(info.streams[1].index, 1);
+        assert_eq!(video.display_width, Some(1080));
+        assert_eq!(video.display_height, Some(2560));
+        assert_eq!(video.display_aspect_ratio, Rational::new(64, 27));
+    }
+
+    #[test]
+    fn names_audio_only_mp4() {
+        let mut demuxed = Demuxed::new(
+            VideoFormat::Mp4,
+            ContainerDetails::Mp4(Mp4Details::default()),
+        );
+        demuxed.streams.push(StreamState::new(StreamKind::Audio));
+        let mut cover = StreamState::new(StreamKind::Video);
+        cover.stream.disposition.attached_picture = true;
+        demuxed.streams.push(cover);
+        demuxed.info.tags.insert("title", "x");
+        let options = ReadVideoInfoOptions {
+            tags: false,
+            ..ReadVideoInfoOptions::default()
+        };
+        let info = finish(demuxed, &options);
+        assert_eq!(info.mime_type, "audio/mp4");
+        assert_eq!(info.video, None);
+        assert!(info.tags.is_empty());
+    }
+}
