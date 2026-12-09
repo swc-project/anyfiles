@@ -230,6 +230,46 @@ mod tests {
         assert!(error.to_string().contains("png"), "{error}");
     }
 
+    /// A remote source in memory that returns at most 4 bytes for each read.
+    struct ShortReads<'a> {
+        data: &'a [u8],
+        size: Option<u64>,
+    }
+
+    impl VideoSource for ShortReads<'_> {
+        fn size(&self) -> Option<u64> {
+            self.size
+        }
+
+        fn kind(&self) -> SourceKind {
+            SourceKind::Remote
+        }
+
+        fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+            let len = buf.len().min(4);
+            let mut slice = self.data;
+            anyfiles::source::ByteSource::read_at(&mut slice, offset, &mut buf[..len])
+        }
+    }
+
+    #[test]
+    fn reads_sources_with_short_reads() {
+        let movie = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mp4/moov-at-end-tmcd.mov"),
+        )
+        .unwrap();
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice();
+        let options = ReadVideoInfoOptions::default();
+        for data in [movie.as_slice(), png] {
+            let expected = read_video_info(data, &options).unwrap();
+            for size in [None, Some(data.len() as u64)] {
+                let mut source = ShortReads { data, size };
+                let info = read_video_info_source(&mut source, &options).unwrap();
+                assert_eq!(info, expected, "{size:?}");
+            }
+        }
+    }
+
     #[test]
     fn lists_format_support() {
         for &format in VideoFormat::ALL {
