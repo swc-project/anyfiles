@@ -808,17 +808,26 @@ impl Ts {
         // (`read_frame_internal`): the parser keeps its buffered frame and
         // the timestamps of a stream whose codec stays.
         if new_stream || new_info || codec_of(session) != old_codec {
-            if let Some(track) = session.tracks.get_mut(index) {
+            let guessing = session
+                .tracks
+                .get(index)
+                .and_then(|track| track.pending.as_ref())
+                .is_some_and(|pending| pending.scope.is_some());
+            if guessing && !needs_guess {
+                // A descriptor gave the codec of a stream that FFmpeg
+                // probes: it ends the probe (`request_probe` 0), and the
+                // packets that the probe held go to the new codec.
+                session.end_guess(index, None);
+            } else {
                 // A guess in progress keeps its packets.
-                let guessing = track.pending.as_ref().is_some_and(|p| p.scope.is_some());
-                if !guessing {
+                if !guessing && let Some(track) = session.tracks.get_mut(index) {
                     track.pending = needs_guess.then(|| super::Pending {
                         scope: Some(Scope::Any),
                         ..super::Pending::default()
                     });
                 }
+                session.reset_codec(index);
             }
-            session.reset_codec(index);
         }
         match self.filters.get_mut(&pid) {
             Some(Filter::Pes {

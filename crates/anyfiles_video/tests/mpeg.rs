@@ -326,6 +326,69 @@ fn reads_opus() {
     }
 }
 
+/// Removes the descriptors of the elementary streams from every PMT of a
+/// 188-byte MPEG-TS file with one program, except the second PMT, which
+/// keeps them and gets version 1. The size of the file stays.
+fn with_late_es_descriptors(data: &[u8]) -> Vec<u8> {
+    let pid = |packet: &[u8]| (u16::from(packet[1] & 0x1f) << 8) | u16::from(packet[2]);
+    let pat = data.chunks(188).find(|p| pid(p) == 0).unwrap();
+    let pmt_pid = (u16::from(pat[15] & 0x1f) << 8) | u16::from(pat[16]);
+    let pmt = data.chunks(188).find(|p| pid(p) == pmt_pid).unwrap();
+    // The section starts after the pointer field (0).
+    let section = &pmt[5..];
+    let length = (usize::from(section[1] & 0x0f) << 8) | usize::from(section[2]);
+    let program_info = (usize::from(section[10] & 0x0f) << 8) | usize::from(section[11]);
+    let mut stripped = section[..12 + program_info].to_vec();
+    let mut p = 12 + program_info;
+    while p < length - 1 {
+        let es_info = (usize::from(section[p + 3] & 0x0f) << 8) | usize::from(section[p + 4]);
+        stripped.extend_from_slice(&section[p..p + 3]);
+        stripped.extend_from_slice(&[0xf0, 0]);
+        p += 5 + es_info;
+    }
+    let stripped_length = stripped.len() + 1;
+    stripped[1] = (stripped[1] & 0xf0) | (stripped_length >> 8) as u8;
+    stripped[2] = stripped_length as u8;
+    let crc = mpeg_crc32(&stripped);
+    stripped.extend_from_slice(&crc.to_be_bytes());
+    let mut update = section[..length + 3].to_vec();
+    update[5] = (update[5] & 0xc1) | (1 << 1);
+    let crc = mpeg_crc32(&update[..length - 1]);
+    update[length - 1..].copy_from_slice(&crc.to_be_bytes());
+    let mut out = Vec::with_capacity(data.len());
+    let mut pmts = 0;
+    for packet in data.chunks(188) {
+        if pid(packet) != pmt_pid {
+            out.extend_from_slice(packet);
+            continue;
+        }
+        let mut new = packet[..5].to_vec();
+        new.extend_from_slice(if pmts == 1 { &update } else { &stripped });
+        new.resize(188, 0xff);
+        out.extend_from_slice(&new);
+        pmts += 1;
+    }
+    out
+}
+
+#[test]
+fn ends_payload_guesses_at_pmt_codecs() {
+    // The first PMT gives no codec for the private data streams of
+    // opus.m2ts, and the second PMT gives the Opus descriptors. FFmpeg
+    // probes the payloads until the registration descriptor gives the
+    // codec (`request_probe` 0), and then demuxes the packets that it
+    // held: ffprobe gives the values of opus.m2ts. `scan` reads the
+    // second PMT; without it, the first-packet step of this file ends
+    // before the first PES packet.
+    let bytes = with_late_es_descriptors(&data("opus.m2ts"));
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_bytes("opus-late-descriptors.m2ts", &bytes, &options);
+    assert_eq!(info, read("opus.m2ts", &options));
+}
+
 #[test]
 fn reads_interlaced_mpeg2() {
     let info = read_default("mpeg2-mp2-interlaced.m2ts");
