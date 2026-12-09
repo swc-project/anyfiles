@@ -312,7 +312,7 @@ that this copyright notice remain intact.
 
 ## gifenc
 
-`prequantize` of gifenc 1.0.3 `src/palettize.js` (`src/palette/sample.rs`). The pairwise nearest neighbor quantizer of `src/pnnquant2.js` and `src/rgb-packing.js` (`src/palette/algorithm/pnn.rs`). License: MIT.
+`prequantize` of gifenc 1.0.3 `src/palettize.js` (`src/palette/sample.rs`). License: MIT.
 
 ```text
 The MIT License (MIT)
@@ -335,20 +335,6 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
 DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
 OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-## PnnQuant.js
-
-The pairwise nearest neighbor algorithm that gifenc 1.0.3 `src/pnnquant2.js` modifies from PnnQuant.js (`src/palette/algorithm/pnn.rs`). gifenc keeps only the notice below, which states no license.
-
-```text
-// Modified from:
-// https://github.com/mcychan/PnnQuant.js/blob/master/src/pnnquant.js
-
-/* Fast pairwise nearest neighbor based algorithm for multilevel thresholding
-Copyright (C) 2004-2019 Mark Tyler and Dmitry Groshev
-Copyright (c) 2018-2021 Miller Cy Chan
-* error measure; time used is proportional to number of bins squared - WJ */
 ```
 
 ## colorthief

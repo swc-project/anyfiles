@@ -1638,6 +1638,46 @@ mod tests {
     }
 
     #[test]
+    fn gifenc_weights_colors_but_counts_each_pixel() {
+        let black = Color::rgb(0, 0, 0);
+        let first = raw(&Sample::row(vec![black; 4]));
+        let second = raw(&Sample::row(vec![
+            Color::rgb(16, 0, 0),
+            Color::rgb(240, 0, 0),
+        ]));
+        let mut options = preset(Preset::Gifenc);
+        options.colors = Some(2);
+        let palette = extract_palette(&[input(&first), input(&second)], &options).unwrap();
+        assert_eq!(
+            palette,
+            [
+                PaletteColor::new(Color::rgb(5, 0, 0), 5),
+                PaletteColor::new(Color::rgb(240, 0, 0), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn gifenc_preserves_fractional_cost_alpha_pairs() {
+        let image = raw(&Sample::row(vec![
+            Color::new(0, 0, 0, 16),
+            Color::new(1, 0, 0, 32),
+            Color::new(0, 0, 0, 48),
+            Color::new(0, 0, 0, 48),
+        ]));
+        let mut options = preset(Preset::Gifenc);
+        options.colors = Some(2);
+        options.alpha = Some(true);
+        assert_eq!(
+            extract_palette(&[input(&image)], &options).unwrap(),
+            [
+                PaletteColor::new(Color::new(1, 0, 0, 24), 2),
+                PaletteColor::new(Color::new(0, 0, 0, 48), 2),
+            ]
+        );
+    }
+
+    #[test]
     fn fixed_colors_come_first() {
         let image = raw(&test_image(1, 32, 32, Kind::FewColors));
         let pixels = Sample::from_image(image.as_ref());
