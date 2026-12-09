@@ -13,15 +13,18 @@
 // TODO: remove this attribute with the last demuxer.
 #![allow(dead_code)]
 
+mod avi;
 mod codec;
 mod codecs;
 mod demux;
 mod error;
+mod flv;
 mod info;
 mod input;
 mod lang;
 mod matroska;
 mod mp4;
+mod riff_tags;
 mod source;
 mod tags;
 mod timing;
@@ -79,6 +82,8 @@ const fn readable(format: VideoFormat) -> bool {
             | VideoFormat::ThreeGp
             | VideoFormat::Webm
             | VideoFormat::Matroska
+            | VideoFormat::Avi
+            | VideoFormat::Flv
     )
 }
 
@@ -154,6 +159,8 @@ fn demux(
             mp4::demux(input, format, options)
         }
         VideoFormat::Webm | VideoFormat::Matroska => matroska::demux(input, format, options),
+        VideoFormat::Avi => avi::demux(input, options),
+        VideoFormat::Flv => flv::demux(input, options),
         _ => Err(VideoError::UnsupportedFormat {
             format: Some(format),
             detected: None,
