@@ -405,6 +405,41 @@ fn scans_forward_a_truncated_last_tag() {
     }
 }
 
+#[test]
+fn scans_forward_a_tag_body_in_a_skipped_block() {
+    // The header of the second tag ends at 4096, so its body starts in a
+    // block that reading its trailing `PreviousTagSize` skips.
+    let frame = [0x22, 0x00, 0x00, 0x80, 0x03, 0x00];
+    let mut data = b"FLV\x01\x01\0\0\0\x09\0\0\0\0".to_vec();
+    for (timestamp, len) in [(0, 4057), (40, 5000)] {
+        let mut body = vec![0; len];
+        body[..6].copy_from_slice(&frame);
+        tag(&mut data, 9, timestamp, &body);
+    }
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        first_packets: false,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_video_info(&data, &options).unwrap().unwrap();
+    // ffprobe -count_packets and the sum of the packet sizes.
+    let stream = &info.streams[0];
+    assert_eq!((stream.frame_count, stream.size), (Some(2), Some(9055)));
+    close(info.duration, 0.04);
+    for block_size in [4096, 1 << 18] {
+        let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+        let from_forward = read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        let stream = &from_forward.streams[0];
+        assert_eq!(
+            (stream.frame_count, stream.size, from_forward.duration),
+            (Some(2), Some(9055), info.duration),
+            "forward {block_size}"
+        );
+    }
+}
+
 /// An FLV tag.
 fn tag(out: &mut Vec<u8>, kind: u8, timestamp: u32, body: &[u8]) {
     out.push(kind);
