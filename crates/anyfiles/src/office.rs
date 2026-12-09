@@ -68,16 +68,18 @@ pub fn detect_prefix_len(data: &[u8]) -> usize {
 /// size in a data descriptor, also checks the central directory for XLSX.
 pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<OfficeFormat>> {
     let data = read_prefix(source, detect_prefix_len)?;
-    if let Some(format) = detect_local(&data) {
-        return Ok(Some(format));
+    match detect_local(&data) {
+        LocalDetection::Format(format) => Ok(Some(format)),
+        LocalDetection::NeedsDirectory => zip::directory_has_workbook(source)
+            .map(|has_workbook| has_workbook.then_some(OfficeFormat::Xlsx)),
+        LocalDetection::Unknown => Ok(None),
     }
-    detect_directory(source, &data)
 }
 
 /// Returns whether a ZIP data descriptor stops the local header scan
 /// before it identifies the office format.
 pub fn needs_zip_directory(prefix: &[u8]) -> bool {
-    prefix.starts_with(zip::LOCAL_FILE_HEADER_SIGNATURE) && zip::needs_directory(prefix)
+    matches!(detect_local(prefix), LocalDetection::NeedsDirectory)
 }
 
 pub(crate) fn detect_directory<S: ByteSource + ?Sized>(
@@ -120,42 +122,70 @@ fn entry_format(name: &[u8]) -> Option<OfficeFormat> {
 /// enough. For an XLSX archive that stores entry sizes in data descriptors,
 /// pass the whole file so that the central directory is available.
 pub fn detect(data: &[u8]) -> Option<OfficeFormat> {
-    detect_local(data).or_else(|| {
-        // Reading from a slice cannot produce an I/O error.
-        let mut source = data;
-        detect_directory(&mut source, data).ok().flatten()
-    })
+    match detect_local(data) {
+        LocalDetection::Format(format) => Some(format),
+        LocalDetection::NeedsDirectory => detect_workbook(data),
+        LocalDetection::Unknown => None,
+    }
 }
 
-fn detect_local(data: &[u8]) -> Option<OfficeFormat> {
+#[cold]
+fn detect_workbook(mut source: &[u8]) -> Option<OfficeFormat> {
+    // Reading a slice cannot produce an I/O error.
+    zip::directory_has_workbook(&mut source)
+        .unwrap_or(false)
+        .then_some(OfficeFormat::Xlsx)
+}
+
+enum LocalDetection {
+    Format(OfficeFormat),
+    NeedsDirectory,
+    Unknown,
+}
+
+#[inline]
+fn detect_local(data: &[u8]) -> LocalDetection {
     if data.starts_with(CFB_MAGIC) {
-        return Some(OfficeFormat::Cfb);
+        return LocalDetection::Format(OfficeFormat::Cfb);
     }
     if data.starts_with(b"{\\rtf") {
-        return Some(OfficeFormat::Rtf);
+        return LocalDetection::Format(OfficeFormat::Rtf);
     }
     if data.starts_with(zip::LOCAL_FILE_HEADER_SIGNATURE) {
         return detect_zip(data);
     }
-    None
+    LocalDetection::Unknown
 }
 
-fn detect_zip(data: &[u8]) -> Option<OfficeFormat> {
-    for entry in zip::LocalEntries::new(data) {
+fn detect_zip(data: &[u8]) -> LocalDetection {
+    let mut entries = zip::LocalEntries::new(data);
+    while let Some(entry) = entries.next() {
         // OpenDocument stores its MIME type uncompressed in the first entry.
         if entry.name == zip::MIMETYPE {
-            return match entry.stored_data()? {
-                b"application/vnd.oasis.opendocument.text" => Some(OfficeFormat::Odt),
-                b"application/vnd.oasis.opendocument.spreadsheet" => Some(OfficeFormat::Ods),
-                b"application/vnd.oasis.opendocument.presentation" => Some(OfficeFormat::Odp),
-                _ => None,
+            return match entry.stored_data() {
+                Some(b"application/vnd.oasis.opendocument.text") => {
+                    LocalDetection::Format(OfficeFormat::Odt)
+                }
+                Some(b"application/vnd.oasis.opendocument.spreadsheet") => {
+                    LocalDetection::Format(OfficeFormat::Ods)
+                }
+                Some(b"application/vnd.oasis.opendocument.presentation") => {
+                    LocalDetection::Format(OfficeFormat::Odp)
+                }
+                _ if entry.size_in_descriptor || entries.any(|entry| entry.size_in_descriptor) => {
+                    LocalDetection::NeedsDirectory
+                }
+                _ => LocalDetection::Unknown,
             };
         }
         if let Some(format) = entry_format(entry.name) {
-            return Some(format);
+            return LocalDetection::Format(format);
+        }
+        if entry.size_in_descriptor {
+            return LocalDetection::NeedsDirectory;
         }
     }
-    None
+    LocalDetection::Unknown
 }
 
 /// Returns the local file headers and the stored data of a ZIP archive with
@@ -227,6 +257,15 @@ pub(crate) fn detect_cases() -> Vec<(Vec<u8>, OfficeFormat)> {
 mod tests {
     use super::*;
     use crate::source::CountingSource;
+
+    #[test]
+    fn identifies_a_workbook_before_the_zip_extra_field() {
+        let name = b"xl/workbook.xml";
+        let mut data = zip_archive(&[(name, b"<workbook/>")]);
+        data[28..30].copy_from_slice(&4u16.to_le_bytes());
+        data.truncate(30 + name.len());
+        assert_eq!(detect(&data), Some(OfficeFormat::Xlsx));
+    }
 
     #[test]
     fn detects_formats() {

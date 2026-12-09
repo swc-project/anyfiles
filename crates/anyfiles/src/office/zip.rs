@@ -64,7 +64,7 @@ pub(crate) fn detect_prefix_len(data: &[u8], is_identifying: impl Fn(&[u8]) -> b
 /// An entry read from a local file header.
 pub(crate) struct LocalEntry<'a> {
     pub name: &'a [u8],
-    size_in_descriptor: bool,
+    pub(crate) size_in_descriptor: bool,
     method: u16,
     data: &'a [u8],
 }
@@ -94,26 +94,24 @@ impl<'a> LocalEntries<'a> {
     }
 
     fn parse_next(&mut self) -> Option<LocalEntry<'a>> {
-        let data = self.rest;
-        if !data.starts_with(LOCAL_FILE_HEADER_SIGNATURE) {
+        let (header, body) = self.rest.split_first_chunk::<LOCAL_FILE_HEADER_SIZE>()?;
+        if !header.starts_with(LOCAL_FILE_HEADER_SIGNATURE) {
             return None;
         }
-        let flags = read_u16_le(data, 6)?;
-        let method = read_u16_le(data, 8)?;
-        let compressed_size = usize::try_from(read_u32_le(data, 18)?).ok()?;
-        let name_len = usize::from(read_u16_le(data, 26)?);
-        let extra_len = usize::from(read_u16_le(data, 28)?);
+        let flags = read_u16_le(header, 6)?;
+        let method = read_u16_le(header, 8)?;
+        let compressed_size = read_u32_le(header, 18)? as usize;
+        let name_len = usize::from(read_u16_le(header, 26)?);
+        let extra_len = usize::from(read_u16_le(header, 28)?);
+        let name = body.get(..name_len)?;
 
-        let name_start = LOCAL_FILE_HEADER_SIZE;
-        let data_start = name_start + name_len + extra_len;
-        let name = data.get(name_start..name_start + name_len)?;
-
-        let has_size =
-            flags & FLAG_DATA_DESCRIPTOR == 0 || !matches!(compressed_size, 0 | 0xffff_ffff);
-        let payload = if has_size {
-            data.get(data_start..)?.split_at_checked(compressed_size)
-        } else {
+        let size_in_descriptor =
+            flags & FLAG_DATA_DESCRIPTOR != 0 && matches!(compressed_size, 0 | 0xffff_ffff);
+        let payload = if size_in_descriptor {
             None
+        } else {
+            body.get(name_len + extra_len..)
+                .and_then(|payload| payload.split_at_checked(compressed_size))
         };
         // A local name can identify an entry before its payload is available.
         let (contents, rest) = payload.unwrap_or_default();
@@ -121,7 +119,7 @@ impl<'a> LocalEntries<'a> {
         self.rest = rest;
         Some(LocalEntry {
             name,
-            size_in_descriptor: !has_size,
+            size_in_descriptor,
             method,
             data: contents,
         })
@@ -142,11 +140,6 @@ impl<'a> Iterator for LocalEntries<'a> {
         }
         entry
     }
-}
-
-/// Whether the local scan stopped at a size that only the directory knows.
-pub(crate) fn needs_directory(data: &[u8]) -> bool {
-    LocalEntries::new(data).any(|entry| entry.size_in_descriptor)
 }
 
 /// Looks for the workbook entry without reading or decompressing ZIP data.
