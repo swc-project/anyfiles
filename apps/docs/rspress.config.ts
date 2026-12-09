@@ -110,6 +110,22 @@ export default defineConfig({
               text: 'Migrate from pdf-merger-js',
               link: '/guide/node/migrate-from-pdf-merger-js',
             },
+            {
+              text: 'Migrate from subset-font',
+              link: '/guide/node/migrate-from-subset-font',
+            },
+            {
+              text: 'Migrate from adm-zip',
+              link: '/guide/node/migrate-from-adm-zip',
+            },
+            {
+              text: 'Migrate from archiver',
+              link: '/guide/node/migrate-from-archiver',
+            },
+            {
+              text: 'Migrate from node-tar',
+              link: '/guide/node/migrate-from-tar',
+            },
           ],
         },
         {
@@ -159,6 +175,14 @@ export default defineConfig({
             {
               text: 'Migrate from PyMuPDF',
               link: '/guide/python/migrate-from-pymupdf',
+            },
+            {
+              text: 'Migrate from fontTools',
+              link: '/guide/python/migrate-from-fonttools',
+            },
+            {
+              text: 'Migrate from zipfile and tarfile',
+              link: '/guide/python/migrate-from-zipfile-and-tarfile',
             },
           ],
         },

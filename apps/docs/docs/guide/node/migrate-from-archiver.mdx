@@ -1,0 +1,713 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
+# Migrate from archiver
+
+[archiver](https://github.com/archiverjs/node-archiver) creates ZIP, tar,
+and tar.gz archives with a stream interface. You add entries with `append`,
+`file`, `directory`, and `glob`, pipe the archive to an output, and call
+`finalize`. The writer functions of
+[`@swc/anyfiles-archive`](../../api/archive) do the same work in native
+code. `createArchiveFile` writes a file, `createArchive` returns a buffer,
+and `createArchiveStream` returns a stream:
+
+- One call takes the list of entries and returns a promise. There are no
+  events to connect and no output stream to wait for.
+- `createArchiveFile` writes to a temporary file next to the destination
+  and renames it when the archive is complete. When the call fails, an
+  existing file at the destination does not change.
+- The entries go into the archive in the order of the list. archiver adds
+  the entries of `file`, `directory`, and `glob` after an asynchronous
+  `stat`, so an entry from a later `append` can come first.
+- A member name with `..`, a leading `/`, `\`, or `:` fails with
+  `UNSAFE_PATH`. archiver writes the name `a/../../x` into the archive
+  without a change.
+- `prepareArchive` gives the exact length of a stored ZIP archive before
+  the first byte, for a `Content-Length` header.
+- The asynchronous functions compress on the libuv thread pool. The
+  synchronous forms, for example `createArchiveFileSync`, do all of the work
+  on the calling thread.
+- In the [measurement below](#performance), `createArchiveFileSync` took
+  51% to 73% of the time of archiver. `createArchiveFile` was faster than
+  archiver for a package with few large files, but slower for a package
+  with many small files.
+
+See the [archive API reference](../../api/archive) for the full API. To
+migrate code that reads or extracts archives, read
+[Migrate from adm-zip](./migrate-from-adm-zip) or
+[Migrate from node-tar](./migrate-from-tar). To migrate from zipfile and tarfile
+in Python, read
+[Migrate from zipfile and tarfile](../python/migrate-from-zipfile-and-tarfile).
+
+## Before you migrate
+
+`@swc/anyfiles-archive` does not do all of the tasks of archiver. Keep
+archiver, or change your code, for these tasks:
+
+- **JSON output.** archiver has `JsonArchive`, which writes the metadata of
+  the entries as JSON. `@swc/anyfiles-archive` writes only ZIP, tar, and
+  tar.gz.
+- **Names that archiver changes.** archiver removes a leading `/` and a
+  leading `../`, and changes `\` to `/`. It also removes a drive letter
+  such as `C:` at the start of a name. This rule removes all letters,
+  digits, and `_` before a first `:`, so the file `12:30.txt` at the root
+  of the archive becomes `30.txt`. `@swc/anyfiles-archive` changes no
+  name. It fails with `UNSAFE_PATH` for a name with a `..` component, a leading
+  `/`, a `\`, or a `:`. This includes a file in a directory tree, so
+  exclude such files with `filter`. See [Errors](#errors).
+- **A change to each file of a directory.** The third argument of
+  `directory` can be a function that renames each file or changes its
+  date or mode. A directory entry of `@swc/anyfiles-archive` has only
+  `filter`, which keeps or skips each file. The `mode` and `mtime` of a
+  directory entry apply only to the entry of the directory itself, not to
+  the files in it. To change each file, list the files yourself. See
+  [Replace glob](#replace-glob).
+- **zlib options.** archiver gives all of the `zlib` options, for example
+  `memLevel` and `strategy`, to zlib. `@swc/anyfiles-archive` has only the
+  compression `level`, 0 to 9. `forceLocalTime` and `namePrependSlash`
+  have no equivalent. `@swc/anyfiles-archive` always writes UTC times.
+- **Very large archives.** By default, the writer fails with
+  `LIMIT_EXCEEDED` for an archive larger than 8 GiB, a member larger than
+  8 GiB, more than 32 GiB of member data, or more than 1,000,000 members.
+  archiver has no limits. Set higher limits with the `limits` option. See
+  [Limits](#limits).
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-archive
+```
+
+`@swc/anyfiles-archive` requires Node.js 18 or later. The writer functions
+are in version 0.1.0 and later.
+
+archiver 8 exports the classes `ZipArchive` and `TarArchive`. Earlier
+versions export a function: `archiver('zip', options)` is
+`new ZipArchive(options)`, and `archiver('tar', options)` is
+`new TarArchive(options)`. The examples use archiver 8.
+
+## Zip a directory
+
+With archiver:
+
+```js
+import fs from 'node:fs'
+import { ZipArchive } from 'archiver'
+
+const output = fs.createWriteStream('release.zip')
+const archive = new ZipArchive({ zlib: { level: 9 } })
+archive.on('error', (err) => {
+  throw err
+})
+archive.pipe(output)
+archive.directory('dist/', 'dist')
+archive.append('1.0.0', { name: 'version.txt' })
+await archive.finalize()
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { createArchiveFile } from '@swc/anyfiles-archive'
+
+await createArchiveFile(
+  'release.zip',
+  [
+    { name: 'dist', path: 'dist' },
+    { name: 'version.txt', data: Buffer.from('1.0.0'), mtime: new Date() },
+  ],
+  { format: 'zip', level: 9 },
+)
+```
+
+An entry with `path` adds the file or the directory at that path. A
+directory adds all of its files and subdirectories, sorted by name, under
+`name`. Files whose names start with a dot are included, as with
+`directory` of archiver. Each entry gets the time and the mode of its file.
+
+| archiver                         | `@swc/anyfiles-archive`                         |
+| -------------------------------- | ----------------------------------------------- |
+| `directory('dist/', 'dist')`     | `{ name: 'dist', path: 'dist' }`                |
+| `directory('dist/', false)`      | `{ name: '.', path: 'dist' }`                   |
+| `directory('dist/')`             | `{ name: 'dist', path: 'dist' }`                |
+| `directory('dist/', 'a/b')`      | `{ name: 'a/b', path: 'dist' }`                 |
+| A function that returns `false`  | `filter: (name, kind) => boolean`               |
+
+With a `name` other than `.`, the archive also gets an entry for the
+directory itself, for example `dist/`. archiver adds no entry for the
+directory that you give to `directory`.
+
+`filter` gets the name in the archive and the kind (`'file'`,
+`'directory'`, `'symlink'`, or `'other'`) of each file. Return `false` to
+skip it. When `filter` skips a directory, it also skips the files in it:
+
+```js
+await createArchiveFile(
+  'release.zip',
+  [{ name: '.', path: 'project', filter: (name) => !/(^|\/)(node_modules|\.git)$/.test(name) }],
+  { format: 'zip' },
+)
+```
+
+`filter` also gets the name of the top directory, for example `dist` for
+`{ name: 'dist', path: 'dist' }`. When it returns `false` for that name,
+the archive gets no files of the directory.
+
+## Add buffers, strings, and streams
+
+With archiver:
+
+```js
+import fs from 'node:fs'
+import { ZipArchive } from 'archiver'
+
+const archive = new ZipArchive()
+archive.pipe(fs.createWriteStream('mixed.zip'))
+archive.append(fs.createReadStream('file1.txt'), { name: 'file1.txt' })
+archive.append('string cheese!', { name: 'file2.txt' })
+archive.append(Buffer.from('buff it!'), { name: 'file3.txt', date: new Date('2024-01-01'), mode: 0o600 })
+archive.file('file1.txt', { name: 'file4.txt' })
+archive.append('nested', { name: 'b.txt', prefix: 'a' })
+await archive.finalize()
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import fs from 'node:fs'
+import { createArchiveFile } from '@swc/anyfiles-archive'
+
+const now = new Date()
+await createArchiveFile(
+  'mixed.zip',
+  [
+    { name: 'file1.txt', data: fs.createReadStream('file1.txt'), mtime: now },
+    { name: 'file2.txt', data: Buffer.from('string cheese!'), mtime: now },
+    { name: 'file3.txt', data: Buffer.from('buff it!'), mtime: new Date('2024-01-01'), mode: 0o600 },
+    { name: 'file4.txt', path: 'file1.txt' },
+    { name: 'a/b.txt', data: Buffer.from('nested'), mtime: now },
+  ],
+  { format: 'zip', level: 1 },
+)
+```
+
+- `data` takes a `Uint8Array` (for example a `Buffer`), a Node.js
+  `Readable`, a web `ReadableStream` (for example `response.body` of
+  `fetch`), or another async iterable of `Uint8Array` chunks. A string fails
+  with `ERR_INVALID_ARG_TYPE`. Convert it with `Buffer.from`.
+- archiver uses the current time when you give no `date`.
+  `@swc/anyfiles-archive` uses 1980-01-01 in a ZIP archive and 1970-01-01
+  in a tar archive. Set `mtime` to a `Date` to write the current time.
+  `date` of archiver also takes a string. Convert it with `new Date`.
+- There is no `prefix`. Put the full path in `name`.
+- The default `mode` is the same: `0o644` for a file and `0o755` for a
+  directory.
+- `level: 1` gives the default level of archiver for ZIP.
+  `@swc/anyfiles-archive` uses level 6 by default.
+
+When you know the length of a stream, give it as `size` (a `bigint`). The
+writer then checks the length, and a ZIP member gets no ZIP64 fields. A
+stream without `size` in a ZIP archive gets ZIP64 fields, because its length
+is not known when the writer starts the member. In a tar archive, the writer
+copies a stream without `size` to a temporary file first, because a tar
+header comes before the data. archiver keeps such a stream in memory.
+
+### Add entries while the archive is written
+
+archiver lets you call `append` at any time before `finalize`. The entries
+argument of the asynchronous functions can be an async iterable, for
+example an async generator. The writer reads the next entry when it needs
+it:
+
+```js
+import { createArchiveFile } from '@swc/anyfiles-archive'
+
+async function* reports(ids) {
+  for (const id of ids) {
+    const response = await fetch(`https://example.com/reports/${id}.pdf`)
+    yield { name: `${id}.pdf`, data: response.body, mtime: new Date() }
+  }
+}
+
+await createArchiveFile('reports.zip', reports([1, 2, 3]), { format: 'zip' })
+```
+
+## Create a tar.gz archive
+
+With archiver:
+
+```js
+import fs from 'node:fs'
+import { TarArchive } from 'archiver'
+
+const archive = new TarArchive({ gzip: true, gzipOptions: { level: 9 } })
+archive.pipe(fs.createWriteStream('release.tar.gz'))
+archive.directory('dist/', 'package')
+await archive.finalize()
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { createArchiveFile } from '@swc/anyfiles-archive'
+
+await createArchiveFile('release.tar.gz', [{ name: 'package', path: 'dist' }], {
+  format: 'tar.gz',
+  level: 9,
+})
+```
+
+Use `format: 'tar'` for a tar archive without compression. The default
+gzip level is 6 in both packages.
+
+## Compression level and stored entries
+
+| archiver                                 | `@swc/anyfiles-archive`                  |
+| ---------------------------------------- | ---------------------------------------- |
+| `new ZipArchive({ zlib: { level: 9 } })` | `{ format: 'zip', level: 9 }`            |
+| `new ZipArchive()` (level 1)             | `{ format: 'zip', level: 1 }`            |
+| `new ZipArchive({ store: true })`        | `{ format: 'zip', level: 0 }`            |
+| `append(data, { name, store: true })`    | `{ name, data, compression: 'store' }`   |
+| No equivalent                            | `{ name, data, level: 9 }` on one entry  |
+| `gzipOptions: { level: 9 }`              | `{ format: 'tar.gz', level: 9 }`         |
+
+On an entry with `path` to a directory, `compression` and `level` apply
+only to the entry of the directory itself, not to the files in it. To store
+all files of a directory, set `level: 0` in the options.
+
+## Stream to an HTTP response
+
+With archiver:
+
+```js
+import http from 'node:http'
+import { ZipArchive } from 'archiver'
+
+http.createServer((req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': 'attachment; filename="dist.zip"',
+  })
+  const archive = new ZipArchive()
+  archive.on('error', (err) => res.destroy(err))
+  archive.pipe(res)
+  archive.directory('dist/', false)
+  archive.finalize()
+})
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import http from 'node:http'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { createArchiveStream } from '@swc/anyfiles-archive'
+
+http.createServer(async (req, res) => {
+  const stream = await createArchiveStream([{ name: '.', path: 'dist' }], { format: 'zip' })
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': 'attachment; filename="dist.zip"',
+  })
+  try {
+    await pipeline(Readable.fromWeb(stream), res)
+  } catch (err) {
+    // The archive failed, or the client closed the connection.
+  }
+})
+```
+
+`createArchiveStream` returns a web `ReadableStream`. It makes the next
+chunk only when the reader asks for it, so a slow client does not fill the
+memory. `Readable.fromWeb` converts it to a Node.js stream. When the client
+closes the connection, `pipeline` cancels the stream, and the writer stops.
+A framework that takes a web `Response` can use the stream directly:
+`new Response(stream, { headers })`.
+
+### Send a Content-Length header
+
+archiver cannot know the length of the archive before it ends. For a ZIP
+archive without compression, `prepareArchive` gives the exact length before
+the first byte:
+
+```js
+import http from 'node:http'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { prepareArchive } from '@swc/anyfiles-archive'
+
+http.createServer(async (req, res) => {
+  const prepared = await prepareArchive([{ name: '.', path: 'dist' }], { format: 'zip', level: 0 })
+  const headers = { 'Content-Type': 'application/zip' }
+  if (prepared.contentLength !== null) headers['Content-Length'] = String(prepared.contentLength)
+  if (prepared.lastModified !== null) headers['Last-Modified'] = prepared.lastModified.toUTCString()
+  res.writeHead(200, headers)
+  await pipeline(Readable.fromWeb(await prepared.stream()), res)
+})
+```
+
+`contentLength` is a `bigint`. It is `null` for a tar or tar.gz archive,
+for a ZIP archive with compression, and for an entry with `data` that is a
+stream without `size`. `prepareArchive` reads the size of each file of the
+`path` entries with `stat`. If a file changes between `prepareArchive`
+and the end of the stream, the stream fails with `ERR_INVALID_ARG_VALUE`.
+Call `stream()` only once.
+
+## Replace glob
+
+`glob` of archiver uses its own pattern library. `@swc/anyfiles-archive`
+has no `glob`. List the files with `glob` of `node:fs/promises` (Node.js 22
+and later; experimental before Node.js 24), and give one entry for each
+file. The entries argument can be an async generator, so the archive
+starts before the list is complete.
+
+With archiver:
+
+```js
+import fs from 'node:fs'
+import { ZipArchive } from 'archiver'
+
+const archive = new ZipArchive()
+archive.pipe(fs.createWriteStream('text.zip'))
+archive.glob('**/*.txt', { cwd: 'src' })
+await archive.finalize()
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { glob } from 'node:fs/promises'
+import path from 'node:path'
+import { createArchiveFile } from '@swc/anyfiles-archive'
+
+async function* textFiles(cwd) {
+  for await (const entry of glob('**/*.txt', { cwd, withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    const file = path.join(entry.parentPath, entry.name)
+    const name = path.relative(cwd, file).split(path.sep).join('/')
+    yield { name, path: file }
+  }
+}
+
+await createArchiveFile('text.zip', textFiles('src'), { format: 'zip' })
+```
+
+`glob` of Node.js does not match names that start with a dot with `*`.
+The order of its results is not sorted. To get a sorted archive, collect
+the entries in an array and sort them first. In this loop, you can also
+change the `name`, the `mtime`, or the `mode` of each file, as the
+function argument of `directory` does.
+
+## Symlinks and directories
+
+With archiver:
+
+```js
+archive.symlink('current', 'releases/1.0.0', 0o755)
+archive.append(null, { name: 'logs/', type: 'directory' })
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+const entries = [
+  { name: 'current', kind: 'symlink', target: 'releases/1.0.0', mode: 0o755 },
+  { name: 'logs', kind: 'directory' },
+]
+```
+
+A directory entry gets a `/` at the end of its name. An entry with `path`
+adds a symlink as a symlink, as archiver does. Set `followLinks: true` to
+add the file that the link points to. In a tar archive, a file with more
+than one hard link is added once, and its other names become hard link
+entries. archiver adds the data of each name. A ZIP archive cannot have
+hard links, so both packages add the data of each name.
+
+## Progress and the byte count
+
+With archiver:
+
+```js
+archive.on('progress', ({ entries }) => {
+  console.log(`${entries.processed} of ${entries.total} entries`)
+})
+output.on('close', () => {
+  console.log(`${archive.pointer()} bytes`)
+})
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import fs from 'node:fs/promises'
+import { createArchiveFile } from '@swc/anyfiles-archive'
+
+await createArchiveFile('release.zip', [{ name: 'dist', path: 'dist' }], {
+  format: 'zip',
+  onEntry: (entry) => console.log(`${entry.index + 1} entries, last ${entry.name}`),
+  onProgress: (name, consumed, size) => console.log(`${name}: ${consumed} of ${size} bytes`),
+})
+console.log(`${(await fs.stat('release.zip')).size} bytes`)
+```
+
+- `onEntry` gets each member after the writer adds it, with its `index`,
+  `size`, and `compressedSize`. It replaces the `entry` event and the
+  entry count of the `progress` event.
+- `onProgress` gets the name of the current member, the bytes read from its
+  source, and its size (or `null` when the size is not known). Sizes are
+  `bigint` values. The last call for a member can repeat the same values.
+- There is no total entry count, because a directory entry is read while
+  the archive is written. When you give a list of files, the total is the
+  length of the list.
+- For a stream, count the bytes of the chunks in place of `pointer()`:
+
+```js
+let pointer = 0
+const counted = stream.pipeThrough(
+  new TransformStream({
+    transform(chunk, controller) {
+      pointer += chunk.length
+      controller.enqueue(chunk)
+    },
+  }),
+)
+```
+
+## Errors
+
+archiver reports a problem with a file, for example a missing file, as a
+`warning` event and leaves out the file. It reports other problems as an
+`error` event, and `finalize` rejects. Each function of
+`@swc/anyfiles-archive` rejects (or throws, for a synchronous function) at
+the first problem, and writes no archive file:
+
+```js
+try {
+  await createArchiveFile('release.zip', entries, { format: 'zip' })
+} catch (err) {
+  console.error(err.code, err.message)
+}
+```
+
+| Problem                                                    | `code`                              |
+| ---------------------------------------------------------- | ----------------------------------- |
+| A `path` that does not exist                               | `ENOENT`, with the path in `path`   |
+| A name with `..`, a leading `/`, `\`, or `:`               | `UNSAFE_PATH`                       |
+| A string as `data`                                         | `ERR_INVALID_ARG_TYPE`              |
+| A `level` option that is not 0 to 9                        | `ERR_OUT_OF_RANGE`                  |
+| A ZIP option for a tar archive, for example `zip64`        | `ERR_INVALID_ARG_VALUE`             |
+| A stream that is shorter or longer than its `size`         | `INVALID_ARCHIVE`                   |
+| A file that changes after the writer reads its size        | `ERR_INVALID_ARG_VALUE`             |
+| A larger archive than the `limits` allow                   | `LIMIT_EXCEEDED`                    |
+| An error of a `data` stream                                | The error of the stream             |
+
+To leave out missing files, as archiver does, check each path first:
+
+```js
+import fs from 'node:fs/promises'
+
+const entries = []
+for (const file of files) {
+  try {
+    await fs.access(file)
+    entries.push({ name: file, path: file })
+  } catch {
+    console.warn(`Skipping ${file}`)
+  }
+}
+```
+
+When `createArchiveFile` fails, it removes its temporary file, and an
+existing file at the destination does not change. With archiver,
+`fs.createWriteStream` empties an existing file when it opens it, so a
+failure leaves an incomplete file. Set `exclusive: true` to make
+`createArchiveFile` fail with `EEXIST` when the destination exists.
+
+## Limits
+
+The writer stops with `LIMIT_EXCEEDED` when the archive gets larger than its
+limits. Set the limits that your archives need:
+
+```js
+await createArchiveFile('backup.zip', [{ name: '.', path: 'data' }], {
+  format: 'zip',
+  limits: {
+    maxInputBytes: 64n << 30n, // the length of the archive, 8 GiB by default
+    maxEntryBytes: 64n << 30n, // the size of one member, 8 GiB by default
+    maxTotalBytes: 256n << 30n, // the sizes of all members, 32 GiB by default
+    maxEntries: 5_000_000, // 1,000,000 by default
+  },
+})
+```
+
+## Same output for the same input
+
+Set `reproducible: true` to write the same bytes for the same files and
+data. The writer then sets the time of each member to 1980-01-01 (ZIP) or
+1970-01-01 (tar), and the mode to `0o755` when the mode has an execute bit
+and `0o644` when it has none. archiver has no such option. It writes the
+current time for each entry without a `date`.
+
+```js
+await createArchiveFile('release.zip', [{ name: '.', path: 'dist' }], {
+  format: 'zip',
+  reproducible: true,
+})
+```
+
+## API mapping
+
+| archiver                                         | `@swc/anyfiles-archive`                                         |
+| ------------------------------------------------ | --------------------------------------------------------------- |
+| `new ZipArchive(options)`                        | `{ format: 'zip' }`                                             |
+| `new TarArchive()`                               | `{ format: 'tar' }`                                             |
+| `new TarArchive({ gzip: true })`                 | `{ format: 'tar.gz' }`                                          |
+| `zlib: { level }`, `gzipOptions: { level }`      | `level`                                                         |
+| `store: true`                                    | `level: 0`                                                      |
+| `forceZip64: true`                               | `zip64: 'always'`                                               |
+| `comment`                                        | `comment`                                                       |
+| `forceLocalTime`, `namePrependSlash`             | No equivalent                                                   |
+| `archive.pipe(fs.createWriteStream(path))`       | `createArchiveFile(path, entries, options)`                     |
+| `archive.pipe(res)`                              | `pipeline(Readable.fromWeb(await createArchiveStream(…)), res)` |
+| Collect the output in a buffer                   | `createArchive(entries, options)`                               |
+| `archive.append(buffer, { name })`               | `{ name, data: buffer }`                                        |
+| `archive.append(string, { name })`               | `{ name, data: Buffer.from(string) }`                           |
+| `archive.append(stream, { name })`               | `{ name, data: stream }`                                        |
+| `archive.file(path, { name })`                   | `{ name, path }`                                                |
+| `archive.directory(dir, dest)`                   | `{ name: dest, path: dir }`                                     |
+| `archive.directory(dir, false)`                  | `{ name: '.', path: dir }`                                      |
+| `archive.directory(dir, dest, fn)`               | `filter` to skip files. See [Replace glob](#replace-glob)       |
+| `archive.glob(pattern, options)`                 | `glob` of `node:fs/promises`. See [Replace glob](#replace-glob) |
+| `archive.symlink(name, target, mode)`            | `{ name, kind: 'symlink', target, mode }`                       |
+| Entry data `date`                                | `mtime` (a `Date`)                                              |
+| Entry data `mode`                                | `mode`                                                          |
+| Entry data `prefix`                              | Put the prefix in `name`                                        |
+| Entry data `store: true`                         | `compression: 'store'`                                          |
+| Entry data `comment` (ZIP)                       | `comment`                                                       |
+| `archive.finalize()`                             | No equivalent. The archive ends after the last entry            |
+| `archive.abort()`                                | `stream.cancel()` on the stream of `createArchiveStream`        |
+| `archive.pointer()`                              | Count the bytes of the chunks, or read the file size            |
+| `entry` event                                    | `onEntry`                                                       |
+| `progress` event                                 | `onEntry` and `onProgress`                                      |
+| `warning` event                                  | No event. The call fails                                        |
+| `error` event                                    | The promise rejects                                             |
+| `JsonArchive`                                    | No equivalent                                                   |
+
+## Differences
+
+- **Default ZIP level.** archiver uses DEFLATE level 1 for ZIP unless you
+  set `zlib.level`. `@swc/anyfiles-archive` uses level 6.
+- **Output size.** At the same level, the archives of
+  `@swc/anyfiles-archive` were up to 3.4% larger in the
+  [measurement below](#performance). One reason is that each ZIP member
+  has an extended timestamp field. At level 1, the ZIP archives were 21% to
+  26% larger, because the DEFLATE library of `@swc/anyfiles-archive`
+  (zlib-rs) uses a faster method for level 1 than zlib does.
+- **Times.** archiver writes the DOS time of a ZIP member, which has a
+  precision of 2 seconds. `@swc/anyfiles-archive` also writes an extended
+  timestamp field with whole seconds. In a tar archive, a time with
+  milliseconds gets a PAX header with the exact time, for example the time
+  of a file from `path`. archiver writes whole seconds.
+- **Names.** archiver changes some names. See
+  [Before you migrate](#before-you-migrate). `@swc/anyfiles-archive` keeps
+  each name or fails. It adds a `/` to the name of a directory.
+- **Order.** The members are in the order of the entries. The files of a
+  directory are sorted by name. archiver can write the entries of `file`,
+  `directory`, and `glob` after a later `append`.
+- **The top directory.** `{ name: 'dist', path: 'dist' }` adds the entry
+  `dist/`. `directory('dist/', 'dist')` of archiver adds no entry for it.
+- **Duplicate names.** Both packages write each entry, also when two entries
+  have the same name.
+- **Hard links in tar.** `@swc/anyfiles-archive` writes a hard link entry
+  for the second name of a file. archiver writes the data again.
+- **ZIP64.** archiver writes ZIP64 records only with `forceZip64` or when
+  the archive needs them. `@swc/anyfiles-archive` also writes ZIP64 fields
+  for a member from a stream without `size`.
+- **Streams in tar.** archiver keeps a stream without a known size in
+  memory before it writes the tar header. `@swc/anyfiles-archive` copies it
+  to a temporary file.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22, a build of the commit `fcee25c` of anyfiles,
+before the release of 0.1.0, and archiver 8.0.0. Each case wrote an archive
+of a directory tree to a file: the lodash 4.17.21 package (1054 files,
+1.4 MB) and the typescript 5.9.3 package (132 files, 24 MB). archiver piped to
+`fs.createWriteStream` and used `directory(dir, false)`. The functions of
+`@swc/anyfiles-archive` used the entry `{ name: '.', path: dir }`. Both
+packages used the same compression level. Each value is the median of five
+runs of the median time of the operation. The script is
+[`benchmarks/node/archiver.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/archiver.mjs)
+in the repository.
+
+<BenchmarkBars
+  title="Time to write an archive of a directory to a file"
+  legend={{ highlight: '@swc/anyfiles-archive', other: 'archiver 8.0.0' }}
+  groups={[
+    {
+      label: 'ZIP, level 6, lodash (1054 files)',
+      bars: [
+        { label: 'archiver', value: 99.0 },
+        { label: 'createArchiveFile', value: 168.8, highlight: true },
+        { label: 'createArchiveFileSync', value: 64.4, highlight: true },
+      ],
+    },
+    {
+      label: 'ZIP, level 6, typescript (132 files)',
+      bars: [
+        { label: 'archiver', value: 328.8 },
+        { label: 'createArchiveFile', value: 239.0, highlight: true },
+        { label: 'createArchiveFileSync', value: 221.3, highlight: true },
+      ],
+    },
+    {
+      label: 'ZIP, level 1, lodash',
+      bars: [
+        { label: 'archiver', value: 86.6 },
+        { label: 'createArchiveFile', value: 146.9, highlight: true },
+        { label: 'createArchiveFileSync', value: 52.9, highlight: true },
+      ],
+    },
+    {
+      label: 'ZIP, level 1, typescript',
+      bars: [
+        { label: 'archiver', value: 132.2 },
+        { label: 'createArchiveFile', value: 92.1, highlight: true },
+        { label: 'createArchiveFileSync', value: 67.2, highlight: true },
+      ],
+    },
+    {
+      label: 'tar.gz, level 6, lodash',
+      bars: [
+        { label: 'archiver', value: 61.9 },
+        { label: 'createArchiveFile', value: 105.0, highlight: true },
+        { label: 'createArchiveFileSync', value: 44.5, highlight: true },
+      ],
+    },
+    {
+      label: 'tar.gz, level 6, typescript',
+      bars: [
+        { label: 'archiver', value: 315.0 },
+        { label: 'createArchiveFile', value: 230.9, highlight: true },
+        { label: 'createArchiveFileSync', value: 216.4, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+The synchronous `createArchiveFileSync` took 51% to 73% of the time of
+archiver in each case. The asynchronous `createArchiveFile` took 70% to 73%
+of the time of archiver for the typescript package, which has few large
+files. For the lodash package, which has many small files, it took 1.7 times
+the time of archiver. The asynchronous functions move to the libuv thread
+pool and back for each step of each member, and this cost is larger than
+the compression of a small file. When you archive many small files and the
+event loop has no other work, for example in a build script, use the
+synchronous form.
+
+The archives of the same level had the same members. At level 6, the
+archives of `@swc/anyfiles-archive` were 0.2% to 3.4% larger. At level 1,
+the default of archiver for ZIP, they were 21% to 26% larger. See
+[Differences](#differences). Measure with your own files if the time or the
+size matters.
