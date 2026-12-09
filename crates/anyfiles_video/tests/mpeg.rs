@@ -86,6 +86,33 @@ fn read_default(name: &str) -> VideoInfo {
     read(name, &ReadVideoInfoOptions::default())
 }
 
+/// Reads `bytes` as `read` reads a fixture, from a file named `name` in
+/// the temporary directory of the tests.
+fn read_bytes(name: &str, bytes: &[u8], options: &ReadVideoInfoOptions) -> VideoInfo {
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&file, bytes).unwrap();
+    let info = read_video_info(bytes, options).unwrap().unwrap();
+    let from_file = read_video_info_file(&file, options).unwrap().unwrap();
+    assert_eq!(from_file, info, "{name}: file");
+    for known_size in [true, false] {
+        let mut remote = Remote {
+            data: bytes.to_vec(),
+            known_size,
+            reads: 0,
+        };
+        let from_remote = read_video_info_source(&mut remote, options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from_remote, info, "{name}: remote, size {known_size}");
+    }
+    let mut forward = ForwardSource::new(bytes).with_block_size(4096);
+    let from_forward = read_video_info_source(&mut forward, options)
+        .unwrap()
+        .unwrap();
+    assert_eq!(from_forward, info, "{name}: forward");
+    info
+}
+
 /// The values of a stream that every fixture checks: the ID, the codec,
 /// `start_pts`, `duration_ts`, and the bitrate.
 fn check_stream(
@@ -188,6 +215,74 @@ fn reads_204_byte_packets() {
     check_h264_aac(&info, (0x100, 0x101), 198_141);
 }
 
+/// The CRC-32 of MPEG-TS sections (polynomial 0x04c11db7, no reflection).
+fn mpeg_crc32(data: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &byte in data {
+        crc ^= u32::from(byte) << 24;
+        for _ in 0..8 {
+            crc = if crc & 0x8000_0000 != 0 {
+                (crc << 1) ^ 0x04c1_1db7
+            } else {
+                crc << 1
+            };
+        }
+    }
+    crc
+}
+
+/// Inserts a copy of the first PMT of a 188-byte MPEG-TS file with the
+/// next version number before the PES packet `nth` (from 1) of the first
+/// elementary stream.
+fn with_pmt_update(data: &[u8], nth: usize) -> Vec<u8> {
+    let pid = |packet: &[u8]| (u16::from(packet[1] & 0x1f) << 8) | u16::from(packet[2]);
+    let packets: Vec<&[u8]> = data.chunks(188).collect();
+    let pat = packets.iter().find(|p| pid(p) == 0).unwrap();
+    let pmt_pid = (u16::from(pat[15] & 0x1f) << 8) | u16::from(pat[16]);
+    let pmt = packets.iter().find(|p| pid(p) == pmt_pid).unwrap();
+    let mut update = pmt.to_vec();
+    // The section starts after the pointer field (0).
+    let section = &mut update[5..];
+    let length = (usize::from(section[1] & 0x0f) << 8) | usize::from(section[2]);
+    let version = (section[5] >> 1) & 0x1f;
+    section[5] = (section[5] & 0xc1) | (((version + 1) & 0x1f) << 1);
+    let crc = mpeg_crc32(&section[..length - 1]);
+    section[length - 1..length + 3].copy_from_slice(&crc.to_be_bytes());
+    let program_info = (usize::from(section[10] & 0x0f) << 8) | usize::from(section[11]);
+    let es = &section[12 + program_info..];
+    let es_pid = (u16::from(es[1] & 0x1f) << 8) | u16::from(es[2]);
+    let mut out = Vec::with_capacity(data.len() + 188);
+    let mut starts = 0;
+    for packet in packets {
+        if pid(packet) == es_pid && packet[1] & 0x40 != 0 {
+            starts += 1;
+            if starts == nth {
+                out.extend_from_slice(&update);
+            }
+        }
+        out.extend_from_slice(packet);
+    }
+    out
+}
+
+#[test]
+fn keeps_streams_across_pmt_updates() {
+    // A PMT of a new version that describes the same streams, between the
+    // second and the third video PES packets; the PMTs that follow have
+    // version 0 again. ffprobe gives the values of h264-aac.m2ts, with
+    // 188 more bytes.
+    let bytes = with_pmt_update(&data("h264-aac.m2ts"), 3);
+    let info = read_bytes("pmt-update.m2ts", &bytes, &ReadVideoInfoOptions::default());
+    check_h264_aac(&info, (0x100, 0x101), 184_073);
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_bytes("pmt-update-scan.m2ts", &bytes, &options);
+    assert_eq!(info.streams[0].frame_count, Some(25));
+    assert_eq!(info.streams[1].frame_count, Some(48));
+}
+
 #[test]
 fn reads_hevc_ac3() {
     let info = read_default("hevc-ac3.m2ts");
@@ -212,6 +307,86 @@ fn reads_hevc_ac3() {
     assert_eq!(audio.codec_tag.as_deref(), Some("AC-3"));
     check_audio(audio, 48000, "stereo");
     assert_eq!(info.codecs.as_deref(), Some("hvc1.1.6.L30.90,ac-3"));
+}
+
+#[test]
+fn reads_opus() {
+    // The sample rate and the channels come from the DVB extension
+    // descriptor of the PMT, as FFmpeg makes the `OpusHead` from it.
+    let info = read_default("opus.m2ts");
+    check_file(&info, VideoFormat::MpegTs, 1.4, 0.2, 142_880);
+    for (stream, id, channels, layout) in [
+        (&info.streams[0], 0x100, 2, "stereo"),
+        (&info.streams[1], 0x101, 6, "5.1"),
+    ] {
+        check_stream(stream, id, "opus", Some(126_000), Some(18_000), None);
+        assert_eq!(stream.codec_tag.as_deref(), Some("Opus"));
+        assert_eq!(stream.audio().unwrap().channels, Some(channels));
+        check_audio(stream, 48000, layout);
+    }
+}
+
+/// Removes the descriptors of the elementary streams from every PMT of a
+/// 188-byte MPEG-TS file with one program, except the second PMT, which
+/// keeps them and gets version 1. The size of the file stays.
+fn with_late_es_descriptors(data: &[u8]) -> Vec<u8> {
+    let pid = |packet: &[u8]| (u16::from(packet[1] & 0x1f) << 8) | u16::from(packet[2]);
+    let pat = data.chunks(188).find(|p| pid(p) == 0).unwrap();
+    let pmt_pid = (u16::from(pat[15] & 0x1f) << 8) | u16::from(pat[16]);
+    let pmt = data.chunks(188).find(|p| pid(p) == pmt_pid).unwrap();
+    // The section starts after the pointer field (0).
+    let section = &pmt[5..];
+    let length = (usize::from(section[1] & 0x0f) << 8) | usize::from(section[2]);
+    let program_info = (usize::from(section[10] & 0x0f) << 8) | usize::from(section[11]);
+    let mut stripped = section[..12 + program_info].to_vec();
+    let mut p = 12 + program_info;
+    while p < length - 1 {
+        let es_info = (usize::from(section[p + 3] & 0x0f) << 8) | usize::from(section[p + 4]);
+        stripped.extend_from_slice(&section[p..p + 3]);
+        stripped.extend_from_slice(&[0xf0, 0]);
+        p += 5 + es_info;
+    }
+    let stripped_length = stripped.len() + 1;
+    stripped[1] = (stripped[1] & 0xf0) | (stripped_length >> 8) as u8;
+    stripped[2] = stripped_length as u8;
+    let crc = mpeg_crc32(&stripped);
+    stripped.extend_from_slice(&crc.to_be_bytes());
+    let mut update = section[..length + 3].to_vec();
+    update[5] = (update[5] & 0xc1) | (1 << 1);
+    let crc = mpeg_crc32(&update[..length - 1]);
+    update[length - 1..].copy_from_slice(&crc.to_be_bytes());
+    let mut out = Vec::with_capacity(data.len());
+    let mut pmts = 0;
+    for packet in data.chunks(188) {
+        if pid(packet) != pmt_pid {
+            out.extend_from_slice(packet);
+            continue;
+        }
+        let mut new = packet[..5].to_vec();
+        new.extend_from_slice(if pmts == 1 { &update } else { &stripped });
+        new.resize(188, 0xff);
+        out.extend_from_slice(&new);
+        pmts += 1;
+    }
+    out
+}
+
+#[test]
+fn ends_payload_guesses_at_pmt_codecs() {
+    // The first PMT gives no codec for the private data streams of
+    // opus.m2ts, and the second PMT gives the Opus descriptors. FFmpeg
+    // probes the payloads until the registration descriptor gives the
+    // codec (`request_probe` 0), and then demuxes the packets that it
+    // held: ffprobe gives the values of opus.m2ts. `scan` reads the
+    // second PMT; without it, the first-packet step of this file ends
+    // before the first PES packet.
+    let bytes = with_late_es_descriptors(&data("opus.m2ts"));
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_bytes("opus-late-descriptors.m2ts", &bytes, &options);
+    assert_eq!(info, read("opus.m2ts", &options));
 }
 
 #[test]

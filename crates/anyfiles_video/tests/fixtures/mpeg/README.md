@@ -28,6 +28,10 @@ python3 -c "import sys; d = open('h264-aac.m2ts', 'rb').read(); \
 ffmpeg $V $A -c:v libx265 -preset ultrafast -x265-params log-level=error \
   -pix_fmt yuv420p -c:a ac3 -b:a 96k -ac 2 $TS hevc-ac3.m2ts
 
+# Opus, stereo and 5.1: the PMT gives the channel configuration.
+ffmpeg -f lavfi -i sine=frequency=440:sample_rate=48000:duration=0.2 -map 0 \
+  -map 0 -c:a libopus -b:a 32k -ac:a:0 2 -ac:a:1 6 $TS opus.m2ts
+
 # Interlaced MPEG-2 (top field first) with a GOP timecode, and MP2 audio.
 ffmpeg -f lavfi -i testsrc=size=176x144:rate=25:duration=1 $A -c:v mpeg2video \
   -b:v 300k -flags +ilme+ildct -top 1 -timecode 01:02:03:04 -c:a mp2 -b:a 128k \

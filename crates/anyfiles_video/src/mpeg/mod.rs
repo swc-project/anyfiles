@@ -356,15 +356,26 @@ impl<'a> Session<'a> {
             if found.is_none() && !give_up {
                 return;
             }
-            let packets = std::mem::take(&mut pending.packets);
-            track.pending = None;
-            self.set_guess(index, found);
-            for (payload, pts, dts) in packets {
-                self.payload(index, payload, pts, dts);
-            }
+            self.end_guess(index, found);
             return;
         }
         self.payload(index, payload, pts, dts);
+    }
+
+    /// Ends the codec guess of stream `index` with the codec of `guess`
+    /// (`None` keeps the codec of the stream), and gives the payloads that
+    /// the guess held to the stream.
+    fn end_guess(&mut self, index: usize, guess: Option<Guess>) {
+        let packets = self
+            .tracks
+            .get_mut(index)
+            .and_then(|track| track.pending.take())
+            .map(|pending| pending.packets)
+            .unwrap_or_default();
+        self.set_guess(index, guess);
+        for (payload, pts, dts) in packets {
+            self.payload(index, payload, pts, dts);
+        }
     }
 
     /// Gives the payload of a PES packet to the parser of the stream.
@@ -774,7 +785,8 @@ fn packet_duration(format: VideoFormat, state: &StreamState) -> i64 {
                     }
                 }
                 Some("dts") => 512,
-                Some("opus") => 960,
+                // Opus has no fixed frame duration, and its decoder sets
+                // no `frame_size`: FFmpeg adds nothing.
                 _ => 0,
             };
             frame_ticks(samples, i64::from(rate))
