@@ -741,12 +741,15 @@ impl Ts {
         };
         let index;
         let new_info;
+        // The stream was made by this PMT.
+        let mut new_stream = false;
         if let Some((stream, old_type)) = existing {
             index = match stream {
                 Some(index) => index,
                 None => {
                     let mut state = StreamState::new(StreamKind::Data);
                     state.stream.id = Some(u64::from(pid));
+                    new_stream = true;
                     session.add_stream(state, None)?
                 }
             };
@@ -777,6 +780,13 @@ impl Ts {
             describe(session, index, stream_type, descriptors, false);
             return Ok(());
         }
+        let codec_of = |session: &Session<'_>| {
+            session
+                .streams
+                .get(index)
+                .map(|state| (state.stream.kind(), state.stream.codec.clone()))
+        };
+        let old_codec = codec_of(session);
         let mut sub_stream = None;
         if new_info {
             sub_stream = set_stream_info(session, index, pid, stream_type, hdmv)?;
@@ -792,13 +802,24 @@ impl Ts {
                 state.stream.codec_tag = tag;
             }
         }
-        if let Some(track) = session.tracks.get_mut(index) {
-            track.pending = needs_guess.then(|| super::Pending {
-                scope: Some(Scope::Any),
-                ..super::Pending::default()
-            });
+        // A PMT of a new version describes the streams again. FFmpeg sets
+        // the stream info only for a new PES context (`pmt_cb`), and
+        // closes the parser only when the codec changes
+        // (`read_frame_internal`): the parser keeps its buffered frame and
+        // the timestamps of a stream whose codec stays.
+        if new_stream || new_info || codec_of(session) != old_codec {
+            if let Some(track) = session.tracks.get_mut(index) {
+                // A guess in progress keeps its packets.
+                let guessing = track.pending.as_ref().is_some_and(|p| p.scope.is_some());
+                if !guessing {
+                    track.pending = needs_guess.then(|| super::Pending {
+                        scope: Some(Scope::Any),
+                        ..super::Pending::default()
+                    });
+                }
+            }
+            session.reset_codec(index);
         }
-        session.reset_codec(index);
         match self.filters.get_mut(&pid) {
             Some(Filter::Pes {
                 stream,

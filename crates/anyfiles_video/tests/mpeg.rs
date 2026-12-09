@@ -86,6 +86,33 @@ fn read_default(name: &str) -> VideoInfo {
     read(name, &ReadVideoInfoOptions::default())
 }
 
+/// Reads `bytes` as `read` reads a fixture, from a file named `name` in
+/// the temporary directory of the tests.
+fn read_bytes(name: &str, bytes: &[u8], options: &ReadVideoInfoOptions) -> VideoInfo {
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&file, bytes).unwrap();
+    let info = read_video_info(bytes, options).unwrap().unwrap();
+    let from_file = read_video_info_file(&file, options).unwrap().unwrap();
+    assert_eq!(from_file, info, "{name}: file");
+    for known_size in [true, false] {
+        let mut remote = Remote {
+            data: bytes.to_vec(),
+            known_size,
+            reads: 0,
+        };
+        let from_remote = read_video_info_source(&mut remote, options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from_remote, info, "{name}: remote, size {known_size}");
+    }
+    let mut forward = ForwardSource::new(bytes).with_block_size(4096);
+    let from_forward = read_video_info_source(&mut forward, options)
+        .unwrap()
+        .unwrap();
+    assert_eq!(from_forward, info, "{name}: forward");
+    info
+}
+
 /// The values of a stream that every fixture checks: the ID, the codec,
 /// `start_pts`, `duration_ts`, and the bitrate.
 fn check_stream(
@@ -186,6 +213,74 @@ fn reads_m2ts_packets() {
 fn reads_204_byte_packets() {
     let info = read_default("h264-aac-rs.m2ts");
     check_h264_aac(&info, (0x100, 0x101), 198_141);
+}
+
+/// The CRC-32 of MPEG-TS sections (polynomial 0x04c11db7, no reflection).
+fn mpeg_crc32(data: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &byte in data {
+        crc ^= u32::from(byte) << 24;
+        for _ in 0..8 {
+            crc = if crc & 0x8000_0000 != 0 {
+                (crc << 1) ^ 0x04c1_1db7
+            } else {
+                crc << 1
+            };
+        }
+    }
+    crc
+}
+
+/// Inserts a copy of the first PMT of a 188-byte MPEG-TS file with the
+/// next version number before the PES packet `nth` (from 1) of the first
+/// elementary stream.
+fn with_pmt_update(data: &[u8], nth: usize) -> Vec<u8> {
+    let pid = |packet: &[u8]| (u16::from(packet[1] & 0x1f) << 8) | u16::from(packet[2]);
+    let packets: Vec<&[u8]> = data.chunks(188).collect();
+    let pat = packets.iter().find(|p| pid(p) == 0).unwrap();
+    let pmt_pid = (u16::from(pat[15] & 0x1f) << 8) | u16::from(pat[16]);
+    let pmt = packets.iter().find(|p| pid(p) == pmt_pid).unwrap();
+    let mut update = pmt.to_vec();
+    // The section starts after the pointer field (0).
+    let section = &mut update[5..];
+    let length = (usize::from(section[1] & 0x0f) << 8) | usize::from(section[2]);
+    let version = (section[5] >> 1) & 0x1f;
+    section[5] = (section[5] & 0xc1) | (((version + 1) & 0x1f) << 1);
+    let crc = mpeg_crc32(&section[..length - 1]);
+    section[length - 1..length + 3].copy_from_slice(&crc.to_be_bytes());
+    let program_info = (usize::from(section[10] & 0x0f) << 8) | usize::from(section[11]);
+    let es = &section[12 + program_info..];
+    let es_pid = (u16::from(es[1] & 0x1f) << 8) | u16::from(es[2]);
+    let mut out = Vec::with_capacity(data.len() + 188);
+    let mut starts = 0;
+    for packet in packets {
+        if pid(packet) == es_pid && packet[1] & 0x40 != 0 {
+            starts += 1;
+            if starts == nth {
+                out.extend_from_slice(&update);
+            }
+        }
+        out.extend_from_slice(packet);
+    }
+    out
+}
+
+#[test]
+fn keeps_streams_across_pmt_updates() {
+    // A PMT of a new version that describes the same streams, between the
+    // second and the third video PES packets; the PMTs that follow have
+    // version 0 again. ffprobe gives the values of h264-aac.m2ts, with
+    // 188 more bytes.
+    let bytes = with_pmt_update(&data("h264-aac.m2ts"), 3);
+    let info = read_bytes("pmt-update.m2ts", &bytes, &ReadVideoInfoOptions::default());
+    check_h264_aac(&info, (0x100, 0x101), 184_073);
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_bytes("pmt-update-scan.m2ts", &bytes, &options);
+    assert_eq!(info.streams[0].frame_count, Some(25));
+    assert_eq!(info.streams[1].frame_count, Some(48));
 }
 
 #[test]
