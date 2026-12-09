@@ -27,6 +27,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from skimage import data
 
+from prepare_pdf_inputs import write_pdfs
+
 INPUTS = Path(__file__).resolve().parent.parent / "inputs"
 
 # "San Juan Valley" by Wilfredo Rodríguez, CC0, 4288 × 2848.
@@ -61,20 +63,6 @@ AUDIO_SAMPLES = {
     "wav/alaw.wav": "4402957bb92b8c2b01014665f22d144fa9c8924967d2542588452333b5a9cbef",
 }
 
-
-# The PDF files. "Pro Git" (2nd edition) by Scott Chacon and Ben Straub
-# (CC BY-NC-SA 3.0), 501 pages, from the release 2.1.450 of progit2. The
-# TraceMonkey paper, 14 pages, from the test files of pdf.js (Apache-2.0).
-PDF_FILES = {
-    "progit.pdf": (
-        "https://github.com/progit/progit2/releases/download/2.1.450/progit.pdf",
-        "403f4051cdca2c585361d85f6e87d5dd87d8c544fc91dced007711babe81e8ef",
-    ),
-    "tracemonkey.pdf": (
-        "https://raw.githubusercontent.com/mozilla/pdf.js/b2e1cb14d05866fd5a59d0b06bac549b76d82e50/test/pdfs/tracemonkey.pdf",
-        "3662ff519e485810520552bf301d8c3b2b917fd2f83303f4965d7abed367e113",
-    ),
-}
 
 # The fonts, from google/fonts (SIL Open Font License 1.1). Inter 4 is a
 # Latin, Greek, and Cyrillic variable font with the axes opsz and wght. Noto
@@ -211,11 +199,6 @@ def audio() -> None:
         download(base + urllib.parse.quote(path), INPUTS / "audio" / name, sha256)
 
 
-def pdfs() -> None:
-    for name, (url, sha256) in PDF_FILES.items():
-        download(url, INPUTS / "pdf" / name, sha256)
-
-
 def fonts() -> None:
     for name, (url, sha256) in FONT_FILES.items():
         download(url, INPUTS / "font" / name, sha256)
@@ -252,7 +235,7 @@ def main() -> None:
     ssim_pair()
     screenshots()
     audio()
-    pdfs()
+    write_pdfs(INPUTS / "pdf")
     fonts()
     archives()
 

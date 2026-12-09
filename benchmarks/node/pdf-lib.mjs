@@ -18,9 +18,9 @@ import PDFMerger from 'pdf-merger-js'
 
 import { measureAsync, readInput, report, versions } from './measure.mjs'
 
-// A book with 501 pages and an outline, and a paper with 14 pages.
-const BOOK = readInput('pdf/progit.pdf')
-const PAPER = readInput('pdf/tracemonkey.pdf')
+// Generated PDFs with 501 pages and 123 outline items (book) and 14 pages (paper).
+const BOOK = readInput('pdf/synthetic-book.pdf')
+const PAPER = readInput('pdf/synthetic-paper.pdf')
 const BOOK_PAGES = 501
 const PAPER_PAGES = 14
 const SELECTED = 10
@@ -126,14 +126,14 @@ versions('@swc/anyfiles-pdf', 'pdf-lib', 'pdf-merger-js')
 await checkResults()
 
 report(
-  `Read the page count and the page sizes of the book (${BOOK_PAGES} pages)`,
+  `Read the page count and the page sizes of the synthetic book (${BOOK_PAGES} pages)`,
   await measureAsync({
     'pdf-lib': () => pdfLibInfo(BOOK),
     readPdfInfoSync: () => anyfilesInfo(BOOK),
   }),
 )
 report(
-  `Merge the book and the paper (${BOOK_PAGES + PAPER_PAGES} pages)`,
+  `Merge the synthetic book and paper (${BOOK_PAGES + PAPER_PAGES} pages)`,
   await measureAsync({
     'pdf-lib': () => pdfLibMerge([BOOK, PAPER]),
     'pdf-merger-js': () => pdfMergerMerge([BOOK, PAPER]),
@@ -141,7 +141,7 @@ report(
   }),
 )
 report(
-  `Copy the first ${SELECTED} pages of the book to a new file`,
+  `Copy the first ${SELECTED} pages of the synthetic book to a new file`,
   await measureAsync({
     'pdf-lib': () => pdfLibSelect(BOOK, [...Array(SELECTED).keys()]),
     'pdf-merger-js': () => pdfMergerSelect(BOOK, `1-${SELECTED}`),
@@ -150,14 +150,14 @@ report(
   }),
 )
 report(
-  `Split the paper into ${PAPER_PAGES} files`,
+  `Split the synthetic paper into ${PAPER_PAGES} files`,
   await measureAsync({
     'pdf-lib': () => pdfLibSplit(PAPER),
     splitPdfSync: () => splitPdfSync(PAPER),
   }),
 )
 report(
-  'Rotate all pages of the book by 90 degrees',
+  'Rotate all pages of the synthetic book by 90 degrees',
   await measureAsync({
     'pdf-lib': () => pdfLibRotate(BOOK),
     rotatePagesSync: () => rotatePagesSync(BOOK, 90),

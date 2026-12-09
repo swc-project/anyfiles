@@ -555,13 +555,16 @@ These differences were found with pypdf 7.2.0 and PyPDF2 3.0.1.
 
 ## Performance
 
+The figures below use the historical PDF inputs. The current benchmark
+uses synthetic PDFs. Compare timings only across runs with the same files.
+
 A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
 threads) with Python 3.12, `anyfiles-pdf` 0.2.4, and pypdf 7.2.0. The
 inputs were the book *Pro Git* (501 pages, 18 MB, with 123 outline items)
-and a paper with 14 pages (1 MB). The operations on one file read the files
+and the TraceMonkey paper (14 pages, 1 MB). The single-file operations read
 from `bytes`. The pypdf code follows the examples of this guide. Each
 value is the median of five runs of the median time of one call, and of
-three runs for the group with 96 files. The script is
+three runs for the group with 96 files. The current script is
 [`benchmarks/python/bench_pdf.py`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/python/bench_pdf.py)
 in the repository.
 
