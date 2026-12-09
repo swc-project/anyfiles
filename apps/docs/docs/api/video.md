@@ -14,7 +14,8 @@ the media data. See [`readVideoInfo`](#readvideoinfo).
   MediaInfo installation.
 - For this task, they replace fluent-ffmpeg (`ffprobe`), mp4box,
   @remotion/media-parser, and mediainfo.js in Node.js, and ffmpeg-python
-  (`ffmpeg.probe`), PyAV, and pymediainfo in Python.
+  (`ffmpeg.probe`), PyAV, and pymediainfo in Python. See the
+  [migration guides](#migration-guides).
 
 | Language | Package               | Module                |
 | -------- | --------------------- | --------------------- |
@@ -1387,3 +1388,18 @@ is empty.
 MP4 `elng` box when the file has one, else the 639-2 code mapped to the
 shortest tag, for example `'de'` for `'ger'`. It is `null` for `'und'`. Use
 `languageTag` to compare languages.
+
+## Migration guides
+
+The guides map the API of other packages to this API and list the
+differences in the results:
+
+- Node.js:
+  [Migrate from fluent-ffmpeg](../guide/node/migrate-from-fluent-ffmpeg),
+  [Migrate from @remotion/media-parser](../guide/node/migrate-from-remotion-media-parser),
+  [Migrate from mp4box](../guide/node/migrate-from-mp4box), and
+  [Migrate from mediainfo.js](../guide/node/migrate-from-mediainfo-js).
+- Python:
+  [Migrate from ffmpeg-python](../guide/python/migrate-from-ffmpeg-python),
+  [Migrate from PyAV](../guide/python/migrate-from-pyav), and
+  [Migrate from pymediainfo](../guide/python/migrate-from-pymediainfo).
