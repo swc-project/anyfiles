@@ -258,21 +258,23 @@ pub(crate) fn genre_name(number: u32) -> Option<&'static str> {
 }
 
 /// Resolves the genre references of an ID3v2 `TCON` value: `"(13)"`,
-/// `"(13)Pop"`, `"13"`, `"RX"`, and `"CR"`. Returns the genre names.
-pub(crate) fn resolve_id3_genre(value: &str) -> Vec<String> {
+/// `"(13)Pop"`, `"13"`, `"RX"`, and `"CR"`. Visits each genre name in order.
+pub(crate) fn visit_id3_genres<'a, E>(
+    value: &'a str,
+    mut visit: impl FnMut(&'a str) -> Result<(), E>,
+) -> Result<(), E> {
     let value = value.trim();
     if let Some(name) = special_genre(value) {
-        return vec![name.to_owned()];
+        return visit(name);
     }
     if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
-        return match leading_number(value).and_then(genre_name) {
-            Some(name) => vec![name.to_owned()],
-            None => vec![value.to_owned()],
-        };
+        return visit(leading_number(value).and_then(genre_name).unwrap_or(value));
     }
     // ID3v2.3: references in parentheses, then an optional refinement. "(("
     // starts a name that begins with "(".
-    let mut names = Vec::new();
+    // Hold the first reference until we know whether a refinement replaces it.
+    let mut first = None;
+    let mut multiple = false;
     let mut rest = value;
     while let Some(inner) = rest.strip_prefix('(') {
         if inner.starts_with('(') {
@@ -290,21 +292,25 @@ pub(crate) fn resolve_id3_genre(value: &str) -> Vec<String> {
                 .then(|| leading_number(reference).and_then(genre_name))
                 .flatten()
         });
-        match name {
-            Some(name) => names.push(name.to_owned()),
-            None => break,
+        let Some(name) = name else { break };
+        if multiple {
+            visit(name)?;
+        } else if let Some(first) = first.take() {
+            visit(first)?;
+            visit(name)?;
+            multiple = true;
+        } else {
+            first = Some(name);
         }
         rest = &inner[end + 1..];
     }
     let rest = rest.trim();
     if !rest.is_empty() {
-        // A refinement replaces the reference that it refines.
-        if names.len() == 1 {
-            names.clear();
-        }
-        names.push(rest.to_owned());
+        visit(rest)?;
+    } else if let Some(name) = first {
+        visit(name)?;
     }
-    names
+    Ok(())
 }
 
 fn special_genre(value: &str) -> Option<&'static str> {
@@ -341,6 +347,15 @@ mod tests {
 
     #[test]
     fn resolves_genres() {
+        let resolve_id3_genre = |value| {
+            let mut names = Vec::new();
+            visit_id3_genres(value, |name| {
+                names.push(name);
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+            names
+        };
         assert_eq!(genre_name(0), Some("Blues"));
         assert_eq!(genre_name(191), Some("Psybient"));
         assert_eq!(genre_name(192), None);
