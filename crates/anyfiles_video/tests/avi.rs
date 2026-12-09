@@ -384,6 +384,20 @@ fn scans_a_forward_chunk_that_the_input_cuts() {
     assert!(truncated);
 }
 
+#[test]
+fn scans_forward_after_a_failed_resync() {
+    // Damaged data after the chunks, longer than the resync search and
+    // than the blocks that a forward-only stream keeps.
+    let mut movi = Vec::new();
+    for _ in 0..3 {
+        chunk(&mut movi, b"00dc", &[0; 1000]);
+    }
+    movi.extend(vec![0xAA; 1_200_000]);
+    let (streams, _, _) = scan_everywhere(&mjpeg_and_pcm(&movi));
+    // ffprobe -count_packets and the sum of -show_packets sizes.
+    assert_eq!(streams[0], (Some(3), Some(3000)));
+}
+
 /// Writes a RIFF chunk.
 fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], body: &[u8]) {
     out.extend(tag);

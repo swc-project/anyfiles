@@ -1430,6 +1430,9 @@ struct ChunkWalk {
     pos: u64,
     fsize: u64,
     streams: usize,
+    /// The walk has ended. A forward-only input may no longer have the
+    /// data at `pos`, for example after a resync that found nothing.
+    done: bool,
 }
 
 /// A chunk of a stream that the walk found.
@@ -1446,12 +1449,27 @@ impl ChunkWalk {
             pos: header.movi_list + 4,
             fsize: header.fsize,
             streams: header.streams.len(),
+            done: false,
         }
     }
 
     /// Returns the next chunk of a stream, or `None` at the end. Sets
     /// `truncated` when a chunk ends after the end of the input.
     fn next(
+        &mut self,
+        input: &mut Input<'_>,
+        truncated: &mut bool,
+    ) -> io::Result<Option<StreamChunk>> {
+        if self.done {
+            return Ok(None);
+        }
+        let chunk = self.find(input, truncated)?;
+        self.done = chunk.is_none();
+        Ok(chunk)
+    }
+
+    /// Finds the next chunk of a stream for `next`.
+    fn find(
         &mut self,
         input: &mut Input<'_>,
         truncated: &mut bool,
