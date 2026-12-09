@@ -29,7 +29,7 @@ mod walk;
 use std::collections::HashMap;
 use std::io;
 
-use self::blocks::{decode_frame, laces};
+use self::blocks::{decode_frame, lace_sizes, laces, max_lace_header};
 use self::ebml::{Header, id, read_header, uint};
 use self::header::{
     ChapterAtom, Info, MAX_ITEMS, Seek, Tag, Track, parse_chapters, parse_cues, parse_ebml_header,
@@ -625,8 +625,8 @@ impl Reader<'_> {
         let lacing = block.header.lacing();
         let mut lace_count = 1u64;
         if lacing != 0 {
-            let first = match &block.payload {
-                Some(payload) => payload.first().copied(),
+            let first = match block.payload.as_ref().or(block.lace_head.as_ref()) {
+                Some(head) => head.first().copied(),
                 None => input.peek(block.data_offset, 1)?.first().copied(),
             };
             lace_count = u64::from(first.unwrap_or(0)) + 1;
@@ -653,12 +653,26 @@ impl Reader<'_> {
                 track.block_durations.push(duration);
             }
         }
-        if options.scan {
-            track.packets += lace_count;
-            let mut bytes = block.data_size;
-            if lacing != 0 {
-                bytes = bytes.saturating_sub(1);
+        // The data that the first-packet step reads. It is read before
+        // the lacing header of `scan`, so that a forward-only input reads
+        // the data once.
+        let payload = match &block.payload {
+            _ if !probing || !probe.wants(index) => None,
+            Some(payload) => Some(payload.clone()),
+            None if block.data_size <= options.max_header_bytes
+                && input.can_read(block.data_offset)
+                && !(block.behind && input.kind() == SourceKind::Forward) =>
+            {
+                Some(input.read(block.data_offset, block.data_size)?)
             }
+            None => None,
+        };
+        // FFmpeg makes a packet of each frame, without the lacing header,
+        // and drops a block whose lacing is not valid.
+        if options.scan
+            && let Some((frames, bytes)) = block_frames(input, block, payload.as_deref())?
+        {
+            track.packets += frames;
             track.bytes += bytes;
             if let Some(pts) = pts {
                 if is_video {
@@ -675,18 +689,8 @@ impl Reader<'_> {
         if track.first_pts.is_none() {
             track.first_pts = pts;
         }
-        if !probe.wants(index) {
+        let Some(payload) = payload else {
             return Ok(());
-        }
-        let payload = match &block.payload {
-            Some(payload) => payload.clone(),
-            None if block.data_size <= options.max_header_bytes
-                && input.can_read(block.data_offset)
-                && !(block.behind && input.kind() == SourceKind::Forward) =>
-            {
-                input.read(block.data_offset, block.data_size)?
-            }
-            None => return Ok(()),
         };
         let Some(frames) = laces(&payload, lacing) else {
             return Ok(());
@@ -1181,6 +1185,32 @@ fn block_pts(cluster: u64, relative: i16, track: &TrackInfo) -> Option<i64> {
     let cluster = (cluster as f64 / track.timestamp_scale) as u64;
     let pts = i128::from(cluster) + i128::from(relative) - i128::from(track.codec_delay);
     i64::try_from(pts).ok()
+}
+
+/// The number of frames of `block` and the sum of their sizes, without the
+/// lacing header, or `None` when its lacing is not valid. `payload` is the
+/// block data when it has been read.
+fn block_frames(
+    input: &mut Input<'_>,
+    block: &Block,
+    payload: Option<&[u8]>,
+) -> input::Result<Option<(u64, u64)>> {
+    let lacing = block.header.lacing();
+    let Ok(len) = usize::try_from(block.data_size) else {
+        return Ok(None);
+    };
+    let head = payload
+        .or(block.payload.as_deref())
+        .or(block.lace_head.as_deref());
+    let sizes = match head {
+        Some(head) => lace_sizes(head, len, lacing),
+        None if lacing == 0 => lace_sizes(&[], len, lacing),
+        None => {
+            let head = usize::try_from(max_lace_header(block.data_size)).unwrap_or(len);
+            lace_sizes(input.peek(block.data_offset, head)?, len, lacing)
+        }
+    };
+    Ok(sizes.map(|(_, sizes)| (sizes.len() as u64, sizes.iter().map(|&s| s as u64).sum())))
 }
 
 /// The `DURATION` tag of each track dict in seconds, when it is valid.

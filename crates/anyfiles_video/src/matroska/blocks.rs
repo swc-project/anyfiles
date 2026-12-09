@@ -45,11 +45,34 @@ pub(super) fn parse_block_header(data: &[u8]) -> Option<BlockHeader> {
 /// lacing of `lacing`. Returns the frame ranges in `data`, or `None` for a
 /// lacing that is not valid.
 pub(super) fn laces(data: &[u8], lacing: u8) -> Option<Vec<(usize, usize)>> {
-    if lacing == 0 {
-        return Some(vec![(0, data.len())]);
+    let (mut offset, sizes) = lace_sizes(data, data.len(), lacing)?;
+    let mut frames = Vec::with_capacity(sizes.len());
+    for size in sizes {
+        frames.push((offset, size));
+        offset += size;
     }
-    let (&count, mut rest) = data.split_first()?;
-    let count = usize::from(count) + 1;
+    Some(frames)
+}
+
+/// The most bytes that the lacing header of block data of `len` bytes can
+/// take: the lace count, then up to 254 EBML sizes of 8 bytes, or 254 Xiph
+/// sizes with one byte for each 255 bytes of frame data.
+pub(super) fn max_lace_header(len: u64) -> u64 {
+    len.min(2048 + len / 255)
+}
+
+/// Reads the lacing header at the start of `head`, the first bytes of block
+/// data of `len` bytes, as `matroska_parse_laces`. Returns the length of
+/// the header and the frame sizes, or `None` for a lacing that is not valid
+/// or a header that is longer than `head`. The frames follow the header.
+pub(super) fn lace_sizes(head: &[u8], len: usize, lacing: u8) -> Option<(usize, Vec<usize>)> {
+    if lacing == 0 {
+        return Some((0, vec![len]));
+    }
+    if len == 0 {
+        return None;
+    }
+    let count = usize::from(*head.first()?) + 1;
     let mut offset = 1usize;
     let mut sizes: Vec<usize> = Vec::with_capacity(count);
     match lacing {
@@ -58,11 +81,10 @@ pub(super) fn laces(data: &[u8], lacing: u8) -> Option<Vec<(usize, usize)>> {
             for _ in 0..count - 1 {
                 let mut size = 0usize;
                 loop {
-                    let (&byte, tail) = rest.split_first()?;
-                    if rest.len() <= total {
+                    let byte = *head.get(offset)?;
+                    if len - offset <= total {
                         return None;
                     }
-                    rest = tail;
                     offset += 1;
                     total += usize::from(byte);
                     size += usize::from(byte);
@@ -72,30 +94,35 @@ pub(super) fn laces(data: &[u8], lacing: u8) -> Option<Vec<(usize, usize)>> {
                 }
                 sizes.push(size);
             }
-            sizes.push(rest.len().checked_sub(total)?);
+            sizes.push((len - offset).checked_sub(total)?);
         }
         2 => {
-            if rest.len() % count != 0 {
+            let rest = len - offset;
+            if !rest.is_multiple_of(count) {
                 return None;
             }
-            sizes.resize(count, rest.len() / count);
+            sizes.resize(count, rest / count);
         }
         _ => {
-            let (first, n) = read_vint(rest)?;
+            let (first, n) = read_vint(head.get(offset..)?)?;
             let first = usize::try_from(first)
                 .ok()
                 .filter(|&v| v <= i32::MAX as usize)?;
-            rest = rest.get(n..)?;
             offset += n;
+            if offset > len {
+                return None;
+            }
             let mut total = first;
             // With one frame, FFmpeg replaces the first size with the rest.
             if count > 1 {
                 sizes.push(first);
             }
             for _ in 1..count - 1 {
-                let (raw, n) = read_vint(rest)?;
-                rest = rest.get(n..)?;
+                let (raw, n) = read_vint(head.get(offset..)?)?;
                 offset += n;
+                if offset > len {
+                    return None;
+                }
                 let bias = (1i64 << (7 * n as u32 - 1)) - 1;
                 let delta = raw as i64 - bias;
                 let previous = *sizes.last()? as i64;
@@ -106,19 +133,10 @@ pub(super) fn laces(data: &[u8], lacing: u8) -> Option<Vec<(usize, usize)>> {
                 total = total.checked_add(size)?;
                 sizes.push(size);
             }
-            sizes.push(rest.len().checked_sub(total)?);
+            sizes.push((len - offset).checked_sub(total)?);
         }
     }
-    let mut frames = Vec::with_capacity(sizes.len());
-    for size in sizes {
-        let end = offset.checked_add(size)?;
-        if end > data.len() {
-            return None;
-        }
-        frames.push((offset, size));
-        offset = end;
-    }
-    Some(frames)
+    Some((offset, sizes))
 }
 
 /// How the frames of a track are encoded.
@@ -230,6 +248,24 @@ mod tests {
         assert_eq!(laces(&ebml, 3), Some(vec![(3, 2), (5, 3), (8, 1)]));
         assert_eq!(laces(&[2, 0x82, 0x80, 0], 3), None);
         assert_eq!(laces(&[], 1), None);
+    }
+
+    #[test]
+    fn reads_lacing_headers() {
+        // Only the header is needed: Xiph 2, 256, and 1 bytes after 4.
+        assert_eq!(
+            lace_sizes(&[2, 2, 0xFF, 1], 263, 1),
+            Some((4, vec![2, 256, 1]))
+        );
+        // The header is longer than the bytes given.
+        assert_eq!(lace_sizes(&[2, 2, 0xFF], 263, 1), None);
+        // EBML: 2, 3, and 1 bytes after 3.
+        assert_eq!(lace_sizes(&[2, 0x82, 0xC0], 9, 3), Some((3, vec![2, 3, 1])));
+        assert_eq!(lace_sizes(&[1], 7, 2), Some((1, vec![3, 3])));
+        assert_eq!(lace_sizes(&[], 5, 0), Some((0, vec![5])));
+        assert_eq!(lace_sizes(&[], 0, 1), None);
+        assert_eq!(max_lace_header(100), 100);
+        assert_eq!(max_lace_header(255 << 20), 2048 + (1 << 20));
     }
 
     #[test]

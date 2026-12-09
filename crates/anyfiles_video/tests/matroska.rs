@@ -599,6 +599,176 @@ fn scans_packets() {
 }
 
 #[test]
+fn scans_laced_blocks_without_the_lacing_header() {
+    fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let size = u16::try_from(body.len()).unwrap();
+        assert!(size < 0x3FFF);
+        let mut out = id.to_vec();
+        out.extend((0x4000 | size).to_be_bytes());
+        out.extend(body);
+        out
+    }
+    fn block(timestamp: u8, flags: u8, data: &[u8]) -> Vec<u8> {
+        let mut body = vec![0x81, 0, timestamp, flags];
+        body.extend(data);
+        element(&[0xA3], &body)
+    }
+    // Xiph lacing: 3 frames of 2, 256, and 1 bytes.
+    let mut xiph = vec![2, 2, 0xFF, 1];
+    xiph.extend([b'a'; 259]);
+    // EBML lacing: 3 frames of 2, 3, and 1 bytes.
+    let mut ebml_laced = vec![2, 0x82, 0xC0];
+    ebml_laced.extend([b'b'; 6]);
+    let mut cluster = element(&[0xE7], &[0]);
+    cluster.extend(block(0, 0x82, &xiph));
+    cluster.extend(block(100, 0x80, b"plain"));
+    cluster.extend(block(200, 0x86, &ebml_laced));
+    // Xiph sizes that are larger than the block: FFmpeg drops the block.
+    cluster.extend(block(250, 0x82, &[2, 0xFF, 0xFF]));
+    let mut track = element(&[0xD7], &[1]);
+    track.extend(element(&[0x73, 0xC5], &[1]));
+    track.extend(element(&[0x83], &[0x11]));
+    track.extend(element(&[0x86], b"S_TEXT/UTF8"));
+    let mut segment = element(&[0x2A, 0xD7, 0xB1], &[0x0F, 0x42, 0x40]);
+    segment = element(&[0x15, 0x49, 0xA9, 0x66], &segment);
+    segment.extend(element(
+        &[0x16, 0x54, 0xAE, 0x6B],
+        &element(&[0xAE], &track),
+    ));
+    segment.extend(element(&[0x1F, 0x43, 0xB6, 0x75], &cluster));
+    let mut file = element(
+        &[0x1A, 0x45, 0xDF, 0xA3],
+        &element(&[0x42, 0x82], b"matroska"),
+    );
+    file.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_video_info(&file, &options).unwrap().unwrap();
+    // ffprobe -count_packets: 7 packets of 2, 256, 1, 5, 2, 3, and 1 bytes.
+    assert_eq!(info.streams[0].frame_count, Some(7));
+    assert_eq!(info.streams[0].size, Some(270));
+    for block_size in [4096, 1 << 18] {
+        let mut forward = ForwardSource::new(file.as_slice()).with_block_size(block_size);
+        let from_forward = read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from_forward.streams, info.streams, "forward {block_size}");
+    }
+}
+
+#[test]
+fn scans_a_laced_block_group_larger_than_a_megabyte() {
+    fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(body.len()).unwrap();
+        assert!(size < 0x0FFF_FFFF);
+        let mut out = id.to_vec();
+        out.extend((0x1000_0000 | size).to_be_bytes());
+        out.extend(body);
+        out
+    }
+    // A BlockGroup of more than 1 MiB whose BlockDuration comes after the
+    // Block, with fixed-size lacing: 2 frames of 600000 bytes.
+    let mut block = vec![0x81, 0, 0, 0x04, 1];
+    block.resize(5 + 1_200_000, b'x');
+    let mut group = element(&[0xA1], &block);
+    group.extend(element(&[0x9B], &[0x64]));
+    let mut cluster = element(&[0xE7], &[0]);
+    cluster.extend(element(&[0xA0], &group));
+    let mut track = element(&[0xD7], &[1]);
+    track.extend(element(&[0x73, 0xC5], &[1]));
+    track.extend(element(&[0x83], &[0x11]));
+    track.extend(element(&[0x86], b"S_TEXT/UTF8"));
+    let mut segment = element(
+        &[0x15, 0x49, 0xA9, 0x66],
+        &element(&[0x2A, 0xD7, 0xB1], &[0x0F, 0x42, 0x40]),
+    );
+    segment.extend(element(
+        &[0x16, 0x54, 0xAE, 0x6B],
+        &element(&[0xAE], &track),
+    ));
+    segment.extend(element(&[0x1F, 0x43, 0xB6, 0x75], &cluster));
+    let mut file = element(
+        &[0x1A, 0x45, 0xDF, 0xA3],
+        &element(&[0x42, 0x82], b"matroska"),
+    );
+    file.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_video_info(&file, &options).unwrap().unwrap();
+    // ffprobe -count_packets: 2 packets of 600000 bytes.
+    assert_eq!(info.streams[0].frame_count, Some(2));
+    assert_eq!(info.streams[0].size, Some(1_200_000));
+    for block_size in [4096, 1 << 18] {
+        let mut forward = ForwardSource::new(file.as_slice()).with_block_size(block_size);
+        let from_forward = read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from_forward.streams, info.streams, "forward {block_size}");
+    }
+}
+
+#[test]
+fn scans_a_large_laced_simple_block_that_the_probe_reads() {
+    fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(body.len()).unwrap();
+        assert!(size < 0x0FFF_FFFF);
+        let mut out = id.to_vec();
+        out.extend((0x1000_0000 | size).to_be_bytes());
+        out.extend(body);
+        out
+    }
+    // A video SimpleBlock with fixed-size lacing: 2 frames of 2000000
+    // bytes. The first-packet step reads its data for the codec.
+    let mut block = vec![0x81, 0, 0, 0x84, 1];
+    block.resize(5 + 4_000_000, 0);
+    let mut cluster = element(&[0xE7], &[0]);
+    cluster.extend(element(&[0xA3], &block));
+    let mut video = element(&[0xB0], &[0x40]);
+    video.extend(element(&[0xBA], &[0x40]));
+    let mut track = element(&[0xD7], &[1]);
+    track.extend(element(&[0x73, 0xC5], &[1]));
+    track.extend(element(&[0x83], &[1]));
+    track.extend(element(&[0x86], b"V_MPEG4/ISO/ASP"));
+    track.extend(element(&[0xE0], &video));
+    let mut segment = element(
+        &[0x15, 0x49, 0xA9, 0x66],
+        &element(&[0x2A, 0xD7, 0xB1], &[0x0F, 0x42, 0x40]),
+    );
+    segment.extend(element(
+        &[0x16, 0x54, 0xAE, 0x6B],
+        &element(&[0xAE], &track),
+    ));
+    segment.extend(element(&[0x1F, 0x43, 0xB6, 0x75], &cluster));
+    let mut file = element(
+        &[0x1A, 0x45, 0xDF, 0xA3],
+        &element(&[0x42, 0x82], b"matroska"),
+    );
+    file.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_video_info(&file, &options).unwrap().unwrap();
+    // ffprobe -count_packets: 2 packets of 2000000 bytes.
+    assert_eq!(info.streams[0].frame_count, Some(2));
+    assert_eq!(info.streams[0].size, Some(4_000_000));
+    for block_size in [4096, 1 << 18] {
+        let mut forward = ForwardSource::new(file.as_slice()).with_block_size(block_size);
+        let from_forward = read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from_forward.streams, info.streams, "forward {block_size}");
+    }
+}
+
+#[test]
 fn skips_the_first_packets() {
     let options = ReadVideoInfoOptions {
         first_packets: false,
