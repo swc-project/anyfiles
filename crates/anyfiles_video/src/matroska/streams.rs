@@ -154,6 +154,9 @@ pub(super) struct TrackInfo {
     pub(super) encoding: FrameEncoding,
     /// The BlockAddID values that have a mapping, with its type.
     pub(super) mappings: Vec<(u64, u64)>,
+    /// A `V_MS/VFW/FOURCC` track: FFmpeg takes the block timestamps as
+    /// DTS.
+    pub(super) ms_compat: bool,
     /// The metadata of the stream so far.
     pub(super) tags: Dict,
 }
@@ -303,6 +306,7 @@ pub(super) fn track_stream(
         default_duration,
         encoding: frame_encoding(&track.encodings),
         mappings: track.mappings.iter().map(|m| (m.value, m.kind)).collect(),
+        ms_compat: codec_id == "V_MS/VFW/FOURCC" && track.codec_private.len() >= 40,
         tags,
     };
     Ok(Some((state, info)))
@@ -903,6 +907,216 @@ fn base64(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::matroska::header::{ContentEncoding, Mastering};
+
+    const CONTEXT: Context<'static> = Context {
+        timestamp_scale: 1_000_000,
+        muxing_app: None,
+    };
+
+    fn track(kind: u64, codec_id: &str) -> Track {
+        Track {
+            number: 1,
+            uid: 1,
+            kind,
+            codec_id: Some(codec_id.to_owned()),
+            ..Track::default()
+        }
+    }
+
+    fn make(track: &Track) -> (StreamState, TrackInfo) {
+        track_stream(track, &CONTEXT).unwrap().unwrap()
+    }
+
+    #[test]
+    fn skips_tracks_as_ffmpeg() {
+        assert!(
+            track_stream(&track(3, "V_VP9"), &CONTEXT)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            track_stream(&track(1, "A_OPUS"), &CONTEXT)
+                .unwrap()
+                .is_none()
+        );
+        let mut no_codec = track(1, "V_VP9");
+        no_codec.codec_id = None;
+        assert!(track_stream(&no_codec, &CONTEXT).unwrap().is_none());
+        let mut huge = track(1, "V_VP9");
+        huge.timestamp_scale = 1e6;
+        let context = Context {
+            timestamp_scale: 1_000_000_000,
+            muxing_app: None,
+        };
+        assert!(track_stream(&huge, &context).is_err());
+    }
+
+    #[test]
+    fn makes_video_streams() {
+        let mut video = track(1, "V_MPEG4/ISO/AVC");
+        video.video.pixel_width = 720;
+        video.video.pixel_height = 576;
+        video.video.display_width = Some(1024);
+        video.video.interlaced = 1;
+        video.video.field_order = 9;
+        video.video.alpha_mode = 1;
+        video.video.stereo_mode = Some(3);
+        video.video.colour = Some(Colour {
+            matrix: 1,
+            range: 2,
+            transfer: 18,
+            primaries: 9,
+            max_cll: 1000,
+            max_fall: 0,
+            mastering: Mastering {
+                primaries: [0.0; 8],
+                max_luminance: 1000.0,
+                min_luminance: Some(0.005),
+            },
+        });
+        video.video.projection = Projection {
+            kind: 0,
+            yaw: 180.0,
+            roll: 90.0,
+            ..Projection::default()
+        };
+        video.default_duration = 40_000_000;
+        video.flag_forced = true;
+        video.name = Some("Main".into());
+        let (state, info) = make(&video);
+        let stream = &state.stream;
+        assert_eq!(stream.codec.as_deref(), Some("h264"));
+        assert_eq!(stream.title.as_deref(), Some("Main"));
+        assert_eq!(stream.language.as_deref(), Some("eng"));
+        assert!(stream.disposition.default && stream.disposition.forced);
+        let v = stream.video().unwrap();
+        // StereoMode top_bottom doubles the height: 576 × 1024 / (720 × 576 × 2).
+        assert_eq!(v.sample_aspect_ratio, Rational::new(32, 45));
+        assert_eq!(v.field_order, Some(FieldOrder::Tb));
+        assert_eq!(v.interlaced, Some(true));
+        assert_eq!(v.has_alpha, Some(true));
+        assert_eq!(v.stereo3d.as_ref().unwrap().kind, "top and bottom");
+        assert_eq!(v.color_space, Some("bt709"));
+        assert_eq!(v.color_range, Some(ColorRange::Pc));
+        assert_eq!(v.color_transfer, Some("arib-std-b67"));
+        // MaxFALL 0: no content light level, as FFmpeg.
+        assert_eq!(v.content_light_level, None);
+        let md = v.mastering_display.unwrap();
+        assert_eq!((md.red, md.max_luminance), ((0.0, 0.0), 1000.0));
+        // Yaw 180 mirrors; the roll then turns clockwise.
+        assert!(v.mirrored);
+        assert_eq!(v.rotation, 90);
+        assert_eq!(state.timing.demuxer_frame_rate, Rational::new(25, 1));
+        assert_eq!(state.codec.framing, Framing::AnnexB);
+        let names: Vec<_> = info
+            .tags
+            .clone()
+            .into_tags()
+            .iter()
+            .map(|(k, _)| k.to_owned())
+            .collect();
+        assert_eq!(names, ["language", "title", "stereo_mode", "alpha_mode"]);
+
+        let mut sphere = track(1, "V_VP9");
+        sphere.codec_private = vec![1, 1, 2];
+        sphere.video.projection = Projection {
+            kind: 1,
+            private: [
+                [0u8; 4],
+                [0, 0, 0, 1],
+                [0, 0, 0, 2],
+                [0, 0, 0, 3],
+                [0, 0, 0, 4],
+            ]
+            .concat(),
+            yaw: 10.5,
+            ..Projection::default()
+        };
+        let (state, _) = make(&sphere);
+        // FFmpeg drops the CodecPrivate of VP9.
+        assert_eq!(state.codec.config, CodecConfig::None);
+        let spherical = state.stream.video().unwrap().spherical.clone().unwrap();
+        assert_eq!(spherical.projection, "tiled equirectangular");
+        assert_eq!(spherical.bounds, Some([3, 1, 4, 2]));
+        assert_eq!(spherical.yaw, 10.5);
+    }
+
+    #[test]
+    fn makes_audio_streams() {
+        let mut pcm = track(2, "A_PCM/INT/LIT");
+        pcm.audio.bit_depth = 24;
+        pcm.audio.channels = 6;
+        pcm.audio.sampling_frequency = 48000.0;
+        pcm.language = "und".into();
+        pcm.language_bcp47 = Some("de-ch".into());
+        pcm.flag_original = Some(false);
+        let (state, _) = make(&pcm);
+        assert_eq!(state.stream.codec.as_deref(), Some("pcm_s24le"));
+        assert_eq!(state.stream.language, None);
+        assert_eq!(state.stream.language_tag.as_deref(), Some("de-CH"));
+        assert!(state.stream.disposition.dub);
+        let audio = state.stream.audio().unwrap();
+        assert_eq!((audio.sample_rate, audio.channels), (Some(48000), Some(6)));
+
+        let mut aac = track(2, "A_AAC/MPEG4/LC/SBR");
+        aac.audio.sampling_frequency = 24000.0;
+        aac.audio.output_sampling_frequency = 48000.0;
+        aac.audio.channels = 2;
+        aac.codec_delay = 6_500_000;
+        let (state, info) = make(&aac);
+        assert_eq!(
+            state.codec.config,
+            CodecConfig::Aac(vec![0x13, 0x10, 0x56, 0xE5, 0x98])
+        );
+        assert_eq!(state.stream.audio().unwrap().sample_rate, Some(48000));
+        // 6.5 ms in 1 ms units, rounded.
+        assert_eq!(info.codec_delay, 7);
+
+        let mut encrypted = track(2, "A_OPUS");
+        encrypted.encodings.push(ContentEncoding {
+            scope: 1,
+            kind: 1,
+            algo: 0,
+            settings: Vec::new(),
+            key_id: b"key".to_vec(),
+        });
+        let (state, info) = make(&encrypted);
+        assert!(state.stream.encrypted);
+        assert_eq!(info.encoding, FrameEncoding::Opaque);
+        assert_eq!(info.tags.get("enc_key_id"), Some("a2V5"));
+    }
+
+    #[test]
+    fn makes_subtitle_and_attachment_streams() {
+        let (state, _) = make(&track(0x11, "D_WEBVTT/CAPTIONS"));
+        assert_eq!(state.stream.kind(), StreamKind::Subtitle);
+        assert!(state.stream.disposition.captions);
+        let (state, _) = make(&track(0x21, "D_WEBVTT/METADATA"));
+        assert_eq!(state.stream.kind(), StreamKind::Subtitle);
+        assert!(state.stream.disposition.metadata);
+        let (state, _) = make(&track(0x21, "D_OTHER"));
+        assert_eq!(state.stream.kind(), StreamKind::Data);
+        assert_eq!(state.stream.codec, None);
+
+        let mut file = AttachedFile {
+            uid: 9,
+            name: Some("font.otf".into()),
+            mime_type: Some("application/vnd.ms-opentype".into()),
+            description: None,
+            size: 10,
+            head: Vec::new(),
+            data: None,
+        };
+        let (state, tags) = attachment_stream(&file).unwrap();
+        assert_eq!(state.stream.kind(), StreamKind::Attachment);
+        assert_eq!(state.stream.codec.as_deref(), Some("otf"));
+        assert_eq!(tags.len(), 2);
+        file.mime_type = Some("text/plain".into());
+        assert_eq!(attachment_stream(&file).unwrap().0.stream.codec, None);
+        file.size = 0;
+        assert!(attachment_stream(&file).is_none());
+    }
 
     #[test]
     fn names_codecs() {

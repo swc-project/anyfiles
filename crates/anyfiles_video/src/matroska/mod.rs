@@ -670,8 +670,10 @@ impl Reader<'_> {
                 break;
             };
             if let Some(decoded) = decode_frame(&session.tracks[index].info.encoding, frame) {
+                let ms_compat = session.tracks[index].info.ms_compat;
                 let time = PacketTime {
-                    pts: lace_pts,
+                    pts: lace_pts.filter(|_| !ms_compat),
+                    dts: lace_pts.filter(|_| ms_compat),
                     duration: i64::try_from(lace_duration).ok().filter(|&d| d > 0),
                     ..PacketTime::default()
                 };
@@ -906,7 +908,8 @@ impl Reader<'_> {
                 };
                 stream.frame_count = number("NUMBER_OF_FRAMES");
                 stream.size = number("NUMBER_OF_BYTES");
-                stream.bitrate = stream.bitrate.or(number("BPS"));
+                // BPS, else the bit rate of a WAVEFORMATEX header.
+                stream.bitrate = number("BPS").or(stream.bitrate);
                 stream.duration = track_durations[index];
                 if self.options.scan {
                     stream.frame_count = Some(track.packets);
@@ -1237,6 +1240,7 @@ mod tests {
             default_duration: 0,
             encoding: Default::default(),
             mappings: vec![(4, 4)],
+            ms_compat: false,
             tags: Dict::default(),
         };
         let payload = [0xB5, 0x00, 0x3C, 0x00, 0x01, 0x04, 0x01];
@@ -1264,6 +1268,7 @@ mod tests {
             default_duration: 20_000_000,
             encoding: Default::default(),
             mappings: Vec::new(),
+            ms_compat: false,
             tags: Dict::default(),
         };
         assert_eq!(block_pts(0, 0, &info), Some(-7));

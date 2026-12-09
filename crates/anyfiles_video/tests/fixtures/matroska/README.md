@@ -109,6 +109,11 @@ python3 ebml_edit.py encodings flags-src.mkv encodings.mkv
 # the segment, a chapter, and an attachment.
 python3 ebml_edit.py features h264-aac-subs.mkv features.mkv
 
+# MS-MPEG-4 v2 and MS ADPCM: FFmpeg writes V_MS/VFW/FOURCC with a
+# BITMAPINFOHEADER and A_MS/ACM with a WAVEFORMATEX.
+ffmpeg $V -f lavfi -i sine=frequency=440:sample_rate=22050:duration=1 \
+  -c:v msmpeg4v2 -q:v 31 -c:a adpcm_ms -ac 2 vfw-acm.mkv
+
 # A MediaRecorder-like WebM: VP8 with timestamps that jitter (MediaInfo:
 # VFR), Opus, a Segment and Clusters of unknown size, no SeekHead, Cues,
 # Duration, or DefaultDuration.

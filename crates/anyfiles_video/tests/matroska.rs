@@ -403,6 +403,26 @@ fn reads_hevc_without_default_duration() {
 }
 
 #[test]
+fn reads_vfw_and_acm_tracks() {
+    let (info, _) = read_all("vfw-acm.mkv", &ReadVideoInfoOptions::default());
+    let video = &info.streams[0];
+    assert_eq!(video.codec.as_deref(), Some("msmpeg4v2"));
+    assert_eq!(video.codec_tag.as_deref(), Some("V_MS/VFW/FOURCC"));
+    let v = video.video().unwrap();
+    assert_eq!((v.width, v.height), (Some(160), Some(120)));
+    assert_eq!((v.frame_rate, v.base_frame_rate), (q(25, 1), q(25, 1)));
+    let audio = &info.streams[1];
+    assert_eq!(audio.codec.as_deref(), Some("adpcm_ms"));
+    assert_eq!(audio.codec_tag.as_deref(), Some("A_MS/ACM"));
+    // The bit rate of the WAVEFORMATEX header.
+    assert_eq!(audio.bitrate, Some(128_000));
+    let a = audio.audio().unwrap();
+    assert_eq!((a.sample_rate, a.channels), (Some(22050), Some(2)));
+    // ffprobe: channel_layout unknown.
+    assert_eq!(a.channel_layout, None);
+}
+
+#[test]
 fn reads_content_encodings() {
     let (info, _) = read_all("encodings.mkv", &ReadVideoInfoOptions::default());
     let video = &info.streams[0];
@@ -716,6 +736,7 @@ fn survives_cut_and_damaged_files() {
         "flags.mkv",
         "encodings.mkv",
         "features.mkv",
+        "vfw-acm.mkv",
         "media-recorder.webm",
     ];
     let options = [
