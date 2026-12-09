@@ -188,6 +188,13 @@ impl Walk {
                         self.first_mdat = Some(h.offset);
                     }
                     if stop == Stop::AtMdat && self.movie.is_some() {
+                        // Go on after the box later: the reads of the
+                        // samples in it can move a forward-only input
+                        // past its header.
+                        match h.end() {
+                            Some(end) if end > h.offset => self.offset = end,
+                            _ => self.ended = true,
+                        }
                         return Ok(());
                     }
                 }
@@ -409,6 +416,9 @@ fn first_sample(walk: &Walk, movie: &Movie, index: usize) -> Option<Sample> {
 
 /// Reads the sample data that the first-packet step, the timecode, and the
 /// chapter titles need, in file order, so that a forward-only input works.
+/// The first samples share one budget of `probe_size` bytes, as the
+/// first-packet step counts them (`avformat_find_stream_info` stops at
+/// `probesize` bytes for all streams together).
 fn prefetch(
     input: &mut Input<'_>,
     walk: &Walk,
@@ -433,9 +443,7 @@ fn prefetch(
             && !encrypted
             && let Some(sample) = first_sample(walk, movie, index)
         {
-            let len = u64::from(sample.size)
-                .min(options.probe_size)
-                .min(MAX_SAMPLE_READ);
+            let len = u64::from(sample.size).min(MAX_SAMPLE_READ);
             plan.push((Purpose::First(index), sample, len));
         }
         if options.first_packets
@@ -455,8 +463,15 @@ fn prefetch(
         }
     }
     plan.sort_by_key(|(_, sample, _)| sample.offset);
+    let mut budget = options.probe_size;
     let mut fetched = Vec::with_capacity(plan.len());
-    for (purpose, sample, len) in plan {
+    for (purpose, sample, mut len) in plan {
+        let first = matches!(purpose, Purpose::First(_));
+        if first {
+            // The step stops when the budget is spent: the later first
+            // samples are not read.
+            len = len.min(budget);
+        }
         if len == 0 || !can_read_range(input, sample.offset, len) {
             continue;
         }
@@ -467,6 +482,9 @@ fn prefetch(
         }
         let data = input.read(sample.offset, len)?;
         input.tick(data.len() as u64)?;
+        if first {
+            budget = budget.saturating_sub(data.len() as u64);
+        }
         fetched.push(Fetched {
             purpose,
             sample,
