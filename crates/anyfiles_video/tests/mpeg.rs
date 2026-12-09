@@ -310,6 +310,23 @@ fn reads_hevc_ac3() {
 }
 
 #[test]
+fn reads_opus() {
+    // The sample rate and the channels come from the DVB extension
+    // descriptor of the PMT, as FFmpeg makes the `OpusHead` from it.
+    let info = read_default("opus.m2ts");
+    check_file(&info, VideoFormat::MpegTs, 1.4, 0.2, 142_880);
+    for (stream, id, channels, layout) in [
+        (&info.streams[0], 0x100, 2, "stereo"),
+        (&info.streams[1], 0x101, 6, "5.1"),
+    ] {
+        check_stream(stream, id, "opus", Some(126_000), Some(18_000), None);
+        assert_eq!(stream.codec_tag.as_deref(), Some("Opus"));
+        assert_eq!(stream.audio().unwrap().channels, Some(channels));
+        check_audio(stream, 48000, layout);
+    }
+}
+
+#[test]
 fn reads_interlaced_mpeg2() {
     let info = read_default("mpeg2-mp2-interlaced.m2ts");
     check_file(&info, VideoFormat::MpegTs, 1.429978, 1.010022, 705_822);

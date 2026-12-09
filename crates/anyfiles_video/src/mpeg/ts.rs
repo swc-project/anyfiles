@@ -16,7 +16,7 @@ use super::Session;
 use super::duration::{self, EndPacket};
 use super::guess::Scope;
 use super::pes::{PesAssembler, PesPacket};
-use crate::codec::CodecConfig;
+use crate::codec::{self, CodecConfig};
 use crate::demux::{Demuxed, StreamState};
 use crate::info::StreamKind;
 use crate::input::{self, Input};
@@ -1090,6 +1090,9 @@ fn describe(
         && matches!(state.codec.config, CodecConfig::None)
     {
         state.codec.config = CodecConfig::Opus(opus_head(code));
+        // FFmpeg updates the codec context from the new extradata
+        // (`need_context_update`).
+        codec::apply_config(&mut state.stream, &mut state.codec);
     }
     if dovi.is_some() {
         state.codec.dolby_vision_config = dovi;

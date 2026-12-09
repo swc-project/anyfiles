@@ -774,7 +774,8 @@ fn packet_duration(format: VideoFormat, state: &StreamState) -> i64 {
                     }
                 }
                 Some("dts") => 512,
-                Some("opus") => 960,
+                // Opus has no fixed frame duration, and its decoder sets
+                // no `frame_size`: FFmpeg adds nothing.
                 _ => 0,
             };
             frame_ticks(samples, i64::from(rate))
