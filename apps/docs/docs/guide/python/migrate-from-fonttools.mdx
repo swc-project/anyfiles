@@ -1,0 +1,627 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
+# Migrate from fontTools
+
+[fontTools](https://github.com/fonttools/fonttools) is a library that reads,
+changes, and writes font files in Python. Web projects often use it for four
+tasks: subsets (`pyftsubset` and `fontTools.subset`), WOFF and WOFF2
+conversion, static instances of variable fonts
+(`fontTools.varLib.instancer`), and font metadata. `anyfiles-font` does
+these four tasks in native code:
+
+- [`subset_font`](../../api/font#web-font-processing) makes a subset,
+  instances the variation axes, and writes TrueType, WOFF, or WOFF2 in one
+  call.
+- `convert_font` writes `sfnt` (TrueType or OpenType), WOFF, or WOFF2. It
+  keeps the outline format of the source. It also extracts a face
+  from a collection (`.ttc`), or writes a whole collection as one WOFF2
+  file.
+- `read_font_info`, `read_font_glyphs`, and `read_font_coverage` give the
+  names, the metrics, the axes, the glyph IDs, and the character coverage as
+  plain Python objects.
+- WOFF2 needs no extra package. fontTools needs the `brotli` package for
+  WOFF2.
+- Each function releases the GIL, so threads process fonts in parallel.
+- In the [measurement below](#performance), a WOFF2 subset took one fourth
+  to one eighteenth of the time of fontTools. With 4 threads, the Korean
+  subsets took one fourteenth of the time. The WOFF2 files were 6 to 16%
+  larger. See [Output size](#output-size).
+
+See the [font API reference](../../api/font) for the full API. To migrate
+from subset-font in Node.js, read
+[Migrate from subset-font](../node/migrate-from-subset-font).
+
+## Before you migrate
+
+`anyfiles-font` does a small part of the work of fontTools. Keep fontTools
+for these tasks:
+
+- **Changing fonts.** fontTools reads every table into Python objects that
+  you can change and save, for example `font["name"].setName(...)` or the
+  values of `OS/2`. `anyfiles-font` cannot change a table. The only changes
+  it makes are the subset, the instance, and the conversion.
+- **Building and merging fonts.** fontTools compiles feature files
+  (`feaLib`), builds fonts (`fontBuilder`, `varLib.build`), merges fonts
+  (`fontTools.merge`), dumps and compiles TTX files (`ttx`), and converts
+  outlines (`cu2qu`, pens). `anyfiles-font` does none of these.
+- **Glyph outlines and layout data.** fontTools gives the outlines, the
+  bounds of each glyph, the kerning values, and the lookups of `GSUB` and
+  `GPOS`. `anyfiles-font` gives the glyph IDs, names, and advances, and
+  only the tags of the scripts, languages, and features.
+- **The smallest WOFF2 files.** fontTools compresses WOFF2 at Brotli
+  quality 11. `anyfiles-font` uses Brotli quality 8 and has no option to
+  change it.
+  Its WOFF2 files were 6 to 16% larger in the measurement. See
+  [Output size](#output-size) for a way to get files of almost the same
+  size.
+- **Some subset options.** `subset_font` has no equivalent for
+  `--desubroutinize`, `--obfuscate-names`, `--legacy-cmap`,
+  `--symbol-cmap`, `--legacy-kern`, `--with-zopfli`, `--passthrough-tables`,
+  `--recalc-bounds`, and `--recalc-timestamp`. See
+  [`pyftsubset` options](#pyftsubset-options).
+- **Instancer options.** `subset_font` cannot remove overlaps
+  (`overlap=OverlapMode.REMOVE`) when it makes a static instance.
+
+Install the package:
+
+```sh
+pip install anyfiles-font
+```
+
+`anyfiles-font` requires Python 3.10 or later. The font processing
+functions are in `anyfiles-font` 0.3.0 or later.
+
+## Subset to WOFF2
+
+With `pyftsubset`:
+
+```sh
+pyftsubset Inter.ttf --text="Hello, world" --flavor=woff2 --output-file=Inter-subset.woff2
+```
+
+With the `fontTools.subset` module:
+
+```python
+from fontTools import subset
+from fontTools.ttLib import TTFont
+
+font = TTFont("Inter.ttf")
+subsetter = subset.Subsetter(subset.Options())
+subsetter.populate(text="Hello, world")
+subsetter.subset(font)
+font.flavor = "woff2"
+font.save("Inter-subset.woff2")
+```
+
+With `anyfiles-font`:
+
+```python
+from pathlib import Path
+
+import anyfiles_font as fonts
+
+data = fonts.subset_font("Inter.ttf", text="Hello, world", format="woff2")
+Path("Inter-subset.woff2").write_bytes(data)
+```
+
+`subset_font` returns `bytes`. It reads a path, the bytes of a file, or a
+snapshot from `open_font`. To make many subsets of one font, open it once:
+
+```python
+font = fonts.open_font("Inter.ttf")
+latin = fonts.subset_font(font, text="Hello", format="woff2")
+digits = fonts.subset_font(font, text="0123456789", format="woff2")
+```
+
+When you omit `format`, the output has the format of the input, as in
+`pyftsubset`. The `Options.flavor` of `fontTools.subset` has no effect on
+`TTFont.save`. Set `font.flavor` yourself, as in the example above.
+
+### Layout features
+
+The two packages keep different layout features by default:
+
+- fontTools keeps a list of 68 features, for example `kern`, `liga`,
+  `calt`, `ccmp`, and `locl`. It drops the other features, for example
+  `ss01`, `tnum`, and `case`.
+- `subset_font` keeps all features, as `--layout-features='*'` does.
+
+So the default subsets have different sizes. For the 95 printable ASCII
+characters of Inter, the fontTools subset had 180 glyphs. The
+`subset_font` subset had 489 glyphs, because it also kept the stylistic
+sets, the character variants, and the other optional features.
+
+To keep the same features as fontTools, pass the list of fontTools:
+
+```python
+from fontTools import subset
+
+data = fonts.subset_font(
+    "Inter.ttf",
+    text="Hello, world",
+    features=subset.Options().layout_features,
+    format="woff2",
+)
+```
+
+Or name only the features that your pages use, for example
+`features=["kern", "liga", "calt", "ccmp", "locl", "mark", "mkmk"]`. An
+empty list removes all features.
+
+## `pyftsubset` options
+
+With `pyftsubset`:
+
+```sh
+pyftsubset Inter.ttf --unicodes="U+0000-007F,U+20AC" --layout-features="kern,liga" \
+  --no-hinting --flavor=woff2 --output-file=Inter-latin.woff2
+```
+
+With `anyfiles-font`:
+
+```python
+data = fonts.subset_font(
+    "Inter.ttf",
+    ranges=[(0x0000, 0x007F), (0x20AC, 0x20AC)],
+    features=["kern", "liga"],
+    hinting=False,
+    format="woff2",
+)
+Path("Inter-latin.woff2").write_bytes(data)
+```
+
+Both commands gave a font with the same 103 glyphs and 97 characters.
+
+| `pyftsubset` option                          | `subset_font` argument                                                     |
+| -------------------------------------------- | -------------------------------------------------------------------------- |
+| `--text=...`, `--text-file=...`              | `text=...`. Read the file yourself                                         |
+| `--unicodes=41-5A,61-7A`                     | `ranges=[(0x41, 0x5A), (0x61, 0x7A)]`. A range is a tuple of the first and the last code point |
+| `--unicodes=*`                               | `ranges=fonts.read_font_coverage(src).ranges`                              |
+| `--gids=0-10`                                | `glyph_ids=list(range(0, 11))`                                             |
+| `--glyphs=A,B`                               | `glyph_names=["A", "B"]`                                                   |
+| `--glyphs=*`                                 | `all_glyphs=True`                                                          |
+| `--flavor=woff2`, `--flavor=woff`            | `format="woff2"`, `format="woff"`. Use `format="sfnt"` for TrueType or OpenType |
+| `--output-file=...`                          | Write the returned `bytes` yourself                                        |
+| `--font-number=1`                            | `face=1`, or the PostScript name, for example `face="Inter-Bold"`          |
+| `--layout-features=kern,liga`                | `features=["kern", "liga"]`                                                |
+| `--layout-features='*'`                      | The default. Omit `features`                                               |
+| `--layout-features=''`                       | `features=[]`                                                              |
+| `--layout-features+=ss01`                    | `features=[*subset.Options().layout_features, "ss01"]`                     |
+| `--layout-scripts=latn,cyrl`                 | `scripts=["latn", "cyrl"]`. `"latn.TRK "` selects one language system      |
+| `--no-layout-closure`                        | `layout_closure=False`                                                     |
+| `--no-bidi-closure`                          | `bidi_closure=False`                                                       |
+| `--retain-all-variation-sequences`           | `all_variation_sequences=True`                                             |
+| `--no-hinting`                               | `hinting=False`                                                            |
+| `--glyph-names`                              | `retain_glyph_names=True`                                                  |
+| `--retain-gids`                              | `retain_glyph_ids=True`                                                    |
+| `--notdef-outline`                           | `notdef_outline=True`                                                      |
+| `--name-IDs=1,2,3`                           | `name_ids=[1, 2, 3]`                                                       |
+| `--name-IDs=*`                               | `name_ids=list(range(65536))`                                              |
+| `--name-languages=1033`                      | `name_language_ids=[1033]`                                                 |
+| `--name-languages=*`                         | The default. Omit `name_language_ids`                                      |
+| `--name-legacy`                              | The default. `legacy_names=False` drops the legacy records                 |
+| `--drop-tables+=BASE`                        | `drop_tables=["BASE"]`                                                     |
+| `--ignore-missing-glyphs`                    | `missing_glyph="ignore"`                                                   |
+| `--no-ignore-missing-unicodes`               | `missing_unicode="error"`                                                  |
+| `--desubroutinize`, `--obfuscate-names`, `--legacy-cmap`, `--symbol-cmap`, `--legacy-kern` | No equivalent                     |
+| `--with-zopfli`, `--harfbuzz-repacker`, `--canonical-order` | No equivalent                                               |
+| `--recalc-bounds`, `--recalc-timestamp`, `--recalc-average-width`, `--recalc-max-context` | No equivalent                      |
+| `--passthrough-tables`, `--no-subset-tables`, `--hinting-tables`, `--recommended-glyphs`, `--no-notdef-glyph` | No equivalent  |
+
+The selectors `text`, `ranges`, `glyph_ids`, and `glyph_names` take their
+union, as in `pyftsubset`. `subset_font` needs at least one selector, or
+`all_glyphs=True`. An empty selector, for example `text=""`, gives a font
+with only the `.notdef` glyph.
+
+Some defaults are different. See [Differences](#differences).
+
+## Convert to WOFF2
+
+With fontTools:
+
+```python
+from fontTools.ttLib import TTFont, woff2
+
+woff2.compress("Inter.ttf", "Inter.woff2")
+woff2.decompress("Inter.woff2", "Inter.ttf")
+
+font = TTFont("Inter.ttf")
+font.flavor = "woff"
+font.save("Inter.woff")
+```
+
+With `anyfiles-font`:
+
+```python
+from pathlib import Path
+
+import anyfiles_font as fonts
+
+Path("Inter.woff2").write_bytes(fonts.convert_font("Inter.ttf", format="woff2"))
+Path("Inter.ttf").write_bytes(fonts.convert_font("Inter.woff2", format="sfnt"))
+Path("Inter.woff").write_bytes(fonts.convert_font("Inter.ttf", format="woff"))
+```
+
+`convert_font` keeps all glyphs and all tables, except `DSIG`. The WOFF2
+file of Inter decoded to the same tables as the source, except
+`checkSumAdjustment` and `flags` in `head`. The WOFF2 file of fontTools had
+the same changes.
+
+## Font collections
+
+With fontTools:
+
+```python
+from fontTools.ttLib import TTCollection, TTFont
+
+collection = TTCollection("fonts.ttc")
+for index, font in enumerate(collection.fonts):
+    print(index, font["name"].getDebugName(6))
+
+font = TTFont("fonts.ttc", fontNumber=1)
+font.save("face1.ttf")
+```
+
+With `anyfiles-font`:
+
+```python
+for face in fonts.list_font_faces("fonts.ttc"):
+    print(face.index, face.postscript_name)
+
+Path("face1.ttf").write_bytes(fonts.convert_font("fonts.ttc", face=1, format="sfnt"))
+```
+
+`face` is a zero-based index or an exact PostScript name, for example
+`face="Inter-Bold"`. `read_font_info`, `read_font_glyphs`,
+`read_font_coverage`, and `subset_font` take the same argument. Without
+`face`, they use face 0. fontTools raises `TTLibFileIsCollectionError` when
+you open a collection without `fontNumber`.
+
+Without `face`, `convert_font` keeps the whole collection.
+`format="woff2"` writes the whole collection as one WOFF2 file, and
+`format="sfnt"` returns the collection. WOFF 1.0 has no collections, so
+`format="woff"` needs a `face`.
+
+## Variable font instances
+
+With `fontTools.varLib.instancer`:
+
+```python
+from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
+
+font = instancer.instantiateVariableFont(
+    TTFont("Inter.ttf"), {"wght": 700, "opsz": 14}, updateFontNames=True
+)
+font.save("Inter-Bold.ttf")
+
+limited = instancer.instantiateVariableFont(TTFont("Inter.ttf"), {"wght": (300, 700)})
+limited.save("Inter-300-700.ttf")
+```
+
+With `anyfiles-font`:
+
+```python
+static = fonts.subset_font(
+    "Inter.ttf",
+    all_glyphs=True,
+    axes={"wght": 700, "opsz": 14},
+    update_instance_names=True,
+    format="sfnt",
+)
+Path("Inter-Bold.ttf").write_bytes(static)
+
+limited = fonts.subset_font(
+    "Inter.ttf", all_glyphs=True, axes={"wght": {"min": 300, "max": 700}}, format="sfnt"
+)
+Path("Inter-300-700.ttf").write_bytes(limited)
+```
+
+`axes` maps each axis tag to a number, which pins the axis, or to a
+dictionary with `min`, `default`, and `max`, which limits it. When you pin
+every axis, the output is a static font without `fvar`. The axes that you
+do not name stay variable. Pin an axis to its `default` to drop it, as a
+value of `None` does in fontTools.
+
+| `instantiateVariableFont`                    | `subset_font`                                          |
+| -------------------------------------------- | ------------------------------------------------------ |
+| `{"wght": 700}`                              | `axes={"wght": 700}`                                   |
+| `{"wght": (300, 700)}`                       | `axes={"wght": {"min": 300, "max": 700}}`              |
+| `{"wght": (300, 500, 700)}`                  | `axes={"wght": {"min": 300, "default": 500, "max": 700}}` |
+| `{"wght": None}`                             | `axes={"wght": default}`, the default value of the axis |
+| `updateFontNames=True`                       | `update_instance_names=True`. The font needs a `STAT` table |
+| `downgradeCFF2=True`                         | `downgrade_cff2=True`                                  |
+| `overlap=OverlapMode.REMOVE`, `optimize`, `static`, `inplace` | No equivalent                         |
+
+Both packages clamp a value outside the range of the axis. For
+`{"wght": 1000}` on Inter (100 to 900), both gave the instance at 900. An
+unknown axis tag raises `ValueError`. fontTools raises `KeyError`.
+
+`subset_font` always makes a subset, also with `all_glyphs=True`. So its
+output is different from the output of the instancer in some ways:
+
+- It removes the outline of `.notdef`. Set `notdef_outline=True` to keep
+  it.
+- It removes the glyph names (`post` format 3). Set
+  `retain_glyph_names=True` to keep them.
+- It keeps only the name records of the [default name IDs](#differences).
+- It rewrites `cmap` with one format 12 subtable.
+
+With `notdef_outline=True`, the static instance of Inter at `wght` 700 and
+`opsz` 14 had the same outlines and advances as the instance of fontTools,
+for all 2933 glyphs.
+
+To make a subset of an instance, give a selector and `axes` in one call.
+With fontTools, run the instancer and then the subsetter:
+
+```python
+bold = fonts.subset_font(
+    "Inter.ttf", text="Hello", axes={"wght": 700, "opsz": 14}, format="woff2"
+)
+```
+
+## Read metadata
+
+With fontTools:
+
+```python
+from fontTools.ttLib import TTFont
+
+font = TTFont("Inter.ttf")
+name = font["name"]
+print(name.getDebugName(1), name.getDebugName(6))
+print(font["head"].unitsPerEm, font["OS/2"].usWeightClass, font["OS/2"].sxHeight)
+for axis in font["fvar"].axes:
+    print(axis.axisTag, axis.minValue, axis.defaultValue, axis.maxValue)
+for instance in font["fvar"].instances:
+    print(name.getDebugName(instance.subfamilyNameID), instance.coordinates)
+glyph_name = font.getBestCmap()[ord("A")]
+print(glyph_name, font.getGlyphID(glyph_name), font["hmtx"][glyph_name][0])
+```
+
+With `anyfiles-font`:
+
+```python
+import anyfiles_font as fonts
+
+font = fonts.open_font("Inter.ttf")
+info = fonts.read_font_info(font)
+print(info.face.legacy_family_name, info.face.postscript_name)
+print(info.units_per_em, info.weight_class, info.x_height)
+for axis in info.axes:
+    print(axis.tag, axis.min, axis.default, axis.max)
+for instance in info.instances:
+    print(instance.name, dict(instance.coordinates))
+glyph = fonts.read_font_glyphs(font, text="A")[0]
+print(glyph.name, glyph.id, glyph.advance_width)
+```
+
+Both print the same values. `advance_width` is a `float`, for example
+`1413.0`.
+
+`read_font_glyphs` without `text` gives every glyph in glyph order. Use it
+for `getGlyphOrder` and `getBestCmap`:
+
+```python
+glyphs = fonts.read_font_glyphs(font)
+glyph_order = [g.name for g in glyphs]
+cmap = {cp: g.name for g in glyphs for cp in g.code_points}
+```
+
+For Inter, `cmap` was the same as `getBestCmap()`, and `glyph_order` was the
+same as `getGlyphOrder()`. To get only the characters, use
+`read_font_coverage(font).ranges`, a tuple of inclusive ranges.
+
+| fontTools                                    | `anyfiles-font`                                              |
+| -------------------------------------------- | ------------------------------------------------------------ |
+| `name.getDebugName(1)`, `getDebugName(2)`    | `info.face.legacy_family_name`, `info.face.legacy_subfamily_name` |
+| `name.getDebugName(16)` or `(1)`             | `info.face.family_name`. `info.face.subfamily_name` for 17 or 2 |
+| `name.getDebugName(4)`, `(5)`, `(0)`         | `info.full_name`, `info.version`, `info.copyright`           |
+| `name.getDebugName(6)`                       | `info.face.postscript_name`                                  |
+| `name.getBestFamilyName()`, `getBestSubFamilyName()`, `getBestFullName()` | `info.best_family_name`, `info.best_subfamily_name`, `info.best_full_name` |
+| `name.names`                                 | `info.names`, with `name_id`, `platform_id`, `encoding_id`, `language_id`, and `value` |
+| `head.unitsPerEm`, `head.fontRevision`       | `info.units_per_em`, `info.font_revision`                    |
+| `head.created`, `head.modified`              | `info.created`, `info.modified`, in seconds since 1904, as in fontTools |
+| `head.xMin`, `yMin`, `xMax`, `yMax`          | `info.bbox`                                                  |
+| `hhea.ascent`, `descent`, `lineGap`          | `info.ascent`, `info.descent`, `info.line_gap`               |
+| `OS/2.sTypoAscender`, `sTypoDescender`, `sTypoLineGap` | `info.typo_ascent`, `info.typo_descent`, `info.typo_line_gap` |
+| `OS/2.usWinAscent`, `usWinDescent`           | `info.win_ascent`, `info.win_descent`                        |
+| `OS/2.sxHeight`, `sCapHeight`                | `info.x_height`, `info.cap_height`                           |
+| `OS/2.usWeightClass`, `usWidthClass`         | `info.weight_class`, `info.width_class`                      |
+| `OS/2.fsSelection`, `fsType`, `sFamilyClass` | `info.fs_selection`, `info.embedding_flags`, `info.family_class` |
+| `OS/2.panose`                                | `info.panose`, a tuple of 10 integers                        |
+| `post.underlinePosition`, `underlineThickness`, `italicAngle` | `info.underline_position`, `info.underline_thickness`, `info.italic_angle` |
+| `post.isFixedPitch`                          | `info.fixed_pitch`, a `bool`                                 |
+| `maxp.numGlyphs`                             | `info.num_glyphs`                                            |
+| `fvar.axes`                                  | `info.axes`. `tag`, `min`, `default`, `max`, `name`, and `hidden` |
+| `fvar.instances`                             | `info.instances`. `name`, `coordinates`, and `postscript_name` |
+| `STAT`                                       | `info.stat`                                                  |
+| `font.keys()`, `font.sfntVersion`            | `info.tables`, `info.outline` (`"glyf"`, `"cff"`, or `"cff2"`) |
+| The feature tags of `GSUB` and `GPOS`        | `info.features`, and `info.layout` for each script and language |
+| `font.getGlyphOrder()`                       | `[g.name for g in fonts.read_font_glyphs(font)]`             |
+| `font.getBestCmap()`                         | `read_font_glyphs(font)`, or `read_font_coverage(font)` for the characters only |
+| `font.getGlyphID(name)`                      | The `id` of the glyph in `read_font_glyphs(font)`            |
+| `font["hmtx"][name][0]`                      | `advance_width` of the glyph                                 |
+| `TTCollection(path).fonts`                   | `list_font_faces(path)`                                      |
+
+`read_font_info(font, language="ko")` selects the names of another language.
+fontTools gives the English names in `getDebugName`.
+
+## API mapping
+
+| fontTools                                              | `anyfiles-font`                                                 |
+| ------------------------------------------------------ | --------------------------------------------------------------- |
+| `pyftsubset`, `subset.Subsetter`, `subset.Options`     | `subset_font(src, text=..., format=...)`                        |
+| `woff2.compress(src, dst)`                             | `convert_font(src, format="woff2")`                             |
+| `woff2.decompress(src, dst)`                           | `convert_font(src, format="sfnt")`                              |
+| `font.flavor = "woff"` and `font.save(...)`            | `convert_font(src, format="woff")`                              |
+| `TTFont(path, fontNumber=i)`                           | `face=i` or `face="PostScriptName"`                             |
+| `TTCollection(path)`                                   | `list_font_faces(path)`                                         |
+| `instancer.instantiateVariableFont(font, limits)`      | `subset_font(src, all_glyphs=True, axes=limits)`                |
+| `TTFont(path)` and its tables                          | `read_font_info(src)`                                           |
+| `font.getBestCmap()`, `font.getGlyphOrder()`           | `read_font_glyphs(src)`, `read_font_coverage(src)`              |
+| `TTLibError`                                           | `FontParseError`, `UnsupportedFontError`, `FontFaceError`, `FontLimitError` |
+| `MissingGlyphsSubsettingError`, `MissingUnicodesSubsettingError` | `ValueError`                                          |
+
+The exceptions of `anyfiles-font` are subclasses of `FontError`, and
+`FontError` is a subclass of `ValueError`. A file that is not a font raises
+`FontParseError`. A face index outside the collection raises
+`FontFaceError`. An input larger than 256 MiB raises `FontLimitError`. An
+I/O error raises the `OSError` subclass of the error, for example
+`FileNotFoundError`. An unknown glyph name or glyph ID, or a missing
+character with `missing_unicode="error"`, raises `ValueError`.
+
+## Differences
+
+These differences were found with fontTools 4.69.1 on Inter 4 and Noto Sans
+KR, both variable fonts.
+
+- **Layout features.** `subset_font` keeps all features by default.
+  fontTools keeps 68. See [Layout features](#layout-features).
+- **Names.** Both packages keep the name IDs that other tables use, for
+  example `fvar` and `STAT`. By default, fontTools also keeps the name IDs
+  0 to 255, but only the English Windows records (language ID 1033).
+  `subset_font` also keeps the name IDs 0 to 6, 13, and 14, in all
+  languages, and the legacy Macintosh records. To get the records of
+  fontTools, set `name_ids=list(range(256))`, `name_language_ids=[1033]`,
+  and `legacy_names=False`.
+- **Tables that cannot be subset.** fontTools drops `JSTF`, `DSIG`, `EBDT`,
+  `EBLC`, `EBSC`, `PCLT`, `LTSH`, and the Graphite tables by default. It
+  also drops, with a warning, each table that it cannot subset.
+  `subset_font` drops only `DSIG`, and the Graphite tables of a font that
+  has `GSUB` or `GPOS`. It subsets `EBDT` and `EBLC`, and copies `PCLT`.
+  For another table that it cannot subset, for example `LTSH` or a private
+  table, it raises `UnsupportedFontError`. Name the table in `drop_tables`
+  to drop it.
+- **`cmap`.** The `cmap` of a subset has one format 12 subtable (platform 3,
+  encoding 10). fontTools writes format 4 subtables (platforms 0 and 3) when
+  all characters are in the Basic Multilingual Plane.
+- **`DSIG`.** `convert_font` and `subset_font` always remove `DSIG`.
+  fontTools keeps it when it writes TrueType or WOFF.
+- **Modification time.** `TTFont.save` sets `head.modified` to the current
+  time, because `recalcTimestamp` is true by default. `convert_font` and
+  `subset_font` keep the time of the source. `pyftsubset` also keeps it.
+- **Glyph names.** When a font has no glyph names (`post` format 3),
+  fontTools makes names, for example `space` and `uniAC00` from the `cmap`,
+  and `glyph00858` for a glyph that no character maps to.
+  `read_font_glyphs` gives `None` as `name` for these glyphs. `glyph_names`
+  of `subset_font` accepts the names that fontTools makes. In Noto Sans KR,
+  `"uniAC00"` and `"glyph00858"` selected the same glyph IDs as
+  `getGlyphID` of fontTools.
+- **Errors in the subset.** fontTools raises
+  `MissingGlyphsSubsettingError` for an unknown glyph name or glyph ID.
+  `subset_font` raises `ValueError`. Both ignore missing characters by
+  default.
+
+### Output size
+
+The byte sizes of the outputs of the [measurement](#performance):
+
+| Output                                              | fontTools | `anyfiles-font` | Difference |
+| --------------------------------------------------- | --------: | --------------: | ---------: |
+| Inter, ASCII subset, WOFF2                          |    41,572 |          48,296 |     +16.2% |
+| Noto Sans KR, Korean subset, WOFF2                  |     8,804 |           9,328 |      +6.0% |
+| Inter, whole font, WOFF2                            |   350,640 |         399,588 |     +14.0% |
+| Inter, static instance, TrueType                    |   343,104 |         304,448 |     -11.3% |
+
+The subsets used the features of fontTools, so both had the same glyphs.
+The WOFF2 encoder causes most of the difference. The TrueType files of the
+ASCII subset of Inter had 84,880 and 85,092 bytes. The static instance of
+`subset_font` is smaller because it has no glyph names and fewer name
+records.
+
+To get smaller WOFF2 files, write `sfnt` with `subset_font` and compress it
+with fontTools:
+
+```python
+import io
+
+from fontTools.ttLib import TTFont
+
+sfnt = fonts.subset_font("Inter.ttf", text=text, format="sfnt")
+font = TTFont(io.BytesIO(sfnt))
+font.flavor = "woff2"
+font.save("Inter-subset.woff2")
+```
+
+With the features of fontTools, this gave 41,580 bytes for the ASCII subset
+of Inter.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Python 3.12, fontTools 4.69.1, brotli 1.2.1, and a build of
+the commit `fcee25c` of anyfiles, before the release of 0.3.0. The inputs
+were Inter 4 (variable, axes `opsz` and `wght`, 857 KiB) and Noto Sans KR
+(variable, axis `wght`, 10 MB) from Google Fonts, in the page cache. Each
+case read the font from its path. The subsets were the 95 printable ASCII
+characters of Inter and Article 1 of the Universal Declaration of Human
+Rights in Korean (51 different characters) of Noto Sans KR. The
+`subset_font` cases used the features of fontTools, so both packages kept
+the same glyphs. The fontTools cases used `TTFont`, `Subsetter`, and
+`TTFont.save` as in [Subset to WOFF2](#subset-to-woff2). The static
+instance pinned `wght` to 700 and `opsz` to 14. Each value is the median of
+five runs of the median time of the operation. The conversion, the
+instance, and the thread case had three runs of at least three calls. With
+4 threads, a `ThreadPoolExecutor` ran 8
+Korean subsets, and the value is the total time divided by 8. The script
+is
+[`benchmarks/python/bench_fonttools.py`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/python/bench_fonttools.py)
+in the repository.
+
+<BenchmarkBars
+  title="Time to subset, convert, and instance a font"
+  legend={{ highlight: 'anyfiles-font', other: 'fontTools' }}
+  groups={[
+    {
+      label: 'Inter, ASCII subset, WOFF2',
+      bars: [
+        { label: 'fontTools', value: 482.6 },
+        { label: 'subset_font', value: 26.5, highlight: true },
+      ],
+    },
+    {
+      label: 'Noto Sans KR, Korean subset, WOFF2',
+      bars: [
+        { label: 'fontTools', value: 184.7 },
+        { label: 'subset_font', value: 47.7, highlight: true },
+      ],
+    },
+    {
+      label: 'Noto Sans KR, Korean subset, WOFF2, 4 threads, time for each subset',
+      bars: [
+        { label: 'fontTools', value: 187.3 },
+        { label: 'subset_font', value: 13.6, highlight: true },
+      ],
+    },
+    {
+      label: 'Inter, whole font to WOFF2',
+      bars: [
+        { label: 'fontTools', value: 1651.9 },
+        { label: 'convert_font', value: 31.5, highlight: true },
+      ],
+    },
+    {
+      label: 'Inter, static instance, TrueType',
+      bars: [
+        { label: 'fontTools instancer', value: 1803.9 },
+        { label: 'subset_font', value: 88.2, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+Notes:
+
+- fontTools compresses WOFF2 at Brotli quality 11, and `anyfiles-font` at
+  quality 8. Quality 11 is slower and gives smaller files. Most of the time
+  of fontTools in the WOFF2 conversion of Inter goes to Brotli. Compare the
+  [output sizes](#output-size) with the times.
+- fontTools holds the GIL. With 4 threads, it took about the same time for
+  each subset as with one thread. `subset_font` releases the GIL, and 4
+  threads made 3.5 times more subsets per second than one thread.
+- The static instance of `subset_font` also makes a subset with all glyphs.
+  See [Variable font instances](#variable-font-instances).
+
+These numbers are from two fonts. Measure with your own fonts and
+characters.
