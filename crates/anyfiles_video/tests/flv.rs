@@ -268,6 +268,178 @@ fn scans() {
     assert_eq!(video.frame_rate, q(1000, 33));
 }
 
+#[test]
+fn scans_forward_tags_that_earlier_walks_read() {
+    // The header announces audio that never comes, so discovery reads up
+    // to `probe_size`: to the end of 3.75 MB, or past 4 MiB of 5.5 MB.
+    let counts = |info: &VideoInfo| {
+        let streams: Vec<_> = info
+            .streams
+            .iter()
+            .map(|s| (s.frame_count, s.size))
+            .collect();
+        (streams, info.duration)
+    };
+    for (frames, size) in [(150, 3_749_850), (220, 5_499_780)] {
+        let mut data = b"FLV\x01\x05\0\0\0\x09\0\0\0\0".to_vec();
+        let mut metadata = vec![2, 0, 10];
+        metadata.extend(b"onMetaData");
+        metadata.extend([8, 0, 0, 0, 1, 0, 8]);
+        metadata.extend(b"duration");
+        metadata.push(0);
+        metadata.extend(9.0f64.to_be_bytes());
+        metadata.extend([0, 0, 9]);
+        tag(&mut data, 18, 0, &metadata);
+        let mut frame = vec![0x22, 0x00, 0x00, 0x80, 0x03, 0x00];
+        frame.resize(25000, 0);
+        for n in 0..frames {
+            tag(&mut data, 9, n * 40, &frame);
+        }
+        let options = ReadVideoInfoOptions {
+            scan: true,
+            ..ReadVideoInfoOptions::default()
+        };
+        let info = read_video_info(&data, &options).unwrap().unwrap();
+        // ffprobe -count_packets and the sum of the packet sizes.
+        assert_eq!(info.streams[0].frame_count, Some(u64::from(frames)));
+        assert_eq!(info.streams[0].size, Some(size));
+        close(info.duration, f64::from(frames - 1) * 0.04);
+        for block_size in [4096, 1 << 18] {
+            let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+            let from_forward = read_video_info_source(&mut forward, &options)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                counts(&from_forward),
+                counts(&info),
+                "{frames} forward {block_size}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scans_forward_after_a_damaged_tag_size() {
+    // The first video tag has a wrong `PreviousTagSize` and junk follows
+    // it. Discovery stops after that tag, so the scan resumes there and
+    // must resync to the next tags as `flv_read_packet`.
+    let frame = [0x22, 0x00, 0x00, 0x80, 0x03, 0x00];
+    let mut data = b"FLV\x01\x01\0\0\0\x09\0\0\0\0".to_vec();
+    tag(&mut data, 9, 0, &frame);
+    let len = data.len();
+    data[len - 4..].copy_from_slice(&0x1234_5678u32.to_be_bytes());
+    data.extend([0xff; 64]);
+    for n in 1..=10 {
+        tag(&mut data, 9, n * 40, &frame);
+    }
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        first_packets: false,
+        ..ReadVideoInfoOptions::default()
+    };
+    let counts = |info: &VideoInfo| {
+        let streams: Vec<_> = info
+            .streams
+            .iter()
+            .map(|s| (s.frame_count, s.size))
+            .collect();
+        (streams, info.duration)
+    };
+    let info = read_video_info(&data, &options).unwrap().unwrap();
+    // ffprobe: duration 0.4.
+    close(info.duration, 0.4);
+    for block_size in [4096, 1 << 18] {
+        let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+        let from_forward = read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(counts(&from_forward), counts(&info), "forward {block_size}");
+    }
+}
+
+#[test]
+fn scans_forward_a_truncated_last_tag() {
+    let frame = [0x22, 0x00, 0x00, 0x80, 0x03, 0x00];
+    let mut body = vec![0; 5000];
+    body[..6].copy_from_slice(&frame);
+    // The header announces audio and video, and the only video tag ends
+    // after the input: discovery reads the tag before the input size is
+    // known. ffprobe -count_packets and the size of the packet: 1, 4975.
+    let mut walked = b"FLV\x01\x05\0\0\0\x09\0\0\0\0".to_vec();
+    tag(&mut walked, 9, 0, &body);
+    walked.truncate(5000);
+    // Video only, so discovery stops after the first tag: the scan reads
+    // the last tag before the input size is known. ffprobe: 4, 4527.
+    let mut scanned = b"FLV\x01\x01\0\0\0\x09\0\0\0\0".to_vec();
+    for n in 0..3 {
+        tag(&mut scanned, 9, n * 40, &frame);
+    }
+    tag(&mut scanned, 9, 120, &body);
+    scanned.truncate(4600);
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        first_packets: false,
+        ..ReadVideoInfoOptions::default()
+    };
+    for (data, frames, size) in [(&walked, 1, 4975), (&scanned, 4, 4527)] {
+        let info = read_video_info(data, &options).unwrap().unwrap();
+        let stream = &info.streams[0];
+        assert_eq!(
+            (stream.frame_count, stream.size),
+            (Some(frames), Some(size))
+        );
+        assert!(info.truncated);
+        for block_size in [4096, 1 << 18] {
+            let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+            let from_forward = read_video_info_source(&mut forward, &options)
+                .unwrap()
+                .unwrap();
+            let stream = &from_forward.streams[0];
+            assert_eq!(
+                (stream.frame_count, stream.size),
+                (Some(frames), Some(size)),
+                "{frames} forward {block_size}"
+            );
+            assert!(from_forward.truncated);
+        }
+    }
+}
+
+#[test]
+fn scans_forward_a_tag_body_in_a_skipped_block() {
+    // The header of the second tag ends at 4096, so its body starts in a
+    // block that reading its trailing `PreviousTagSize` skips.
+    let frame = [0x22, 0x00, 0x00, 0x80, 0x03, 0x00];
+    let mut data = b"FLV\x01\x01\0\0\0\x09\0\0\0\0".to_vec();
+    for (timestamp, len) in [(0, 4057), (40, 5000)] {
+        let mut body = vec![0; len];
+        body[..6].copy_from_slice(&frame);
+        tag(&mut data, 9, timestamp, &body);
+    }
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        first_packets: false,
+        ..ReadVideoInfoOptions::default()
+    };
+    let info = read_video_info(&data, &options).unwrap().unwrap();
+    // ffprobe -count_packets and the sum of the packet sizes.
+    let stream = &info.streams[0];
+    assert_eq!((stream.frame_count, stream.size), (Some(2), Some(9055)));
+    close(info.duration, 0.04);
+    for block_size in [4096, 1 << 18] {
+        let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+        let from_forward = read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        let stream = &from_forward.streams[0];
+        assert_eq!(
+            (stream.frame_count, stream.size, from_forward.duration),
+            (Some(2), Some(9055), info.duration),
+            "forward {block_size}"
+        );
+    }
+}
+
 /// An FLV tag.
 fn tag(out: &mut Vec<u8>, kind: u8, timestamp: u32, body: &[u8]) {
     out.push(kind);
@@ -328,6 +500,25 @@ fn reads_truncated_files() {
         .unwrap();
     assert!(info.truncated);
     assert_eq!(info.duration, None);
+}
+
+#[test]
+fn ignores_a_trailing_tag_size_past_the_start() {
+    // No metadata duration, and a last `PreviousTagSize` that is smaller
+    // than the file but points before its start.
+    let mut data = sorenson(&[0, 40, 80]);
+    let len = data.len();
+    let size = u32::try_from(len - 2).unwrap();
+    data[len - 4..].copy_from_slice(&size.to_be_bytes());
+    let options = ReadVideoInfoOptions::default();
+    let info = read_video_info(&data, &options).unwrap().unwrap();
+    assert_eq!(info.duration, None);
+    assert!(info.truncated);
+    let mut forward = ForwardSource::new(data.as_slice()).with_block_size(4096);
+    let from_forward = read_video_info_source(&mut forward, &options)
+        .unwrap()
+        .unwrap();
+    assert_eq!(from_forward.duration, None);
 }
 
 #[test]
