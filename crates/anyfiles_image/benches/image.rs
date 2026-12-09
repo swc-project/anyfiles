@@ -7,16 +7,25 @@
 
 use std::sync::LazyLock;
 
-use anyfiles_image::compare::{Algorithm, CompareOptions, compare};
+use anyfiles_image::compare::{
+    Algorithm, CompareImagesOptions, CompareOptions, DiffOutput, compare, compare_images,
+};
 use anyfiles_image::hash::{HashAlgorithm, HashOptions, Wavelet, hash_image};
 use anyfiles_image::jpeg::{JpegChromaSubsampling, JpegEncodeColorType, JpegEncodeOptions};
+use anyfiles_image::palette::{
+    ApplyPaletteOptions, Color, DitherKernel, DitherOptions, MmcqColorSpace, MmcqVariant,
+    PaletteAlgorithm, PaletteImage, PaletteOptions, PaletteOutput, PaletteResult, Preset,
+    QualityOptions, QuantizeOptions, RgbQuantHistogram, SwatchGenerator, SwatchOptions,
+    apply_palette, extract_palette, extract_swatches, quantize,
+};
 use anyfiles_image::png::{
     PngCompression, PngDecodeOptions, PngEncodeColorType, PngEncodeOptions, PngFilter,
 };
 use anyfiles_image::ssim::ssim;
 use anyfiles_image::{
-    DecodeOptions, EncodeOptions, PixelFormat, RawImage, ReadInfoOptions, Rect, ResizeFilter,
-    ResizeOptions, alpha_bounds, crop, decode, encode, read_info, read_info_source, resize,
+    DecodeOptions, EncodeOptions, ImageInput, PixelFormat, RawImage, ReadInfoOptions, Rect,
+    ResizeFilter, ResizeOptions, alpha_bounds, crop, decode, decode_source, encode, read_info,
+    read_info_source, resize,
 };
 use anyfiles_malloc as _;
 use divan::{Bencher, black_box};
@@ -169,6 +178,9 @@ static IGNORE_MASK: LazyLock<Vec<u8>> = LazyLock::new(|| {
 });
 
 static PNG: LazyLock<Vec<u8>> = LazyLock::new(|| encode(IMAGE.as_ref(), &png_options()).unwrap());
+
+static OTHER_PNG: LazyLock<Vec<u8>> =
+    LazyLock::new(|| encode(OTHER.as_ref(), &png_options()).unwrap());
 
 static JPEG: LazyLock<Vec<u8>> = LazyLock::new(|| encode(IMAGE.as_ref(), &jpeg_options()).unwrap());
 
@@ -383,6 +395,21 @@ fn decode_bytes(bencher: Bencher, input: Encoded) {
     bencher.bench(|| decode(black_box(data), &options).unwrap());
 }
 
+#[divan::bench(args = Encoded::ALL)]
+fn decode_source_bytes(bencher: Bencher, input: Encoded) {
+    let data = input.data();
+    let options = DecodeOptions::default();
+    let mut source = data;
+    let decoded = decode_source(&mut source, &options).unwrap().unwrap();
+    assert_eq!(decoded.image.width(), SIZE);
+    assert_eq!(decoded.image.height(), SIZE);
+    bencher.bench(|| {
+        decode_source(&mut black_box(data), &options)
+            .unwrap()
+            .unwrap()
+    });
+}
+
 #[divan::bench(args = PngDecodeVariant::ALL)]
 fn decode_png_variant(bencher: Bencher, variant: PngDecodeVariant) {
     let data = variant.data();
@@ -571,6 +598,35 @@ fn compare_alpha_checkerboard(bencher: Bencher, checkerboard: bool) {
     bencher.bench(|| compare(black_box(a), black_box(b), None, &options).unwrap());
 }
 
+#[divan::bench(args = Encoded::ALL)]
+fn compare_encoded_identical(bencher: Bencher, input: Encoded) {
+    let data = input.data();
+    let copy = data.to_vec();
+    let a = ImageInput::Encoded(data);
+    let b = ImageInput::Encoded(&copy);
+    let options = CompareImagesOptions::default();
+    let result = compare_images(a, b, &options).unwrap();
+    assert_eq!(result.result.diff_pixels, 0);
+    assert_eq!(result.result.width, SIZE);
+    bencher.bench(|| compare_images(black_box(a), black_box(b), &options).unwrap());
+}
+
+#[divan::bench]
+fn compare_encoded_with_png_diff(bencher: Bencher) {
+    let a = ImageInput::Encoded(&PNG);
+    let b = ImageInput::Encoded(&OTHER_PNG);
+    let mut options = CompareImagesOptions::default();
+    options.diff = DiffOutput::Encoded(png_options());
+    let result = compare_images(a, b, &options).unwrap();
+    assert!(result.result.diff_pixels > 0);
+    let diff = result.diff_encoded.unwrap();
+    assert_eq!(
+        read_info(&diff, &ReadInfoOptions::default()).unwrap().width,
+        SIZE
+    );
+    bencher.bench(|| compare_images(black_box(a), black_box(b), &options).unwrap());
+}
+
 #[divan::bench]
 fn ssim_mean(bencher: Bencher) {
     let (a, b) = (IMAGE.as_ref(), OTHER.as_ref());
@@ -624,4 +680,175 @@ fn hash_colorhash_bin4(bencher: Bencher) {
     let mut options = HashOptions::new(HashAlgorithm::ColorHash);
     options.bin_bits = Some(4);
     bencher.bench(|| hash_image(black_box(image), &options).unwrap());
+}
+
+fn raw_palette_input(image: &RawImage) -> PaletteImage<'_> {
+    PaletteImage::Raw {
+        image: image.as_ref(),
+        png_color_type: None,
+    }
+}
+
+#[divan::bench(args = Preset::ALL)]
+fn palette_extract_preset(bencher: Bencher, preset: &Preset) {
+    // Keep the many-color input small enough for pairwise color clustering.
+    let images = [raw_palette_input(&SMALL_IMAGE)];
+    let options = PaletteOptions {
+        preset: Some(*preset),
+        ..Default::default()
+    };
+    assert!(!extract_palette(&images, &options).unwrap().is_empty());
+    bencher.bench(|| extract_palette(black_box(&images), &options).unwrap());
+}
+
+const PALETTE_ALGORITHMS: [PaletteAlgorithm; 8] = [
+    PaletteAlgorithm::Wu { bits: 5 },
+    PaletteAlgorithm::Mmcq {
+        variant: MmcqVariant::Colorthief,
+        color_space: MmcqColorSpace::Oklch,
+    },
+    PaletteAlgorithm::NeuQuant,
+    PaletteAlgorithm::NeuQuantFloat,
+    PaletteAlgorithm::RgbQuant {
+        histogram: RgbQuantHistogram::MinPop,
+    },
+    PaletteAlgorithm::MaxCoverage,
+    PaletteAlgorithm::Octree,
+    PaletteAlgorithm::Exact,
+];
+
+#[divan::bench(args = PALETTE_ALGORITHMS)]
+fn palette_extract_algorithm(bencher: Bencher, algorithm: PaletteAlgorithm) {
+    let image = if algorithm == PaletteAlgorithm::Exact {
+        &*PALETTE_IMAGE
+    } else {
+        &*SMALL_IMAGE
+    };
+    let images = [raw_palette_input(image)];
+    let options = PaletteOptions {
+        algorithm: Some(algorithm),
+        colors: Some(64),
+        ..Default::default()
+    };
+    let palette = extract_palette(&images, &options).unwrap();
+    assert!(!palette.is_empty() && palette.len() <= 64);
+    bencher.bench(|| extract_palette(black_box(&images), &options).unwrap());
+}
+
+#[divan::bench(args = ["node-vibrant", "colorthief3"])]
+fn palette_extract_swatches(bencher: Bencher, generator: &str) {
+    let images = [raw_palette_input(&IMAGE)];
+    let options = SwatchOptions {
+        generator: match generator {
+            "node-vibrant" => SwatchGenerator::default(),
+            "colorthief3" => SwatchGenerator::Colorthief3,
+            _ => unreachable!(),
+        },
+        ..Default::default()
+    };
+    assert!(
+        extract_swatches(&images, &options)
+            .unwrap()
+            .iter()
+            .any(Option::is_some)
+    );
+    bencher.bench(|| extract_swatches(black_box(&images), &options).unwrap());
+}
+
+fn indexed_output(result: PaletteResult) -> anyfiles_image::palette::IndexedImage {
+    let PaletteResult::Indexed(image) = result else {
+        panic!("expected an indexed image");
+    };
+    image
+}
+
+#[divan::bench(args = [
+    DitherKernel::None,
+    DitherKernel::FloydSteinberg,
+    DitherKernel::Atkinson,
+    DitherKernel::Riemersma,
+])]
+fn palette_apply(bencher: Bencher, kernel: DitherKernel) {
+    let image = raw_palette_input(&IMAGE);
+    let palette: Vec<Color> = extract_palette(
+        &[image],
+        &PaletteOptions {
+            colors: Some(32),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .into_iter()
+    .map(|entry| entry.color)
+    .collect();
+    let options = ApplyPaletteOptions {
+        dither: Some(DitherOptions::kernel(kernel)),
+        ..Default::default()
+    };
+    let result = indexed_output(apply_palette(image, &palette, &options).unwrap());
+    assert_eq!(result.data().len(), (SIZE * SIZE) as usize);
+    assert_eq!(result.palette().len(), palette.len());
+    bencher.bench(|| apply_palette(black_box(image), black_box(&palette), &options).unwrap());
+}
+
+#[divan::bench(args = [Preset::Gifenc, Preset::ImageQ, Preset::Pillow])]
+fn palette_quantize_indexed(bencher: Bencher, preset: Preset) {
+    let image = raw_palette_input(&SMALL_IMAGE);
+    let options = QuantizeOptions {
+        palette: PaletteOptions {
+            preset: Some(preset),
+            colors: Some(32),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let result = indexed_output(quantize(image, &options).unwrap());
+    assert_eq!(result.width(), SMALL_IMAGE.width());
+    assert!(!result.palette().is_empty() && result.palette().len() <= 32);
+    bencher.bench(|| quantize(black_box(image), &options).unwrap());
+}
+
+#[divan::bench]
+fn palette_quantize_png(bencher: Bencher) {
+    let image = PaletteImage::Encoded(&PNG);
+    let options = QuantizeOptions {
+        palette: PaletteOptions {
+            preset: Some(Preset::Pillow),
+            colors: Some(64),
+            ..Default::default()
+        },
+        output: PaletteOutput::Encoded(png_options()),
+        ..Default::default()
+    };
+    let PaletteResult::Encoded(data) = quantize(image, &options).unwrap() else {
+        panic!("expected an encoded image");
+    };
+    let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+    assert_eq!((info.width, info.height), (SIZE, SIZE));
+    assert!(matches!(
+        info.details,
+        anyfiles_image::FormatDetails::Png(details)
+            if details.color_type == anyfiles_image::png::PngColorType::Indexed
+    ));
+    bencher.bench(|| quantize(black_box(image), &options).unwrap());
+}
+
+#[divan::bench]
+fn palette_quantize_to_target_quality(bencher: Bencher) {
+    let image = raw_palette_input(&SMALL_IMAGE);
+    let options = QuantizeOptions {
+        palette: PaletteOptions {
+            colors: Some(32),
+            ..Default::default()
+        },
+        quality: Some(QualityOptions {
+            min: 0.0,
+            target: 70.0,
+        }),
+        ..Default::default()
+    };
+    let result = indexed_output(quantize(image, &options).unwrap());
+    assert!(result.quality().unwrap() >= 70.0);
+    assert!(result.palette().len() < 32);
+    bencher.bench(|| quantize(black_box(image), &options).unwrap());
 }
