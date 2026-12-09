@@ -239,6 +239,41 @@ export function checkRustSources(root) {
   return errors
 }
 
+// The sources of projects under a copyleft license. anyfiles is Apache-2.0
+// and its packages ship compiled binaries, so code that is ported from these
+// sources cannot be distributed under the terms of anyfiles. A reference to
+// such a source in a comment shows a port. Each pattern matches the source
+// paths of the project, not a mention of its name: a comment can still say
+// that a value matches the output of the program.
+export const COPYLEFT_SOURCES = [
+  ['FFmpeg', 'LGPL-2.1-or-later or GPL-2.0-or-later', /\blib(?:av(?:format|codec|util|filter|device)|sw(?:scale|resample)|postproc)\b/],
+  ['libimagequant', 'GPL-3.0-or-later', /\blibimagequant\/[\w./-]+\.(?:c|h|rs)\b/],
+  ['mutagen', 'GPL-2.0-or-later', /\bmutagen\/[\w./-]+\.py\b/],
+  ['MuPDF', 'AGPL-3.0-or-later', /\bmupdf\/|\bsource\/(?:fitz|pdf)\/[\w-]+\.c\b/i],
+  ['Poppler', 'GPL-2.0-or-later', /\bpoppler\/[\w./-]+\.(?:cc|h)\b/i],
+  ['Ghostscript', 'AGPL-3.0-or-later', /\bghostscript\b/i],
+  ['x264 or x265', 'GPL-2.0-or-later', /\bx26[45]\/[\w./-]+\.(?:c|h|cpp)\b/],
+  ['libvips', 'LGPL-2.1-or-later', /\blibvips\/[\w./-]+\.(?:c|h|cpp)\b/],
+  ['FontForge', 'GPL-3.0-or-later', /\bfontforge\b/i],
+]
+
+export function checkSourceLicenses(root) {
+  const errors = []
+  const source = (p) => /\.(?:rs|c|h|js|mjs|cjs|ts|mts|cts|py|pyi)$/.test(p)
+  const files = ['crates', 'bindings', 'packages'].filter((dir) => existsSync(join(root, dir))).flatMap((dir) => walk(root, dir, source))
+  for (const file of files) {
+    const lines = read(root, file).split('\n')
+    lines.forEach((line, index) => {
+      for (const [project, license, pattern] of COPYLEFT_SOURCES) {
+        if (pattern.test(line)) {
+          errors.push(`${file}:${index + 1}: refers to the source of ${project} (${license}). Do not port code, tables, or strings from a copyleft project. Match its output, and implement from public specifications. See the Licenses section of AGENTS.md`)
+        }
+      }
+    })
+  }
+  return errors
+}
+
 export function checkBenchmarks(root) {
   const errors = []
   const families = [...discoverComponents(root).values()].filter((c) => c.kind === 'family').map((c) => c.name)
@@ -643,6 +678,7 @@ export const CHECKS = {
   crates: checkCrates,
   dependencies: checkDependencies,
   'rust-sources': checkRustSources,
+  'source-licenses': checkSourceLicenses,
   benchmarks: checkBenchmarks,
   'binding-crates': checkBindingCrates,
   'node-packages': checkNodePackages,
