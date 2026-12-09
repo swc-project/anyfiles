@@ -801,6 +801,125 @@ fn options_turn_off_tags_chapters_and_first_packets() {
     assert_eq!(error.code(), "ERR_UNSUPPORTED_FORMAT");
 }
 
+/// A box with `kind` and `body`.
+fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(body);
+    out
+}
+
+/// A `trak` box of a video track with ID `id`. `stbl` has the sample
+/// table boxes; without them the track is fragmented.
+fn video_trak(id: u32, stbl: &[u8]) -> Vec<u8> {
+    let hdlr = boxed(
+        b"hdlr",
+        &[
+            0, 0, 0, 0, 0, 0, 0, 0, b'v', b'i', b'd', b'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    );
+    let mdhd = boxed(
+        b"mdhd",
+        &[
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    );
+    let minf = boxed(b"minf", &boxed(b"stbl", stbl));
+    let mdia = boxed(b"mdia", &[mdhd, hdlr, minf].concat());
+    let mut tkhd = vec![0, 0, 0, 1];
+    tkhd.extend_from_slice(&[0; 8]);
+    tkhd.extend_from_slice(&id.to_be_bytes());
+    tkhd.extend_from_slice(&[0; 68]);
+    boxed(b"trak", &[boxed(b"tkhd", &tkhd), mdia].concat())
+}
+
+/// A remote source in memory that counts the bytes that it returns.
+struct Counting<'a> {
+    data: &'a [u8],
+    bytes: u64,
+}
+
+impl VideoSource for Counting<'_> {
+    fn size(&self) -> Option<u64> {
+        Some(self.data.len() as u64)
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Remote
+    }
+
+    fn block_size(&self) -> usize {
+        4096
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        let start = usize::try_from(offset)
+            .unwrap_or(usize::MAX)
+            .min(self.data.len());
+        let n = buf.len().min(self.data.len() - start);
+        buf[..n].copy_from_slice(&self.data[start..start + n]);
+        self.bytes += n as u64;
+        Ok(n)
+    }
+}
+
+#[test]
+fn the_probe_size_is_one_total_for_all_tracks() {
+    // 32 video tracks, each with one sample of 256 KiB in its own part of
+    // `mdat`. As ffprobe `-probesize`, the first-packet step reads at most
+    // `probe_size` bytes in total, not `probe_size` bytes for each track.
+    const TRACKS: u32 = 32;
+    const SAMPLE: u32 = 256 << 10;
+    let ftyp = boxed(b"ftyp", b"isom\0\0\0\0isom");
+    let traks = |base: u32| -> Vec<u8> {
+        (0..TRACKS)
+            .flat_map(|i| {
+                let offset = base + i * SAMPLE;
+                let stbl = [
+                    boxed(b"stts", &[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]),
+                    boxed(
+                        b"stsc",
+                        &[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
+                    ),
+                    boxed(
+                        b"stsz",
+                        &[[0; 4], SAMPLE.to_be_bytes(), [0, 0, 0, 1]].concat(),
+                    ),
+                    boxed(
+                        b"stco",
+                        &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &offset.to_be_bytes()].concat(),
+                    ),
+                ]
+                .concat();
+                video_trak(i + 1, &stbl)
+            })
+            .collect()
+    };
+    let moov_len = boxed(b"moov", &traks(0)).len() as u32;
+    let base = ftyp.len() as u32 + moov_len + 8;
+    let moov = boxed(b"moov", &traks(base));
+    let mdat = boxed(b"mdat", &vec![0; (TRACKS * SAMPLE) as usize]);
+    let data = [ftyp, moov, mdat].concat();
+    let options = ReadVideoInfoOptions {
+        probe_size: 64 << 10,
+        ..ReadVideoInfoOptions::default()
+    };
+    let mut source = Counting {
+        data: &data,
+        bytes: 0,
+    };
+    let info = read_video_info_source(&mut source, &options)
+        .unwrap()
+        .unwrap();
+    assert_eq!(info.streams.len(), TRACKS as usize);
+    // The headers, and one budget of sample data.
+    assert!(
+        source.bytes <= base as u64 + (64 << 10) + 8192,
+        "{} bytes",
+        source.bytes
+    );
+}
+
 #[test]
 fn malformed_files_do_not_panic() {
     let options = ReadVideoInfoOptions {
