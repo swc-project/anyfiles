@@ -165,8 +165,8 @@ fn detect_prefix_len(
     Ok(anyfiles::detect_prefix_len_in(data.as_bytes(), &families))
 }
 
-/// Identifies the format of the file at `path`. Reads only the leading bytes
-/// that `detect_prefix_len` asks for.
+/// Identifies the format of the file at `path`. Reads the prefix and may
+/// check the ZIP central directory.
 ///
 /// `families` limits the detection to these families. Returns `None` when
 /// the format is not recognized.

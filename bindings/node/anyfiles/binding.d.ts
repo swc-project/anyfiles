@@ -12,8 +12,9 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
 /**
  * Identifies the format of `data` from its leading bytes, on the thread
  * pool. Tries the families in the order image, video, audio, font, archive,
- * pdf, office, and returns the first match. Copies only the leading bytes
- * that the families need, so the caller can change `data` after the call.
+ * pdf, office, and returns the first match. Copies the prefix for the
+ * thread pool. Checks the XLSX central directory before returning when
+ * a ZIP data descriptor stops prefix detection.
  *
  * `families` limits the detection to these families. Returns `null` when
  * the format is not recognized.
@@ -45,8 +46,7 @@ export interface DetectedFile {
 export declare function detectFile(path: string, families?: Array<string> | undefined | null): Promise<DetectedFile | null>
 
 /**
- * Identifies the format of the file at `path`. Reads only the leading bytes
- * that `detectPrefixLenSync` asks for.
+ * Identifies the format of the file at `path`. Reads the prefix and may check the ZIP central directory.
  *
  * `families` limits the detection to these families. Returns `null` when
  * the format is not recognized.

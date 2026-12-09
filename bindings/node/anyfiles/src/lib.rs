@@ -64,9 +64,12 @@ pub fn detect_sync(data: &[u8], families: Option<Vec<String>>) -> Result<Option<
     Ok(anyfiles::detect_in(data, &families).map(DetectedFile::from))
 }
 
-pub struct DetectTask {
-    prefix: Vec<u8>,
-    families: Vec<Family>,
+pub enum DetectTask {
+    Prefix {
+        data: Vec<u8>,
+        families: Vec<Family>,
+    },
+    Detected(Option<Format>),
 }
 
 impl Task for DetectTask {
@@ -74,7 +77,10 @@ impl Task for DetectTask {
     type JsValue = Option<DetectedFile>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyfiles::detect_in(&self.prefix, &self.families))
+        Ok(match self {
+            Self::Prefix { data, families } => anyfiles::detect_in(data, families),
+            Self::Detected(format) => *format,
+        })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -84,8 +90,9 @@ impl Task for DetectTask {
 
 /// Identifies the format of `data` from its leading bytes, on the thread
 /// pool. Tries the families in the order image, video, audio, font, archive,
-/// pdf, office, and returns the first match. Copies only the leading bytes
-/// that the families need, so the caller can change `data` after the call.
+/// pdf, office, and returns the first match. Copies the prefix for the
+/// thread pool. Checks the XLSX central directory before returning when
+/// a ZIP data descriptor stops prefix detection.
 ///
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.
@@ -98,10 +105,19 @@ pub fn detect(data: &[u8], families: Option<Vec<String>>) -> Result<AsyncTask<Pa
         .max()
         .unwrap_or(0)
         .min(data.len());
-    Ok(async_task(DetectTask {
-        prefix: data[..len].to_vec(),
-        families,
-    }))
+    let prefix = &data[..len];
+    let task = if len < data.len()
+        && (families.contains(&Family::Office) || families.contains(&Family::Archive))
+        && anyfiles::office::needs_zip_directory(prefix)
+    {
+        DetectTask::Detected(anyfiles::detect_in(data, &families))
+    } else {
+        DetectTask::Prefix {
+            data: prefix.to_vec(),
+            families,
+        }
+    };
+    Ok(async_task(task))
 }
 
 /// The number of leading bytes that `detect` needs to give its final result
@@ -135,8 +151,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
     build().unwrap_or_else(|error| error)
 }
 
-/// Identifies the format of the file at `path`. Reads only the leading bytes
-/// that `detectPrefixLenSync` asks for.
+/// Identifies the format of the file at `path`. Reads the prefix and may check the ZIP central directory.
 ///
 /// `families` limits the detection to these families. Returns `null` when
 /// the format is not recognized.

@@ -10,10 +10,9 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 /**
- * Identifies the office document format of `data` from its leading bytes, on
- * the thread pool. Copies only the leading bytes that `detectPrefixLenSync`
- * asks for, so the caller can change `data` after the call.
- *
+ * Identifies the office document format of `data`. Copies the prefix for
+ * the thread pool. Checks the XLSX central directory before returning
+ * when a ZIP data descriptor stops prefix detection.///
  * Returns `null` when the format is not recognized.
  */
 export declare function detect(data: Uint8Array): Promise<DetectedFormat | null>
@@ -28,15 +27,14 @@ export interface DetectedFormat {
 
 /**
  * Identifies the office document format of the file at `path` on the thread pool.
- * Reads only the leading bytes that `detectPrefixLenSync` asks for.
+ * Reads the prefix and may check the ZIP central directory.
  *
  * Returns `null` when the format is not recognized.
  */
 export declare function detectFile(path: string): Promise<DetectedFormat | null>
 
 /**
- * Identifies the office document format of the file at `path`. Reads only the leading
- * bytes that `detectPrefixLenSync` asks for.
+ * Identifies the office document format of the file at `path`. Reads the prefix and may check the ZIP central directory.
  *
  * Returns `null` when the format is not recognized.
  */

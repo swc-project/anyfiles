@@ -49,8 +49,8 @@ def detect_prefix_len(data: Buffer, *, families: Sequence[Family] | None = None)
 def detect_file(
     path: str | os.PathLike[str], *, families: Sequence[Family] | None = None
 ) -> DetectedFile | None:
-    """Identifies the format of the file at `path`. Reads only the leading bytes
-    that `detect_prefix_len` asks for.
+    """Identifies the format of the file at `path`. Reads the prefix and may
+    check the ZIP central directory.
 
     `families` limits the detection to these families. Returns `None` when
     the format is not recognized.

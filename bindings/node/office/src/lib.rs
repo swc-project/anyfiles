@@ -37,8 +37,9 @@ pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
     anyfiles::office::detect(data).map(DetectedFormat::from)
 }
 
-pub struct DetectTask {
-    prefix: Vec<u8>,
+pub enum DetectTask {
+    Prefix(Vec<u8>),
+    Detected(Option<OfficeFormat>),
 }
 
 impl Task for DetectTask {
@@ -46,7 +47,10 @@ impl Task for DetectTask {
     type JsValue = Option<DetectedFormat>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyfiles::office::detect(&self.prefix))
+        Ok(match self {
+            Self::Prefix(prefix) => anyfiles::office::detect(prefix),
+            Self::Detected(format) => *format,
+        })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -54,17 +58,20 @@ impl Task for DetectTask {
     }
 }
 
-/// Identifies the office document format of `data` from its leading bytes, on
-/// the thread pool. Copies only the leading bytes that `detectPrefixLenSync`
-/// asks for, so the caller can change `data` after the call.
-///
+/// Identifies the office document format of `data`. Copies the prefix for
+/// the thread pool. Checks the XLSX central directory before returning
+/// when a ZIP data descriptor stops prefix detection.///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
 pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe> {
     let len = anyfiles::office::detect_prefix_len(data).min(data.len());
-    async_task(DetectTask {
-        prefix: data[..len].to_vec(),
-    })
+    let prefix = &data[..len];
+    let task = if len < data.len() && anyfiles::office::needs_zip_directory(prefix) {
+        DetectTask::Detected(anyfiles::office::detect(data))
+    } else {
+        DetectTask::Prefix(prefix.to_vec())
+    };
+    async_task(task)
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -103,8 +110,7 @@ fn io_error(env: &Env, error: io::Error, path: &str) -> Error {
     build().unwrap_or_else(|error| error)
 }
 
-/// Identifies the office document format of the file at `path`. Reads only the leading
-/// bytes that `detectPrefixLenSync` asks for.
+/// Identifies the office document format of the file at `path`. Reads the prefix and may check the ZIP central directory.
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind)]
@@ -134,7 +140,7 @@ impl Task for DetectFileTask {
 }
 
 /// Identifies the office document format of the file at `path` on the thread pool.
-/// Reads only the leading bytes that `detectPrefixLenSync` asks for.
+/// Reads the prefix and may check the ZIP central directory.
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]

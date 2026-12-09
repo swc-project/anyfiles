@@ -1,5 +1,9 @@
 //! A minimal reader for the local file headers at the start of a ZIP archive.
 
+use std::cell::RefCell;
+use std::io;
+
+use crate::source::ByteSource;
 use crate::{read_u16_le, read_u32_le};
 
 pub(crate) const LOCAL_FILE_HEADER_SIGNATURE: &[u8] = b"PK\x03\x04";
@@ -47,7 +51,8 @@ pub(crate) fn detect_prefix_len(data: &[u8], is_identifying: impl Fn(&[u8]) -> b
         if name == MIMETYPE {
             return data_end;
         }
-        let has_size = flags & FLAG_DATA_DESCRIPTOR == 0 || compressed_size != 0;
+        let has_size =
+            flags & FLAG_DATA_DESCRIPTOR == 0 || !matches!(compressed_size, 0 | 0xffff_ffff);
         if is_identifying(name) || !has_size {
             return name_end;
         }
@@ -59,6 +64,7 @@ pub(crate) fn detect_prefix_len(data: &[u8], is_identifying: impl Fn(&[u8]) -> b
 /// An entry read from a local file header.
 pub(crate) struct LocalEntry<'a> {
     pub name: &'a [u8],
+    size_in_descriptor: bool,
     method: u16,
     data: &'a [u8],
 }
@@ -102,7 +108,8 @@ impl<'a> LocalEntries<'a> {
         let data_start = name_start + name_len + extra_len;
         let name = data.get(name_start..name_start + name_len)?;
 
-        let has_size = flags & FLAG_DATA_DESCRIPTOR == 0 || compressed_size != 0;
+        let has_size =
+            flags & FLAG_DATA_DESCRIPTOR == 0 || !matches!(compressed_size, 0 | 0xffff_ffff);
         let data_end = data_start.checked_add(compressed_size)?;
         let (contents, rest) = match data.get(data_start..data_end) {
             Some(contents) if has_size => (contents, &data[data_end..]),
@@ -114,6 +121,7 @@ impl<'a> LocalEntries<'a> {
         self.rest = rest;
         Some(LocalEntry {
             name,
+            size_in_descriptor: !has_size,
             method,
             data: contents,
         })
@@ -133,5 +141,51 @@ impl<'a> Iterator for LocalEntries<'a> {
             self.rest = &[];
         }
         entry
+    }
+}
+
+/// Whether the local scan stopped at a size that only the directory knows.
+pub(crate) fn needs_directory(data: &[u8]) -> bool {
+    LocalEntries::new(data).any(|entry| entry.size_in_descriptor)
+}
+
+/// Looks for the workbook entry without reading or decompressing ZIP data.
+pub(crate) fn directory_has_workbook<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<bool> {
+    struct Reader<'a, S: ?Sized>(RefCell<&'a mut S>);
+
+    impl<S: ByteSource + ?Sized> rawzip::ReaderAt for Reader<'_, S> {
+        fn read_at(&self, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+            self.0.borrow_mut().read_at(offset, buffer)
+        }
+    }
+
+    let len = source.len();
+    let mut buffer = vec![0; rawzip::RECOMMENDED_BUFFER_SIZE];
+    let archive = match rawzip::ZipLocator::new().locate_in_reader(
+        Reader(RefCell::new(source)),
+        &mut buffer,
+        len,
+    ) {
+        Ok(archive) => archive,
+        Err((_, error)) => return directory_error(error),
+    };
+    let mut entries = archive.entries(&mut buffer);
+    for _ in 0..MAX_ENTRIES {
+        match entries.next_entry() {
+            Ok(Some(entry)) if entry.file_path().as_bytes() == b"xl/workbook.xml" => {
+                return Ok(true);
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(error) => return directory_error(error),
+        }
+    }
+    Ok(false)
+}
+
+fn directory_error(error: rawzip::Error) -> io::Result<bool> {
+    match error.into_kind() {
+        rawzip::ErrorKind::IO(error) if error.kind() != io::ErrorKind::UnexpectedEof => Err(error),
+        _ => Ok(false),
     }
 }
