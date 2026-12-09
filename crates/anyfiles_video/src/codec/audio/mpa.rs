@@ -90,7 +90,8 @@ fn find_header(data: &[u8]) -> Option<(usize, Header)> {
 }
 
 /// The layer (1, 2, or 3) of the first MPEG audio frame header in `data`.
-pub(super) fn layer(data: &[u8]) -> Option<u8> {
+#[cfg(test)]
+fn layer(data: &[u8]) -> Option<u8> {
     find_header(data).map(|(_, header)| header.layer)
 }
 
