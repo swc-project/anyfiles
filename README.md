@@ -255,11 +255,13 @@ builds wheels.
 
 ### Benchmarks
 
-The Rust crates `anyfiles`, `anyfiles_image`, and `anyfiles_audio` have
-benchmarks in their `benches` directory. They use
+The Rust crates `anyfiles`, `anyfiles_archive`, `anyfiles_audio`,
+`anyfiles_font`, `anyfiles_image`, and `anyfiles_pdf` have benchmarks in
+their `benches` directories. They use
 [Divan](https://github.com/nvzqz/divan) through the CodSpeed compatibility
-layer `codspeed-divan-compat`. The inputs are synthetic files that the
-benchmarks make at startup, so they do not need the Git LFS samples.
+layer `codspeed-divan-compat`. The benchmarks prepare inputs at startup.
+The font benchmarks repackage sample fonts from a Cargo dependency. The
+benchmarks run without the Git LFS samples.
 
 ```sh
 cargo bench -p anyfiles_image                        # all benchmarks of one crate
@@ -269,8 +271,9 @@ cargo bench -p anyfiles_image --bench image -- hash  # only the hash benchmarks
 
 The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the
 benchmarks on [CodSpeed](https://codspeed.io) for each push to `main` and for
-each pull request that changes Rust code. CodSpeed reports the performance
-change on the pull request.
+each pull request that changes Rust code. A pull request runs only the
+benchmarks of the changed crates and the crates that depend on them. CodSpeed
+reports the performance change on the pull request.
 
 `benchmarks/` has the comparison benchmarks. They compare the Node.js and
 Python bindings with the packages that the migration guides replace, for

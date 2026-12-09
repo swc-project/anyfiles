@@ -86,7 +86,7 @@ pub fn detect(data: &[u8]) -> Option<PdfFormat> {
 /// Returns `None` when the first 1024 bytes of `data` do not contain a PDF
 /// header.
 pub fn detect_version(data: &[u8]) -> Option<PdfVersion> {
-    let window = &data[..data.len().min(HEADER_PREFIX_LEN)];
+    let window = data.get(..HEADER_PREFIX_LEN).unwrap_or(data);
     // The positions where a whole header can start.
     let starts = window
         .len()
@@ -95,7 +95,8 @@ pub fn detect_version(data: &[u8]) -> Option<PdfVersion> {
     // Most data has no `%`, so look for it in blocks first. The check of a
     // block has no branches, so the compiler vectorizes it.
     const BLOCK: usize = 32;
-    for (block_index, block) in window[..starts].chunks(BLOCK).enumerate() {
+    let searched = window.get(..starts).unwrap_or_default();
+    for (block_index, block) in searched.chunks(BLOCK).enumerate() {
         if !block
             .iter()
             .fold(false, |found, &byte| found | (byte == b'%'))
@@ -104,7 +105,7 @@ pub fn detect_version(data: &[u8]) -> Option<PdfVersion> {
         }
         for (offset, _) in block.iter().enumerate().filter(|(_, byte)| **byte == b'%') {
             let start = block_index * BLOCK + offset;
-            if let Some(version) = parse_header(&window[start..start + HEADER_LEN]) {
+            if let Some(version) = window.get(start..start + HEADER_LEN).and_then(parse_header) {
                 return Some(version);
             }
         }

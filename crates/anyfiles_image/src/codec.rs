@@ -257,13 +257,16 @@ pub(crate) fn read_decode_header(
     data: &[u8],
     options: &DecodeOptions,
 ) -> Result<ImageInfo, ImageError> {
-    select_format(data, options.formats.as_deref(), Operation::Decode)?;
-    let info = read_info(
-        data,
-        &ReadInfoOptions {
-            formats: options.formats.clone(),
-        },
-    )?;
+    let format = select_format(data, options.formats.as_deref(), Operation::Decode)?;
+    let info = match format {
+        ImageFormat::Png => crate::png::read_header(data, options.png.check_crc),
+        _ => read_info(
+            data,
+            &ReadInfoOptions {
+                formats: options.formats.clone(),
+            },
+        ),
+    }?;
     if u64::from(info.width) * u64::from(info.height) > options.max_pixels {
         return Err(ImageError::Limit {
             format: info.format,
@@ -294,24 +297,31 @@ pub fn decode(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, Imag
 /// function returns the error of [`decode`] and does not read the rest of the
 /// input. Then it reads the headers, as [`read_info_source`] does. When the
 /// image has more pixels than `options.max_pixels`, the function returns the
-/// limit error of [`decode`] and does not read the rest of the input. The
-/// outer result has the I/O errors, and the inner result has the errors of
-/// [`decode`].
+/// limit error of [`decode`] and does not read the rest of the input. It also
+/// returns a JPEG header error early if the prefix is enough to establish
+/// the error. The outer result has the I/O errors, and the inner result has
+/// the errors of [`decode`].
 pub fn decode_source<S: ByteSource + ?Sized>(
     source: &mut S,
     options: &DecodeOptions,
 ) -> io::Result<Result<DecodedImage, ImageError>> {
     let mut data = read_prefix(source, detect_prefix_len)?;
     match select_format(&data, options.formats.as_deref(), Operation::Decode) {
-        Ok(ImageFormat::Png) => crate::png::read_to_image_data(source, &mut data)?,
-        Ok(ImageFormat::Jpeg) => crate::jpeg::read_to_scan(source, &mut data)?,
+        Ok(ImageFormat::Png) => {
+            crate::png::read_to_image_data(source, &mut data)?;
+            if let Err(error @ ImageError::Limit { .. }) = read_decode_header(&data, options) {
+                return Ok(Err(error));
+            }
+        }
+        Ok(ImageFormat::Jpeg) => {
+            crate::jpeg::read_to_scan(source, &mut data)?;
+            let more_data = (data.len() as u64) < source.len();
+            if let Err(error) = crate::jpeg::check_decode_header(&data, options, more_data) {
+                return Ok(Err(error));
+            }
+        }
         Ok(_) => {}
         Err(error) => return Ok(Err(error)),
-    }
-    // The decoders check the pixel limit after they read the headers, with
-    // the same result. Other errors of the headers come from `decode`.
-    if let Err(error @ ImageError::Limit { .. }) = read_decode_header(&data, options) {
-        return Ok(Err(error));
     }
     let Ok(len) = usize::try_from(source.len()) else {
         return Err(io::Error::from(io::ErrorKind::FileTooLarge));

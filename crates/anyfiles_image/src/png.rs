@@ -458,8 +458,12 @@ pub(crate) fn read_to_image_data<S: ByteSource + ?Sized>(
 
 /// Parses the chunks before the first `IDAT` chunk.
 pub(crate) fn read_info(data: &[u8]) -> Result<ImageInfo, ImageError> {
+    read_header(data, true)
+}
+
+pub(crate) fn read_header(data: &[u8], check_crc: bool) -> Result<ImageInfo, ImageError> {
     catch_decoder_panic(|| {
-        let mut decoder = png_decoder(data, true);
+        let mut decoder = png_decoder(data, check_crc);
         decoder.set_transformations(Transformations::EXPAND);
         let reader = decoder.read_info().map_err(decode_error)?;
         check_palette(reader.info())?;

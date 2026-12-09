@@ -377,6 +377,35 @@ pub(crate) fn read_info(data: &[u8]) -> Result<ImageInfo, ImageError> {
     })
 }
 
+/// Reads the header before source decoding. A short prefix can cause a
+/// read error even if the source is complete.
+pub(crate) fn check_decode_header(
+    data: &[u8],
+    options: &DecodeOptions,
+    more_data: bool,
+) -> Result<(), ImageError> {
+    catch_decoder_panic(|| {
+        let mut decoder = jpeg_decoder(data);
+        match decoder.decode_headers() {
+            Ok(()) => check_pixel_limit(&image_info(&decoder)?, options),
+            Err(DecodeErrors::IoErrors(_) | DecodeErrors::ExhaustedData) if more_data => Ok(()),
+            Err(error) => Err(zune_error(error)),
+        }
+    })
+}
+
+fn check_pixel_limit(info: &ImageInfo, options: &DecodeOptions) -> Result<(), ImageError> {
+    let pixels = u64::from(info.width) * u64::from(info.height);
+    if pixels > options.max_pixels {
+        return Err(ImageError::Limit {
+            format: ImageFormat::Jpeg,
+            dimensions: info.dimensions(),
+            max_pixels: options.max_pixels,
+        });
+    }
+    Ok(())
+}
+
 /// Decodes a JPEG file.
 pub(crate) fn decode(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage, ImageError> {
     catch_decoder_panic(|| decode_unchecked(data, options))
@@ -388,14 +417,7 @@ fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage
     decoder.decode_headers().map_err(zune_error)?;
     let info = image_info(&decoder)?;
 
-    let pixels = u64::from(info.width) * u64::from(info.height);
-    if pixels > options.max_pixels {
-        return Err(ImageError::Limit {
-            format: ImageFormat::Jpeg,
-            dimensions: info.dimensions(),
-            max_pixels: options.max_pixels,
-        });
-    }
+    check_pixel_limit(&info, options)?;
     // Strict mode does not find a file that ends in the last bytes of the
     // scan data: the decoder fills the missing bits with zeros.
     if !has_eoi(data) {
@@ -963,6 +985,25 @@ mod tests {
         assert!(!read_info(&jpeg).unwrap().has_icc_profile);
         let data = with_segment(&jpeg, 0xe2, b"ICC_PROFILE\0\x01\x01profile");
         assert!(read_info(&data).unwrap().has_icc_profile);
+    }
+
+    #[test]
+    fn source_decode_stops_after_an_unsupported_jpeg_header() {
+        let mut jpeg = encode_jpeg(&gradient(300, 200), JpegEncodeOptions::default());
+        let options = DecodeOptions::default();
+        let actual = crate::codec::decode_source(&mut jpeg.as_slice(), &options).unwrap();
+        assert_eq!(actual, decode_any(&jpeg, &options));
+
+        let sof = jpeg
+            .windows(2)
+            .position(|bytes| bytes == [0xff, 0xc0])
+            .unwrap();
+        jpeg[sof + 1] = 0xc3;
+        let expected = decode_any(&jpeg, &options).unwrap_err();
+        let mut source = CountingSource::new(jpeg.as_slice());
+        let actual = crate::codec::decode_source(&mut source, &options).unwrap();
+        assert_eq!(actual, Err(expected));
+        assert!(source.end() < jpeg.len() as u64);
     }
 
     #[test]

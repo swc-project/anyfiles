@@ -4,6 +4,8 @@
   "description": "Comparison benchmarks of the Node.js bindings against other npm packages. Not published to npm.",
   "type": "module",
   "scripts": {
+    "adm-zip": "node adm-zip.mjs",
+    "archiver": "node archiver.mjs",
     "colorthief": "node colorthief.mjs",
     "gifenc": "node gifenc.mjs",
     "image-q": "node image-q.mjs",
@@ -12,12 +14,18 @@
     "node-vibrant": "node node-vibrant.mjs",
     "pdf-lib": "node pdf-lib.mjs",
     "pngjs-pixelmatch": "node pngjs-pixelmatch.mjs",
-    "ssim-js": "node ssim-js.mjs"
+    "ssim-js": "node ssim-js.mjs",
+    "subset-font": "node subset-font.mjs",
+    "tar": "node tar.mjs"
   },
   "devDependencies": {
+    "@swc/anyfiles-archive": "workspace:*",
     "@swc/anyfiles-audio": "workspace:*",
+    "@swc/anyfiles-font": "workspace:*",
     "@swc/anyfiles-image": "workspace:*",
     "@swc/anyfiles-pdf": "workspace:*",
+    "adm-zip": "0.6.1",
+    "archiver": "8.0.0",
     "colorthief": "3.5.0",
     "gifenc": "1.0.3",
     "image-q": "4.0.0",
@@ -30,6 +38,8 @@
     "pngjs": "7.0.0",
     "sharp": "0.35.6",
     "ssim.js": "5.0.1",
-    "ssim.js-3": "npm:ssim.js@3.5.0"
+    "ssim.js-3": "npm:ssim.js@3.5.0",
+    "subset-font": "2.10.0",
+    "tar": "8.1.5"
   }
 }

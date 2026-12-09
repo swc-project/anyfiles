@@ -53,7 +53,7 @@ pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<FontFormat>> {
 ///
 /// The first 64 bytes of a file are enough for every supported format.
 pub fn detect(data: &[u8]) -> Option<FontFormat> {
-    if data.starts_with(b"\0\x01\0\0") || data.starts_with(b"true") {
+    if data.starts_with(b"\0\x01\0\0") || has_legacy_truetype_header(data) {
         return Some(FontFormat::Ttf);
     }
     if data.starts_with(b"OTTO") {
@@ -78,6 +78,22 @@ pub fn detect(data: &[u8]) -> Option<FontFormat> {
     None
 }
 
+// The legacy signature is also a text word. Check the sfnt directory
+// header before identifying it as a font.
+fn has_legacy_truetype_header(data: &[u8]) -> bool {
+    let Some(&[b't', b'r', b'u', b'e', a, b, c, d, e, f, g, h]) = data.get(..12) else {
+        return false;
+    };
+    let tables = u32::from(u16::from_be_bytes([a, b]));
+    let Some(selector) = tables.checked_ilog2() else {
+        return false;
+    };
+    let search_range = 16 << selector;
+    u32::from(u16::from_be_bytes([c, d])) == search_range
+        && u32::from(u16::from_be_bytes([e, f])) == selector
+        && u32::from(u16::from_be_bytes([g, h])) == 16 * tables - search_range
+}
+
 /// Returns the detection samples of the font family.
 #[cfg(test)]
 pub(crate) fn detect_cases() -> Vec<(Vec<u8>, FontFormat)> {
@@ -87,7 +103,7 @@ pub(crate) fn detect_cases() -> Vec<(Vec<u8>, FontFormat)> {
 
     let cases: &[(&[u8], FontFormat)] = &[
         (b"\0\x01\0\0\0\x0f\0\x80", FontFormat::Ttf),
-        (b"true\0\x0f\0\x80", FontFormat::Ttf),
+        (b"true\0\x0f\0\x80\0\x03\0\x70", FontFormat::Ttf),
         (b"OTTO\0\x0b\0\x80", FontFormat::Otf),
         (b"ttcf\0\x01\0\0", FontFormat::Ttc),
         (b"wOFF\0\x01\0\0", FontFormat::Woff),
@@ -110,6 +126,24 @@ mod tests {
         for (data, format) in detect_cases() {
             assert_eq!(detect(&data), Some(format), "{format}");
             assert_eq!(detect_source(&mut &data[..]).unwrap(), Some(format));
+        }
+    }
+
+    #[test]
+    fn distinguishes_a_legacy_font_from_json_true() {
+        for text in [b"true".as_slice(), b"true\n", b"true           "] {
+            assert_eq!(detect(text), None);
+            assert_eq!(crate::detect(text), None);
+        }
+
+        let mut font = include_bytes!("../../anyfiles_font/tests/fixtures/web.ttf").to_vec();
+        for signature in [b"\0\x01\0\0", b"true"] {
+            font[..4].copy_from_slice(signature);
+            assert_eq!(detect(&font), Some(FontFormat::Ttf));
+            assert_eq!(
+                crate::detect(&font),
+                Some(crate::Format::Font(FontFormat::Ttf))
+            );
         }
     }
 

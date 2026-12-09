@@ -366,7 +366,7 @@ parallel.
 | `tags`        | `tags`          | `true`       | Read the tags. When false, the result has no tags, pictures, or tag blocks, and the function does not read the tags.                                                                                                                        |
 | `pictures`    | `pictures`      | `'info'`     | `'none'` skips pictures. `'info'` reads the type, the MIME type, the description, and the size of each picture, but not its data. `'data'` also reads the data.                                                                              |
 | `duration`    | `duration`      | `'fast'`     | How to find a duration that the file does not store. `'fast'` estimates it from the bitrate. `'exact'` counts the frames of the whole file. Only MP3 files without a Xing or VBRI header need this; other files store the duration. |
-| `maxTagBytes` | `max_tag_bytes` | `67108864`   | The maximum size in bytes of a tag block or a picture that the function reads into memory (64 MiB). A larger one is a limit error. The constant `DEFAULT_MAX_TAG_BYTES` has the default value.                                               |
+| `maxTagBytes` | `max_tag_bytes` | `67108864`   | The maximum size in bytes of a tag block or a picture that the function reads into memory (64 MiB). The same limit applies to the normalized genre strings and their entries in each ID3v2 tag. The constant `DEFAULT_MAX_TAG_BYTES` has the default value.                                               |
 
 `null` in Node.js and `None` in Python select the default value of an option.
 
@@ -376,7 +376,7 @@ parallel.
 | ------------------------ | ------------------------ | ---------------------------------------------------------------------------------------- |
 | `ERR_UNSUPPORTED_FORMAT` | `UnsupportedFormatError` | The format is unknown, `readAudioInfo` cannot read it, or it is not in `formats`.        |
 | `ERR_AUDIO_DECODE`       | `AudioDecodeError`       | The stream header is not valid, for example a FLAC file without a `STREAMINFO` block.   |
-| `ERR_AUDIO_LIMIT`        | `AudioLimitError`        | A tag block or a picture is larger than `maxTagBytes`.                                   |
+| `ERR_AUDIO_LIMIT`        | `AudioLimitError`        | A tag block, picture, or the normalized ID3v2 genres exceed `maxTagBytes`.                                   |
 | `ERR_INVALID_ARG_VALUE`  | `ValueError`             | An option has a value that is not valid.                                                 |
 | `ERR_INVALID_ARG_TYPE`   | `TypeError`              | An argument or an option has a wrong type.                                               |
 

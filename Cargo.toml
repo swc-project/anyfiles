@@ -83,6 +83,12 @@ sha2 = "0.11.3"
 stringprep = "0.1.5"
 zune-jpeg = "0.5.15"
 
+# Every crate in crates/ uses these lints with `[lints] workspace = true`.
+# The binding crates do not: the code that napi-rs and PyO3 generate has no
+# doc comments.
+[workspace.lints.rust]
+missing_docs = "deny"
+
 [profile.release]
 codegen-units = 1
 lto = true

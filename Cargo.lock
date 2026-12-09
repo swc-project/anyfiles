@@ -86,7 +86,9 @@ dependencies = [
 name = "anyfiles_archive"
 version = "0.0.0"
 dependencies = [
+ "anyfiles_malloc",
  "chrono",
+ "codspeed-divan-compat",
  "crc32fast",
  "encoding_rs",
  "flate2",
@@ -160,7 +162,9 @@ name = "anyfiles_font"
 version = "0.2.4"
 dependencies = [
  "anyfiles",
+ "anyfiles_malloc",
  "brotli",
+ "codspeed-divan-compat",
  "font-test-data",
  "fontoxide-encodings",
  "fontoxide-misc",
