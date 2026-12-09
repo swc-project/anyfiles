@@ -43,7 +43,8 @@ fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, ImageError> {
 pub(crate) fn luma(image: RawImageRef<'_>) -> Result<Gray, ImageError> {
     let width = image.width() as usize;
     let height = image.height() as usize;
-    let mut data = filled(image.data().len() / 4, 0)?;
+    // Reserve the full output before the SIMD loop writes each pixel.
+    let mut data = buffer(image.data().len() / 4)?;
     dispatch!(Level::new(), simd => luma_into(simd, image.data(), &mut data));
     Ok(Gray {
         width,
@@ -63,10 +64,13 @@ pub(crate) fn luma(image: RawImageRef<'_>) -> Result<Gray, ImageError> {
 
 /// The loop of [`luma`]: the luma of each RGBA pixel of `rgba` in `out`.
 #[inline(always)]
-fn luma_into<S: Simd>(_simd: S, rgba: &[u8], out: &mut [u8]) {
-    for (out, &[r, g, b, _]) in out.iter_mut().zip(rgba.as_chunks::<4>().0) {
-        *out = luma_of(r, g, b);
-    }
+fn luma_into<S: Simd>(_simd: S, rgba: &[u8], out: &mut Vec<u8>) {
+    out.extend(
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[r, g, b, _]| luma_of(r, g, b)),
+    );
 }
 
 /// The `L24` macro of Pillow, shifted right by 16 bits.
