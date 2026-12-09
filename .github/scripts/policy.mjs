@@ -246,10 +246,10 @@ export function checkBenchmarks(root) {
     const benches = list(root, `crates/${crate}/benches`, (e) => e.isFile() && e.name.endsWith('.rs'))
     if (benches.length === 0) continue
     // CodSpeed shows the benchmarks of all crates in one list, so the name of
-    // a benchmark starts with its family. The anyfiles crate is not one
-    // family, so its benchmarks start with `misc_`.
+    // a benchmark starts with its family and a slash. The anyfiles crate is
+    // not one family, so its benchmarks start with `misc/`.
     const family = /^anyfiles_([a-z]+)$/.exec(crate)?.[1]
-    const prefixes = crate === 'anyfiles' ? ['misc'] : families.includes(family) ? [family] : []
+    const prefix = crate === 'anyfiles' ? 'misc' : families.includes(family) ? family : null
     const manifestPath = `crates/${crate}/Cargo.toml`
     const manifest = read(root, manifestPath)
     const devDeps = manifestDependencies(manifest).filter((d) => d.table === '[dev-dependencies]').map((d) => d.name)
@@ -263,10 +263,11 @@ export function checkBenchmarks(root) {
       if (!block || block.get('harness') !== 'false') errors.push(`${manifestPath}: declare benches/${bench} in [[bench]] with name = "${name}" and harness = false`)
       const text = read(root, file)
       if (!/^use anyfiles_malloc as _;/m.test(text)) errors.push(`${file}: add \`use anyfiles_malloc as _;\` so the benchmark uses the allocator of the bindings`)
-      for (const { line, item } of rustAttributedItems(text, 'divan::bench')) {
-        const name = /\bfn\s+(\w+)/.exec(item)?.[1]
-        if (name && !prefixes.some((p) => name.startsWith(`${p}_`))) {
-          errors.push(`${file}:${line}: start the name of the benchmark ${name} with the family (${prefixes.map((p) => `${p}_`).join(', ')}), so that CodSpeed shows the family`)
+      for (const { line, attr, item } of rustAttributedItems(text, 'divan::bench')) {
+        const fn = /\bfn\s+(\w+)/.exec(item)?.[1]
+        const name = /\bname\s*=\s*"([^"]*)"/.exec(attr)?.[1]
+        if (prefix && !name?.startsWith(`${prefix}/`)) {
+          errors.push(`${file}:${line}: give the benchmark ${fn} a name that starts with the family, for example #[divan::bench(name = "${prefix}/${fn}")], so that CodSpeed shows the family`)
         }
       }
       // The benchmark job does not fetch the Git LFS fixtures, and for a pull
