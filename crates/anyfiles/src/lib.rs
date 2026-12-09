@@ -340,20 +340,37 @@ pub fn detect_prefix_len_in(data: &[u8], families: &[Family]) -> usize {
         .unwrap_or(0)
 }
 
-/// Identifies the format of `source`. Reads only the leading bytes that
-/// [`detect_prefix_len`] asks for.
+/// Identifies the format of `source`. Reads the leading bytes that
+/// [`detect_prefix_len`] asks for and may check a ZIP central directory.
 pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<Format>> {
     detect_source_in(source, Family::ALL)
 }
 
 /// Identifies the format of `source` with the families in `families` only.
-/// Reads only the leading bytes that [`detect_prefix_len_in`] asks for.
+/// Reads the leading bytes that [`detect_prefix_len_in`] asks for and may
+/// check a ZIP central directory.
 pub fn detect_source_in<S: ByteSource + ?Sized>(
     source: &mut S,
     families: &[Family],
 ) -> io::Result<Option<Format>> {
     let data = read_prefix(source, |data| detect_prefix_len_in(data, families))?;
-    Ok(detect_in(&data, families))
+    let detected = detect_in(&data, families);
+    if matches!(
+        detected,
+        None | Some(Format::Archive(archive::ArchiveFormat::Zip))
+    ) && (families.contains(&Family::Office) || families.contains(&Family::Archive))
+        && let Some(format) = office::detect_directory(source, &data)?
+    {
+        return Ok(Family::ALL
+            .iter()
+            .filter(|family| families.contains(family))
+            .find_map(|family| match family {
+                Family::Archive => None,
+                Family::Office => Some(Format::Office(format)),
+                family => family.detect(&data),
+            }));
+    }
+    Ok(detected)
 }
 
 /// Identifies the format of the file at `path`. Reads only the leading bytes

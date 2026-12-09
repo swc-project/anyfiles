@@ -57,8 +57,8 @@ fn detect_prefix_len(data: &[u8]) -> usize {
     anyfiles::archive::detect_prefix_len(data)
 }
 
-/// Identifies the archive format of the file at `path`. Reads only the leading
-/// bytes that `detect_prefix_len` asks for.
+/// Identifies the archive format of the file at `path`. Reads the prefix and may
+/// check the ZIP central directory.
 ///
 /// Returns `None` when the format is not recognized.
 #[pyfunction]

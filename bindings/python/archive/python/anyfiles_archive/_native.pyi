@@ -26,8 +26,8 @@ def detect_prefix_len(data: bytes) -> int:
     """
 
 def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None:
-    """Identifies the archive format of the file at `path`. Reads only the leading
-    bytes that `detect_prefix_len` asks for.
+    """Identifies the archive format of the file at `path`. Reads the prefix and may
+    check the ZIP central directory.
 
     Returns `None` when the format is not recognized.
     """

@@ -72,14 +72,20 @@ pub fn detect_prefix_len(data: &[u8]) -> usize {
     zip_len.clamp(DETECT_PREFIX_LEN, MAX_PREFIX_LEN)
 }
 
-/// Identifies the archive or compression format of `source`. Reads only the
-/// leading bytes that [`detect_prefix_len`] asks for.
+/// Identifies the archive or compression format of `source`. Reads the
+/// leading bytes that [`detect_prefix_len`] asks for, and may check the ZIP
+/// central directory to rule out XLSX.
 pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<ArchiveFormat>> {
-    Ok(detect(&read_prefix(source, detect_prefix_len)?))
+    let data = read_prefix(source, detect_prefix_len)?;
+    let detected = detect(&data);
+    if detected == Some(ArchiveFormat::Zip) && office::detect_directory(source, &data)?.is_some() {
+        return Ok(None);
+    }
+    Ok(detected)
 }
 
-/// Identifies the archive or compression format of the file at `path`. Reads
-/// only the leading bytes that [`detect_prefix_len`] asks for.
+/// Identifies the archive or compression format of the file at `path`.
+/// See [`detect_source`].
 pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<ArchiveFormat>> {
     detect_source(&mut FileSource::open(path)?)
 }

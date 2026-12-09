@@ -35,8 +35,9 @@ export interface DetectOptions {
 /**
  * Identifies the format of `data` from its leading bytes, on the thread pool.
  * Tries the families in the order image, video, audio, font, archive, pdf,
- * office, and returns the first match. Copies only the leading bytes that the
- * families need, so the caller can change `data` after the call.
+ * office, and returns the first match. Copies the prefix for the thread pool.
+ * Checks the XLSX central directory before returning when a ZIP data
+ * descriptor stops prefix detection.
  *
  * Returns `null` when the format is not recognized.
  */
@@ -54,8 +55,8 @@ export declare function detectSync(data: Uint8Array, options?: DetectOptions | n
 export declare function detectPrefixLenSync(data: Uint8Array, options?: DetectOptions | null): number
 
 /**
- * Identifies the format of the file at `path` on the thread pool. Reads only
- * the leading bytes that `detectPrefixLenSync` asks for.
+ * Identifies the format of the file at `path` on the thread pool. Reads the prefix and may check
+ * the ZIP central directory.
  *
  * Returns `null` when the format is not recognized. Rejects with an `Error`
  * whose `code` is the errno name, for example `ENOENT`, when the file cannot
@@ -64,8 +65,8 @@ export declare function detectPrefixLenSync(data: Uint8Array, options?: DetectOp
 export declare function detectFile(path: string | URL, options?: DetectOptions | null): Promise<DetectedFile | null>
 
 /**
- * Identifies the format of the file at `path`. Reads only the leading bytes
- * that `detectPrefixLenSync` asks for.
+ * Identifies the format of the file at `path`. Reads the prefix and may check
+ * the ZIP central directory.
  *
  * Returns `null` when the format is not recognized.
  */

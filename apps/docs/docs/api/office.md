@@ -29,6 +29,8 @@ Identifies the office document format of `data` from its leading bytes. Returns
 For the ZIP-based formats, `data` must contain the local file headers up to the
 first entry that identifies the format. Office applications write that entry
 near the start of the file, so the first few kilobytes are usually enough.
+If an XLSX file stores entry sizes in ZIP data descriptors, pass the complete
+file so that detection can read the central directory.
 
 ### Node.js
 
@@ -45,9 +47,9 @@ await detect(await readFile('report.docx'))
 // => { format: 'docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
 ```
 
-`detect` detects the format on the libuv thread pool. It copies only the
-leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, so
-you can change `data` after the call. `detectSync` blocks the event loop.
+`detect` copies the prefix for the libuv thread pool. When a ZIP data
+descriptor stops prefix detection, it checks the central directory before
+returning. You can change `data` after the call. `detectSync` blocks the event loop.
 
 ### Python
 
@@ -67,10 +69,8 @@ anyfiles_office.detect(Path("report.docx").read_bytes())
 ## `detectFile`
 
 Identifies the office document format of the file at `path`. The function reads
-only the
-leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, not the whole
-file. The result is the same as the result of `detect` on the bytes of the
-file. Returns `null` in Node.js and `None` in Python when the format is not
+the prefix and may check the ZIP central directory when a data descriptor
+stops prefix detection. Returns `null` in Node.js and `None` in Python when the format is not
 recognized.
 
 ### Node.js
@@ -187,8 +187,9 @@ entries up to the first entry that identifies the format, so it grows as the
 bytes show each next header. The value is at least 64 bytes, and the maximum
 value is 16 MiB.
 
-`detectFile` and `detectStream` read the bytes that this function asks for.
-Use it to read a prefix yourself.
+Use this function to read a prefix. When a ZIP data descriptor stops the
+header scan, a prefix can end before the central directory that file
+detection uses to identify XLSX.
 
 ### Node.js
 

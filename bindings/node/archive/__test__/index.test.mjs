@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { detect, detectSync, supportedFormats } from '../index.js'
+import { createArchiveStreamSync, detect, detectSync, supportedFormats } from '../index.js'
 
 const encoder = new TextEncoder()
 
@@ -27,6 +27,19 @@ test('detects a ZIP archive', () => {
 
 test('returns null for an office document', () => {
   assert.equal(detectSync(zipArchive('word/document.xml', '<w:document/>')), null)
+})
+
+test('detect excludes a workbook whose ZIP entries use data descriptors', async () => {
+  const data = Buffer.concat([...createArchiveStreamSync([
+    { name: '[Content_Types].xml', produce: sink => sink.write(encoder.encode('<Types/>')) },
+    { name: 'xl/workbook.xml', data: encoder.encode('<workbook/>') },
+  ], { format: 'zip' })])
+  assert.equal(data.readUInt16LE(6) & 8, 8)
+  assert.equal(data.readUInt32LE(18), 0xffffffff)
+  assert.equal(detectSync(data), null)
+  const result = detect(data)
+  data.fill(0)
+  assert.equal(await result, null)
 })
 
 test('accepts a Uint8Array', () => {

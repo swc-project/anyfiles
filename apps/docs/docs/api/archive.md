@@ -32,6 +32,8 @@ compression format.
 
 Identifies the archive format of `data` from its leading bytes. Returns `null`
 in Node.js and `None` in Python when the format is not recognized.
+If a ZIP data descriptor stops the header scan, pass the complete file so
+that detection can use the central directory to rule out XLSX.
 
 ### Node.js
 
@@ -48,9 +50,9 @@ await detect(await readFile('release.tar.gz'))
 // => { format: 'gzip', mimeType: 'application/gzip' }
 ```
 
-`detect` detects the format on the libuv thread pool. It copies only the
-leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, so
-you can change `data` after the call. `detectSync` blocks the event loop.
+`detect` copies the prefix for the libuv thread pool. When a ZIP data
+descriptor stops prefix detection, it checks the central directory before
+returning. You can change `data` after the call. `detectSync` blocks the event loop.
 
 ### Python
 
@@ -69,10 +71,9 @@ anyfiles_archive.detect(Path("release.tar.gz").read_bytes())
 
 ## `detectFile`
 
-Identifies the archive format of the file at `path`. The function reads only the
-leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, not the whole
-file. The result is the same as the result of `detect` on the bytes of the
-file. Returns `null` in Node.js and `None` in Python when the format is not
+Identifies the archive format of the file at `path`. The function reads
+the prefix and may check the ZIP central directory when a data descriptor
+stops prefix detection. Returns `null` in Node.js and `None` in Python when the format is not
 recognized.
 
 ### Node.js
@@ -191,8 +192,9 @@ For a ZIP archive, the value is the value of the office family: the local file
 headers up to the entry that identifies an office format, or the local file
 headers and the data of up to 64 entries. The maximum value is 16 MiB.
 
-`detectFile` and `detectStream` read the bytes that this function asks for.
-Use it to read a prefix yourself.
+Use this function to read a prefix. When a ZIP data descriptor stops the
+header scan, a prefix can end before the central directory that file
+detection uses to identify XLSX.
 
 ### Node.js
 

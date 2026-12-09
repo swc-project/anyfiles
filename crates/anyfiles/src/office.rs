@@ -47,8 +47,9 @@ const CFB_MAGIC: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 /// The smallest number of leading bytes that [`detect_prefix_len`] returns.
 const DETECT_PREFIX_LEN: usize = 64;
 
-/// The number of leading bytes that [`detect`] needs to give its final result
-/// for this input. The value can grow when more bytes are available.
+/// The number of leading bytes needed for detection from the prefix. The
+/// value can grow when more bytes are available. See [`needs_zip_directory`]
+/// for XLSX files that need a central directory check.
 ///
 /// For a ZIP archive, the value is the end of the local file headers and the
 /// entries up to the first entry that identifies the format. The value is at
@@ -62,14 +63,37 @@ pub fn detect_prefix_len(data: &[u8]) -> usize {
     zip_len.clamp(DETECT_PREFIX_LEN, MAX_PREFIX_LEN)
 }
 
-/// Identifies the office document format of `source`. Reads only the leading
-/// bytes that [`detect_prefix_len`] asks for.
+/// Identifies the office document format of `source`. Reads the leading
+/// bytes that [`detect_prefix_len`] asks for. If a ZIP entry stores its
+/// size in a data descriptor, also checks the central directory for XLSX.
 pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<OfficeFormat>> {
-    Ok(detect(&read_prefix(source, detect_prefix_len)?))
+    let data = read_prefix(source, detect_prefix_len)?;
+    match detect_local(&data) {
+        LocalDetection::Format(format) => Ok(Some(format)),
+        LocalDetection::NeedsDirectory => zip::directory_has_workbook(source)
+            .map(|has_workbook| has_workbook.then_some(OfficeFormat::Xlsx)),
+        LocalDetection::Unknown => Ok(None),
+    }
 }
 
-/// Identifies the office document format of the file at `path`. Reads only
-/// the leading bytes that [`detect_prefix_len`] asks for.
+/// Returns whether a ZIP data descriptor stops the local header scan
+/// before it identifies the office format.
+pub fn needs_zip_directory(prefix: &[u8]) -> bool {
+    matches!(detect_local(prefix), LocalDetection::NeedsDirectory)
+}
+
+pub(crate) fn detect_directory<S: ByteSource + ?Sized>(
+    source: &mut S,
+    prefix: &[u8],
+) -> io::Result<Option<OfficeFormat>> {
+    if needs_zip_directory(prefix) && zip::directory_has_workbook(source)? {
+        return Ok(Some(OfficeFormat::Xlsx));
+    }
+    Ok(None)
+}
+
+/// Identifies the office document format of the file at `path`.
+/// See [`detect_source`].
 pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<OfficeFormat>> {
     detect_source(&mut FileSource::open(path)?)
 }
@@ -95,36 +119,73 @@ fn entry_format(name: &[u8]) -> Option<OfficeFormat> {
 /// For ZIP-based formats, `data` must contain the local file headers up to
 /// the first entry that identifies the format. Office applications write that
 /// entry near the start of the file, so the first few kilobytes are usually
-/// enough.
+/// enough. For an XLSX archive that stores entry sizes in data descriptors,
+/// pass the whole file so that the central directory is available.
 pub fn detect(data: &[u8]) -> Option<OfficeFormat> {
+    match detect_local(data) {
+        LocalDetection::Format(format) => Some(format),
+        LocalDetection::NeedsDirectory => detect_workbook(data),
+        LocalDetection::Unknown => None,
+    }
+}
+
+#[cold]
+fn detect_workbook(mut source: &[u8]) -> Option<OfficeFormat> {
+    // Reading a slice cannot produce an I/O error.
+    zip::directory_has_workbook(&mut source)
+        .unwrap_or(false)
+        .then_some(OfficeFormat::Xlsx)
+}
+
+enum LocalDetection {
+    Format(OfficeFormat),
+    NeedsDirectory,
+    Unknown,
+}
+
+#[inline]
+fn detect_local(data: &[u8]) -> LocalDetection {
     if data.starts_with(CFB_MAGIC) {
-        return Some(OfficeFormat::Cfb);
+        return LocalDetection::Format(OfficeFormat::Cfb);
     }
     if data.starts_with(b"{\\rtf") {
-        return Some(OfficeFormat::Rtf);
+        return LocalDetection::Format(OfficeFormat::Rtf);
     }
     if data.starts_with(zip::LOCAL_FILE_HEADER_SIGNATURE) {
         return detect_zip(data);
     }
-    None
+    LocalDetection::Unknown
 }
 
-fn detect_zip(data: &[u8]) -> Option<OfficeFormat> {
-    for entry in zip::LocalEntries::new(data) {
+fn detect_zip(data: &[u8]) -> LocalDetection {
+    let mut entries = zip::LocalEntries::new(data);
+    while let Some(entry) = entries.next() {
         // OpenDocument stores its MIME type uncompressed in the first entry.
         if entry.name == zip::MIMETYPE {
-            return match entry.stored_data()? {
-                b"application/vnd.oasis.opendocument.text" => Some(OfficeFormat::Odt),
-                b"application/vnd.oasis.opendocument.spreadsheet" => Some(OfficeFormat::Ods),
-                b"application/vnd.oasis.opendocument.presentation" => Some(OfficeFormat::Odp),
-                _ => None,
+            return match entry.stored_data() {
+                Some(b"application/vnd.oasis.opendocument.text") => {
+                    LocalDetection::Format(OfficeFormat::Odt)
+                }
+                Some(b"application/vnd.oasis.opendocument.spreadsheet") => {
+                    LocalDetection::Format(OfficeFormat::Ods)
+                }
+                Some(b"application/vnd.oasis.opendocument.presentation") => {
+                    LocalDetection::Format(OfficeFormat::Odp)
+                }
+                _ if entry.size_in_descriptor || entries.any(|entry| entry.size_in_descriptor) => {
+                    LocalDetection::NeedsDirectory
+                }
+                _ => LocalDetection::Unknown,
             };
         }
         if let Some(format) = entry_format(entry.name) {
-            return Some(format);
+            return LocalDetection::Format(format);
+        }
+        if entry.size_in_descriptor {
+            return LocalDetection::NeedsDirectory;
         }
     }
-    None
+    LocalDetection::Unknown
 }
 
 /// Returns the local file headers and the stored data of a ZIP archive with
@@ -198,10 +259,67 @@ mod tests {
     use crate::source::CountingSource;
 
     #[test]
+    fn identifies_a_workbook_before_the_zip_extra_field() {
+        let name = b"xl/workbook.xml";
+        let mut data = zip_archive(&[(name, b"<workbook/>")]);
+        data[28..30].copy_from_slice(&4u16.to_le_bytes());
+        data.truncate(30 + name.len());
+        assert_eq!(detect(&data), Some(OfficeFormat::Xlsx));
+    }
+
+    #[test]
     fn detects_formats() {
         for (data, format) in detect_cases() {
             assert_eq!(detect(&data), Some(format), "{format}");
             assert_eq!(detect_source(&mut &data[..]).unwrap(), Some(format));
+        }
+    }
+
+    #[test]
+    fn detects_a_workbook_after_zip_data_descriptors() {
+        use std::io::Write;
+
+        for (second_entry, expected) in [
+            ("xl/workbook.xml", Some(OfficeFormat::Xlsx)),
+            ("other.xml", None),
+        ] {
+            let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+            let content = vec![b'x'; 256 * 1024];
+            for (name, content) in [
+                ("[Content_Types].xml", content.as_slice()),
+                (second_entry, b"<workbook/>"),
+            ] {
+                let (mut entry, config) = archive.new_file(name).start().unwrap();
+                let mut writer = config.wrap(&mut entry);
+                writer.write_all(content).unwrap();
+                let (_, descriptor) = writer.finish().unwrap();
+                entry.finish(descriptor).unwrap();
+            }
+            let data = archive.finish().unwrap();
+            assert_eq!(detect(&data), expected);
+            let mut source = CountingSource::new(data.as_slice());
+            assert_eq!(detect_source(&mut source).unwrap(), expected);
+            assert!(source.bytes_read() < data.len() as u64);
+
+            let path = std::env::temp_dir().join(format!(
+                "anyfiles-office-descriptors-{}-{}.zip",
+                std::process::id(),
+                expected.is_some(),
+            ));
+            std::fs::write(&path, &data).unwrap();
+            let office = detect_file(&path);
+            let any = crate::detect_file(&path);
+            let archive = crate::archive::detect_file(&path);
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(office.unwrap(), expected);
+            let expected_archive = expected
+                .is_none()
+                .then_some(crate::archive::ArchiveFormat::Zip);
+            assert_eq!(archive.unwrap(), expected_archive);
+            let expected_any = expected
+                .map(crate::Format::Office)
+                .or(expected_archive.map(crate::Format::Archive));
+            assert_eq!(any.unwrap(), expected_any);
         }
     }
 
