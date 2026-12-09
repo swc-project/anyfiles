@@ -1,303 +1,313 @@
-// Port of gifenc 1.0.3 src/pnnquant2.js and src/rgb-packing.js (MIT,
-// Copyright (c) 2017 Matt DesLauriers; PnnQuant.js Copyright (C) 2004-2019
-// Mark Tyler and Dmitry Groshev, Copyright (c) 2018-2021 Miller Cy Chan).
+//! Pairwise nearest-neighbor color quantization using Ward's merge cost.
+//! Each cluster owns the pairs with higher histogram keys. Ward's method
+//! merges the least expensive pair first. The cost to a merged cluster is at
+//! least the smaller of the costs to its two children. This lets us defer a
+//! new search until the heap selects a pair whose endpoints have changed.
 
-//! Pairwise nearest neighbor, as gifenc 1.0.3 `quantize`.
-//!
-//! The values that gifenc keeps as JavaScript numbers are `f64` values here,
-//! with the same operations in the same order. The bins also count their
-//! true number of samples for the populations.
-
+use super::exact::{KeyMap, rgba_key};
 use super::{BuildInput, PnnBins, PnnOptions};
-use crate::error::ImageError;
 use crate::palette::color::{Color, PaletteColor};
 
-/// A bin of gifenc.
-#[derive(Clone, Copy, Default)]
+fn histogram_key(color: Color, bins: PnnBins, alpha: bool) -> usize {
+    let [r, g, b, a] = color.to_rgba().map(usize::from);
+    if alpha {
+        (a >> 4) << 12 | (b >> 4) << 8 | (g >> 4) << 4 | (r >> 4)
+    } else {
+        match bins {
+            // The gifenc RGB565 option groups the top five bits of each
+            // channel. Compact keys preserve its palette order.
+            PnnBins::Rgb565 => (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3),
+            PnnBins::Rgb444 => (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4),
+        }
+    }
+}
+
+#[derive(Clone, Default)]
 struct Bin {
-    ac: f64,
-    rc: f64,
-    gc: f64,
-    bc: f64,
-    cnt: f64,
-    nn: usize,
-    fw: usize,
-    bk: usize,
-    tm: usize,
-    mtm: usize,
-    err: f64,
-    /// The true number of samples.
-    samples: u64,
+    sum: [u64; 4],
+    count: u64,
 }
 
-/// The bin formats of gifenc.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Format {
-    Rgb565,
-    Rgb444,
-    Rgba4444,
+#[derive(Clone, Copy)]
+struct Cluster {
+    center: [f64; 4],
+    weight: f64,
+    population: u64,
 }
 
-impl Format {
-    fn bin_count(self) -> usize {
-        match self {
-            Self::Rgb444 => 4096,
-            Self::Rgb565 | Self::Rgba4444 => 65536,
+fn histogram(input: &BuildInput<'_>, options: &PnnOptions) -> Vec<Cluster> {
+    let size = match (input.alpha, options.bins) {
+        (true, _) => 65536,
+        (false, PnnBins::Rgb565) => 32768,
+        (false, PnnBins::Rgb444) => 4096,
+    };
+    let mut bins = vec![Bin::default(); size];
+    for &color in input.images.iter().flat_map(|image| &image.pixels) {
+        let bin = &mut bins[histogram_key(color, options.bins, input.alpha)];
+        bin.count += 1;
+        for (sum, channel) in bin.sum.iter_mut().zip(color.to_rgba()) {
+            *sum += u64::from(channel);
+        }
+    }
+    let occupied = bins.iter().filter(|bin| bin.count != 0).count();
+    let sqrt = options.sqrt && f64::from(input.colors).powi(2) / occupied as f64 >= 0.022;
+    bins.into_iter()
+        .filter(|bin| bin.count != 0)
+        .map(|bin| {
+            let count = bin.count as f64;
+            Cluster {
+                center: bin.sum.map(|sum| sum as f64 * count.recip()),
+                weight: if sqrt { count.sqrt() } else { count },
+                population: bin.count,
+            }
+        })
+        .collect()
+}
+
+impl Cluster {
+    // Alpha contributes to the output centroid. Only RGB contributes to the
+    // Ward cost. Weight each squared channel before summing to preserve ties.
+    fn cost(self, other: Self) -> f64 {
+        let factor = self.weight * other.weight / (self.weight + other.weight);
+        let [r, g, b, _] = std::array::from_fn(|i| self.center[i] - other.center[i]);
+        factor * (r * r) + factor * (g * g) + factor * (b * b)
+    }
+
+    fn absorb(&mut self, other: Self) {
+        let weight = self.weight + other.weight;
+        let scale = weight.recip();
+        for (channel, value) in self.center.iter_mut().zip(other.center) {
+            *channel = (*channel * self.weight + value * other.weight) * scale;
+        }
+        self.weight = weight;
+        self.population += other.population;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Candidate {
+    partner: usize,
+    cost: f64,
+    // Populations increase at each merge. Zero marks a removed cluster.
+    populations: [u64; 2],
+}
+
+// The leaves cover consecutive runs of histogram keys. A bounding box lets
+// the search skip a whole run when all its RGB centers are too far away.
+const LEAF_SIZE: usize = 16;
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    low: [f64; 3],
+    high: [f64; 3],
+}
+
+impl Bounds {
+    const EMPTY: Self = Self {
+        low: [f64::INFINITY; 3],
+        high: [f64::NEG_INFINITY; 3],
+    };
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            low: std::array::from_fn(|i| self.low[i].min(other.low[i])),
+            high: std::array::from_fn(|i| self.high[i].max(other.high[i])),
         }
     }
 
-    /// The keys of `rgb-packing.js`.
-    fn key(self, c: Color) -> usize {
-        let (r, g, b, a) = (
-            usize::from(c.r),
-            usize::from(c.g),
-            usize::from(c.b),
-            usize::from(c.a),
-        );
-        match self {
-            Self::Rgb565 => ((r << 8) & 0xf800) | ((g << 2) & 0x03e0) | (b >> 3),
-            Self::Rgb444 => ((r >> 4) << 8) | (g & 0xf0) | (b >> 4),
-            Self::Rgba4444 => (r >> 4) | (g & 0xf0) | ((b & 0xf0) << 4) | ((a & 0xf0) << 8),
+    fn leaf(clusters: &[Cluster]) -> Self {
+        let mut bounds = Self::EMPTY;
+        for cluster in clusters.iter().filter(|c| c.population != 0) {
+            let point = [cluster.center[0], cluster.center[1], cluster.center[2]];
+            bounds = bounds.union(Self {
+                low: point,
+                high: point,
+            });
         }
+        bounds
+    }
+
+    fn distance_squared(self, point: [f64; 4]) -> f64 {
+        let [dr, dg, db] = std::array::from_fn(|i| {
+            (self.low[i] - point[i])
+                .max(point[i] - self.high[i])
+                .max(0.0)
+        });
+        dr * dr + dg * dg + db * db
     }
 }
 
-/// gifenc `find_nn` without alpha: the nearest later bin of the chain.
-fn find_nn(bins: &mut [Bin], idx: usize) {
-    let mut nn = 0;
-    let mut err = 1e100;
-    let bin1 = bins[idx];
-    let n1 = bin1.cnt;
-    let mut i = bin1.fw;
-    while i != 0 {
-        let bin = &bins[i];
-        let next = bin.fw;
-        let n2 = bin.cnt;
-        let nerr2 = (n1 * n2) / (n1 + n2);
-        if nerr2 < err {
-            let mut nerr = 0.0;
-            nerr += nerr2 * sqr(bin.rc - bin1.rc);
-            if nerr < err {
-                nerr += nerr2 * sqr(bin.gc - bin1.gc);
-                if nerr < err {
-                    nerr += nerr2 * sqr(bin.bc - bin1.bc);
-                    if nerr < err {
-                        err = nerr;
-                        nn = i;
+struct SearchTree {
+    bounds: Vec<Bounds>,
+    leaves: usize,
+}
+
+impl SearchTree {
+    fn new(clusters: &[Cluster]) -> Self {
+        let leaves = clusters.len().div_ceil(LEAF_SIZE).next_power_of_two();
+        let mut bounds = vec![Bounds::EMPTY; 2 * leaves];
+        for (index, chunk) in clusters.chunks(LEAF_SIZE).enumerate() {
+            bounds[leaves + index] = Bounds::leaf(chunk);
+        }
+        for node in (1..leaves).rev() {
+            bounds[node] = bounds[node * 2].union(bounds[node * 2 + 1]);
+        }
+        Self { bounds, leaves }
+    }
+
+    fn refresh(&mut self, clusters: &[Cluster], index: usize) {
+        let leaf = index / LEAF_SIZE;
+        let start = leaf * LEAF_SIZE;
+        let mut node = self.leaves + leaf;
+        self.bounds[node] = Bounds::leaf(&clusters[start..(start + LEAF_SIZE).min(clusters.len())]);
+        while node > 1 {
+            node /= 2;
+            self.bounds[node] = self.bounds[node * 2].union(self.bounds[node * 2 + 1]);
+        }
+    }
+
+    fn nearest(&self, clusters: &[Cluster], index: usize) -> Candidate {
+        let source = clusters[index];
+        let mut best = Candidate {
+            partner: index,
+            cost: f64::INFINITY,
+            populations: [source.population; 2],
+        };
+        // Every weight is at least one, so w / (w + 1) bounds the Ward
+        // factor from below. Allow for rounding in the distance bound.
+        let min_factor = source.weight / (source.weight + 1.0) * (1.0 - 8.0 * f64::EPSILON);
+        let mut radius_squared = f64::INFINITY;
+        // In-order traversal preserves the first partner at an equal cost.
+        // Start at the source leaf. After each subtree, ascend to the first
+        // ancestor that has an unvisited right sibling.
+        let mut node = self.leaves + index / LEAF_SIZE;
+        loop {
+            if self.bounds[node].distance_squared(source.center) < radius_squared {
+                if node < self.leaves {
+                    node *= 2;
+                    continue;
+                }
+                let start = (node - self.leaves) * LEAF_SIZE;
+                let end = (start + LEAF_SIZE).min(clusters.len());
+                let first = (index + 1).max(start);
+                for (partner, &other) in clusters[..end].iter().enumerate().skip(first) {
+                    if other.population != 0 {
+                        let cost = source.cost(other);
+                        if cost < best.cost {
+                            best = Candidate {
+                                partner,
+                                cost,
+                                populations: [source.population, other.population],
+                            };
+                            radius_squared = cost / min_factor;
+                        }
                     }
                 }
             }
+            while node & 1 == 1 {
+                node /= 2;
+            }
+            if node == 0 {
+                break;
+            }
+            node += 1;
         }
-        i = next;
+        best
     }
-    bins[idx].err = err;
-    bins[idx].nn = nn;
 }
 
-fn sqr(value: f64) -> f64 {
-    value * value
+// Equal costs keep their insertion position on the way up. On the way down
+// the left child wins a tie. This ordering is visible in symmetric palettes.
+fn reduce(clusters: &mut [Cluster], target: usize) {
+    let mut tree = SearchTree::new(clusters);
+    let mut candidates = Vec::with_capacity(clusters.len());
+    let mut heap = Vec::with_capacity(clusters.len());
+    for index in 0..clusters.len() {
+        candidates.push(tree.nearest(clusters, index));
+        heap.push(index);
+        let mut pos = heap.len() - 1;
+        while pos > 0 {
+            let parent = (pos - 1) / 2;
+            if candidates[heap[parent]].cost <= candidates[index].cost {
+                break;
+            }
+            heap.swap(pos, parent);
+            pos = parent;
+        }
+    }
+
+    let mut remaining = clusters.len();
+    while remaining > target {
+        let index = heap[0];
+        let candidate = candidates[index];
+        let other = clusters[candidate.partner];
+        if clusters[index].population == 0 {
+            heap.swap_remove(0);
+        } else if candidate.populations != [clusters[index].population, other.population] {
+            candidates[index] = tree.nearest(clusters, index);
+        } else {
+            clusters[index].absorb(other);
+            clusters[candidate.partner].population = 0;
+            tree.refresh(clusters, index);
+            if index / LEAF_SIZE != candidate.partner / LEAF_SIZE {
+                tree.refresh(clusters, candidate.partner);
+            }
+            remaining -= 1;
+            continue;
+        }
+
+        let mut pos = 0;
+        while 2 * pos + 1 < heap.len() {
+            let mut child = 2 * pos + 1;
+            if child + 1 < heap.len()
+                && candidates[heap[child + 1]].cost < candidates[heap[child]].cost
+            {
+                child += 1;
+            }
+            if candidates[heap[pos]].cost <= candidates[heap[child]].cost {
+                break;
+            }
+            heap.swap(pos, child);
+            pos = child;
+        }
+    }
 }
 
-/// JavaScript `Math.round`, then the clamp of gifenc. The values are not
-/// negative, and for those `f64::round` is `Math.round`.
 fn round_clamp(value: f64) -> u8 {
-    value.round().clamp(0.0, 255.0) as u8
+    value.round() as u8
 }
 
-/// Builds the palette.
 pub(crate) fn build(
     input: &BuildInput<'_>,
     options: &PnnOptions,
-) -> Result<Vec<PaletteColor>, ImageError> {
-    let format = if input.alpha {
-        Format::Rgba4444
-    } else {
-        match options.bins {
-            PnnBins::Rgb444 => Format::Rgb444,
-            _ => Format::Rgb565,
-        }
-    };
-    let has_alpha = format == Format::Rgba4444;
-
-    // `create_bin_list`. The sums of integers are exact in f64.
-    let mut all = vec![Bin::default(); format.bin_count()];
-    for image in input.images {
-        for &pixel in &image.pixels {
-            let pixel = if has_alpha { pixel } else { pixel.opaque() };
-            let bin = &mut all[format.key(pixel)];
-            bin.rc += f64::from(pixel.r);
-            bin.gc += f64::from(pixel.g);
-            bin.bc += f64::from(pixel.b);
-            if has_alpha {
-                bin.ac += f64::from(pixel.a);
-            }
-            bin.cnt += 1.0;
-            bin.samples += 1;
-        }
+) -> Result<Vec<PaletteColor>, crate::error::ImageError> {
+    let mut clusters = histogram(input, options);
+    if clusters.len() > input.colors as usize {
+        reduce(&mut clusters, input.colors as usize);
     }
-
-    // Cluster the non-empty bins at one end of the array, in key order.
-    let mut bins: Vec<Bin> = all
-        .into_iter()
-        .filter(|bin| bin.samples > 0)
-        .map(|mut bin| {
-            let d = 1.0 / bin.cnt;
-            if has_alpha {
-                bin.ac *= d;
-            }
-            bin.rc *= d;
-            bin.gc *= d;
-            bin.bc *= d;
-            bin
-        })
-        .collect();
-    let max_bins = bins.len();
-    if max_bins == 0 {
-        // gifenc fails with a TypeError here.
-        return Ok(Vec::new());
-    }
-    let bin_count_minus_one = format.bin_count() - 1;
-    let max_colors = f64::from(input.colors);
-
-    let mut use_sqrt = options.sqrt;
-    if sqr(max_colors) / (max_bins as f64) < 0.022 {
-        use_sqrt = false;
-    }
-    for i in 0..max_bins - 1 {
-        bins[i].fw = i + 1;
-        bins[i + 1].bk = i;
-        if use_sqrt {
-            bins[i].cnt = bins[i].cnt.sqrt();
-        }
-    }
-    if use_sqrt {
-        let last = &mut bins[max_bins - 1];
-        last.cnt = last.cnt.sqrt();
-    }
-
-    // Initialize the nearest neighbors and build a heap of them.
-    let mut heap = vec![0usize; max_bins + 1];
-    for i in 0..max_bins {
-        find_nn(&mut bins, i);
-        let err = bins[i].err;
-        heap[0] += 1;
-        let mut l = heap[0];
-        while l > 1 {
-            let l2 = l >> 1;
-            let h = heap[l2];
-            if bins[h].err <= err {
-                break;
-            }
-            heap[l] = h;
-            l = l2;
-        }
-        heap[l] = i;
-    }
-
-    // Merge the bins that increase the error the least.
-    let ext_bins = max_bins.saturating_sub(input.colors as usize);
-    let mut i = 0usize;
-    while i < ext_bins {
-        let mut b1;
-        loop {
-            b1 = heap[1];
-            let tb = bins[b1];
-            // Is the stored error up to date?
-            if tb.tm >= tb.mtm && bins[tb.nn].mtm <= tb.tm {
-                break;
-            }
-            if tb.mtm == bin_count_minus_one {
-                // A deleted bin.
-                let last = heap[heap[0]];
-                heap[0] -= 1;
-                heap[1] = last;
-                b1 = last;
-            } else {
-                // A too old error.
-                find_nn(&mut bins, b1);
-                bins[b1].tm = i;
-            }
-            // Push the slot down.
-            let err = bins[b1].err;
-            let mut l = 1;
-            loop {
-                let mut l2 = l + l;
-                if l2 > heap[0] {
-                    break;
-                }
-                if l2 < heap[0] && bins[heap[l2]].err > bins[heap[l2 + 1]].err {
-                    l2 += 1;
-                }
-                let h = heap[l2];
-                if err <= bins[h].err {
-                    break;
-                }
-                heap[l] = h;
-                l = l2;
-            }
-            heap[l] = b1;
-        }
-
-        // Merge.
-        let tb = bins[b1];
-        let nb_index = tb.nn;
-        let nb = bins[nb_index];
-        let n1 = tb.cnt;
-        let n2 = nb.cnt;
-        let d = 1.0 / (n1 + n2);
-        let merged = &mut bins[b1];
-        if has_alpha {
-            merged.ac = d * (n1 * tb.ac + n2 * nb.ac);
-        }
-        merged.rc = d * (n1 * tb.rc + n2 * nb.rc);
-        merged.gc = d * (n1 * tb.gc + n2 * nb.gc);
-        merged.bc = d * (n1 * tb.bc + n2 * nb.bc);
-        merged.cnt += nb.cnt;
-        merged.samples += nb.samples;
-        i += 1;
-        merged.mtm = i;
-
-        // Unchain the deleted bin.
-        bins[nb.bk].fw = nb.fw;
-        bins[nb.fw].bk = nb.bk;
-        bins[nb_index].mtm = bin_count_minus_one;
-        bins[nb_index].samples = 0;
-    }
-
-    // Fill the palette in the order of the chain.
     let mut palette: Vec<PaletteColor> = Vec::new();
-    let mut i = 0;
-    loop {
-        let bin = &bins[i];
-        let mut r = round_clamp(bin.rc);
-        let mut g = round_clamp(bin.gc);
-        let mut b = round_clamp(bin.bc);
-        let mut a = 255;
-        if has_alpha {
-            a = round_clamp(bin.ac);
+    let mut positions = KeyMap::<u32, u32>::default();
+    for cluster in clusters.into_iter().filter(|c| c.population != 0) {
+        let mut color = Color::from_rgba(cluster.center.map(round_clamp));
+        if input.alpha {
             if let Some(threshold) = options.one_bit_alpha {
-                a = if a <= threshold { 0 } else { 255 };
+                color.a = if color.a <= threshold { 0 } else { 255 };
             }
-            if a <= options.clear_alpha_threshold {
-                r = options.clear_alpha_color;
-                g = r;
-                b = r;
-                a = 0;
+            if color.a <= options.clear_alpha_threshold {
+                let gray = options.clear_alpha_color;
+                color = Color::new(gray, gray, gray, 0);
             }
+        } else {
+            color.a = 255;
         }
-        let color = Color::new(r, g, b, a);
-        match palette.iter_mut().find(|p| p.color == color) {
-            Some(existing) => existing.population += bin.samples,
-            None => palette.push(PaletteColor::new(color, bin.samples)),
-        }
-        i = bin.fw;
-        if i == 0 {
-            break;
-        }
+        let position = positions.entry(rgba_key(color)).or_insert_with(|| {
+            palette.push(PaletteColor::new(color, 0));
+            (palette.len() - 1) as u32
+        });
+        palette[*position as usize].population += cluster.population;
     }
     Ok(palette)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
