@@ -134,7 +134,7 @@ impl Input {
     }
 }
 
-#[divan::bench(args = Container::ALL)]
+#[divan::bench(name = "archive/create", args = Container::ALL)]
 fn create(bencher: Bencher, container: Container) {
     let members = MEMBERS.as_slice();
     let input = container.input();
@@ -143,14 +143,14 @@ fn create(bencher: Bencher, container: Container) {
         .bench(|| write_archive(black_box(members), container));
 }
 
-#[divan::bench(args = Container::ALL)]
+#[divan::bench(name = "archive/open_index", args = Container::ALL)]
 fn open_index(bencher: Bencher, container: Container) {
     let input = container.input();
     bencher
         .bench(|| Archive::open(black_box(input.source.clone()), OpenOptions::default()).unwrap());
 }
 
-#[divan::bench(args = Container::ALL)]
+#[divan::bench(name = "archive/read_member", args = Container::ALL)]
 fn read_member(bencher: Bencher, container: Container) {
     let input = container.input();
     bencher
@@ -160,7 +160,7 @@ fn read_member(bencher: Bencher, container: Container) {
         .bench(|| black_box(&input.archive).read(LARGE_ENTRY, false).unwrap());
 }
 
-#[divan::bench(args = Container::ALL)]
+#[divan::bench(name = "archive/verify", args = Container::ALL)]
 fn verify(bencher: Bencher, container: Container) {
     let input = container.input();
     bencher
@@ -213,7 +213,7 @@ fn scan(bytes: &[u8], positioned: bool, read_members: bool) -> (Format, usize, u
     }
 }
 
-#[divan::bench(args = [Container::ZipDeflate, Container::Tar, Container::TarGz])]
+#[divan::bench(name = "archive/scan_index", args = [Container::ZipDeflate, Container::Tar, Container::TarGz])]
 fn scan_index(bencher: Bencher, container: Container) {
     let bytes = &container.input().bytes;
     assert_eq!(
@@ -223,7 +223,7 @@ fn scan_index(bencher: Bencher, container: Container) {
     bencher.bench(|| scan(black_box(bytes), true, false));
 }
 
-#[divan::bench(args = [Container::ZipDeflate, Container::Tar, Container::TarGz])]
+#[divan::bench(name = "archive/scan_stream", args = [Container::ZipDeflate, Container::Tar, Container::TarGz])]
 fn scan_stream(bencher: Bencher, container: Container) {
     let input = container.input();
     assert_eq!(
@@ -267,7 +267,7 @@ fn extract(archive: &Archive, path: &Path) {
     writer.close();
 }
 
-#[divan::bench(args = [Container::ZipDeflate, Container::Tar, Container::TarGz])]
+#[divan::bench(name = "archive/extract_indexed", args = [Container::ZipDeflate, Container::Tar, Container::TarGz])]
 fn extract_indexed(bencher: Bencher, container: Container) {
     let input = container.input();
     let destination = tempfile::tempdir().unwrap();

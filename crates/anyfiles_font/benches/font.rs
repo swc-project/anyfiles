@@ -83,13 +83,13 @@ fn repackage(
     FontInput { bytes, file }
 }
 
-#[divan::bench(args = Input::ALL)]
+#[divan::bench(name = "font/open", args = Input::ALL)]
 fn open(bencher: Bencher, input: Input) {
     let bytes = &input.data().bytes;
     bencher.bench(|| FontFile::from_bytes(black_box(bytes.clone())).unwrap());
 }
 
-#[divan::bench(args = Input::ALL)]
+#[divan::bench(name = "font/info", args = Input::ALL)]
 fn info(bencher: Bencher, input: Input) {
     let file = &input.data().file;
     let options = FontInfoOptions::default();
@@ -99,14 +99,14 @@ fn info(bencher: Bencher, input: Input) {
     bencher.bench(|| black_box(file).info(&options).unwrap());
 }
 
-#[divan::bench(args = Input::COLLECTION)]
+#[divan::bench(name = "font/faces", args = Input::COLLECTION)]
 fn faces(bencher: Bencher, input: Input) {
     let file = &input.data().file;
     assert_eq!(file.faces(Some("en")).unwrap().len(), file.face_count());
     bencher.bench(|| black_box(file).faces(Some("en")).unwrap());
 }
 
-#[divan::bench(args = Input::SINGLE)]
+#[divan::bench(name = "font/coverage", args = Input::SINGLE)]
 fn coverage(bencher: Bencher, input: Input) {
     let file = &input.data().file;
     assert!(
@@ -119,7 +119,7 @@ fn coverage(bencher: Bencher, input: Input) {
     bencher.bench(|| black_box(file).coverage(None, CmapPolicy::Unicode).unwrap());
 }
 
-#[divan::bench(args = [Input::VariableTtf, Input::CffOtf])]
+#[divan::bench(name = "font/glyphs", args = [Input::VariableTtf, Input::CffOtf])]
 fn glyphs(bencher: Bencher, input: Input) {
     let file = &input.data().file;
     let info = file.info(&FontInfoOptions::default()).unwrap();
@@ -136,7 +136,7 @@ fn glyphs(bencher: Bencher, input: Input) {
     });
 }
 
-#[divan::bench(args = [OutputFormat::Woff, OutputFormat::Woff2])]
+#[divan::bench(name = "font/convert_variable", args = [OutputFormat::Woff, OutputFormat::Woff2])]
 fn convert_variable(bencher: Bencher, format: OutputFormat) {
     let file = &Input::VariableTtf.data().file;
     let output = FontFile::from_bytes(file.convert(format, None).unwrap().into()).unwrap();
@@ -156,7 +156,7 @@ fn convert_variable(bencher: Bencher, format: OutputFormat) {
     bencher.bench(|| black_box(file).convert(format, None).unwrap());
 }
 
-#[divan::bench(args = [Input::Woff, Input::Woff2])]
+#[divan::bench(name = "font/unpack_single_face", args = [Input::Woff, Input::Woff2])]
 fn unpack_single_face(bencher: Bencher, input: Input) {
     let file = &input.data().file;
     let bytes = file.convert(OutputFormat::Sfnt, None).unwrap();
@@ -165,7 +165,7 @@ fn unpack_single_face(bencher: Bencher, input: Input) {
     bencher.bench(|| black_box(file).convert(OutputFormat::Sfnt, None).unwrap());
 }
 
-#[divan::bench(args = Input::COLLECTION)]
+#[divan::bench(name = "font/extract_face", args = Input::COLLECTION)]
 fn extract_face(bencher: Bencher, input: Input) {
     let file = &input.data().file;
     let face = FaceSelector::Index(1);
@@ -185,7 +185,7 @@ fn extract_face(bencher: Bencher, input: Input) {
     });
 }
 
-#[divan::bench]
+#[divan::bench(name = "font/convert_collection")]
 fn convert_collection(bencher: Bencher) {
     let file = &Input::Ttc.data().file;
     let output = &Input::Woff2Collection.data().file;
@@ -193,7 +193,7 @@ fn convert_collection(bencher: Bencher) {
     bencher.bench(|| black_box(file).convert(OutputFormat::Woff2, None).unwrap());
 }
 
-#[divan::bench(args = [Input::VariableTtf, Input::CffOtf, Input::Woff2])]
+#[divan::bench(name = "font/subset", args = [Input::VariableTtf, Input::CffOtf, Input::Woff2])]
 fn subset(bencher: Bencher, input: Input) {
     let file = &input.data().file;
     let coverage = file.coverage(None, CmapPolicy::Unicode).unwrap();
@@ -227,7 +227,7 @@ fn subset(bencher: Bencher, input: Input) {
     bencher.bench(|| black_box(file).subset(&options).unwrap());
 }
 
-#[divan::bench]
+#[divan::bench(name = "font/instantiate_weight")]
 fn instantiate_weight(bencher: Bencher) {
     let file = &Input::VariableTtf.data().file;
     let options = SubsetOptions {

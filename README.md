@@ -263,10 +263,17 @@ layer `codspeed-divan-compat`. The benchmarks prepare inputs at startup.
 The font benchmarks repackage sample fonts from a Cargo dependency. The
 benchmarks run without the Git LFS samples.
 
+The name of each benchmark starts with its family and a slash, for example
+`image/decode_bytes` or `pdf/merge_two`, because CodSpeed shows the
+benchmarks of all crates in one list. Set the name with
+`#[divan::bench(name = "image/decode_bytes")]`. The `anyfiles` crate is not
+one family, so its benchmarks start with `misc/`, for example
+`misc/detect`.
+
 ```sh
-cargo bench -p anyfiles_image                        # all benchmarks of one crate
-cargo bench -p anyfiles_image -- --test              # run each benchmark once
-cargo bench -p anyfiles_image --bench image -- hash  # only the hash benchmarks
+cargo bench -p anyfiles_image                              # all benchmarks of one crate
+cargo bench -p anyfiles_image -- --test                    # run each benchmark once
+cargo bench -p anyfiles_image --bench image -- image/hash  # only the hash benchmarks
 ```
 
 The `Benchmark` workflow (`.github/workflows/benchmark.yml`) runs the

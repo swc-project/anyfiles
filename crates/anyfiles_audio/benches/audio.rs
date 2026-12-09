@@ -737,7 +737,7 @@ impl Mp3Variant {
 }
 
 /// Reads the stream properties, the tags, and the picture info.
-#[divan::bench(args = Input::ALL)]
+#[divan::bench(name = "audio/read_info_default", args = Input::ALL)]
 fn read_info_default(bencher: Bencher, input: Input) {
     let data = input.data();
     let options = ReadInfoOptions::default();
@@ -745,7 +745,7 @@ fn read_info_default(bencher: Bencher, input: Input) {
 }
 
 /// Reads the stream properties only.
-#[divan::bench(args = Input::ALL)]
+#[divan::bench(name = "audio/read_info_without_tags", args = Input::ALL)]
 fn read_info_without_tags(bencher: Bencher, input: Input) {
     let data = input.data();
     let mut options = ReadInfoOptions::default();
@@ -754,7 +754,7 @@ fn read_info_without_tags(bencher: Bencher, input: Input) {
 }
 
 /// Reads the stream properties and tags with full picture bytes.
-#[divan::bench(args = PictureInput::ALL)]
+#[divan::bench(name = "audio/read_info_picture_data", args = PictureInput::ALL)]
 fn read_info_picture_data(bencher: Bencher, input: PictureInput) {
     let data = input.data();
     let mut options = ReadInfoOptions::default();
@@ -763,7 +763,7 @@ fn read_info_picture_data(bencher: Bencher, input: PictureInput) {
 }
 
 /// Reads the stream properties and tags while skipping pictures.
-#[divan::bench(args = PictureInput::ALL)]
+#[divan::bench(name = "audio/read_info_picture_none", args = PictureInput::ALL)]
 fn read_info_picture_none(bencher: Bencher, input: PictureInput) {
     let data = input.data();
     let mut options = ReadInfoOptions::default();
@@ -772,7 +772,7 @@ fn read_info_picture_none(bencher: Bencher, input: PictureInput) {
 }
 
 /// Reads MP3 files with Xing VBR headers, APEv2/ID3v1 footers, or UTF-16 ID3v2.3 tags.
-#[divan::bench(args = Mp3Variant::ALL)]
+#[divan::bench(name = "audio/read_info_mp3_variant", args = Mp3Variant::ALL)]
 fn read_info_mp3_variant(bencher: Bencher, variant: Mp3Variant) {
     let data = variant.data();
     let options = ReadInfoOptions::default();
@@ -780,7 +780,7 @@ fn read_info_mp3_variant(bencher: Bencher, variant: Mp3Variant) {
 }
 
 /// Counts every MPEG audio frame to find the exact duration.
-#[divan::bench]
+#[divan::bench(name = "audio/read_info_mp3_exact_duration")]
 fn read_info_mp3_exact_duration(bencher: Bencher) {
     let data = Input::Mp3.data();
     let mut options = ReadInfoOptions::default();
@@ -789,7 +789,7 @@ fn read_info_mp3_exact_duration(bencher: Bencher) {
 }
 
 /// Reads a fragmented M4A file across 200 `moof` fragments.
-#[divan::bench]
+#[divan::bench(name = "audio/read_info_m4a_fragmented")]
 fn read_info_m4a_fragmented(bencher: Bencher) {
     let data = &*M4A_FRAGMENTED;
     let options = ReadInfoOptions::default();
@@ -797,7 +797,7 @@ fn read_info_m4a_fragmented(bencher: Bencher) {
 }
 
 /// Reads a chained Ogg Opus file with 3 logical streams.
-#[divan::bench]
+#[divan::bench(name = "audio/read_info_ogg_chained")]
 fn read_info_ogg_chained(bencher: Bencher) {
     let data = &*OGG_CHAINED;
     let options = ReadInfoOptions::default();
@@ -805,7 +805,7 @@ fn read_info_ogg_chained(bencher: Bencher) {
 }
 
 /// Reads audio info through the random-access `ByteSource` interface.
-#[divan::bench(args = Input::ALL)]
+#[divan::bench(name = "audio/read_info_source_default", args = Input::ALL)]
 fn read_info_source_default(bencher: Bencher, input: Input) {
     let data = input.data();
     let options = ReadInfoOptions::default();
