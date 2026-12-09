@@ -37,27 +37,41 @@ pub enum Request {
     /// Create a reusable snapshot.
     Open {},
     /// List the available faces.
-    Faces { language: Option<String> },
+    Faces {
+        /// The language of the face names, as a BCP 47 tag. The default is `"en"`.
+        language: Option<String>,
+    },
     /// Read one face’s metadata.
     Info(FontInfoOptions),
     /// Read the nominal cmap and variation sequences.
     Coverage {
+        /// The face to read. The default is the first face.
         face: Option<FaceSelector>,
+        /// How to choose the character map.
         #[serde(default)]
         cmap: CmapPolicy,
     },
     /// Read original glyph identities and advances.
     Glyphs {
+        /// The face to read. The default is the first face.
         face: Option<FaceSelector>,
+        /// How to choose the character map.
         #[serde(default)]
         cmap: CmapPolicy,
+        /// The text to look up, in text order. Without text, every glyph is
+        /// returned in glyph ID order.
         text: Option<String>,
+        /// Whether to resolve a variation selector that follows a character
+        /// of `text`. Requires `text`.
         #[serde(default)]
         resolve_variations: bool,
     },
     /// Repackage complete faces.
     Convert {
+        /// The face to extract as a standalone font. The default is the whole
+        /// font, including every face of a collection.
         face: Option<FaceSelector>,
+        /// The container of the output.
         format: OutputFormat,
     },
     /// Build a single-face subset.

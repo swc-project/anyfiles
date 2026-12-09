@@ -23,3 +23,6 @@ sha2 = { workspace = true }
 [[bench]]
 name = "pdf"
 harness = false
+
+[lints]
+workspace = true

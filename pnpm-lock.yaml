@@ -185,6 +185,9 @@ catalogs:
     turbo:
       specifier: ^2.11.13
       version: 2.11.13
+    typescript:
+      specifier: 6.0.3
+      version: 6.0.3
 
 importers:
 
@@ -193,6 +196,9 @@ importers:
       turbo:
         specifier: 'catalog:'
         version: 2.11.13
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
 
   apps/docs:
     devDependencies:

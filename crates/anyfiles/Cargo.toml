@@ -21,3 +21,6 @@ divan = { workspace = true }
 [[bench]]
 name = "detect"
 harness = false
+
+[lints]
+workspace = true

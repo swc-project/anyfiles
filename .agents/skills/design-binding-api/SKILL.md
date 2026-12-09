@@ -1,7 +1,8 @@
 ---
 name: design-binding-api
-description: "Design the public Node.js and Python API of a new anyfiles binding feature, or a large change to one. Validate each draft with one independent subagent for each major npm or PyPI package that the feature replaces, fix the gaps that the subagents report, and repeat until every in-scope use case of every package is supported. Use when a task must decide the public API of a binding."
+description: "Design the public Node.js and Python API of a new anyfiles binding feature, or a large change to one. Validate each draft with one independent subagent for each major npm or PyPI package that the feature replaces, fix the gaps that the subagents report, and repeat until every in-scope use case of every package is supported. Use only when a human explicitly invokes $design-binding-api or /design-binding-api."
 argument-hint: "[feature, family, or package names]"
+disable-model-invocation: true
 ---
 
 # Design Binding API
@@ -20,6 +21,9 @@ subagent finds a gap:
 2. Validate the draft with one subagent for each package.
 3. Read the reports and fix the design.
 
+Start only when a human invokes this skill directly. Do not start it from
+another skill, an agent, or an automation.
+
 This skill produces a design. Do not change the code of the repository while
 you design. If the task also includes the implementation, start it only after
 the human approves the final design.
@@ -28,7 +32,8 @@ the human approves the final design.
 
 Find the feature, the family, and the ecosystems from the request. By
 default, design for both Node.js and Python, because the two bindings of a
-family expose the same API (see `bindings/AGENTS.md`).
+family expose the same API. `pnpm policy` checks that both bindings export
+the same functions.
 
 Write a scope statement of one short paragraph. Say what the feature does,
 which inputs and outputs it has, and what it does not do. The scope statement
@@ -44,8 +49,9 @@ too narrow hides real gaps.
 
 Read these files. Do not rely on memory.
 
-- `AGENTS.md`, `bindings/AGENTS.md`, `bindings/node/AGENTS.md`, and
-  `bindings/python/AGENTS.md`: the rules of the bindings.
+- `AGENTS.md` and `.github/scripts/policy.mjs`: the repository rules. The
+  policy checks the Node.js and Python names, the `Sync` suffix, the
+  exports, and the API docs of each binding.
 - `apps/docs/docs/api/<family>.md`: the documented public API of the family.
 - `bindings/node/<family>/index.d.ts`, and
   `bindings/python/<family>/python/anyfiles_<family>/__init__.py` and
@@ -202,7 +208,8 @@ Write the report in the language of the human's request. Include:
    exception to a convention.
 5. The number of rounds, and the paths of the drafts and reports.
 
-Then ask the human to approve the design. After approval, implement it as
-`bindings/AGENTS.md` describes, and update `apps/docs/docs/api/<family>.md`.
+Then ask the human to approve the design. After approval, implement it in
+the Rust crate and in both bindings, update `apps/docs/docs/api/<family>.md`,
+and run `pnpm policy`.
 The before-and-after code in the reports is a good start for a migration guide
 in `apps/docs/docs/guide/node/` and `apps/docs/docs/guide/python/`.

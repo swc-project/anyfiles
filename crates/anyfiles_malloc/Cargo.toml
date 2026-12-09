@@ -28,3 +28,6 @@ mimalloc = { workspace = true }
 # model.
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = { workspace = true, features = ["local_dynamic_tls"] }
+
+[lints]
+workspace = true
