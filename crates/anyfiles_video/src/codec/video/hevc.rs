@@ -756,8 +756,9 @@ fn apply_pic_struct(video: &mut crate::info::VideoDetails, pic_struct: u8) {
 /// Reads the SPS ID of an `active_parameter_sets` payload.
 fn active_sps(payload: &[u8]) -> Option<u32> {
     let mut r = BitReader::new(payload);
-    r.skip(6)?; // active_video_parameter_set_id, self_contained_cvs_flag
-    r.skip(1)?; // no_parameter_set_update_flag
+    // active_video_parameter_set_id (4 bits), self_contained_cvs_flag,
+    // no_parameter_set_update_flag.
+    r.skip(6)?;
     if r.ue()? > 15 {
         return None;
     }
@@ -1179,6 +1180,16 @@ mod tests {
         assert_eq!(probe.state.video.timecode.as_deref(), Some("01:56:34;12"));
         assert!(probe.state.video.dolby_vision_rpu);
         assert_eq!(video(&probe).hdr_formats, [HdrFormat::DolbyVision]);
+    }
+
+    #[test]
+    fn reads_active_parameter_sets() {
+        // active_video_parameter_set_id 0, self_contained_cvs_flag 0,
+        // no_parameter_set_update_flag 0, num_sps_ids_minus1 0,
+        // active_seq_parameter_set_id 1, and the stop bit: 0x02 0xA0.
+        assert_eq!(active_sps(&pack("0000 0 0 1 010 10000")), Some(1));
+        // num_sps_ids_minus1 16.
+        assert_eq!(active_sps(&pack("0000 0 0 000010001 1")), None);
     }
 
     #[test]
