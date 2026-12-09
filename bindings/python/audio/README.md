@@ -46,8 +46,9 @@ with ThreadPoolExecutor() as pool:
 
 Mean time to read the info of one audio file. The values come from one x86_64
 Linux computer (Intel Core i7-13700F, 24 threads) with Python 3.12, tinytag
-2.3.2, and mutagen 1.48.1. The inputs were 22 sample files from 1 KB to
-600 KB. The [migration guide from tinytag](https://anyfiles.swc.rs/guide/python/migrate-from-tinytag#performance)
+2.3.2, and mutagen 1.48.1. These measurements used 22 music-metadata test
+samples from 1 KB to 600 KB. Current benchmark runs use generated tones and
+cover art. The [migration guide from tinytag](https://anyfiles.swc.rs/guide/python/migrate-from-tinytag#performance)
 gives the full conditions.
 
 | Task                              | tinytag  | mutagen  | anyfiles-audio |

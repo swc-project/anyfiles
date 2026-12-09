@@ -7,19 +7,21 @@ bindings/python/audio/README.md.
 
 from __future__ import annotations
 
+import json
 import statistics
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import mutagen
 from tinytag import TinyTag
 
 import anyfiles_audio
-from measure import INPUTS, input_path, report, versions
+from measure import input_path, report, versions
 
-input_path("audio")
-FILES = sorted(str(p) for p in (INPUTS / "audio").iterdir())
+CORPUS = Path(__file__).resolve().parents[1] / "audio-tones-v1.json"
+FILES = [str(input_path("audio-tones-v1", name)) for name in json.loads(CORPUS.read_text())]
 REPEAT = 50
 RUNS = 5
 THREADS = 4
@@ -64,7 +66,7 @@ def main() -> None:
     for fn in CASES.values():
         for path in FILES:
             assert fn(path) is not None, path
-    print(f"{len(FILES)} files")
+    print(f"audio-tones-v1, {len(FILES)} files")
     report("One thread", measure_all(None), "µs")
     with ThreadPoolExecutor(THREADS) as pool:
         report(f"{THREADS} threads", measure_all(pool), "µs")

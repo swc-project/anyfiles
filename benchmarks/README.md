@@ -36,14 +36,15 @@ README" is `bindings/python/audio/README.md`.
 
 ## Run the benchmarks
 
-You need Node.js 22 or later, pnpm, uv, and a Rust toolchain. Run the
-commands from the repository root.
+You need Node.js 22 or later, pnpm, uv, and a Rust toolchain. To prepare
+the audio inputs, install the `ffmpeg` command with the libmp3lame, libopus,
+and libvorbis encoders. To prepare only the other inputs, pass `--skip-audio`
+to `prepare_inputs.py`. Run the commands from the repository root.
 
-1. Make the input files. The script downloads a photo, audio samples,
-   fonts, and npm tarballs. It generates the PDFs locally. It makes the
-   other images with Pillow and the other archives with the gzip, tarfile,
-   and zipfile modules of Python. It checks the SHA-256 of each download.
-   The files go to `benchmarks/inputs`, which Git ignores.
+1. Make the input files. The script downloads a photo, fonts, and npm
+   tarballs and checks the SHA-256 of each download. It generates the audio
+   and PDF files locally, creates images with Pillow, and creates archives
+   with Python. The files go to `benchmarks/inputs`, which Git ignores.
 
    ```sh
    uv run --project benchmarks/python python benchmarks/python/prepare_inputs.py
@@ -110,8 +111,8 @@ run one script at a time.
   `bench_colorgram_extcolors.py`.
 - `measureAsync` in `node/measure.mjs` uses the same method for functions
   that return a promise. It waits for each call before the next call.
-- The audio scripts read each of the 22 files 50 times in each run and give
-  the mean time for each file. The result is the median of 5 runs.
+- The audio scripts read each of the 10 generated files 50 times per run
+  and give the mean time for each file. The result is the median of 5 runs.
 - "One thread" is the time with `RAYON_NUM_THREADS=1`. The thread pool reads
   this variable only when it starts, so the script runs itself again in a
   new process for these cases.
@@ -130,7 +131,7 @@ run one script at a time.
 | `photo-*.jpg`, `photo-1920x1080.png`         | [San Juan Valley](https://commons.wikimedia.org/wiki/File:San_Juan_Valley.jpg) by Wilfredo Rodríguez (CC0), scaled and cropped | jpeg-js, imagehash, colorthief, node-vibrant, image-q, gifenc, colorgram.py, extcolors, Pillow quantize, imagequant |
 | `astronaut-1920x1080*.png`                   | The astronaut photo of `skimage.data` (public domain), enlarged, and a copy at JPEG quality 30 | ssim.js, scikit-image           |
 | `screenshot-a.png`, `screenshot-b.png`       | A synthetic screenshot with text and boxes, and a changed copy      | pngjs and pixelmatch, pixelmatch-py |
-| `audio/*`                                    | 22 test samples of [music-metadata](https://github.com/Borewit/music-metadata) 13.0.5 (MIT) | music-metadata, tinytag         |
+| `audio-tones-v1/*`                           | A generated 440 Hz tone in 10 files. Three contain a generated PNG cover. | music-metadata, tinytag, mutagen |
 | `pdf/synthetic-book.pdf`, `pdf/synthetic-paper.pdf` | Generated text and grayscale images (Apache-2.0). The book has 501 pages and 123 outline items. The paper has 14 pages. | pdf-lib, pdf-merger-js, pypdf, PyMuPDF |
 | `font/Inter.ttf`, `font/NotoSansKR.ttf`      | The variable fonts Inter 4 and Noto Sans KR of [google/fonts](https://github.com/google/fonts) (OFL-1.1) | subset-font, fontTools |
 | `archive/lodash.*`, `archive/typescript.*`   | The npm tarballs of lodash 4.17.21 (MIT, 1054 files, 1.4 MB) and typescript 5.9.3 (Apache-2.0, 132 files, 24 MB), the same files without gzip, as ZIP files that zipfile wrote, and extracted | adm-zip, archiver, node-tar, zipfile, tarfile |
@@ -156,6 +157,20 @@ For a historical comparison, use local copies only if the terms or separate
 permission cover your use. The [earlier benchmark scripts](https://github.com/swc-project/anyfiles/tree/12e32c9347b7e40de0765fd76964b5d6fa12472e/benchmarks)
 read `progit.pdf` and `tracemonkey.pdf` from `benchmarks/inputs/pdf/`.
 Keep those copies out of commits and packages.
+
+### Audio inputs and published results
+
+Both audio scripts read the files listed in [audio-tones-v1.json](./audio-tones-v1.json).
+The preparation script encodes one second of a synthesized tone with FFmpeg.
+It uses fixed text tags and makes the cover from seeded random pixels. When
+you compare runs, use the same prepared files. Encoder versions can change
+the output bytes.
+
+The published audio tables and charts used 22 files from the music-metadata
+13.0.5 test suite. The upstream MIT license covers the software and its
+documentation. We could not verify permission to reuse all the recordings
+and embedded pictures. The current scripts use only the generated files,
+even if the old `inputs/audio` directory is present. [Upstream license](https://github.com/Borewit/music-metadata/blob/54ad863513c843fe829c44ca684955ba70af50a9/LICENSE.txt)
 
 ## Dependencies
 

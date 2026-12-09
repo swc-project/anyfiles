@@ -328,9 +328,9 @@ music-metadata 13.0.5. The inputs were 22 of the sample files of
 [Differences](#differences), from 1 KB to 600 KB, in the page cache. Each
 value is the median of five runs of the mean time for each file.
 "Sequential" waits for each call before the next call. "Concurrent" starts
-the calls for all 22 files at the same time. The script is
-[`benchmarks/node/music-metadata.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/music-metadata.mjs)
-in the repository.
+the calls for all 22 files at the same time. See the
+[benchmark script for the 22 samples](https://github.com/swc-project/anyfiles/blob/12e32c9347b7e40de0765fd76964b5d6fa12472e/benchmarks/node/music-metadata.mjs).
+Current runs use generated tones and cover art.
 
 <BenchmarkBars
   title="Mean time to read the info of one audio file"
