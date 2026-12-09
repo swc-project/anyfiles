@@ -1,6 +1,6 @@
 {
   "name": "@swc/anyfiles-video",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "description": "High-performance video processing for Node.js",
   "license": "Apache-2.0",
   "repository": {
