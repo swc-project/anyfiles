@@ -5,17 +5,22 @@ Run it once before the benchmarks of Node.js and Python:
     uv run --project benchmarks/python python benchmarks/python/prepare_inputs.py
 
 The files go to benchmarks/inputs, which Git ignores. The script checks the
-SHA-256 of each download. It makes the other files with Pillow, which uses
-libjpeg-turbo and zlib, so the inputs do not come from the encoders of
+SHA-256 of each download. It makes the other images with Pillow, which uses
+libjpeg-turbo and zlib, and the other archives with the gzip, tarfile, and
+zipfile modules of Python, so the inputs do not come from the encoders of
 anyfiles.
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
+import shutil
+import tarfile
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -68,6 +73,34 @@ PDF_FILES = {
     "tracemonkey.pdf": (
         "https://raw.githubusercontent.com/mozilla/pdf.js/b2e1cb14d05866fd5a59d0b06bac549b76d82e50/test/pdfs/tracemonkey.pdf",
         "3662ff519e485810520552bf301d8c3b2b917fd2f83303f4965d7abed367e113",
+    ),
+}
+
+# The fonts, from google/fonts (SIL Open Font License 1.1). Inter 4 is a
+# Latin, Greek, and Cyrillic variable font with the axes opsz and wght. Noto
+# Sans KR is a Korean variable font with the axis wght.
+FONT_FILES = {
+    "Inter.ttf": (
+        "https://raw.githubusercontent.com/google/fonts/dbfdcd6cf817c18d0ea706577a40d9c490f2d821/ofl/inter/Inter%5Bopsz,wght%5D.ttf",
+        "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031",
+    ),
+    "NotoSansKR.ttf": (
+        "https://raw.githubusercontent.com/google/fonts/b38c5c93af322c45f633e17ac440ec1e6c94d489/ofl/notosanskr/NotoSansKR%5Bwght%5D.ttf",
+        "194018e6b2b293a7964f037b25c0249ce1418bc9ab3c971060a03aa57861e252",
+    ),
+}
+
+# The npm tarballs of the archive guides (MIT and Apache-2.0 licenses).
+# lodash has 1054 small files (1.4 MB). typescript has 132 files (24 MB),
+# and the largest of them is 9 MB.
+ARCHIVE_PACKAGES = {
+    "lodash": (
+        "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz",
+        "6a087ac9e5702a0c9d60fbcd48696012646ec8df1491dea472b150e79fcaf804",
+    ),
+    "typescript": (
+        "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
+        "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3",
     ),
 }
 
@@ -183,12 +216,45 @@ def pdfs() -> None:
         download(url, INPUTS / "pdf" / name, sha256)
 
 
+def fonts() -> None:
+    for name, (url, sha256) in FONT_FILES.items():
+        download(url, INPUTS / "font" / name, sha256)
+
+
+def archives() -> None:
+    """Make the inputs of the archive guides from each npm tarball:
+
+    - `<name>.tgz`: the tarball, as npm wrote it.
+    - `<name>.tar`: the tarball without gzip.
+    - `<name>.zip`: the same files as a ZIP archive with DEFLATE, level 6,
+      written by the zipfile module of Python.
+    - `<name>/`: the files of the tarball, extracted by the tarfile module
+      of Python.
+    """
+    for name, (url, sha256) in ARCHIVE_PACKAGES.items():
+        tgz = INPUTS / "archive" / f"{name}.tgz"
+        download(url, tgz, sha256)
+        tar = tgz.with_suffix(".tar")
+        tar.write_bytes(gzip.decompress(tgz.read_bytes()))
+        tree = INPUTS / "archive" / name
+        shutil.rmtree(tree, ignore_errors=True)
+        with tarfile.open(tar) as archive:
+            archive.extractall(tree, filter="data")
+        zip_path = tgz.with_suffix(".zip")
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            for path in sorted(tree.rglob("*")):
+                archive.write(path, path.relative_to(tree).as_posix())
+        print(f"wrote archive/{name}.tar, archive/{name}.zip, and archive/{name}/")
+
+
 def main() -> None:
     photos()
     ssim_pair()
     screenshots()
     audio()
     pdfs()
+    fonts()
+    archives()
 
 
 if __name__ == "__main__":

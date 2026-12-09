@@ -1,0 +1,689 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
+# Migrate from adm-zip
+
+[adm-zip](https://github.com/cthackers/adm-zip) reads, extracts, creates,
+and changes ZIP files in JavaScript. It reads the whole ZIP file into a
+`Buffer`, and most of its functions are synchronous. The functions of
+[`@swc/anyfiles-archive`](../../api/archive) do the same tasks in native
+code. `openArchive` reads members, `extractArchive` extracts an archive, and
+`createArchive` and `createArchiveFile` write an archive:
+
+- `openArchive` reads only the central directory of the ZIP file. Then it
+  reads only the members that you ask for. In the
+  [measurement below](#performance), a read of `package.json` from the ZIP
+  file of the TypeScript package (4.5 MB) took less than one twentieth of
+  the time of adm-zip.
+- A member can be read as a stream, with bounded memory. adm-zip keeps the
+  archive and each member that it reads in memory.
+- Extraction rejects unsafe member names and symbolic links. adm-zip
+  changes an unsafe name, for example `../evil.txt`, to a name in the
+  destination, and writes the file. It writes a symbolic link as a file
+  that contains the link target.
+- Extraction restores the permission bits of the archive by default.
+  Without `keepOriginalPermission`, adm-zip gives each file the mode `0666`,
+  so all users can write to the file.
+- The asynchronous functions do not block the event loop. adm-zip reads the
+  archive with `readFileSync`, also before its asynchronous functions.
+- The same functions read and write tar and tar.gz archives.
+
+adm-zip is faster for some tasks. It extracts many small files faster, and
+it changes one member of an archive much faster, because it copies the
+compressed data of the other members. See [Performance](#performance).
+
+See the [archive API reference](../../api/archive) for the full API. To
+migrate from archiver or node-tar, read
+[Migrate from archiver](./migrate-from-archiver) or
+[Migrate from node-tar](./migrate-from-tar). To migrate from zipfile or tarfile
+in Python, read
+[Migrate from zipfile and tarfile](../python/migrate-from-zipfile-and-tarfile).
+
+## Before you migrate
+
+`@swc/anyfiles-archive` does not do all of the tasks of adm-zip. Keep
+adm-zip for these tasks:
+
+- **Encrypted ZIP files.** adm-zip decrypts members that use ZipCrypto
+  (traditional PKWARE encryption) with a password. `@swc/anyfiles-archive`
+  lists the members of an encrypted ZIP file, but it cannot read them. See
+  [Encrypted files](#encrypted-files). Neither package can encrypt, and
+  neither package decrypts AES.
+- **Changes to an archive.** adm-zip changes the members in memory and
+  writes the archive again. It copies the compressed data of the members
+  that did not change. `@swc/anyfiles-archive` has no update. You write a
+  new archive from the members of the old one, and it compresses each
+  member again. In the measurement, a change of one member of the
+  TypeScript archive took 294 ms, and adm-zip took 2 ms. See
+  [Change an archive](#change-an-archive).
+- **Extraction of many small files, when the time is important.** The
+  extraction of `@swc/anyfiles-archive` writes each file to a temporary
+  file, checks it, and then renames it. In the measurement, this took
+  about four times as long as `extractAllTo` for the 1054 small files of
+  the lodash package.
+- **A custom file system.** The `fs` option of adm-zip replaces the `fs`
+  module, for example with `original-fs` in Electron or with an in-memory
+  file system. `@swc/anyfiles-archive` uses the file system of the
+  operating system directly. It can read an archive from a buffer and write
+  an archive to a buffer.
+
+Both packages read only stored and DEFLATE members. Other compression
+methods, for example bzip2, LZMA, and Zstandard, fail in both packages.
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-archive
+```
+
+The archive functions are in `@swc/anyfiles-archive` 0.1.0 or later.
+`@swc/anyfiles-archive` requires Node.js 18 or later.
+
+## Open an archive
+
+adm-zip reads the archive when you create the object.
+`@swc/anyfiles-archive` gives a reader. Close the reader when you no
+longer need it.
+
+With adm-zip:
+
+```js
+import AdmZip from 'adm-zip'
+
+const zip = new AdmZip('release.zip') // or new AdmZip(buffer)
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { openArchive } from '@swc/anyfiles-archive'
+
+const archive = await openArchive('release.zip') // or openArchive(buffer)
+try {
+  // Use the archive.
+} finally {
+  await archive.close()
+}
+```
+
+`openArchiveSync` is the synchronous form. A reader from `openArchiveSync`
+or from `openArchive` with a path or a buffer has both forms of each
+function, for example `entries` and `entriesSync`. `openArchive` also
+accepts a file URL, a `FileHandle`, a stream, and an object that reads
+byte ranges, for example from object storage.
+
+## List the members
+
+With adm-zip:
+
+```js
+for (const entry of zip.getEntries()) {
+  console.log(entry.entryName, entry.header.size, entry.isDirectory)
+}
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+for (const entry of await archive.entries()) {
+  console.log(entry.name, Number(entry.size), entry.kind === 'directory')
+}
+```
+
+`size` and `compressedSize` are of type `bigint`. The entries are in the
+order of the central directory, as in adm-zip. `archive.entryCount` is the
+number of members. `zip.getEntryCount()` of adm-zip can be larger, because
+it also counts the folders that adm-zip adds for directories that have no
+member.
+
+| `ZipEntry` of adm-zip          | `ArchiveEntry` of `@swc/anyfiles-archive`                |
+| ------------------------------ | -------------------------------------------------------- |
+| `entryName`                    | `name`                                                   |
+| `name`                         | `path.posix.basename(entry.name)`                        |
+| `isDirectory`                  | `kind === 'directory'`                                   |
+| `header.size`                  | `size`, a `bigint`                                       |
+| `header.compressedSize`        | `compressedSize`, a `bigint`                             |
+| `header.crc`                   | `crc32`                                                  |
+| `header.method`, 0 or 8        | `compression`, `'store'` or `'deflate'`                  |
+| `header.time`                  | `mtime`. See [Differences](#differences)                 |
+| `header.fileAttr`              | `mode`, or `null` when the archive has no Unix mode      |
+| `header.attr & 0xff`           | `dosAttributes`                                          |
+| `comment`                      | `comment`                                                |
+| `getData()`                    | `await archive.read(entry.index)`                        |
+| No equivalent                  | `kind`, also `'symlink'`, and `linkTarget`               |
+| No equivalent                  | `index`, the position in the archive                     |
+
+## Read a member
+
+With adm-zip:
+
+```js
+const data = zip.readFile('package.json') // a Buffer, or null
+const text = zip.readAsText('package.json')
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+const data = await archive.read('package.json') // a Buffer
+const text = data.toString('utf8')
+```
+
+`read` checks the CRC-32 of the member. A name selects the last member with
+that name. A number selects the member at that index. adm-zip returns
+`null` from `readFile`, and `''` from `readAsText`, for a member that does
+not exist. `read` fails with `ENTRY_NOT_FOUND`. It fails with
+`WRONG_ENTRY_KIND` for a directory, where adm-zip returns an empty buffer.
+To get `null` for a missing member:
+
+```js
+async function readOrNull(archive, name) {
+  try {
+    return await archive.read(name)
+  } catch (error) {
+    if (error.code === 'ENTRY_NOT_FOUND') return null
+    throw error
+  }
+}
+```
+
+For a large member, use a stream. `stream` returns a web `ReadableStream`
+and accepts a byte range with `start` and `end`:
+
+```js
+import { createWriteStream } from 'node:fs'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+
+const stream = await archive.stream('data/large.bin')
+await pipeline(Readable.fromWeb(stream), createWriteStream('large.bin'))
+```
+
+## Extract all members
+
+With adm-zip:
+
+```js
+const zip = new AdmZip('release.zip')
+zip.extractAllTo('out', /* overwrite */ true)
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { extractArchive } from '@swc/anyfiles-archive'
+
+await extractArchive('release.zip', 'out', { ifExists: 'replace' })
+```
+
+`extractArchiveSync` is the synchronous form. `extractAllToAsync` of
+adm-zip maps to `extractArchive`.
+
+| adm-zip                                 | Options of `extractArchive`                                                 |
+| --------------------------------------- | --------------------------------------------------------------------------- |
+| `overwrite` is `false`, the default     | `ifExists: 'skip'`. The default, `'error'`, fails for an existing file      |
+| `overwrite` is `true`                   | `ifExists: 'replace'`                                                       |
+| No equivalent                           | `ifExists: 'keep-newer'`                                                    |
+| `keepOriginalPermission` is `true`      | `permissions: 'archive'`, the default                                       |
+| `keepOriginalPermission` is `false`     | `permissions: 'default'`. adm-zip uses `0666` for each file, with no umask |
+| A password, the fourth argument         | No equivalent. See [Encrypted files](#encrypted-files)                      |
+| No equivalent                           | `stripComponents`, `mapEntry`, `links`, `preserveMtime`, `transform`        |
+
+When `overwrite` is `false`, `extractAllTo` keeps an existing file and
+gives no error. The default of `extractArchive` is to fail with `EEXIST`.
+
+## Extract one member or a directory
+
+`extractEntryTo` maps to the `extract` function of a reader with
+`entries`, or to `mapEntry`, which can skip or rename each member.
+
+With adm-zip:
+
+```js
+const zip = new AdmZip('release.zip')
+zip.extractEntryTo('docs/guide.md', 'out') // out/docs/guide.md
+zip.extractEntryTo('docs/guide.md', 'flat', /* maintainEntryPath */ false) // flat/guide.md
+zip.extractEntryTo('docs/', 'docs-out') // docs-out/docs/ and all of its files
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { extractArchive, openArchive } from '@swc/anyfiles-archive'
+
+const archive = await openArchive('release.zip')
+try {
+  await archive.extract('out', { entries: ['docs/guide.md'] })
+} finally {
+  await archive.close()
+}
+
+await extractArchive('release.zip', 'flat', {
+  mapEntry: (entry) => (entry.name === 'docs/guide.md' ? { name: 'guide.md' } : false),
+})
+
+await extractArchive('release.zip', 'docs-out', {
+  mapEntry: (entry) => (entry.name.startsWith('docs/') ? {} : false),
+})
+```
+
+`entries` selects members by name or index. A directory name selects only
+the directory, not its files. Use `mapEntry` to select the files of a
+directory. The `outFileName` argument of `extractEntryTo` maps to the
+`name` that `mapEntry` returns.
+
+## Check an archive
+
+`test` of adm-zip returns `false` when a member cannot be read. `verify`
+reads all members and fails with the error of the first bad member. The
+error has the index of the member in `index` and its name in `entryName`.
+
+With adm-zip:
+
+```js
+const ok = new AdmZip('release.zip').test()
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+let ok = true
+try {
+  await archive.verify()
+} catch (error) {
+  console.log(error.code, error.entryName) // for example INTEGRITY
+  ok = false
+}
+```
+
+## Create an archive
+
+adm-zip adds the entries to an object, and writes the archive with
+`writeZip` or `toBuffer`. `@swc/anyfiles-archive` takes a list of entries
+in one call. Each entry has a `name` and one source: `data`, `path`,
+`from` (a member of an open archive), `produce`, or `kind` for a directory
+or a link.
+
+With adm-zip:
+
+```js
+import AdmZip from 'adm-zip'
+
+const zip = new AdmZip()
+zip.addFile('version.txt', Buffer.from('1.0'))
+zip.addFile('notes.txt', Buffer.from('hello'), 'a comment', 0o600)
+zip.addLocalFile('README.md')
+zip.addLocalFile('docs/guide.md', 'docs')
+zip.addLocalFolder('dist', 'dist')
+zip.addZipComment('release 1.0')
+zip.writeZip('release.zip')
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { createArchiveFile } from '@swc/anyfiles-archive'
+
+const now = new Date()
+await createArchiveFile(
+  'release.zip',
+  [
+    { name: 'version.txt', data: Buffer.from('1.0'), mtime: now },
+    { name: 'notes.txt', data: Buffer.from('hello'), comment: 'a comment', mode: 0o600, mtime: now },
+    { name: 'README.md', path: 'README.md' },
+    { name: 'docs/guide.md', path: 'docs/guide.md' },
+    { name: 'dist', path: 'dist' },
+  ],
+  { format: 'zip', comment: 'release 1.0' },
+)
+```
+
+- A `data` entry without `mtime` gets the time 1980-01-01 00:00 UTC, the
+  first time that a ZIP file can store. adm-zip uses the current time.
+- `data` must be a `Uint8Array`, for example a `Buffer`. adm-zip also
+  accepts a string. Use `Buffer.from(text)`.
+- A `path` entry gets the mode and the modification time of the file, as
+  in adm-zip.
+- A `path` entry of a directory adds the directory and all of its files.
+  With the name `'dist'`, the archive has the member `dist/` and then
+  `dist/...`. With the name `'.'`, the archive has only the contents, as
+  `addLocalFolder('dist')` gives.
+- The `filter` of a directory entry is a function of the member name and
+  its kind, for example `(name, kind) => !name.endsWith('.map')`. It also
+  runs for each directory, and `false` skips the directory and all of its
+  files. The filter of `addLocalFolder` can be a `RegExp`, and it runs only
+  for each file name.
+
+| adm-zip                                  | `@swc/anyfiles-archive`                                         |
+| ---------------------------------------- | --------------------------------------------------------------- |
+| `zip.writeZip(path)`                     | `await createArchiveFile(path, entries, { format: 'zip' })`     |
+| `await zip.writeZipPromise(path)`        | The same                                                        |
+| `writeZipPromise(path, { overwrite: false })` | `createArchiveFile` with `exclusive: true`. Fails with `EEXIST` |
+| `zip.toBuffer()`                         | `createArchiveSync(entries, { format: 'zip' })`                 |
+| `await zip.toBufferPromise()`            | `await createArchive(entries, { format: 'zip' })`               |
+| No equivalent                            | `createArchiveStream`, a web `ReadableStream` of the archive    |
+
+`createArchiveFile` writes to a temporary file next to the destination,
+and renames it when the archive is complete. When the call fails, an
+existing file at the destination does not change. The new file has the
+mode `0600`, so only its owner can read it. `writeZip` gives the file the
+mode `0666`. Use `chmod` from `node:fs/promises` to change the mode.
+
+## Change an archive
+
+adm-zip changes the entries in memory, and `writeZip()` with no argument
+writes the archive again to the file that it read.
+`@swc/anyfiles-archive` writes a new archive. An entry with `from` and
+`key` copies a member of an open reader, with its name, mode, modification
+time, and comment. The copy is compressed again.
+
+With adm-zip:
+
+```js
+import AdmZip from 'adm-zip'
+
+const zip = new AdmZip('release.zip')
+zip.deleteFile('old.txt')
+zip.updateFile('version.txt', Buffer.from('2.0'))
+zip.addFile('new.txt', Buffer.from('new'))
+zip.addZipEntryComment('new.txt', 'added in 2.0')
+zip.writeZip()
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { readFile } from 'node:fs/promises'
+import { createArchiveFile, openArchive } from '@swc/anyfiles-archive'
+
+// Read the old archive into memory, as adm-zip does, so that the new
+// archive can replace the file.
+const source = await openArchive(await readFile('release.zip'))
+try {
+  const now = new Date()
+  const entries = []
+  for (const entry of await source.entries()) {
+    if (entry.name === 'old.txt') continue
+    if (entry.name === 'version.txt') {
+      entries.push({ name: entry.name, data: Buffer.from('2.0'), mtime: now })
+    } else {
+      entries.push({ from: source, key: entry.index })
+    }
+  }
+  entries.push({ name: 'new.txt', data: Buffer.from('new'), mtime: now, comment: 'added in 2.0' })
+  await createArchiveFile('release.zip', entries, { format: 'zip', comment: source.comment })
+} finally {
+  await source.close()
+}
+```
+
+- `deleteFile` of a directory also deletes its files. Skip the members
+  whose names start with the directory name, for example
+  `entry.name.startsWith('old/')`.
+- adm-zip sorts all members by name when it writes the archive. The new
+  archive has the members in the order of the list.
+- To keep the archive comment, give `comment: source.comment`. To change it,
+  as `addZipComment` does, give the new comment.
+
+## Comments
+
+`@swc/anyfiles-archive` reads and writes the archive comment and the
+comment of each member.
+
+| adm-zip                                | `@swc/anyfiles-archive`                                 |
+| -------------------------------------- | ------------------------------------------------------- |
+| `zip.getZipComment()`                  | `archive.comment`                                       |
+| `zip.getZipEntryComment(name)`         | `entry.comment` of the entry in `archive.entries()`     |
+| `zip.addZipComment(text)`              | The `comment` option of `createArchiveFile`             |
+| `zip.addZipEntryComment(name, text)`   | The `comment` of the entry in the list                  |
+| `addFile(name, data, comment)`         | `{ name, data, comment }`                               |
+
+`rawComment` of the reader and of each entry gives the bytes of the
+comment.
+
+## Encrypted files
+
+adm-zip decrypts a ZipCrypto member with a password:
+
+```js
+const zip = new AdmZip('secret.zip')
+const data = zip.readFile('s.txt', 'password')
+zip.extractAllTo('out', false, false, 'password')
+```
+
+`@swc/anyfiles-archive` cannot decrypt. `entries` lists the members of an
+encrypted archive, but `read`, `stream`, `verify`, and extraction fail for
+an encrypted member. The error code is `UNSUPPORTED_FEATURE`, except for
+the asynchronous `extractArchive`, which fails with `CLOSED`. Keep adm-zip for these
+files, or decrypt them with another tool first.
+
+## API mapping
+
+| adm-zip                                         | `@swc/anyfiles-archive`                                                    |
+| ----------------------------------------------- | -------------------------------------------------------------------------- |
+| `new AdmZip(path)`, `new AdmZip(buffer)`        | `await openArchive(path)`, `await openArchive(buffer)`, `openArchiveSync` |
+| `new AdmZip()`                                  | A list of entries for `createArchive` or `createArchiveFile`               |
+| `zip.getEntries()`                              | `await archive.entries()`                                                  |
+| `zip.getEntry(name)`                            | `(await archive.entries()).findLast((e) => e.name === name)`               |
+| `zip.getEntryCount()`                           | `archive.entryCount`                                                       |
+| `zip.forEach(callback)`                         | `for (const entry of await archive.entries())`                             |
+| `zip.readFile(entry)`, `entry.getData()`        | `await archive.read(name)` or `await archive.read(entry.index)`            |
+| `zip.readFileAsync(entry, callback)`            | `await archive.read(name)`                                                 |
+| `zip.readAsText(entry)`                         | `(await archive.read(name)).toString('utf8')`                              |
+| No equivalent                                   | `await archive.stream(name, { start, end })`                               |
+| `zip.extractAllTo(dir, overwrite)`              | `await extractArchive(path, dir, { ifExists })`, `extractArchiveSync`      |
+| `zip.extractAllToAsync(dir, overwrite)`         | `await extractArchive(path, dir, { ifExists })`                            |
+| `zip.extractEntryTo(entry, dir)`                | `await archive.extract(dir, { entries: [name] })`                          |
+| `zip.test()`                                    | `await archive.verify()`, which throws                                     |
+| `zip.addFile(name, data, comment, mode)`        | An entry `{ name, data, comment, mode, mtime }`                            |
+| `zip.addLocalFile(path, zipPath, zipName)`      | An entry `{ name, path }`                                                  |
+| `zip.addLocalFolder(path, zipPath, filter)`     | An entry `{ name, path, filter }`                                          |
+| `zip.addLocalFolderPromise(path, { zipPath })`  | The same entry with `createArchive` or `createArchiveFile`                 |
+| `zip.deleteFile(entry)`, `zip.updateFile(entry, data)` | A new archive. See [Change an archive](#change-an-archive)          |
+| `zip.writeZip(path)`, `zip.writeZipPromise(path)` | `await createArchiveFile(path, entries, { format: 'zip' })`              |
+| `zip.toBuffer()`, `zip.toBufferPromise()`       | `createArchiveSync(entries, options)`, `await createArchive(entries, options)` |
+| Comments                                        | See [Comments](#comments)                                                  |
+| A password                                      | No equivalent. See [Encrypted files](#encrypted-files)                     |
+| The `fs` option                                 | No equivalent                                                              |
+| The `noSort` option                             | No option. The order of the list is the order of the archive              |
+| The `decoder` option                            | `zipEncoding` of `openArchive` and of `createArchive`                     |
+
+## Differences
+
+- **Unsafe names.** adm-zip changes a member name so that the file is in
+  the destination. It writes `../evil.txt` as `evil.txt`, and
+  `/tmp/abs.txt` as `tmp/abs.txt`. `@swc/anyfiles-archive` stops with
+  `UNSAFE_PATH` for a name with a `..` component, an absolute path, or
+  another unsafe spelling. The files that it extracted before the error
+  stay in the destination.
+- **Symbolic links.** adm-zip writes a symbolic link member as a regular
+  file that contains the link target. `@swc/anyfiles-archive` fails with
+  `UNSAFE_PATH` by default. Set `links: 'skip'` to skip the links, or
+  `links: 'safe'` to create the links whose targets are in the
+  destination.
+- **Links in the destination.** Both packages refuse to write through a
+  symbolic link that is already in the destination.
+- **Duplicate names.** adm-zip fails with `Duplicate entry name` for an
+  archive that has two members with the same name. `@swc/anyfiles-archive`
+  lists both members. A name selects the last one, and an index selects
+  each one. Extraction with the default `ifExists: 'error'` fails with
+  `EEXIST` at the second member. With `ifExists: 'replace'`, the last
+  member stays.
+- **Permissions.** Without `keepOriginalPermission`, adm-zip sets the mode
+  of each file to `0666`, and ignores the umask. With
+  `keepOriginalPermission`, it sets the permission bits of the archive.
+  `@swc/anyfiles-archive` sets the permission bits of the archive by
+  default. Both packages remove the setuid, setgid, and sticky bits.
+  `permissions: 'default'` uses the default mode of the process, with the
+  umask. `permissions: 'executable'` also uses the default mode, and makes
+  a file executable when the archive marks it as executable.
+- **Publication.** `@swc/anyfiles-archive` writes each file to a
+  temporary name and renames it after the CRC-32 check. adm-zip writes the
+  file directly.
+- **Modification times.** A ZIP file
+  stores a local time with no time zone, and can also store a UTC time in
+  an extra field. adm-zip reads only the local time, in the time zone of
+  the process. `@swc/anyfiles-archive` reads the UTC time when the member
+  has it. Otherwise, it reads the local time as UTC. For a ZIP file from a
+  tool that writes only the local time, for example adm-zip or the zipfile
+  module of Python, set `dosTimezone: 'local'` in the options of
+  `openArchive` or `extractArchive` to get the same times as adm-zip.
+  `@swc/anyfiles-archive` writes the UTC time in both fields. adm-zip
+  reads that UTC time as a local time.
+- **Member names.** adm-zip reads each name as UTF-8. `@swc/anyfiles-archive`
+  reads a name as UTF-8 when the member has the UTF-8 flag, and as code
+  page 437 when it does not. Set `zipEncoding`, for example to `'utf-8'` or
+  `'cp949'`, for an archive with names in another encoding.
+- **Names that you add.** adm-zip changes `../x.txt` to `x.txt`, `/abs.txt`
+  to `abs.txt`, and `a\b.txt` to `a/b.txt`. `createArchive` fails with
+  `UNSAFE_PATH` for these names, and also for a name with `:`.
+- **Symbolic links that you add.** `addLocalFolder` stores the contents of
+  a link that points into the folder, and skips a link that points out of
+  the folder. A `path` entry of `@swc/anyfiles-archive` stores each link as
+  a link member. With `followLinks: true`, it stores the contents of each
+  link, also of a link that points out of the folder.
+- **Order of members.** adm-zip sorts all members by name, without case,
+  when it writes. `@swc/anyfiles-archive` writes the members in the order
+  of the list. A `path` entry of a directory adds the files of each
+  directory sorted by name.
+- **Size of the output.** `@swc/anyfiles-archive` writes a UTC time field
+  and a data descriptor for each member. For the 1054 files of the lodash
+  package, the output was 613 KB, and the output of adm-zip was 576 KB.
+  Both use DEFLATE level 6. `zipDataDescriptors: 'never'` makes the output
+  596 KB. `level` sets the compression level from 0 to 9, and
+  `compression: 'store'` on an entry stores it without compression.
+- **Errors.** The errors of adm-zip are `Error` objects with a message that
+  starts with `ADM-ZIP:`. The errors of `@swc/anyfiles-archive` have a
+  `code`, for example `ENTRY_NOT_FOUND`, `INTEGRITY`, `UNSAFE_PATH`,
+  `UNSUPPORTED_FEATURE`, or an errno name such as `EEXIST`.
+- **Limits.** `limits` sets the maximum number of members, and the maximum
+  number of bytes of the input, of one member, and of all members. The
+  defaults are 1,000,000 members, 8 GiB for the input and for one member,
+  and 32 GiB for all members. For uploads, set lower limits. adm-zip
+  limits each member to the size in its header.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22, a build of the commit `fcee25c` of anyfiles,
+before the release of 0.1.0, and adm-zip 0.6.1. The inputs were the npm
+packages of lodash 4.17.21 (1054 files, 1.4 MB) and TypeScript 5.9.3 (132
+files, 24 MB), as ZIP files with DEFLATE level 6 (594 KB and 4.5 MB) and as
+directory trees. Each case started from a path, and the files were in the
+page cache. Each extraction wrote to a new directory on the same SSD. Each
+value is the median of five runs of the median time of the operation. The
+script is
+[`benchmarks/node/adm-zip.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/adm-zip.mjs)
+in the repository.
+
+<BenchmarkBars
+  title="Time to read members"
+  legend={{ highlight: '@swc/anyfiles-archive', other: 'adm-zip 0.6.1' }}
+  groups={[
+    {
+      label: 'List the members of lodash.zip',
+      bars: [
+        { label: 'getEntries', value: 4.9 },
+        { label: 'openArchiveSync, entriesSync', value: 1.2, highlight: true },
+      ],
+    },
+    {
+      label: 'Read package.json of typescript.zip',
+      bars: [
+        { label: 'readFile', value: 0.991, digits: 3 },
+        { label: 'openArchiveSync, readSync', value: 0.035, highlight: true, digits: 3 },
+      ],
+    },
+    {
+      label: 'Read all members of lodash.zip',
+      bars: [
+        { label: 'getData', value: 14.2 },
+        { label: 'openArchiveSync, readSync', value: 8.3, highlight: true },
+      ],
+    },
+    {
+      label: 'Read all members of typescript.zip',
+      bars: [
+        { label: 'getData', value: 69.8 },
+        { label: 'openArchiveSync, readSync', value: 79.3, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+<BenchmarkBars
+  title="Time to write files and archives"
+  legend={{ highlight: '@swc/anyfiles-archive', other: 'adm-zip 0.6.1' }}
+  groups={[
+    {
+      label: 'Extract lodash.zip (1054 files)',
+      bars: [
+        { label: 'extractAllTo', value: 49.3 },
+        { label: 'extractAllToAsync', value: 112.1 },
+        { label: 'extractArchiveSync', value: 181.3, highlight: true },
+        { label: 'extractArchive', value: 226.5, highlight: true },
+      ],
+    },
+    {
+      label: 'Extract typescript.zip (132 files)',
+      bars: [
+        { label: 'extractAllTo', value: 85.0 },
+        { label: 'extractAllToAsync', value: 110.3 },
+        { label: 'extractArchiveSync', value: 57.4, highlight: true },
+        { label: 'extractArchive', value: 64.6, highlight: true },
+      ],
+    },
+    {
+      label: 'Create a ZIP file in memory from the lodash tree',
+      bars: [
+        { label: 'addLocalFolder, toBuffer', value: 50.9 },
+        { label: 'addLocalFolder, toBufferPromise', value: 65.3 },
+        { label: 'createArchiveSync', value: 66.4, highlight: true },
+        { label: 'createArchive', value: 146.2, highlight: true },
+      ],
+    },
+    {
+      label: 'Create a ZIP file in memory from the TypeScript tree',
+      bars: [
+        { label: 'addLocalFolder, toBuffer', value: 327.8 },
+        { label: 'addLocalFolder, toBufferPromise', value: 334.7 },
+        { label: 'createArchiveSync', value: 218.2, highlight: true },
+        { label: 'createArchive', value: 237.9, highlight: true },
+      ],
+    },
+    {
+      label: 'Replace package.json of typescript.zip and write the archive again',
+      bars: [
+        { label: 'updateFile, toBuffer', value: 1.9 },
+        { label: 'openArchiveSync, createArchiveSync with from', value: 294.4, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+- adm-zip reads the whole ZIP file before it lists the members or reads
+  one member. `openArchiveSync` reads only the central directory and the
+  member that you ask for, so the difference is largest for one member of a
+  large archive.
+- To read all members, both packages inflate the same data. For lodash,
+  `@swc/anyfiles-archive` was faster. For the large files of TypeScript,
+  adm-zip was faster in this run, and `readSync` was faster in other runs.
+- The extraction of `@swc/anyfiles-archive` writes each file to a new
+  temporary directory, sets its mode and time, checks the path, and renames
+  it. For many small files, this costs more than the decompression, and
+  the lodash archive took about four times as long as with `extractAllTo`.
+  For the larger files of TypeScript, `@swc/anyfiles-archive` was faster.
+  The extraction times changed between runs of the script, by up to a
+  factor of two.
+- The asynchronous `createArchive` has a cost for each file. For the 1054
+  small files of the lodash tree, it took more than twice the time of
+  `createArchiveSync`, and more than adm-zip. For the large files of the
+  TypeScript tree, both forms were faster than adm-zip.
+- To change one member, adm-zip copies the compressed data of the other
+  members. `@swc/anyfiles-archive` decompresses and compresses each member
+  again. This took 294 ms for typescript.zip, and adm-zip took 2 ms. For
+  lodash.zip, the times were 192 ms and 7 ms.
+- The synchronous functions of both packages block the event loop. The
+  asynchronous functions of `@swc/anyfiles-archive` do not block it.
+  `extractAllToAsync` and `toBufferPromise` of adm-zip use asynchronous
+  zlib calls, but `new AdmZip(path)` and `addLocalFolder` read the files
+  synchronously.
