@@ -1,0 +1,12 @@
+{
+  "aac.m4a": { "codec": "aac", "cover": true },
+  "alac.m4a": { "codec": "alac" },
+  "alaw.wav": { "codec": "pcm_alaw" },
+  "flac-in-ogg.ogg": { "codec": "flac" },
+  "flac.flac": { "codec": "flac", "cover": true },
+  "mp3.mp3": { "codec": "libmp3lame", "cover": true },
+  "opus.opus": { "codec": "libopus" },
+  "pcm.aiff": { "codec": "pcm_s16be" },
+  "pcm.wav": { "codec": "pcm_s16le" },
+  "vorbis.ogg": { "codec": "libvorbis" }
+}

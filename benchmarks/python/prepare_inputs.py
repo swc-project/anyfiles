@@ -5,20 +5,22 @@ Run it once before the benchmarks of Node.js and Python:
     uv run --project benchmarks/python python benchmarks/python/prepare_inputs.py
 
 The files go to benchmarks/inputs, which Git ignores. The script checks the
-SHA-256 of each download. It makes the other images with Pillow, which uses
-libjpeg-turbo and zlib, and the other archives with the gzip, tarfile, and
-zipfile modules of Python, so the inputs do not come from the encoders of
-anyfiles.
+SHA-256 of each download. FFmpeg encodes the generated audio. Pillow makes
+the other images with libjpeg-turbo and zlib. The gzip, tarfile, and zipfile
+modules of Python make the other archives.
 """
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import hashlib
 import io
+import json
 import shutil
+import subprocess
 import tarfile
-import urllib.parse
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -33,34 +35,6 @@ INPUTS = Path(__file__).resolve().parent.parent / "inputs"
 # https://commons.wikimedia.org/wiki/File:San_Juan_Valley.jpg
 PHOTO_URL = "https://upload.wikimedia.org/wikipedia/commons/5/5a/San_Juan_Valley.jpg"
 PHOTO_SHA256 = "9f0f4043dc944bdb2a32dd6bc86894516ecbe1339b9d21c4568c2f91b199c9fe"
-
-# The test samples of music-metadata 13.0.5 (MIT license).
-MUSIC_METADATA_COMMIT = "54ad863513c843fe829c44ca684955ba70af50a9"
-AUDIO_SAMPLES = {
-    "aiff/MusicBrainz - Beth Hart - Sinner's Prayer [id3v2.4].aiff": "3b65476a0b84ba0f8531fe51a113be18f980fd369df1141fc9e919541eb946ed",
-    "flac/MusicBrainz - Beth Hart - Sinner's Prayer.flac": "a839f454fa2e5e1914c55fa395c6fdcc89b56e550bf384cf5df354b686a25a7b",
-    "flac/a kind of magic.flac": "c3de33d6fec27307b36005f9b99d9cd06f10c7b023579b2abfcd5d5b6d1034b2",
-    "flac/flac.flac": "aa58fa46621dd549d9e84ec9ea82c2d8e04c0bc5bbd7a90188113ae8a2f2678a",
-    "mp3/MusicBrainz - Beth Hart - Sinner's Prayer [id3v2.3].V2.mp3": "2d0e51e76daf7db331735821fa3216b334b92975edd77f6fc20fc3268f402185",
-    "mp3/MusicBrainz - Beth Hart - Sinner's Prayer [id3v2.4].V2.mp3": "1a98c7b71afca542ae61c01e481064599fdb5b81b05502fa7cf7a55fae69cbc7",
-    "mp3/id3v1_Blood_Sugar.mp3": "08c7a1c29ddf21cf2393078a677f50b0c232253cc9c26e2631352a06f25c178f",
-    "mp3/id3v2.2.mp3": "7670d3d0d9fae5e786bf168c509a8c1f435921647deb73c0b9e8a6d08c2e84d8",
-    "mp3/id3v2.4-with-multiple-album-artists-null-separated.mp3": "4d38eaa995bc006415113030a49b480be1f26f3e5b2512751dc292e23773934a",
-    "mp3/issue-331.apev2.mp3": "77865fb4d2f042fa907448fc2292a1a933bbc503dd805f0d5918987e1d3b80aa",
-    "mp3/silence-2s-16000 [no-tags].CBR-128.mp3": "621062cc8b22f4d79dd356ed8d53c2a2f6e50ccc6bb14d93cfae580d5c1ec85d",
-    "mp4/MusicBrainz - Beth Hart - Sinner's Prayer.m4a": "f505a42dae7b8268695a9216879ba864d8ba189bd9be5965f5cd84638414d541",
-    "mp4/alac.m4a": "4cd6089f392925a207d427a084e4872f54e3e1ba3048749aa940162ee5a98d0b",
-    "mp4/id4.m4a": "8656be61bcddfea9531dc53d34cb1cb616ec04b5dfa389d1bc2e8d78d5aefa39",
-    "mp4/mdta-tags.m4b": "a7d4baeaa0b797faeaef2d1e4b5a01c3508b6e7c619ef8d95664b1f0879c9d43",
-    "ogg/MusicBrainz - Beth Hart - Sinner's Prayer.ogg": "b5b19dbee2a59aed1001c7f10d995f0f5b84efa8e0579e9a2b6f3ac80c2d881b",
-    "ogg/audio.flac.ogg": "e6b16dd77ef83c4f458b07e42c9bdd4e5e716882a86c896b001836602b05f4b1",
-    "ogg/audio.opus.ogg": "f6ed5a41fb0c9dd5ee599ff37bad926601690024b4ec0e34d12d786345d2940b",
-    "ogg/audio.vorbis.ogg": "1f139563181af81b38077ca457169b112ce8ecc9e00b1e0215e01b0d72210e72",
-    "ogg/generated-opus.opus": "42fba55ce2aca7462763a631214c126efe6f03865e981c517bfce771adc0ab36",
-    "wav/MusicBrainz - Beth Hart - Sinner's Prayer [id3v2.3].wav": "a0531554a7c21d109a773811424baf7dadf03cd285db7c05733e65d282fadc93",
-    "wav/alaw.wav": "4402957bb92b8c2b01014665f22d144fa9c8924967d2542588452333b5a9cbef",
-}
-
 
 # The PDF files. "Pro Git" (2nd edition) by Scott Chacon and Ben Straub
 # (CC BY-NC-SA 3.0), 501 pages, from the release 2.1.450 of progit2. The
@@ -205,10 +179,36 @@ def screenshots() -> None:
 
 
 def audio() -> None:
-    base = f"https://raw.githubusercontent.com/Borewit/music-metadata/{MUSIC_METADATA_COMMIT}/test/samples/"
-    for path, sha256 in AUDIO_SAMPLES.items():
-        name = path.split("/", 1)[1]
-        download(base + urllib.parse.quote(path), INPUTS / "audio" / name, sha256)
+    """Encode a one-second tone in each format and attach a generated PNG where specified."""
+    if not shutil.which("ffmpeg"):
+        raise SystemExit("Audio input preparation requires ffmpeg. See benchmarks/README.md.")
+
+    cases = json.loads((Path(__file__).resolve().parents[1] / "audio-tones-v1.json").read_text())
+    dest = INPUTS / "audio-tones-v1"
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest) as work:
+        cover = Path(work) / "cover.png"
+        pixels = np.random.default_rng(7).integers(0, 256, (192, 192, 3), dtype=np.uint8)
+        Image.fromarray(pixels).save(cover)
+        for name, case in cases.items():
+            command = [
+                "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+                "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+            ]
+            if case.get("cover"):
+                command += [
+                    "-i", str(cover), "-map", "0:a", "-map", "1:v",
+                    "-c:v", "copy", "-disposition:v", "attached_pic",
+                    "-metadata:s:v", "comment=Cover (front)",
+                ]
+            output = Path(work) / name
+            command += [
+                "-c:a", case["codec"], "-bitexact",
+                "-metadata", "title=Benchmark tone", "-metadata", "artist=anyfiles",
+                str(output),
+            ]
+            subprocess.run(command, check=True)
+            output.replace(dest / name)
 
 
 def pdfs() -> None:
@@ -248,10 +248,14 @@ def archives() -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--skip-audio", action="store_true", help="Prepare the other inputs without FFmpeg.")
+    args = parser.parse_args()
     photos()
     ssim_pair()
     screenshots()
-    audio()
+    if not args.skip_audio:
+        audio()
     pdfs()
     fonts()
     archives()
