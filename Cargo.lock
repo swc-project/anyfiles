@@ -345,6 +345,7 @@ name = "anyfiles_video"
 version = "0.2.4"
 dependencies = [
  "anyfiles",
+ "flate2",
 ]
 
 [[package]]

@@ -20,6 +20,7 @@ mod error;
 mod info;
 mod input;
 mod lang;
+mod matroska;
 mod mp4;
 mod source;
 mod tags;
@@ -73,7 +74,11 @@ pub const fn format_support(format: VideoFormat) -> FormatSupport {
 const fn readable(format: VideoFormat) -> bool {
     matches!(
         format,
-        VideoFormat::Mp4 | VideoFormat::Mov | VideoFormat::ThreeGp
+        VideoFormat::Mp4
+            | VideoFormat::Mov
+            | VideoFormat::ThreeGp
+            | VideoFormat::Webm
+            | VideoFormat::Matroska
     )
 }
 
@@ -148,6 +153,7 @@ fn demux(
         VideoFormat::Mp4 | VideoFormat::Mov | VideoFormat::ThreeGp => {
             mp4::demux(input, format, options)
         }
+        VideoFormat::Webm | VideoFormat::Matroska => matroska::demux(input, format, options),
         _ => Err(VideoError::UnsupportedFormat {
             format: Some(format),
             detected: None,

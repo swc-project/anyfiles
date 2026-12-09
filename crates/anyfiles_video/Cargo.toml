@@ -10,6 +10,7 @@ version = "0.2.4"
 
 [dependencies]
 anyfiles = { workspace = true }
+flate2 = { workspace = true }
 
 [lints]
 workspace = true

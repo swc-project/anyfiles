@@ -174,8 +174,11 @@ impl Probe {
         {
             return;
         }
-        time.repeat_pict =
-            codec::parse_packet(&state.stream, &mut state.codec, data).map(|p| p.repeat_pict);
+        let parsed = codec::parse_packet(&state.stream, &mut state.codec, data);
+        // The Matroska demuxer of FFmpeg sets no `need_parsing` for HEVC.
+        let unparsed = matches!(self.format, VideoFormat::Matroska | VideoFormat::Webm)
+            && state.stream.codec.as_deref() == Some("hevc");
+        time.repeat_pict = parsed.filter(|_| !unparsed).map(|p| p.repeat_pict);
         time.size = u32::try_from(data.len()).unwrap_or(u32::MAX);
         match timing::push_packet(
             self.format,
