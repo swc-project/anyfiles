@@ -14,10 +14,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The prebuilt cargo-mono of the `changes` job, and its SHA-256 checksum from
-  # the SHA256SUMS file of the release.
-  CARGO_MONO_VERSION: 0.6.9
-  CARGO_MONO_SHA256: 4e2ce89c83aa04a9bd3ca038c9790df03f69ca4ad52171d176c666ac2f20be96
 
 defaults:
   run:
@@ -47,15 +43,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26.14.0
-      - name: Install cargo-mono
-        run: |
-          archive="$RUNNER_TEMP/cargo-mono.tar.gz"
-          curl -fsSL -o "$archive" \
-            "https://github.com/delinoio/oss/releases/download/cargo-mono%40v${CARGO_MONO_VERSION}/cargo-mono-linux-amd64.tar.gz"
-          echo "$CARGO_MONO_SHA256  $archive" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/cargo-mono"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/cargo-mono"
-          echo "$RUNNER_TEMP/cargo-mono" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/install-cargo-mono
       # cargo-mono runs `cargo metadata`, which works with the stable
       # toolchain of the runner. This skips the install of the nightly
       # toolchain in rust-toolchain.toml.
