@@ -188,6 +188,13 @@ impl Walk {
                         self.first_mdat = Some(h.offset);
                     }
                     if stop == Stop::AtMdat && self.movie.is_some() {
+                        // Go on after the box later: the reads of the
+                        // samples in it can move a forward-only input
+                        // past its header.
+                        match h.end() {
+                            Some(end) if end > h.offset => self.offset = end,
+                            _ => self.ended = true,
+                        }
                         return Ok(());
                     }
                 }

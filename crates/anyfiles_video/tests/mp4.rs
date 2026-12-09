@@ -437,6 +437,88 @@ fn reads_the_first_fragment_of_a_source() {
 }
 
 #[test]
+fn a_forward_stream_scans_after_the_first_samples_of_many_tracks() {
+    // 20 fragmented video tracks whose first samples of 8 KiB fill more
+    // blocks than the forward-only input keeps. The walk over the boxes
+    // must go on after the first `mdat` box without reading its header
+    // again.
+    const TRACKS: u32 = 20;
+    const SAMPLE: u32 = 8 << 10;
+    fn fragment(sequence: u32) -> Vec<u8> {
+        let traf_len = |id: u32, data_offset: u32| {
+            let tfhd = boxed(b"tfhd", &[&[0, 2, 0, 0][..], &id.to_be_bytes()].concat());
+            let trun = boxed(
+                b"trun",
+                &[
+                    &[0, 0, 2, 1, 0, 0, 0, 1][..],
+                    &data_offset.to_be_bytes(),
+                    &SAMPLE.to_be_bytes(),
+                ]
+                .concat(),
+            );
+            boxed(b"traf", &[tfhd, trun].concat())
+        };
+        let mfhd = boxed(b"mfhd", &[&[0; 4][..], &sequence.to_be_bytes()].concat());
+        let moof_len = boxed(
+            b"moof",
+            &[
+                mfhd.clone(),
+                (1..=TRACKS).flat_map(|id| traf_len(id, 0)).collect(),
+            ]
+            .concat(),
+        )
+        .len() as u32;
+        let trafs: Vec<u8> = (1..=TRACKS)
+            .flat_map(|id| traf_len(id, moof_len + 8 + (id - 1) * SAMPLE))
+            .collect();
+        let moof = boxed(b"moof", &[mfhd, trafs].concat());
+        let mdat = boxed(b"mdat", &vec![sequence as u8; (TRACKS * SAMPLE) as usize]);
+        [moof, mdat].concat()
+    }
+    let empty = [
+        boxed(b"stts", &[0; 8]),
+        boxed(b"stsc", &[0; 8]),
+        boxed(b"stsz", &[0; 12]),
+        boxed(b"stco", &[0; 8]),
+    ]
+    .concat();
+    let traks: Vec<u8> = (1..=TRACKS).flat_map(|id| video_trak(id, &empty)).collect();
+    let trexs: Vec<u8> = (1..=TRACKS)
+        .flat_map(|id| {
+            boxed(
+                b"trex",
+                &[
+                    &[0; 4][..],
+                    &id.to_be_bytes(),
+                    &[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+                ]
+                .concat(),
+            )
+        })
+        .collect();
+    let data = [
+        boxed(b"ftyp", b"isom\0\0\0\0isom"),
+        boxed(b"moov", &[traks, boxed(b"mvex", &trexs)].concat()),
+        fragment(1),
+        fragment(2),
+    ]
+    .concat();
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        ..ReadVideoInfoOptions::default()
+    };
+    let file = read_video_info(&data, &options).unwrap().unwrap();
+    assert!(mp4(&file).all_fragments_read);
+    assert_eq!(file.streams.len(), TRACKS as usize);
+    assert_eq!(file.streams[0].frame_count, Some(2));
+    let mut source = ForwardSource::new(data.as_slice()).with_block_size(4096);
+    let forward = read_video_info_source(&mut source, &options)
+        .unwrap()
+        .unwrap();
+    assert_eq!(forward, file);
+}
+
+#[test]
 fn reads_the_first_fragment_with_a_covering_segment_index() {
     // As FFmpeg: the sidx boxes cover the file, so only the first fragment
     // is read, also from a file.
