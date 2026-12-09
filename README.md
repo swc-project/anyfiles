@@ -265,9 +265,8 @@ benchmarks run without the Git LFS samples.
 
 The name of each benchmark starts with its family, for example
 `image_decode_bytes` or `pdf_merge_two`, because CodSpeed shows the
-benchmarks of all crates in one list. The benchmarks of the `anyfiles` crate
-start with the family that they detect, or with `any_` when they detect all
-families, for example `any_detect`.
+benchmarks of all crates in one list. The `anyfiles` crate is not one
+family, so its benchmarks start with `misc_`, for example `misc_detect`.
 
 ```sh
 cargo bench -p anyfiles_image                              # all benchmarks of one crate

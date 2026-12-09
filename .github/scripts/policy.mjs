@@ -246,10 +246,10 @@ export function checkBenchmarks(root) {
     const benches = list(root, `crates/${crate}/benches`, (e) => e.isFile() && e.name.endsWith('.rs'))
     if (benches.length === 0) continue
     // CodSpeed shows the benchmarks of all crates in one list, so the name of
-    // a benchmark starts with its family. The benchmarks of the anyfiles crate
-    // use `any_` for all families together.
+    // a benchmark starts with its family. The anyfiles crate is not one
+    // family, so its benchmarks start with `misc_`.
     const family = /^anyfiles_([a-z]+)$/.exec(crate)?.[1]
-    const prefixes = crate === 'anyfiles' ? ['any', ...families] : families.includes(family) ? [family] : []
+    const prefixes = crate === 'anyfiles' ? ['misc'] : families.includes(family) ? [family] : []
     const manifestPath = `crates/${crate}/Cargo.toml`
     const manifest = read(root, manifestPath)
     const devDeps = manifestDependencies(manifest).filter((d) => d.table === '[dev-dependencies]').map((d) => d.name)

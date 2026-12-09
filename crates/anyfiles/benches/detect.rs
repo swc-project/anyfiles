@@ -223,55 +223,55 @@ fn find_samples(names: &[&str]) -> impl Iterator<Item = &'static Sample> {
 
 /// Detects the format with every family.
 #[divan::bench(args = samples())]
-fn any_detect(sample: &Sample) -> Option<Format> {
+fn misc_detect(sample: &Sample) -> Option<Format> {
     anyfiles::detect(black_box(&sample.data))
 }
 
 /// Returns the number of leading bytes that `detect` needs.
 #[divan::bench(args = samples())]
-fn any_detect_prefix_len(sample: &Sample) -> usize {
+fn misc_detect_prefix_len(sample: &Sample) -> usize {
     anyfiles::detect_prefix_len(black_box(&sample.data))
 }
 
 /// Detects the format with the image family only.
 #[divan::bench(args = samples())]
-fn image_detect(sample: &Sample) -> Option<Format> {
+fn misc_detect_image(sample: &Sample) -> Option<Format> {
     Family::Image.detect(black_box(&sample.data))
 }
 
 /// Detects the format with the audio family only.
 #[divan::bench(args = find_samples(&["mp3", "mp3_frame_sync", "opus", "wav", "unknown"]))]
-fn audio_detect(sample: &Sample) -> Option<Format> {
+fn misc_detect_audio(sample: &Sample) -> Option<Format> {
     Family::Audio.detect(black_box(&sample.data))
 }
 
 /// Detects the format with the video family only.
 #[divan::bench(args = find_samples(&["mp4", "webm", "mpeg_ts", "unknown"]))]
-fn video_detect(sample: &Sample) -> Option<Format> {
+fn misc_detect_video(sample: &Sample) -> Option<Format> {
     Family::Video.detect(black_box(&sample.data))
 }
 
 /// Detects the format with the font family only.
 #[divan::bench(args = find_samples(&["ttf", "woff2", "eot", "unknown"]))]
-fn font_detect(sample: &Sample) -> Option<Format> {
+fn misc_detect_font(sample: &Sample) -> Option<Format> {
     Family::Font.detect(black_box(&sample.data))
 }
 
 /// Detects the format with the archive family only.
 #[divan::bench(args = find_samples(&["gzip", "zip", "tar", "docx", "unknown"]))]
-fn archive_detect(sample: &Sample) -> Option<Format> {
+fn misc_detect_archive(sample: &Sample) -> Option<Format> {
     Family::Archive.detect(black_box(&sample.data))
 }
 
 /// Detects the format with the office family only.
 #[divan::bench(args = find_samples(&["docx", "xlsx", "xlsx_long_prefix", "odt", "unknown"]))]
-fn office_detect(sample: &Sample) -> Option<Format> {
+fn misc_detect_office(sample: &Sample) -> Option<Format> {
     Family::Office.detect(black_box(&sample.data))
 }
 
 /// Reads the PDF version header, including offset scanning.
 #[divan::bench(args = find_samples(&["pdf", "pdf_offset", "unknown"]))]
-fn pdf_detect_version(sample: &Sample) -> Option<anyfiles::PdfVersion> {
+fn misc_detect_pdf_version(sample: &Sample) -> Option<anyfiles::PdfVersion> {
     anyfiles::pdf::detect_version(black_box(&sample.data))
 }
 
@@ -279,7 +279,7 @@ fn pdf_detect_version(sample: &Sample) -> Option<anyfiles::PdfVersion> {
 #[divan::bench(args = find_samples(&[
     "png", "mp3", "mp4", "woff2", "pdf", "zip", "docx", "xlsx_long_prefix", "unknown",
 ]))]
-fn any_detect_source(bencher: divan::Bencher, sample: &Sample) {
+fn misc_detect_source(bencher: divan::Bencher, sample: &Sample) {
     let data = sample.data.as_slice();
     assert_eq!(
         anyfiles::detect_source(&mut &*data).unwrap(),
