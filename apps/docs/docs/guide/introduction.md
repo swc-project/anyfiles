@@ -75,6 +75,15 @@ See the migration guides:
 - Python: [Migrate from tinytag](./python/migrate-from-tinytag) and
   [Migrate from mutagen](./python/migrate-from-mutagen).
 
+The video family also reads the container metadata and the stream metadata
+of MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, and MPEG-PS files
+without decoding the media data: the duration, the codecs, the dimensions,
+the rotation, the frame rates, the color and HDR metadata, the audio
+channels, the languages, the tags, and the chapters. The values follow
+ffprobe. It replaces the metadata reads of fluent-ffmpeg, @remotion/media-parser,
+mp4box, and mediainfo.js in Node.js, and of ffmpeg-python, PyAV, and
+pymediainfo in Python. See [`readVideoInfo`](../api/video#readvideoinfo).
+
 The PDF family also merges, splits, selects, removes, reorders, duplicates,
 and rotates the pages of PDF files, and reads the page count, the page
 boxes, and the page rotations. It keeps the outlines, links, page labels,

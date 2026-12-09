@@ -149,4 +149,4 @@ function wrap(fn, isAsync, prepare, optionsIndex = -1, schema = null, required =
   }
 }
 
-module.exports = { BOOLEAN, NUMBER, STRING, STRINGS, normalizeError, normalizeOptions, wrap }
+module.exports = { BOOLEAN, NUMBER, STRING, STRINGS, normalizeError, normalizeOptions, withStack, wrap }

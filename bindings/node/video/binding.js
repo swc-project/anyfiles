@@ -835,9 +835,19 @@ function __napiStampBindingTarget(exportsObject, target) {
 // linked import resolves to `undefined`.
 module.exports.__napiBindingTarget = __napiStampBindingTarget(nativeBinding, __napiLoadedBindingTarget)
 module.exports = nativeBinding
+module.exports.Interrupt = nativeBinding.Interrupt
+module.exports.ReadRequest = nativeBinding.ReadRequest
+module.exports.DEFAULT_MAX_HEADER_BYTES = nativeBinding.DEFAULT_MAX_HEADER_BYTES
+module.exports.DEFAULT_PROBE_SIZE = nativeBinding.DEFAULT_PROBE_SIZE
 module.exports.detect = nativeBinding.detect
 module.exports.detectFile = nativeBinding.detectFile
 module.exports.detectFileSync = nativeBinding.detectFileSync
 module.exports.detectPrefixLenSync = nativeBinding.detectPrefixLenSync
 module.exports.detectSync = nativeBinding.detectSync
+module.exports.listFormatSupport = nativeBinding.listFormatSupport
+module.exports.readVideoInfo = nativeBinding.readVideoInfo
+module.exports.readVideoInfoFile = nativeBinding.readVideoInfoFile
+module.exports.readVideoInfoFileSync = nativeBinding.readVideoInfoFileSync
+module.exports.readVideoInfoSource = nativeBinding.readVideoInfoSource
+module.exports.readVideoInfoSync = nativeBinding.readVideoInfoSync
 module.exports.supportedFormats = nativeBinding.supportedFormats

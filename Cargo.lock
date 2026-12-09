@@ -356,6 +356,7 @@ dependencies = [
  "anyfiles",
  "anyfiles_malloc",
  "anyfiles_napi",
+ "anyfiles_video",
  "napi",
  "napi-build",
  "napi-derive",
@@ -367,6 +368,7 @@ version = "0.2.4"
 dependencies = [
  "anyfiles",
  "anyfiles_malloc",
+ "anyfiles_video",
  "pyo3",
  "pyo3-build-config",
 ]
