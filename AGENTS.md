@@ -21,6 +21,27 @@ Run these before you commit. Their messages say what to fix:
 When a rule can be checked by a script, add it to the policy, a lint, or a
 test, not to this file.
 
+## Licenses
+
+anyfiles is licensed under Apache-2.0, and its packages ship compiled
+binaries. Code that you port into it must allow that.
+
+- Do not read, port, or copy code, tables, or strings from a project under a
+  copyleft license (GPL, LGPL, AGPL, or MPL), for example FFmpeg,
+  libimagequant, mutagen, MuPDF, or Poppler. To give the same results as
+  such a project, implement from public specifications, and compare with the
+  output of the program, not with its source.
+- You can port code from a project under a permissive license, for example
+  MIT, BSD, or Apache-2.0. Name the project, the ported parts, and the
+  license text in the `THIRD_PARTY_NOTICES.md` of the family crate, and ship
+  the file in the Node.js and Python packages, as the image family does.
+- If you are not sure about the license of a source, stop and ask the
+  human.
+
+`pnpm policy` (`source-licenses`) rejects references to the sources of
+known copyleft projects. It cannot find every port, so these rules still
+apply when the check passes.
+
 ## Commits
 
 When an AI model writes or changes the content of a commit, end the

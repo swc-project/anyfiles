@@ -42,6 +42,10 @@ evidence.
   `<package>` to read its types or source, install it in a new directory in
   the working directory, with `npm install --ignore-scripts` or
   `pip download --only-binary=:all:`.
+- Do not read the source code of a project under a copyleft license (GPL,
+  LGPL, AGPL, or MPL), for example FFmpeg. To get expected values, run the
+  program and read its output and its documentation. Report a behavior as
+  observed output or as a rule of a public specification.
 - Give evidence for each use case: a link or a file path. If you cannot find
   a fact, write "unknown".
 - The draft API is not implemented, so you cannot run it. You can type-check

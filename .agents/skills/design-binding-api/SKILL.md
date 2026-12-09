@@ -131,6 +131,11 @@ Rules for the design:
   functions.
 - Make the API possible to implement in Rust with the crates that the family
   can use. If a part needs a new crate, write it down.
+- Write each behavior rule from a public specification or from the observed
+  output of a program. Do not write a rule as a port of the source of a
+  project under a copyleft license (GPL, LGPL, AGPL, or MPL), for example
+  "as `avformat_find_stream_info` of FFmpeg". See the Licenses section of
+  `AGENTS.md`.
 
 ## 5. Validate the draft with subagents
 
