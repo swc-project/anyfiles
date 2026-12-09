@@ -435,6 +435,15 @@ mod tests {
                 "no samples of {family}"
             );
         }
+        // Each format has a sample in the `detect_cases` of its family.
+        for format in supported_formats() {
+            assert!(
+                samples.iter().any(|(_, sample)| *sample == format),
+                "add a sample of {}/{format} to detect_cases of the {} module",
+                format.family(),
+                format.family()
+            );
+        }
         for (data, expected) in &samples {
             let family = expected.family();
             assert_eq!(detect(data), Some(*expected), "{family}/{expected}");
