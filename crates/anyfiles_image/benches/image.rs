@@ -372,14 +372,14 @@ impl JpegEncodeVariant {
 }
 
 #[divan::bench(args = Encoded::ALL)]
-fn read_info_bytes(bencher: Bencher, input: Encoded) {
+fn image_read_info_bytes(bencher: Bencher, input: Encoded) {
     let data = input.data();
     let options = ReadInfoOptions::default();
     bencher.bench(|| read_info(black_box(data), &options).unwrap());
 }
 
 #[divan::bench(args = Encoded::ALL)]
-fn read_info_source_bytes(bencher: Bencher, input: Encoded) {
+fn image_read_info_source_bytes(bencher: Bencher, input: Encoded) {
     let data = input.data();
     let options = ReadInfoOptions::default();
     bencher.bench(|| {
@@ -389,14 +389,14 @@ fn read_info_source_bytes(bencher: Bencher, input: Encoded) {
 }
 
 #[divan::bench(args = Encoded::ALL)]
-fn decode_bytes(bencher: Bencher, input: Encoded) {
+fn image_decode_bytes(bencher: Bencher, input: Encoded) {
     let data = input.data();
     let options = DecodeOptions::default();
     bencher.bench(|| decode(black_box(data), &options).unwrap());
 }
 
 #[divan::bench(args = Encoded::ALL)]
-fn decode_source_bytes(bencher: Bencher, input: Encoded) {
+fn image_decode_source_bytes(bencher: Bencher, input: Encoded) {
     let data = input.data();
     let options = DecodeOptions::default();
     let mut source = data;
@@ -411,21 +411,21 @@ fn decode_source_bytes(bencher: Bencher, input: Encoded) {
 }
 
 #[divan::bench(args = PngDecodeVariant::ALL)]
-fn decode_png_variant(bencher: Bencher, variant: PngDecodeVariant) {
+fn image_decode_png_variant(bencher: Bencher, variant: PngDecodeVariant) {
     let data = variant.data();
     let options = variant.options();
     bencher.bench(|| decode(black_box(data), &options).unwrap());
 }
 
 #[divan::bench(args = JpegDecodeVariant::ALL)]
-fn decode_jpeg_variant(bencher: Bencher, variant: JpegDecodeVariant) {
+fn image_decode_jpeg_variant(bencher: Bencher, variant: JpegDecodeVariant) {
     let data = variant.data();
     let options = DecodeOptions::default();
     bencher.bench(|| decode(black_box(data), &options).unwrap());
 }
 
 #[divan::bench(args = Encoded::ALL)]
-fn encode_image(bencher: Bencher, output: Encoded) {
+fn image_encode(bencher: Bencher, output: Encoded) {
     let image = IMAGE.as_ref();
     let options = match output {
         Encoded::Png => png_options(),
@@ -435,7 +435,7 @@ fn encode_image(bencher: Bencher, output: Encoded) {
 }
 
 #[divan::bench(args = PngCompression::ALL)]
-fn encode_png_compression(bencher: Bencher, compression: &PngCompression) {
+fn image_encode_png_compression(bencher: Bencher, compression: &PngCompression) {
     let image = IMAGE.as_ref();
     let mut options = PngEncodeOptions::default();
     options.compression = *compression;
@@ -445,7 +445,7 @@ fn encode_png_compression(bencher: Bencher, compression: &PngCompression) {
 
 /// Isolates PNG scanline filtering by pairing each filter with `PngCompression::None`.
 #[divan::bench(args = PngFilter::ALL)]
-fn encode_png_filter(bencher: Bencher, filter: &PngFilter) {
+fn image_encode_png_filter(bencher: Bencher, filter: &PngFilter) {
     let image = IMAGE.as_ref();
     let mut options = PngEncodeOptions::default();
     options.compression = PngCompression::None;
@@ -455,7 +455,7 @@ fn encode_png_filter(bencher: Bencher, filter: &PngFilter) {
 }
 
 #[divan::bench(args = PngEncodeColorType::ALL)]
-fn encode_png_color_type(bencher: Bencher, color_type: &PngEncodeColorType) {
+fn image_encode_png_color_type(bencher: Bencher, color_type: &PngEncodeColorType) {
     let image = match color_type {
         PngEncodeColorType::Auto | PngEncodeColorType::Indexed => PALETTE_IMAGE.as_ref(),
         _ => ALPHA_IMAGE.as_ref(),
@@ -468,14 +468,14 @@ fn encode_png_color_type(bencher: Bencher, color_type: &PngEncodeColorType) {
 }
 
 #[divan::bench(args = JpegEncodeVariant::ALL)]
-fn encode_jpeg_variant(bencher: Bencher, variant: JpegEncodeVariant) {
+fn image_encode_jpeg_variant(bencher: Bencher, variant: JpegEncodeVariant) {
     let image = variant.image();
     let options = variant.options();
     bencher.bench(|| encode(black_box(image), &options).unwrap());
 }
 
 #[divan::bench(args = ResizeFilter::ALL)]
-fn resize_half(bencher: Bencher, filter: &ResizeFilter) {
+fn image_resize_half(bencher: Bencher, filter: &ResizeFilter) {
     let image = IMAGE.as_ref();
     let mut options = ResizeOptions::new(Some(SIZE / 2), None);
     options.filter = *filter;
@@ -483,7 +483,7 @@ fn resize_half(bencher: Bencher, filter: &ResizeFilter) {
 }
 
 #[divan::bench(args = ResizeFilter::ALL)]
-fn resize_non_integer(bencher: Bencher, filter: &ResizeFilter) {
+fn image_resize_non_integer(bencher: Bencher, filter: &ResizeFilter) {
     let image = IMAGE.as_ref();
     let mut options = ResizeOptions::new(Some(300), Some(200));
     options.filter = *filter;
@@ -491,7 +491,7 @@ fn resize_non_integer(bencher: Bencher, filter: &ResizeFilter) {
 }
 
 #[divan::bench(args = ResizeFilter::ALL)]
-fn resize_up(bencher: Bencher, filter: &ResizeFilter) {
+fn image_resize_up(bencher: Bencher, filter: &ResizeFilter) {
     let image = SMALL_IMAGE.as_ref();
     let mut options = ResizeOptions::new(Some(SIZE), Some(SIZE));
     options.filter = *filter;
@@ -499,7 +499,7 @@ fn resize_up(bencher: Bencher, filter: &ResizeFilter) {
 }
 
 #[divan::bench]
-fn crop_center(bencher: Bencher) {
+fn image_crop_center(bencher: Bencher) {
     let image = IMAGE.as_ref();
     let rect = Rect {
         x: SIZE / 4,
@@ -511,7 +511,7 @@ fn crop_center(bencher: Bencher) {
 }
 
 #[divan::bench]
-fn alpha_bounds_border(bencher: Bencher) {
+fn image_alpha_bounds_border(bencher: Bencher) {
     let image = ALPHA_IMAGE.as_ref();
     let expected = alpha_bounds(image, 1).unwrap();
     assert_eq!(expected.x, 48);
@@ -520,7 +520,7 @@ fn alpha_bounds_border(bencher: Bencher) {
 }
 
 #[divan::bench]
-fn compare_with_diff(bencher: Bencher) {
+fn image_compare_with_diff(bencher: Bencher) {
     let (a, b) = (IMAGE.as_ref(), OTHER.as_ref());
     let options = CompareOptions::default();
     let mut output = vec![0; a.data().len()];
@@ -529,7 +529,7 @@ fn compare_with_diff(bencher: Bencher) {
 }
 
 #[divan::bench(args = Algorithm::ALL)]
-fn compare_algorithm(bencher: Bencher, algorithm: &Algorithm) {
+fn image_compare_algorithm(bencher: Bencher, algorithm: &Algorithm) {
     let (a, b) = (IMAGE.as_ref(), OTHER.as_ref());
     let mut options = CompareOptions::default();
     options.algorithm = *algorithm;
@@ -539,7 +539,7 @@ fn compare_algorithm(bencher: Bencher, algorithm: &Algorithm) {
 }
 
 #[divan::bench(args = Algorithm::ALL)]
-fn compare_count_only(bencher: Bencher, algorithm: &Algorithm) {
+fn image_compare_count_only(bencher: Bencher, algorithm: &Algorithm) {
     let (a, b) = (IMAGE.as_ref(), OTHER.as_ref());
     let mut options = CompareOptions::default();
     options.algorithm = *algorithm;
@@ -547,7 +547,7 @@ fn compare_count_only(bencher: Bencher, algorithm: &Algorithm) {
 }
 
 #[divan::bench(args = Algorithm::ALL)]
-fn compare_identical(bencher: Bencher, algorithm: &Algorithm) {
+fn image_compare_identical(bencher: Bencher, algorithm: &Algorithm) {
     let image = IMAGE.as_ref();
     let mut options = CompareOptions::default();
     options.algorithm = *algorithm;
@@ -555,7 +555,7 @@ fn compare_identical(bencher: Bencher, algorithm: &Algorithm) {
 }
 
 #[divan::bench(args = Algorithm::ALL)]
-fn compare_near_identical(bencher: Bencher, algorithm: &Algorithm) {
+fn image_compare_near_identical(bencher: Bencher, algorithm: &Algorithm) {
     let (a, b) = (IMAGE.as_ref(), NEAR_IDENTICAL.as_ref());
     let mut options = CompareOptions::default();
     options.algorithm = *algorithm;
@@ -565,7 +565,7 @@ fn compare_near_identical(bencher: Bencher, algorithm: &Algorithm) {
 }
 
 #[divan::bench]
-fn compare_with_window(bencher: Bencher) {
+fn image_compare_with_window(bencher: Bencher) {
     let (a, b) = (IMAGE.as_ref(), OTHER.as_ref());
     let mut options = CompareOptions::default();
     options.window_size = Some(16);
@@ -575,7 +575,7 @@ fn compare_with_window(bencher: Bencher) {
 }
 
 #[divan::bench]
-fn compare_include_aa(bencher: Bencher) {
+fn image_compare_include_aa(bencher: Bencher) {
     let (a, b) = (IMAGE.as_ref(), OTHER.as_ref());
     let mut options = CompareOptions::default();
     options.include_aa = true;
@@ -583,7 +583,7 @@ fn compare_include_aa(bencher: Bencher) {
 }
 
 #[divan::bench]
-fn compare_with_ignore_mask(bencher: Bencher) {
+fn image_compare_with_ignore_mask(bencher: Bencher) {
     let (a, b) = (IMAGE.as_ref(), OTHER.as_ref());
     let mut options = CompareOptions::default();
     options.ignore_mask = Some(&IGNORE_MASK);
@@ -591,7 +591,7 @@ fn compare_with_ignore_mask(bencher: Bencher) {
 }
 
 #[divan::bench(args = [true, false])]
-fn compare_alpha_checkerboard(bencher: Bencher, checkerboard: bool) {
+fn image_compare_alpha_checkerboard(bencher: Bencher, checkerboard: bool) {
     let (a, b) = (ALPHA_IMAGE.as_ref(), ALPHA_OTHER.as_ref());
     let mut options = CompareOptions::default();
     options.checkerboard = checkerboard;
@@ -599,7 +599,7 @@ fn compare_alpha_checkerboard(bencher: Bencher, checkerboard: bool) {
 }
 
 #[divan::bench(args = Encoded::ALL)]
-fn compare_encoded_identical(bencher: Bencher, input: Encoded) {
+fn image_compare_encoded_identical(bencher: Bencher, input: Encoded) {
     let data = input.data();
     let copy = data.to_vec();
     let a = ImageInput::Encoded(data);
@@ -612,7 +612,7 @@ fn compare_encoded_identical(bencher: Bencher, input: Encoded) {
 }
 
 #[divan::bench]
-fn compare_encoded_with_png_diff(bencher: Bencher) {
+fn image_compare_encoded_with_png_diff(bencher: Bencher) {
     let a = ImageInput::Encoded(&PNG);
     let b = ImageInput::Encoded(&OTHER_PNG);
     let mut options = CompareImagesOptions::default();
@@ -628,38 +628,38 @@ fn compare_encoded_with_png_diff(bencher: Bencher) {
 }
 
 #[divan::bench]
-fn ssim_mean(bencher: Bencher) {
+fn image_ssim_mean(bencher: Bencher) {
     let (a, b) = (IMAGE.as_ref(), OTHER.as_ref());
     bencher.bench(|| ssim(black_box(a), black_box(b), false).unwrap());
 }
 
 #[divan::bench]
-fn ssim_with_map(bencher: Bencher) {
+fn image_ssim_with_map(bencher: Bencher) {
     let (a, b) = (IMAGE.as_ref(), OTHER.as_ref());
     bencher.bench(|| ssim(black_box(a), black_box(b), true).unwrap());
 }
 
 #[divan::bench]
-fn ssim_with_alpha(bencher: Bencher) {
+fn image_ssim_with_alpha(bencher: Bencher) {
     let (a, b) = (ALPHA_IMAGE.as_ref(), ALPHA_OTHER.as_ref());
     bencher.bench(|| ssim(black_box(a), black_box(b), false).unwrap());
 }
 
 #[divan::bench]
-fn ssim_small_single_thread(bencher: Bencher) {
+fn image_ssim_small_single_thread(bencher: Bencher) {
     let (a, b) = (SMALL_IMAGE.as_ref(), SMALL_OTHER.as_ref());
     bencher.bench(|| ssim(black_box(a), black_box(b), false).unwrap());
 }
 
 #[divan::bench(args = HashAlgorithm::ALL)]
-fn hash(bencher: Bencher, algorithm: &HashAlgorithm) {
+fn image_hash(bencher: Bencher, algorithm: &HashAlgorithm) {
     let image = IMAGE.as_ref();
     let options = HashOptions::new(*algorithm);
     bencher.bench(|| hash_image(black_box(image), &options).unwrap());
 }
 
 #[divan::bench(args = Wavelet::ALL)]
-fn hash_whash_wavelet(bencher: Bencher, wavelet: &Wavelet) {
+fn image_hash_whash_wavelet(bencher: Bencher, wavelet: &Wavelet) {
     let image = IMAGE.as_ref();
     let mut options = HashOptions::new(HashAlgorithm::WHash);
     options.wavelet = Some(*wavelet);
@@ -667,7 +667,7 @@ fn hash_whash_wavelet(bencher: Bencher, wavelet: &Wavelet) {
 }
 
 #[divan::bench]
-fn hash_phash_16(bencher: Bencher) {
+fn image_hash_phash_16(bencher: Bencher) {
     let image = IMAGE.as_ref();
     let mut options = HashOptions::new(HashAlgorithm::PHash);
     options.hash_size = Some(16);
@@ -675,7 +675,7 @@ fn hash_phash_16(bencher: Bencher) {
 }
 
 #[divan::bench]
-fn hash_colorhash_bin4(bencher: Bencher) {
+fn image_hash_colorhash_bin4(bencher: Bencher) {
     let image = IMAGE.as_ref();
     let mut options = HashOptions::new(HashAlgorithm::ColorHash);
     options.bin_bits = Some(4);
@@ -690,7 +690,7 @@ fn raw_palette_input(image: &RawImage) -> PaletteImage<'_> {
 }
 
 #[divan::bench(args = Preset::ALL)]
-fn palette_extract_preset(bencher: Bencher, preset: &Preset) {
+fn image_palette_extract_preset(bencher: Bencher, preset: &Preset) {
     // Keep the many-color input small enough for pairwise color clustering.
     let images = [raw_palette_input(&SMALL_IMAGE)];
     let options = PaletteOptions {
@@ -718,7 +718,7 @@ const PALETTE_ALGORITHMS: [PaletteAlgorithm; 8] = [
 ];
 
 #[divan::bench(args = PALETTE_ALGORITHMS)]
-fn palette_extract_algorithm(bencher: Bencher, algorithm: PaletteAlgorithm) {
+fn image_palette_extract_algorithm(bencher: Bencher, algorithm: PaletteAlgorithm) {
     let image = if algorithm == PaletteAlgorithm::Exact {
         &*PALETTE_IMAGE
     } else {
@@ -736,7 +736,7 @@ fn palette_extract_algorithm(bencher: Bencher, algorithm: PaletteAlgorithm) {
 }
 
 #[divan::bench(args = ["node-vibrant", "colorthief3"])]
-fn palette_extract_swatches(bencher: Bencher, generator: &str) {
+fn image_palette_extract_swatches(bencher: Bencher, generator: &str) {
     let images = [raw_palette_input(&IMAGE)];
     let options = SwatchOptions {
         generator: match generator {
@@ -768,7 +768,7 @@ fn indexed_output(result: PaletteResult) -> anyfiles_image::palette::IndexedImag
     DitherKernel::Atkinson,
     DitherKernel::Riemersma,
 ])]
-fn palette_apply(bencher: Bencher, kernel: DitherKernel) {
+fn image_palette_apply(bencher: Bencher, kernel: DitherKernel) {
     let image = raw_palette_input(&IMAGE);
     let palette: Vec<Color> = extract_palette(
         &[image],
@@ -792,7 +792,7 @@ fn palette_apply(bencher: Bencher, kernel: DitherKernel) {
 }
 
 #[divan::bench(args = [Preset::Gifenc, Preset::ImageQ, Preset::Pillow])]
-fn palette_quantize_indexed(bencher: Bencher, preset: Preset) {
+fn image_palette_quantize_indexed(bencher: Bencher, preset: Preset) {
     let image = raw_palette_input(&SMALL_IMAGE);
     let options = QuantizeOptions {
         palette: PaletteOptions {
@@ -809,7 +809,7 @@ fn palette_quantize_indexed(bencher: Bencher, preset: Preset) {
 }
 
 #[divan::bench]
-fn palette_quantize_png(bencher: Bencher) {
+fn image_palette_quantize_png(bencher: Bencher) {
     let image = PaletteImage::Encoded(&PNG);
     let options = QuantizeOptions {
         palette: PaletteOptions {
@@ -834,7 +834,7 @@ fn palette_quantize_png(bencher: Bencher) {
 }
 
 #[divan::bench]
-fn palette_quantize_to_target_quality(bencher: Bencher) {
+fn image_palette_quantize_to_target_quality(bencher: Bencher) {
     let image = raw_palette_input(&SMALL_IMAGE);
     let options = QuantizeOptions {
         palette: PaletteOptions {

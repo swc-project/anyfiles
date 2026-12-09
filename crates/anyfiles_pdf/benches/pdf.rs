@@ -381,14 +381,14 @@ impl InfoInput {
 
 /// Reads version, page count, page boxes, and rotations.
 #[divan::bench(args = InfoInput::ALL)]
-fn read_info(bencher: Bencher, input: InfoInput) {
+fn pdf_read_info(bencher: Bencher, input: InfoInput) {
     let (data, password) = input.data_and_password();
     bencher.bench(|| read_pdf_info(black_box(data), password.as_ref()).unwrap());
 }
 
 /// Merges a 200-page PDF and a 20-page PDF using default compressed object streams.
 #[divan::bench]
-fn merge_two(bencher: Bencher) {
+fn pdf_merge_two(bencher: Bencher) {
     let sources: [&[u8]; 2] = [&LARGE_PDF, &SMALL_PDF];
     let parts = [
         Part {
@@ -411,7 +411,7 @@ fn merge_two(bencher: Bencher) {
 
 /// Merges two PDFs using a classic cross-reference table (`object_streams = false`).
 #[divan::bench]
-fn merge_two_classic_xref(bencher: Bencher) {
+fn pdf_merge_two_classic_xref(bencher: Bencher) {
     let sources: [&[u8]; 2] = [&LARGE_PDF, &SMALL_PDF];
     let parts = [
         Part {
@@ -438,7 +438,7 @@ fn merge_two_classic_xref(bencher: Bencher) {
 
 /// Merges two PDFs keeping the first document as the base document.
 #[divan::bench]
-fn merge_two_with_base(bencher: Bencher) {
+fn pdf_merge_two_with_base(bencher: Bencher) {
     let sources: [&[u8]; 2] = [&LARGE_PDF, &SMALL_PDF];
     let parts = [
         Part {
@@ -459,7 +459,7 @@ fn merge_two_with_base(bencher: Bencher) {
 
 /// Merges 10 distinct 20-page PDFs with per-part outline wrappers and rotation.
 #[divan::bench]
-fn merge_many(bencher: Bencher) {
+fn pdf_merge_many(bencher: Bencher) {
     let sources: Vec<&[u8]> = vec![SMALL_PDF.as_slice(); 10];
     let parts: Vec<Part> = (0..10)
         .map(|i| Part {
@@ -480,7 +480,7 @@ fn merge_many(bencher: Bencher) {
 
 /// Merges two interactive form PDFs with conflicting field names.
 #[divan::bench(args = [FormFields::Rename, FormFields::Join])]
-fn merge_forms(bencher: Bencher, mode: FormFields) {
+fn pdf_merge_forms(bencher: Bencher, mode: FormFields) {
     let sources: [&[u8]; 2] = [&FORM_A, &FORM_B];
     let parts = [
         Part {
@@ -509,7 +509,7 @@ fn merge_forms(bencher: Bencher, mode: FormFields) {
 
 /// Selects the first 10 pages from a 200-page PDF.
 #[divan::bench]
-fn select_first_10(bencher: Bencher) {
+fn pdf_select_first_10(bencher: Bencher) {
     let data = &*LARGE_PDF;
     let selection = [SelectionItem::Range(PageRange {
         start: Some(0),
@@ -524,7 +524,7 @@ fn select_first_10(bencher: Bencher) {
 
 /// Selects every second page from a 200-page PDF.
 #[divan::bench]
-fn select_half_strided(bencher: Bencher) {
+fn pdf_select_half_strided(bencher: Bencher) {
     let data = &*LARGE_PDF;
     let selection = [SelectionItem::Range(PageRange {
         start: Some(0),
@@ -542,7 +542,7 @@ fn select_half_strided(bencher: Bencher) {
 
 /// Reverses all 200 pages of a PDF.
 #[divan::bench]
-fn select_reverse_all(bencher: Bencher) {
+fn pdf_select_reverse_all(bencher: Bencher) {
     let data = &*LARGE_PDF;
     let selection = [SelectionItem::Range(PageRange {
         start: None,
@@ -555,7 +555,7 @@ fn select_reverse_all(bencher: Bencher) {
 
 /// Selects 50 pages while skipping outlines and page labels.
 #[divan::bench]
-fn select_without_metadata(bencher: Bencher) {
+fn pdf_select_without_metadata(bencher: Bencher) {
     let data = &*LARGE_PDF;
     let selection = [SelectionItem::Range(PageRange {
         start: Some(0),
@@ -572,7 +572,7 @@ fn select_without_metadata(bencher: Bencher) {
 
 /// Selects 10 pages from an AES-256 encrypted PDF.
 #[divan::bench]
-fn select_encrypted(bencher: Bencher) {
+fn pdf_select_encrypted(bencher: Bencher) {
     let data = &*ENCRYPTED_PDF;
     let password = Password::Text(ENCRYPTED_PASSWORD.to_owned());
     let selection = [SelectionItem::Range(PageRange {
@@ -588,7 +588,7 @@ fn select_encrypted(bencher: Bencher) {
 
 /// Removes 10 pages from a 200-page PDF.
 #[divan::bench]
-fn remove_10_pages(bencher: Bencher) {
+fn pdf_remove_10_pages(bencher: Bencher) {
     let data = &*LARGE_PDF;
     let selection = [SelectionItem::Range(PageRange {
         start: Some(10),
@@ -606,7 +606,7 @@ fn remove_10_pages(bencher: Bencher) {
 
 /// Splits a 20-page PDF into 20 single-page PDFs.
 #[divan::bench]
-fn split_each_page(bencher: Bencher) {
+fn pdf_split_each_page(bencher: Bencher) {
     let data = &*SMALL_PDF;
     let options = SplitOptions {
         by: SplitBy::EachPage,
@@ -620,7 +620,7 @@ fn split_each_page(bencher: Bencher) {
 
 /// Splits a 200-page PDF into 10 chunks of 20 pages, with and without document data.
 #[divan::bench(args = [false, true])]
-fn split_every_20(bencher: Bencher, document_data: bool) {
+fn pdf_split_every_20(bencher: Bencher, document_data: bool) {
     let data = &*LARGE_PDF;
     let options = SplitOptions {
         by: SplitBy::Every(20),
@@ -634,7 +634,7 @@ fn split_every_20(bencher: Bencher, document_data: bool) {
 
 /// Splits a 200-page PDF by four explicit page ranges.
 #[divan::bench]
-fn split_ranges(bencher: Bencher) {
+fn pdf_split_ranges(bencher: Bencher) {
     let data = &*LARGE_PDF;
     let options = SplitOptions {
         by: SplitBy::Ranges(vec![
@@ -669,7 +669,7 @@ fn split_ranges(bencher: Bencher) {
 
 /// Rotates all 200 pages by +90 degrees (`RotateMode::Add`).
 #[divan::bench]
-fn rotate_all_add(bencher: Bencher) {
+fn pdf_rotate_all_add(bencher: Bencher) {
     let data = &*LARGE_PDF;
     let angles = PageAngles::Uniform {
         angle: 90,
@@ -684,7 +684,7 @@ fn rotate_all_add(bencher: Bencher) {
 
 /// Sets the rotation of every second page to 180 degrees (`RotateMode::Set`).
 #[divan::bench]
-fn rotate_subset_set(bencher: Bencher) {
+fn pdf_rotate_subset_set(bencher: Bencher) {
     let data = &*LARGE_PDF;
     let angles = PageAngles::Uniform {
         angle: 180,
@@ -701,7 +701,7 @@ fn rotate_subset_set(bencher: Bencher) {
 
 /// Rotates 50 pages specified by a `(page, angle)` map.
 #[divan::bench]
-fn rotate_map(bencher: Bencher) {
+fn pdf_rotate_map(bencher: Bencher) {
     let data = &*LARGE_PDF;
     let pairs: Vec<(i64, i64)> = (0..50).map(|i| (i * 4, ((i % 3) + 1) * 90)).collect();
     let angles = PageAngles::Map(pairs);
@@ -712,21 +712,21 @@ fn rotate_map(bencher: Bencher) {
 
 /// Parses page range expressions in compact mode (without page count).
 #[divan::bench(args = ["1-3, 5, 8-", "1-100, x10-20, x50-60, r5-r1", "1-1000:odd"])]
-fn parse_ranges_compact(bencher: Bencher, text: &str) {
+fn pdf_parse_ranges_compact(bencher: Bencher, text: &str) {
     assert!(!parse_page_ranges(text, None).unwrap().is_empty());
     bencher.bench(|| parse_page_ranges(black_box(text), None).unwrap());
 }
 
 /// Parses and expands page range expressions against a 1000-page document.
 #[divan::bench(args = ["1-3, 5, 8-", "1-500, x100-200, r20-r1", "1-1000:odd"])]
-fn parse_ranges_expand_1000(bencher: Bencher, text: &str) {
+fn pdf_parse_ranges_expand_1000(bencher: Bencher, text: &str) {
     assert!(!parse_page_ranges(text, Some(1000)).unwrap().is_empty());
     bencher.bench(|| parse_page_ranges(black_box(text), Some(1000)).unwrap());
 }
 
 /// Resolves a selection of ranges against a 10,000-page document.
 #[divan::bench]
-fn resolve_selection_10k(bencher: Bencher) {
+fn pdf_resolve_selection_10k(bencher: Bencher) {
     let items = [
         SelectionItem::Range(PageRange {
             start: Some(0),
