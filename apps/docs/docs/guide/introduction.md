@@ -82,7 +82,16 @@ the rotation, the frame rates, the color and HDR metadata, the audio
 channels, the languages, the tags, and the chapters. The values follow
 ffprobe. It replaces the metadata reads of fluent-ffmpeg, @remotion/media-parser,
 mp4box, and mediainfo.js in Node.js, and of ffmpeg-python, PyAV, and
-pymediainfo in Python. See [`readVideoInfo`](../api/video#readvideoinfo).
+pymediainfo in Python. See [`readVideoInfo`](../api/video#readvideoinfo) and
+the migration guides:
+
+- Node.js: [Migrate from fluent-ffmpeg](./node/migrate-from-fluent-ffmpeg),
+  [Migrate from @remotion/media-parser](./node/migrate-from-remotion-media-parser),
+  [Migrate from mp4box](./node/migrate-from-mp4box), and
+  [Migrate from mediainfo.js](./node/migrate-from-mediainfo-js).
+- Python: [Migrate from ffmpeg-python](./python/migrate-from-ffmpeg-python),
+  [Migrate from PyAV](./python/migrate-from-pyav), and
+  [Migrate from pymediainfo](./python/migrate-from-pymediainfo).
 
 The PDF family also merges, splits, selects, removes, reorders, duplicates,
 and rotates the pages of PDF files, and reads the page count, the page

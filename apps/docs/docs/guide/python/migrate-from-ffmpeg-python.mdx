@@ -1,0 +1,537 @@
+# Migrate from ffmpeg-python
+
+[ffmpeg-python](https://github.com/kkroening/ffmpeg-python) runs the FFmpeg
+command-line tools from Python. Its `ffmpeg.probe` function runs the
+`ffprobe` binary and returns its JSON output as a `dict`.
+[`read_video_info_file`](../../api/video#readvideoinfofile) and the other read
+functions of `anyfiles-video` read the same metadata in native code:
+
+- They read the container and the streams: the duration, the bitrate, the
+  codecs with their FFmpeg names, the dimensions, the rotation, the frame
+  rates, the color and HDR metadata, the audio parameters, the languages, the
+  tags, and the chapters. The values follow ffprobe 7.0.2.
+- They need no FFmpeg installation and start no process.
+- They read only the byte ranges that they need, for example the `moov` box
+  and the first packet of each stream.
+- They release the GIL, so threads read files in parallel.
+- They also read `bytes`, a binary file object, and a random-access source,
+  for example an object in S3.
+
+See the [video API reference](../../api/video) for the full API. To migrate
+from PyAV or pymediainfo, read [Migrate from PyAV](./migrate-from-pyav) or
+[Migrate from pymediainfo](./migrate-from-pymediainfo). To migrate from
+fluent-ffmpeg in Node.js, read
+[Migrate from fluent-ffmpeg](../node/migrate-from-fluent-ffmpeg).
+
+## Before you migrate
+
+`anyfiles-video` reads metadata only. Keep ffmpeg-python and FFmpeg for these
+tasks:
+
+- **Transcoding, filters, and thumbnails.** These are the main tasks of
+  ffmpeg-python. `anyfiles-video` does not decode or encode media data.
+- **Other containers.** The read functions read MP4, M4A, MOV, 3GP, WebM,
+  Matroska, AVI, FLV, MPEG-TS, M2TS, and MPEG-PS. ffprobe also reads Ogg,
+  ASF (WMV), MXF, DV, raw elementary streams, and images. For MP3, WAV,
+  FLAC, and other audio files, use [`anyfiles-audio`](../../api/audio). See
+  [Route the files that the package cannot read](#route-the-files-that-the-package-cannot-read).
+- **Network protocols.** ffprobe opens `http:`, `rtmp:`, and HLS URLs
+  itself. The read functions do not open URLs. For an HTTP or S3 object,
+  give them a `read` function that makes range requests. See
+  [Read a URL](#read-a-url). HLS playlists and live streams are not
+  supported.
+- **Packet and frame lists.** `show_packets` and `show_frames` have no
+  replacement. The read functions give only the values that need no
+  decoding.
+- **MPEG-TS programs** (`show_programs`) and **encoder settings** (the x264
+  and x265 option strings) are not read.
+
+Install the package:
+
+```sh
+pip install anyfiles-video
+```
+
+`anyfiles-video` requires Python 3.10 or later. It has no Python
+dependencies.
+
+## Read a file
+
+With ffmpeg-python:
+
+```python
+import ffmpeg
+
+probe = ffmpeg.probe("clip.mp4")
+video = next((s for s in probe["streams"] if s["codec_type"] == "video"), None)
+print(float(probe["format"]["duration"]), video["codec_name"], video["width"], video["height"])
+print(video["r_frame_rate"], int(video["nb_frames"]))
+# => 0.4 h264 160 120
+# => 25/1 10
+```
+
+With `anyfiles-video`:
+
+```python
+import anyfiles_video
+
+info = anyfiles_video.read_video_info_file("clip.mp4")
+video = info.video
+print(info.duration, video.codec, video.width, video.height)
+print(video.base_frame_rate, video.frame_count)
+# => 0.4 h264 160 120
+# => 25 10
+```
+
+`info.video` is the default video stream, or the first video stream that is
+not a cover image. `info.audio` is the default audio stream, or the first
+audio stream. Both are items of `info.streams`.
+
+The ffprobe JSON has strings for many numbers, for example
+`"duration": "0.400000"`, `"bit_rate": "65480"`, and `"nb_frames": "10"`, and
+it leaves out a key that has no value. The result of
+`read_video_info_file` is a frozen object with typed attributes: `float`,
+`int`, `bool`, `fractions.Fraction` for rates and ratios, `datetime` for
+times, and `None` for a missing value. See [Field mapping](#field-mapping).
+
+## Read bytes, a file object, or many files
+
+`ffmpeg.probe` takes only a path or a URL. `anyfiles-video` also reads data
+in memory and file objects:
+
+```python
+from pathlib import Path
+
+import anyfiles_video
+
+# ffmpeg-python: write the bytes to a temporary file and probe the file.
+info = anyfiles_video.read_video_info(Path("clip.mp4").read_bytes())
+
+# A binary file object, for example an upload. The function seeks when the
+# object can seek, and reads forward when it cannot.
+with open("clip.mp4", "rb") as f:
+    info = anyfiles_video.read_video_info_stream(f)
+```
+
+A file object that cannot seek gives some values that differ from the values
+of a file. See [`read_video_info_stream`](../../api/video#readvideoinfostream).
+
+The functions release the GIL while they parse. To read many files, use a
+thread pool, not a process pool:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import anyfiles_video
+
+paths = sorted(Path("videos").rglob("*.mp4"))
+with ThreadPoolExecutor() as pool:
+    infos = list(pool.map(anyfiles_video.read_video_info_file, paths))
+```
+
+## Read a URL
+
+ffprobe opens an `http:` URL itself. `anyfiles-video` does not open URLs, so
+that your code controls the authentication, the retries, and the redirects.
+Give `read_video_info_source` a `read(offset, length)` function that makes
+HTTP range requests. This recipe uses only the standard library. It also
+works with a presigned S3 URL:
+
+```python
+import urllib.error
+import urllib.request
+
+import anyfiles_video
+
+
+def get_range(url, start, end):
+    """Returns the response of a GET with a Range header, or None for 416."""
+    request = urllib.request.Request(url, headers={"Range": f"bytes={start}-{end}"})
+    try:
+        response = urllib.request.urlopen(request, timeout=30)
+    except urllib.error.HTTPError as error:
+        if error.code == 416:
+            return None
+        raise
+    if response.status != 206:
+        response.close()  # A server that ignores Range would send the whole file.
+        raise OSError(f"range request failed: {response.status}")
+    return response
+
+
+def read_url_info(url):
+    # Get the size first, so that the function can read the end of the
+    # file. Use a GET with a Range header, not HEAD: a presigned URL is
+    # signed for one method.
+    with get_range(url, 0, 0) as first:
+        total = first.headers.get("Content-Range", "").rpartition("/")[2]
+    size = int(total) if total.isdigit() else None  # "*" gives None
+
+    def read(offset, length):
+        end = offset + length - 1 if size is None else min(offset + length, size) - 1
+        response = get_range(url, offset, end)
+        if response is None:
+            return b""  # Past the end of a file of unknown size.
+        with response:
+            return response.read()
+
+    return anyfiles_video.read_video_info_source(
+        read, size=size, block_size=1 << 20, timeout=60
+    )
+```
+
+The function asks for aligned blocks of at least `block_size` bytes and
+keeps recent blocks, so a fast-start MP4 file needs only a few requests. It
+calls `read` from the calling thread with the GIL held. An exception that
+`read` raises passes through unchanged. For boto3, see the example of
+[`read_video_info_source`](../../api/video#readvideoinfosource).
+
+For a fragmented MP4 file, a source gives the values of the first fragment
+only, because each fragment would cost one request. ffprobe treats an HTTP
+URL with range support as seekable and reads every fragment. When
+`info.all_fragments_read` is false and you need the values of the whole
+file, call again with `scan=True`. See [Fragmented MP4](#fragmented-mp4).
+
+## API mapping
+
+| ffmpeg-python                                   | `anyfiles-video`                                                                        |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `ffmpeg.probe(path)`                            | `read_video_info_file(path)`                                                             |
+| `ffmpeg.probe("https://...")`                   | `read_video_info_source(read, size=...)`. See [Read a URL](#read-a-url)                  |
+| `ffmpeg.probe(path, select_streams="v:0")`      | `info.video`, or `[s for s in info.streams if s.kind == "video"]`                        |
+| `ffmpeg.probe(path, show_chapters=None)`        | No keyword. `info.chapters` is always filled. `chapters=False` skips them                |
+| `ffmpeg.probe(path, count_packets=None)`        | `read_video_info_file(path, scan=True)`, then `stream.frame_count`                       |
+| `ffmpeg.probe(path, count_frames=None)`         | `scan=True`. `scan` counts packets; it does not decode frames                            |
+| `ffmpeg.probe(path, probesize=5000000)`         | `probe_size=5000000`. The default is also 5,000,000 bytes                                |
+| `ffmpeg.probe(path, cmd="/opt/ffmpeg/ffprobe")` | Not needed                                                                               |
+| `subprocess.run(..., timeout=10)`               | `timeout=10`. See [Timeouts](#timeouts)                                                  |
+| `ffmpeg.Error`                                  | `anyfiles_video.VideoError` and `OSError`. See [Errors](#errors)                         |
+| The `dict` of `ffmpeg.probe`                    | `info.to_dict()`. See [JSON](#json)                                                      |
+
+## Field mapping
+
+The Python attributes use snake case. The Node.js package has the same
+fields in camel case.
+
+### `format`
+
+| ffprobe JSON                                                | `anyfiles-video`                                                                              |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `format["filename"]`                                        | No attribute. Keep the path                                                                    |
+| `format["format_name"]`, for example `"mov,mp4,m4a,3gp,3g2,mj2"` | `info.format`: one identifier, for example `"mp4"`, `"mov"`, or `"mkv"`. Also `info.mime_type` |
+| `format["format_long_name"]`                                | `info.format_long_name`                                                                        |
+| `float(format["duration"])`                                 | `info.duration`. `info.duration_exact` is false for an estimate                                |
+| `float(format["start_time"])`                               | `info.start_time`                                                                              |
+| `int(format["size"])`                                       | `info.size`                                                                                    |
+| `int(format["bit_rate"])`                                   | `info.bitrate`                                                                                 |
+| `format["nb_streams"]`                                      | `len(info.streams)`                                                                            |
+| `format["probe_score"]`                                     | No replacement                                                                                 |
+| `format["tags"]`                                            | `info.tags`, with the same keys and values. See [Tags](../../api/video#tags)                   |
+| `format["tags"]["creation_time"]`                           | `info.creation_time`, a `datetime` in UTC. `tags["creation_time"]` keeps the ffprobe string    |
+| `format["tags"]["major_brand"]`, `["compatible_brands"]`    | `info.major_brand`, `info.compatible_brands` for MP4. The tags also stay                       |
+| `chapters` (with `show_chapters`)                           | `info.chapters`: `id`, `start`, `end` (seconds as `float`), `title`, and `tags`                |
+
+### Streams
+
+| ffprobe JSON                                   | `anyfiles-video`                                                                                         |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `index`                                        | `index`. It is the FFmpeg stream index, so `-map 0:<index>` selects the same stream                       |
+| `id`, for example `"0x1"`                      | `id`, an `int`, for example `1`                                                                           |
+| `codec_type`                                   | `kind`, and the class: `VideoStream`, `AudioStream`, `SubtitleStream`, `DataStream`, or `AttachmentStream` |
+| `codec_name`                                   | `codec`. The same FFmpeg names. See [Codec names](#codec-names)                                           |
+| `codec_long_name`                              | `codec_long_name`                                                                                         |
+| `codec_tag_string`                             | `codec_tag`, for example `"avc1"`. `codec_tag` (`"0x31637661"`) has no replacement                        |
+| No ffprobe key                                 | `codec_string`, the RFC 6381 codec string, for example `"avc1.64000b"`. `info.codecs` joins them          |
+| `profile`                                      | `profile`, with the FFmpeg names                                                                          |
+| `level`, for example `41` or `153`             | `level_idc`, the same integer. `level` is the text form, for example `"4.1"` or `"5.1"`                   |
+| `time_base`, for example `"1/12800"`           | `time_base`, `Fraction(1, 12800)`                                                                         |
+| `start_pts`, `start_time`                      | `start_pts`, `start_time`                                                                                 |
+| `duration_ts`, `duration`                      | `duration_ts`, `duration`                                                                                 |
+| `bit_rate`                                     | `bitrate`                                                                                                 |
+| `nb_frames`                                    | `frame_count`. See [Frame counts](#frame-counts)                                                          |
+| `nb_read_packets` (with `count_packets`)       | `frame_count` with `scan=True`                                                                            |
+| `tags["language"]`                             | `language`, the ISO 639-2/B code. For an MP4 file that stores a 639-2/T code, ffprobe gives that code (`"fra"`), and `language` gives `"fre"`. `language_tag` is the BCP 47 tag, for example `"en"` |
+| `tags["title"]`                                | `title`                                                                                                   |
+| `tags`                                         | `tags`, with the same keys, for example `handler_name` or the Matroska `DURATION`                         |
+| `disposition`, with `0` and `1`                | `disposition`, with `bool` attributes. `attached_pic` is `attached_picture`                               |
+
+### Video streams
+
+| ffprobe JSON                                                     | `anyfiles-video`                                                                          |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `width`, `height`                                                | `width`, `height`                                                                          |
+| `coded_width`, `coded_height`                                    | No replacement                                                                             |
+| No ffprobe key                                                   | `display_width`, `display_height`: the size after the sample aspect ratio and the rotation |
+| `sample_aspect_ratio`, for example `"1:1"`                       | `sample_aspect_ratio`, `Fraction(1, 1)`                                                    |
+| `display_aspect_ratio`, for example `"4:3"`                      | `display_aspect_ratio`, `Fraction(4, 3)`                                                   |
+| `r_frame_rate`                                                   | `base_frame_rate`, a `Fraction`                                                            |
+| `avg_frame_rate`                                                 | `frame_rate_rational`, and `frame_rate` as a `float`. `"0/0"` is `None`                    |
+| No ffprobe key                                                   | `guessed_frame_rate` (`av_guess_frame_rate`), `variable_frame_rate`                        |
+| `pix_fmt`                                                        | `pixel_format`. Never a `yuvj` format: full range is `color_range == "pc"`                 |
+| `bits_per_raw_sample`                                            | `bit_depth`, an `int`. It also has a value for HEVC, VP9, and AV1, where ffprobe gives none |
+| `color_range`, `color_space`, `color_transfer`, `color_primaries` | The same names and values                                                                 |
+| `field_order`                                                    | `field_order`, with the same values. `interlaced` is a `bool`                              |
+| `has_b_frames`, for example `2`                                  | `has_b_frames`, a `bool`                                                                   |
+| `closed_captions`, `0` or `1`                                    | `closed_captions`, a `bool`. See [Closed captions](#closed-captions)                       |
+| `side_data_list[i]["rotation"]`                                  | `rotation`, with the opposite sign. See [Rotation](#rotation). `mirrored` tells a flip     |
+| Side data `Mastering display metadata`                           | `mastering_display`, with `float` values in place of fractions                             |
+| Side data `Content light level metadata`                         | `content_light_level`: `max_cll` and `max_fall`                                            |
+| Side data of the Dolby Vision configuration                      | `dolby_vision`                                                                             |
+| Side data `Stereo 3D`, `Spherical Mapping`                       | `stereo3d`, `spherical`, with the names that ffprobe prints                                |
+| `refs`, `chroma_location`, `film_grain`, `is_avc`, `nal_length_size`, `extradata_size` | No replacement                                      |
+
+### Audio streams
+
+| ffprobe JSON                                 | `anyfiles-video`                                                                  |
+| -------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `int(sample_rate)`                           | `sample_rate`                                                                      |
+| `channels`                                   | `channels`                                                                         |
+| `channel_layout`, for example `"5.1(side)"`  | `channel_layout`, with the same names                                              |
+| `bits_per_sample`, `bits_per_raw_sample`     | `bits_per_sample`: the bits of each stored sample for PCM and lossless codecs. `None` for lossy codecs, where ffprobe gives `0` |
+| `sample_fmt`, for example `"fltp"`           | No replacement. It is the output format of the decoder, not container metadata     |
+
+## Notes
+
+### Codec names
+
+`codec` is the FFmpeg codec name, as `codec_name` of ffprobe: for example
+`"h264"`, `"hevc"`, `"aac"`, `"pcm_s16le"`, `"mov_text"`, or `"bin_data"` for
+a GoPro `gpmd` track. Code that compares `codec_name` works without a
+change. A `tmcd` track has `codec` `None`, as ffprobe gives no `codec_name`;
+`codec_tag` is `"tmcd"`.
+
+The audio family uses other names. `read_audio_info` of
+[`anyfiles-audio`](../../api/audio#audioinfo) gives `"pcm"` for all integer
+PCM layouts, `"pcm-float"` for float PCM, and `"alaw"` and `"ulaw"`. The
+video family gives the FFmpeg names, because the PCM layout matters for a
+video file:
+
+| `anyfiles-video` (`codec`)                                            | `anyfiles-audio` (`codec`) |
+| --------------------------------------------------------------------- | -------------------------- |
+| `"pcm_s16le"`, `"pcm_s16be"`, `"pcm_s24le"`, `"pcm_s32le"`, `"pcm_u8"`, ... | `"pcm"`              |
+| `"pcm_f32le"`, `"pcm_f64le"`, ...                                     | `"pcm-float"`              |
+| `"pcm_alaw"`                                                          | `"alaw"`                   |
+| `"pcm_mulaw"`                                                         | `"ulaw"`                   |
+| `"mp3"`, `"aac"`, `"alac"`, `"flac"`, `"vorbis"`, `"opus"`            | The same names             |
+
+### Rotation
+
+ffprobe gives the angle of the display matrix, counterclockwise. `rotation`
+is the angle that turns the picture upright, clockwise. A portrait video from
+a phone has `"rotation": -90` in the side data of ffprobe and `rotation` 90
+here:
+
+```python
+video = anyfiles_video.read_video_info_file("portrait.mp4").video
+print(video.rotation, video.width, video.height, video.display_width, video.display_height)
+# => 90 160 120 120 160
+```
+
+`display_width` and `display_height` are already swapped for 90 and 270.
+Code that swapped `width` and `height` when `abs(rotation) == 90` can use
+them. See [Rotation and display size](../../api/video#rotation-and-display-size).
+
+### HDR
+
+Much code that uses ffprobe treats a stream with the PQ transfer
+(`color_transfer == "smpte2084"`) as HDR10. `hdr_formats` uses the rule of
+MediaInfo: `"hdr10"` needs PQ, BT.2020 primaries, a bit depth of 10 or more,
+and a mastering display. A PQ stream without a mastering display gets no
+`"hdr10"`. To keep the old check, compare `color_transfer`:
+
+```python
+video = anyfiles_video.read_video_info_file("clip.mp4").video
+hdr10 = "hdr10" in video.hdr_formats
+pq = video.color_transfer == "smpte2084"  # also PQ without a mastering display
+hlg = "hlg" in video.hdr_formats
+```
+
+The function also reads the mastering display and the content light level
+from the SEI messages of the first packet, and the HDR10+ and Dolby Vision
+data. `ffmpeg.probe` gives these values only when the container stores them.
+For the SEI values, you had to run ffprobe with `show_frames` and
+`read_intervals="%+#1"`. See [HDR](../../api/video#hdr).
+
+### Closed captions
+
+`closed_captions` comes from the first packets, as `closed_captions` of
+ffprobe 7.1 and earlier, which looked at the first decoded frames. ffprobe
+8.0 and later print `closed_captions` only with `-analyze_frames`, which
+decodes the whole file. A file whose captions start late gives `True` there
+and `False` here. With `first_packets=False`, `closed_captions` is `None`.
+
+### Frame counts
+
+`frame_count` is never an estimate. It is `None` when the container does not
+store the count. To count the packets of the whole file, as
+`count_packets`, set `scan=True`:
+
+```python
+info = anyfiles_video.read_video_info_file("clip.webm", scan=True)
+print([s.frame_count for s in info.streams], info.duration_exact)
+# => [25, 51] True
+```
+
+`scan` reads the packet headers of the whole file. It does not decode
+frames, so it cannot replace `count_frames` for codecs whose packets hold
+more than one frame. See
+[Frame counts, sizes, and bitrates](../../api/video#frame-counts-sizes-and-bitrates).
+
+For a fragmented MP4 file, `nb_frames` of ffprobe counts only the samples in
+the `moov` box. For a usual fragmented file, `moov` has no samples, and
+ffprobe gives no `nb_frames`. `frame_count` counts the samples of `moov` and
+of every fragment, when the function reads every fragment.
+
+### Fragmented MP4
+
+For a path, `bytes`, and a seekable file object, the function reads every
+fragment of a fragmented MP4 file, as ffprobe does. When a `sidx` box covers
+the file, it reads only the first fragment, as ffprobe does too. A file
+object that cannot seek and `read_video_info_source` also give the first
+fragment only.
+
+`info.all_fragments_read` tells which case applies. When it is false,
+`frame_count` is `None`, and the average frame rate and the stream bitrates
+come from the first fragment. To get the values of the whole file, call again
+with `scan=True`:
+
+```python
+info = anyfiles_video.read_video_info_file("fragmented.mp4")
+if info.fragmented and not info.all_fragments_read:
+    info = anyfiles_video.read_video_info_file("fragmented.mp4", scan=True)
+```
+
+With a covering `sidx`, the values with `scan=True` are the values of the
+whole file, so they differ from the values of ffprobe. See
+[Fragmented MP4](../../api/video#fragmented-mp4).
+
+### JSON
+
+`info.to_dict()` gives a `dict` with the same shape as the JSON of the
+Node.js package, with snake-case keys. A `Fraction` becomes
+`{"numerator": n, "denominator": d}`, and a `datetime` becomes an ISO 8601
+string. The keys are not the keys of ffprobe, so code that reads the ffprobe
+`dict` must change. The `dict` has the video and the audio stream twice: in
+`streams`, and as `video` and `audio`.
+
+```python
+import json
+
+info = anyfiles_video.read_video_info_file("clip.mp4")
+data = json.dumps(info.to_dict())
+```
+
+With `attachment_data=True`, the attachment data is `bytes`, so `json.dumps`
+needs a `default=` function.
+
+### Timeouts
+
+`ffmpeg.probe` of ffmpeg-python 0.2.0 has no timeout. Code that needs one
+runs ffprobe with `subprocess.run(..., timeout=...)`. Every read function
+takes `timeout` in seconds and raises `TimeoutError`:
+
+```python
+try:
+    info = anyfiles_video.read_video_info_file("clip.mp4", scan=True, timeout=10)
+except TimeoutError:
+    info = None
+```
+
+`TimeoutError` is a subclass of `OSError`. Put `except TimeoutError` before
+`except OSError`. See
+[Cancellation and timeouts](../../api/video#cancellation-and-timeouts).
+
+## Errors
+
+ffmpeg-python raises `ffmpeg.Error` when ffprobe exits with an error, and
+the message is in `error.stderr`. The read functions raise these
+exceptions:
+
+| Case                                                    | ffmpeg-python                                                | `anyfiles-video`                                                       |
+| ------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| The file does not exist                                 | `ffmpeg.Error`, and `No such file or directory` in `stderr`  | `FileNotFoundError`. Other I/O errors raise other `OSError` subclasses   |
+| The format is not a video container that is supported  | No error for formats that FFmpeg reads, for example MP3      | `UnsupportedFormatError`, with `detected`                               |
+| A header is not valid                                   | `ffmpeg.Error`                                               | `VideoDecodeError`                                                      |
+| A header is too large                                   | No error                                                     | `VideoLimitError`. See `max_header_bytes`                               |
+| The ffprobe binary is missing                           | `FileNotFoundError`                                          | Not possible                                                            |
+
+`UnsupportedFormatError`, `VideoDecodeError`, and `VideoLimitError` are
+subclasses of `VideoError`, which is a subclass of `ValueError`. See
+[Errors](../../api/video#errors).
+
+### Route the files that the package cannot read
+
+ffprobe reads audio files and images too. `read_video_info_file` raises
+`UnsupportedFormatError` for them. The `detected` attribute of the exception
+tells what the file is, from `anyfiles.detect`:
+
+```python
+import anyfiles_audio
+import anyfiles_video
+
+
+def read_media_info(path):
+    try:
+        return "video", anyfiles_video.read_video_info_file(path)
+    except anyfiles_video.UnsupportedFormatError as error:
+        if error.detected is not None and error.detected.family == "audio":
+            return "audio", anyfiles_audio.read_audio_info_file(path)
+        raise
+```
+
+For an MP3 file, `error.detected` is
+`DetectedFile(family='audio', format='mp3', mime_type='audio/mpeg')`. For a
+file that `anyfiles.detect` does not know, it is `None`.
+
+## Differences
+
+These differences were found with ffprobe 7.0.2 and ffmpeg-python 0.2.0 on
+the 47 test files of the video crate (`crates/anyfiles_video/tests/fixtures`).
+For most values that both gave, for example the codec names, the
+dimensions, the frame rates, the levels, the field orders, the colors, and
+the durations, the results were the same.
+
+- **Rotation sign.** For `rotated.mp4`, `side_data_list[0]["rotation"]` was
+  `-90`. `rotation` is 90.
+- **Fragmented MP4 frame count.** For `fragmented.mp4`, the streams had no
+  `nb_frames` key. `frame_count` was 25.
+- **Fragmented MP4 with a `sidx` box.** For `fragmented-sidx.mp4`, the
+  video bitrate was 27592 in both. `all_fragments_read` was false and
+  `frame_count` was `None`. With `scan=True`, the bitrate was 67512 and
+  `frame_count` was 25: the values of the whole file.
+- **HDR10 from SEI.** For `hevc-hdr10.mp4`, whose mastering display is only
+  in the SEI messages, the streams had no `side_data_list`.
+  `mastering_display` and `content_light_level` had the values, and
+  `hdr_formats` was `("hdr10",)`. A PQ file without a mastering display gave
+  `hdr_formats == ()` and `color_transfer == "smpte2084"`.
+- **Matroska stream duration.** For `vp9-opus.webm`, the streams had no
+  `duration` and the tag `"DURATION": "00:00:01.000000000"`. The stream
+  `duration` is 1.0, from that tag. The tag also stays in `tags`.
+- **Matroska without a `Duration` element.** For `features.mkv`, ffprobe
+  gave no duration. `duration` was 1.021 with `duration_exact` true, from
+  the `DURATION` tags of the streams.
+- **WebM from MediaRecorder.** For `media-recorder.webm`, which has no
+  `Duration` element, ffprobe gave no duration. `duration` was 1.501 with
+  `duration_exact` false, from the last Cluster. With `scan=True`,
+  `duration_exact` was true.
+- **AVI frame counts.** `nb_frames` of ffprobe comes from the stream header.
+  `frame_count` counts the entries of the index, as `count_packets`. For
+  `mpeg4-mp3.avi`, `nb_frames` was `"26"` and `frame_count` was 25. For the
+  PCM audio of `h264-pcm.avi`, `nb_frames` was `"8000"` (samples) and
+  `frame_count` was 8 (packets).
+- **Bitrates that ffprobe gets from the decoder.** For the MPEG-1 video of
+  `vcd.mpg`, ffprobe gave `bit_rate` `"1150000"` from the sequence header.
+  For the AAC audio of the MPEG-TS files, it gave a value such as
+  `"65032"`. `bitrate` was `None` for these streams. With `scan=True`, it is
+  measured from the packet sizes, for example 1089878 for `vcd.mpg`.
+- **MJPEG streams.** For the MJPEG video of `mjpeg.avi`, ffprobe gave
+  `pix_fmt` `"yuvj444p"`, `color_range` `"pc"`, and `bits_per_raw_sample`
+  `"8"` from the decoder. `pixel_format`, `color_range`, and `bit_depth`
+  were `None`.
+- **VP9 level in MP4.** For `vp9.mp4`, ffprobe gave `level` -99. `level` was
+  `"1.0"` and `level_idc` 10, from the `vpcC` box.
+- **Init segment.** For `init.mp4`, an init segment without fragments,
+  ffprobe gave `r_frame_rate` `"12800/1"` and `level` -99.
+  `base_frame_rate` was `None`, `frame_count` 0, and `level` `"1.1"`, from
+  the `avcC` box.
