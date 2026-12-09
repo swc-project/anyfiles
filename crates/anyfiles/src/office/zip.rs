@@ -110,13 +110,15 @@ impl<'a> LocalEntries<'a> {
 
         let has_size =
             flags & FLAG_DATA_DESCRIPTOR == 0 || !matches!(compressed_size, 0 | 0xffff_ffff);
-        let data_end = data_start.checked_add(compressed_size)?;
-        let (contents, rest) = match data.get(data_start..data_end) {
-            Some(contents) if has_size => (contents, &data[data_end..]),
-            // The entry can still be identified by its name, but the next
-            // header cannot be found.
-            _ => (&[][..], &[][..]),
+        let payload = if has_size {
+            let data_end = data_start.checked_add(compressed_size)?;
+            data.get(data_start..data_end)
+                .map(|contents| (contents, &data[data_end..]))
+        } else {
+            None
         };
+        // A local name can identify an entry before its payload is available.
+        let (contents, rest) = payload.unwrap_or_default();
 
         self.rest = rest;
         Some(LocalEntry {
