@@ -337,10 +337,10 @@ struct Flv {
     video_timestamps: Vec<u32>,
     /// The input ends inside a tag.
     truncated: bool,
-    /// For `scan` on a forward-only input: the counts of the tags that the
-    /// walks have read, and the offset after the last counted tag. The
-    /// input may no longer have the first tags when the scan starts.
-    counted: Option<(Scanned, u64)>,
+    /// For `scan` on a forward-only input: the tags that the walks have
+    /// read. The input may no longer have the first tags when the scan
+    /// starts.
+    counted: Option<Counted>,
 }
 
 /// Reads the info of an FLV file.
@@ -366,8 +366,7 @@ pub(crate) fn demux(
         visited_end: offset + 4,
         video_timestamps: Vec::new(),
         truncated: false,
-        counted: (options.scan && input.kind() == SourceKind::Forward)
-            .then(|| (Scanned::default(), offset + 4)),
+        counted: (options.scan && input.kind() == SourceKind::Forward).then(Counted::default),
     };
     flv.discover(input, options)?;
     if options.first_packets {
@@ -408,6 +407,17 @@ impl Flv {
     /// that a resync finds when `PreviousTagSize` does not match, as
     /// `flv_read_packet`.
     fn next_tag(&mut self, input: &mut Input<'_>, tag: &TagHeader) -> io::Result<Option<u64>> {
+        let next = self.find_next_tag(input, tag)?;
+        if let Some(counted) = &mut self.counted
+            && counted.last == Some(*tag)
+        {
+            counted.next = Some(next);
+        }
+        Ok(next)
+    }
+
+    /// Finds the offset of the tag after `tag`, for [`Self::next_tag`].
+    fn find_next_tag(&mut self, input: &mut Input<'_>, tag: &TagHeader) -> io::Result<Option<u64>> {
         let at = tag.body() + u64::from(tag.size);
         let data = input.peek(at, 4)?;
         if data.len() < 4 {
@@ -1031,25 +1041,39 @@ impl Flv {
     /// Counts a tag that a walk before `scan` reads, once, for `scan` on a
     /// forward-only input.
     fn count_walked(&mut self, input: &mut Input<'_>, tag: &TagHeader) -> io::Result<()> {
-        let Some((scanned, end)) = &mut self.counted else {
+        let Some(counted) = &mut self.counted else {
             return Ok(());
         };
-        if tag.pos < *end {
+        // A walk reads the tags in file order, and a resync goes forward.
+        if counted.last.is_some_and(|last| tag.pos <= last.pos) {
             return Ok(());
         }
-        *end = tag.next();
-        scanned.count(input, tag, &self.streams, &mut self.truncated)
+        counted.last = Some(*tag);
+        counted.next = None;
+        counted
+            .scanned
+            .count(input, tag, &self.streams, &mut self.truncated)
     }
 
     /// Reads the tag headers of the whole file, for `scan`, after the tags
     /// that the walks have counted.
     fn scan(&mut self, input: &mut Input<'_>) -> input::Result<Scanned> {
-        let (mut scanned, mut pos) = self
-            .counted
-            .take()
-            .unwrap_or((Scanned::default(), self.first_tag));
+        let Counted {
+            mut scanned,
+            last,
+            next,
+        } = self.counted.take().unwrap_or_default();
+        // The tag after the last counted tag, with the check of its
+        // `PreviousTagSize`, unless the walk that read it has done it.
+        let start = match (last, next) {
+            (None, _) => Some(self.first_tag),
+            (Some(_), Some(next)) => next,
+            (Some(last), None) => self.next_tag(input, &last)?,
+        };
         let known = self.streams.clone();
-        if input.can_read(pos) {
+        if let Some(mut pos) = start
+            && input.can_read(pos)
+        {
             while let Some(tag) = self.tag_header(input, pos)? {
                 input.tick(TAG_HEADER)?;
                 scanned.count(input, &tag, &known, &mut self.truncated)?;
@@ -1348,6 +1372,19 @@ fn resync(input: &mut Input<'_>, pos: u64) -> io::Result<Option<u64>> {
         start += (data.len() - 15) as u64;
     }
     Ok(None)
+}
+
+/// The tags that the walks before `scan` have counted, for `scan` on a
+/// forward-only input.
+#[derive(Clone, Debug, Default)]
+struct Counted {
+    /// The counts of the tags.
+    scanned: Scanned,
+    /// The last counted tag.
+    last: Option<TagHeader>,
+    /// The offset of the tag after `last`, when a walk has found it.
+    /// `Some(None)` when no tag follows.
+    next: Option<Option<u64>>,
 }
 
 /// The result of `scan`.

@@ -318,6 +318,45 @@ fn scans_forward_tags_that_earlier_walks_read() {
     }
 }
 
+#[test]
+fn scans_forward_after_a_damaged_tag_size() {
+    // The first video tag has a wrong `PreviousTagSize` and junk follows
+    // it. Discovery stops after that tag, so the scan resumes there and
+    // must resync to the next tags as `flv_read_packet`.
+    let frame = [0x22, 0x00, 0x00, 0x80, 0x03, 0x00];
+    let mut data = b"FLV\x01\x01\0\0\0\x09\0\0\0\0".to_vec();
+    tag(&mut data, 9, 0, &frame);
+    let len = data.len();
+    data[len - 4..].copy_from_slice(&0x1234_5678u32.to_be_bytes());
+    data.extend([0xff; 64]);
+    for n in 1..=10 {
+        tag(&mut data, 9, n * 40, &frame);
+    }
+    let options = ReadVideoInfoOptions {
+        scan: true,
+        first_packets: false,
+        ..ReadVideoInfoOptions::default()
+    };
+    let counts = |info: &VideoInfo| {
+        let streams: Vec<_> = info
+            .streams
+            .iter()
+            .map(|s| (s.frame_count, s.size))
+            .collect();
+        (streams, info.duration)
+    };
+    let info = read_video_info(&data, &options).unwrap().unwrap();
+    // ffprobe: duration 0.4.
+    close(info.duration, 0.4);
+    for block_size in [4096, 1 << 18] {
+        let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+        let from_forward = read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(counts(&from_forward), counts(&info), "forward {block_size}");
+    }
+}
+
 /// An FLV tag.
 fn tag(out: &mut Vec<u8>, kind: u8, timestamp: u32, body: &[u8]) {
     out.push(kind);
