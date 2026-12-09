@@ -25,7 +25,7 @@ use crate::info::{
 use crate::input::{self, Input};
 use crate::tags::{Tags, decode_text};
 use crate::timing::{self, PacketTime, ScanPts};
-use crate::{ReadVideoInfoOptions, VideoError, VideoFormat, riff_tags};
+use crate::{ReadVideoInfoOptions, SourceKind, VideoError, VideoFormat, riff_tags};
 
 /// The size of a tag header.
 const TAG_HEADER: u64 = 11;
@@ -337,6 +337,10 @@ struct Flv {
     video_timestamps: Vec<u32>,
     /// The input ends inside a tag.
     truncated: bool,
+    /// For `scan` on a forward-only input: the counts of the tags that the
+    /// walks have read, and the offset after the last counted tag. The
+    /// input may no longer have the first tags when the scan starts.
+    counted: Option<(Scanned, u64)>,
 }
 
 /// Reads the info of an FLV file.
@@ -362,6 +366,8 @@ pub(crate) fn demux(
         visited_end: offset + 4,
         video_timestamps: Vec::new(),
         truncated: false,
+        counted: (options.scan && input.kind() == SourceKind::Forward)
+            .then(|| (Scanned::default(), offset + 4)),
     };
     flv.discover(input, options)?;
     if options.first_packets {
@@ -871,6 +877,7 @@ impl Flv {
                     _ => {}
                 }
             }
+            self.count_walked(input, &tag)?;
             budget = budget.saturating_sub(tag.next() - tag.pos);
             if self.discovered() || budget == 0 {
                 break;
@@ -931,6 +938,7 @@ impl Flv {
                     probe.feed(&mut self.states, index, &data, time);
                 }
             }
+            self.count_walked(input, &tag)?;
             match self.next_tag(input, &tag)? {
                 Some(next) => pos = next,
                 None => break,
@@ -1000,6 +1008,7 @@ impl Flv {
         let mut steps = 0;
         while let Some(tag) = self.tag_header(input, pos)? {
             input.tick(TAG_HEADER)?;
+            self.count_walked(input, &tag)?;
             if tag.kind == TAG_VIDEO {
                 self.video_timestamps.push(tag.timestamp);
                 if timing::flv_vfr_walk_done(&self.video_timestamps) {
@@ -1019,65 +1028,38 @@ impl Flv {
         Ok(())
     }
 
-    /// Reads the tag headers of the whole file, for `scan`.
-    fn scan(&mut self, input: &mut Input<'_>) -> input::Result<Scanned> {
-        let mut scanned = Scanned {
-            packets: vec![0; self.streams.len()],
-            bytes: vec![0; self.streams.len()],
-            pts: vec![Vec::new(); self.streams.len()],
-            last_timestamp: None,
+    /// Counts a tag that a walk before `scan` reads, once, for `scan` on a
+    /// forward-only input.
+    fn count_walked(&mut self, input: &mut Input<'_>, tag: &TagHeader) -> io::Result<()> {
+        let Some((scanned, end)) = &mut self.counted else {
+            return Ok(());
         };
-        let mut pos = self.first_tag;
-        if !input.can_read(pos) {
-            pos = self.visited_end;
-            if !input.can_read(pos) {
-                return Ok(scanned);
-            }
+        if tag.pos < *end {
+            return Ok(());
         }
+        *end = tag.next();
+        scanned.count(input, tag, &self.streams, &mut self.truncated)
+    }
+
+    /// Reads the tag headers of the whole file, for `scan`, after the tags
+    /// that the walks have counted.
+    fn scan(&mut self, input: &mut Input<'_>) -> input::Result<Scanned> {
+        let (mut scanned, mut pos) = self
+            .counted
+            .take()
+            .unwrap_or((Scanned::default(), self.first_tag));
         let known = self.streams.clone();
-        while let Some(tag) = self.tag_header(input, pos)? {
-            input.tick(TAG_HEADER)?;
-            if matches!(tag.kind, TAG_AUDIO | TAG_VIDEO) {
-                let head = input.peek(tag.body(), 9.min(tag.size as usize))?.to_vec();
-                if let Some(head) = media_head(tag.kind, tag.size, &head)
-                    && head.header_len < tag.size
-                    && Self::is_sequence_header(&head) == Some(false)
-                    && let Some(index) = known
-                        .iter()
-                        .position(|s| s.kind == head.kind && s.codec == head.codec)
-                {
-                    let mut len = u64::from(tag.size - head.header_len);
-                    if let Some(size) = input.size() {
-                        let available =
-                            size.saturating_sub(tag.body() + u64::from(head.header_len));
-                        if available < len {
-                            self.truncated = true;
-                            len = available;
-                        }
-                    }
-                    if len > 0 {
-                        scanned.packets[index] += 1;
-                        scanned.bytes[index] += len;
-                        let time = Self::packet_time(&tag, &head);
-                        if head.kind == StreamKind::Video
-                            && let Some(pts) = time.pts
-                            && scanned.pts[index].len() < 1 << 24
-                        {
-                            scanned.pts[index].push(pts);
-                        }
-                        scanned.last_timestamp = Some(
-                            scanned
-                                .last_timestamp
-                                .map_or(tag.timestamp, |t: u32| t.max(tag.timestamp)),
-                        );
-                    }
+        if input.can_read(pos) {
+            while let Some(tag) = self.tag_header(input, pos)? {
+                input.tick(TAG_HEADER)?;
+                scanned.count(input, &tag, &known, &mut self.truncated)?;
+                match self.next_tag(input, &tag)? {
+                    Some(next) => pos = next,
+                    None => break,
                 }
             }
-            match self.next_tag(input, &tag)? {
-                Some(next) => pos = next,
-                None => break,
-            }
         }
+        scanned.resize(known.len());
         Ok(scanned)
     }
 
@@ -1364,7 +1346,7 @@ fn resync(input: &mut Input<'_>, pos: u64) -> io::Result<Option<u64>> {
 }
 
 /// The result of `scan`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Scanned {
     /// The packets of each stream.
     packets: Vec<u64>,
@@ -1374,6 +1356,70 @@ struct Scanned {
     pts: Vec<Vec<i64>>,
     /// The largest timestamp of a media tag.
     last_timestamp: Option<u32>,
+}
+
+impl Scanned {
+    /// Makes room for the values of `streams` streams.
+    fn resize(&mut self, streams: usize) {
+        if self.packets.len() < streams {
+            self.packets.resize(streams, 0);
+            self.bytes.resize(streams, 0);
+            self.pts.resize(streams, Vec::new());
+        }
+    }
+
+    /// Counts a tag of one of `streams`, as a packet that `flv_read_packet`
+    /// returns. Sets `truncated` when its data ends after the input.
+    fn count(
+        &mut self,
+        input: &mut Input<'_>,
+        tag: &TagHeader,
+        streams: &[FlvStream],
+        truncated: &mut bool,
+    ) -> io::Result<()> {
+        if !matches!(tag.kind, TAG_AUDIO | TAG_VIDEO) {
+            return Ok(());
+        }
+        let head = input.peek(tag.body(), 9.min(tag.size as usize))?.to_vec();
+        let Some(head) = media_head(tag.kind, tag.size, &head) else {
+            return Ok(());
+        };
+        if head.header_len >= tag.size || Flv::is_sequence_header(&head) != Some(false) {
+            return Ok(());
+        }
+        let Some(index) = streams
+            .iter()
+            .position(|s| s.kind == head.kind && s.codec == head.codec)
+        else {
+            return Ok(());
+        };
+        let mut len = u64::from(tag.size - head.header_len);
+        if let Some(size) = input.size() {
+            let available = size.saturating_sub(tag.body() + u64::from(head.header_len));
+            if available < len {
+                *truncated = true;
+                len = available;
+            }
+        }
+        if len == 0 {
+            return Ok(());
+        }
+        self.resize(index + 1);
+        self.packets[index] += 1;
+        self.bytes[index] += len;
+        let time = Flv::packet_time(tag, &head);
+        if head.kind == StreamKind::Video
+            && let Some(pts) = time.pts
+            && self.pts[index].len() < 1 << 24
+        {
+            self.pts[index].push(pts);
+        }
+        self.last_timestamp = Some(
+            self.last_timestamp
+                .map_or(tag.timestamp, |t| t.max(tag.timestamp)),
+        );
+        Ok(())
+    }
 }
 
 /// The picture size of a Sorenson H.263 frame, as
@@ -1687,6 +1733,7 @@ mod tests {
             visited_end: 13,
             video_timestamps: Vec::new(),
             truncated: false,
+            counted: None,
         }
     }
 

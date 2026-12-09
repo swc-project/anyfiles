@@ -268,6 +268,56 @@ fn scans() {
     assert_eq!(video.frame_rate, q(1000, 33));
 }
 
+#[test]
+fn scans_forward_tags_that_earlier_walks_read() {
+    // The header announces audio that never comes, so discovery reads up
+    // to `probe_size`: to the end of 3.75 MB, or past 4 MiB of 5.5 MB.
+    let counts = |info: &VideoInfo| {
+        let streams: Vec<_> = info
+            .streams
+            .iter()
+            .map(|s| (s.frame_count, s.size))
+            .collect();
+        (streams, info.duration)
+    };
+    for (frames, size) in [(150, 3_749_850), (220, 5_499_780)] {
+        let mut data = b"FLV\x01\x05\0\0\0\x09\0\0\0\0".to_vec();
+        let mut metadata = vec![2, 0, 10];
+        metadata.extend(b"onMetaData");
+        metadata.extend([8, 0, 0, 0, 1, 0, 8]);
+        metadata.extend(b"duration");
+        metadata.push(0);
+        metadata.extend(9.0f64.to_be_bytes());
+        metadata.extend([0, 0, 9]);
+        tag(&mut data, 18, 0, &metadata);
+        let mut frame = vec![0x22, 0x00, 0x00, 0x80, 0x03, 0x00];
+        frame.resize(25000, 0);
+        for n in 0..frames {
+            tag(&mut data, 9, n * 40, &frame);
+        }
+        let options = ReadVideoInfoOptions {
+            scan: true,
+            ..ReadVideoInfoOptions::default()
+        };
+        let info = read_video_info(&data, &options).unwrap().unwrap();
+        // ffprobe -count_packets and the sum of the packet sizes.
+        assert_eq!(info.streams[0].frame_count, Some(u64::from(frames)));
+        assert_eq!(info.streams[0].size, Some(size));
+        close(info.duration, f64::from(frames - 1) * 0.04);
+        for block_size in [4096, 1 << 18] {
+            let mut forward = ForwardSource::new(data.as_slice()).with_block_size(block_size);
+            let from_forward = read_video_info_source(&mut forward, &options)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                counts(&from_forward),
+                counts(&info),
+                "{frames} forward {block_size}"
+            );
+        }
+    }
+}
+
 /// An FLV tag.
 fn tag(out: &mut Vec<u8>, kind: u8, timestamp: u32, body: &[u8]) {
     out.push(kind);
