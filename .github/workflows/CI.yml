@@ -14,10 +14,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The prebuilt cargo-mono of the `changes` job, and its SHA-256 checksum from
-  # the SHA256SUMS file of the release.
-  CARGO_MONO_VERSION: 0.6.9
-  CARGO_MONO_SHA256: 4e2ce89c83aa04a9bd3ca038c9790df03f69ca4ad52171d176c666ac2f20be96
 
 defaults:
   run:
@@ -47,15 +43,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26.14.0
-      - name: Install cargo-mono
-        run: |
-          archive="$RUNNER_TEMP/cargo-mono.tar.gz"
-          curl -fsSL -o "$archive" \
-            "https://github.com/delinoio/oss/releases/download/cargo-mono%40v${CARGO_MONO_VERSION}/cargo-mono-linux-amd64.tar.gz"
-          echo "$CARGO_MONO_SHA256  $archive" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/cargo-mono"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/cargo-mono"
-          echo "$RUNNER_TEMP/cargo-mono" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/install-cargo-mono
       # cargo-mono runs `cargo metadata`, which works with the stable
       # toolchain of the runner. This skips the install of the nightly
       # toolchain in rust-toolchain.toml.
@@ -81,6 +69,8 @@ jobs:
           lfs: true
       - uses: ./.github/actions/setup
       - run: pnpm turbo run fmt:check
+      - name: Check that rust-version matches the toolchain
+        run: node .github/scripts/policy.mjs --no-base --only none --toolchain
       - name: Run clippy and the tests of the changed packages
         env:
           RUST_ALL: ${{ needs.changes.outputs.rust-all }}
@@ -211,16 +201,33 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@swc/anyfiles-docs
 
+  # The repository rules: changesets and .github/scripts/policy.mjs. For a
+  # pull request, the policy also checks the change against the base branch
+  # (the first parent of the merge commit).
   changeset:
-    name: Changesets
+    name: Changesets and policy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26.14.0
-      - run: node --test .github/scripts/release.test.mjs .github/scripts/ci-changes.test.mjs
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter anyfiles-monorepo
+      - run: node --test .github/scripts/release.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/benchmark-changes.test.mjs .github/scripts/policy.test.mjs
       - run: node .github/scripts/release.mjs check
+      - name: Check the repository policy
+        env:
+          PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        run: |
+          if [ "$PULL_REQUEST" = true ]; then
+            node .github/scripts/policy.mjs --base HEAD^1
+          else
+            node .github/scripts/policy.mjs --no-base
+          fi
 
   done:
     name: CI Done

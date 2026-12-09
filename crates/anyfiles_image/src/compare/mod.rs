@@ -1074,6 +1074,31 @@ mod tests {
     }
 
     #[test]
+    fn identical_pngs_honor_the_crc_option() {
+        let image = solid(1, 1, [10, 20, 30, 255]);
+        let correct = crate::codec::encode(
+            image.as_ref(),
+            &crate::codec::EncodeOptions::Png(crate::png::PngEncodeOptions::default()),
+        )
+        .unwrap();
+        let mut bad_crc = correct.clone();
+        bad_crc[29] ^= 1;
+        let compare = |data: &[u8], options: &CompareImagesOptions<'_>| {
+            compare_images(
+                ImageInput::Encoded(data),
+                ImageInput::Encoded(data),
+                options,
+            )
+        };
+        let mut options = CompareImagesOptions::default();
+        assert_eq!(compare(&correct, &options).unwrap().result.diff_pixels, 0);
+        assert!(compare(&bad_crc, &options).is_err());
+        options.decode.png.check_crc = false;
+        assert_eq!(compare(&correct, &options).unwrap().result.diff_pixels, 0);
+        assert_eq!(compare(&bad_crc, &options).unwrap().result.diff_pixels, 0);
+    }
+
+    #[test]
     fn finds_a_changed_pixel() {
         let a = solid(5, 5, [255, 255, 255, 255]);
         let mut b = a.clone();

@@ -446,3 +446,14 @@ hard-link support to publish a new file with the `error` or `skip` policy.
 Each regular file is staged and published after its contents pass validation.
 If the call fails, previously published files can remain. For example, a gzip
 trailer error can arrive after several tar members have been published.
+
+## Migration guides
+
+The guides map the API of other packages to this API and list the
+differences in the results:
+
+- Node.js: [Migrate from adm-zip](../guide/node/migrate-from-adm-zip),
+  [Migrate from archiver](../guide/node/migrate-from-archiver), and
+  [Migrate from node-tar](../guide/node/migrate-from-tar).
+- Python:
+  [Migrate from zipfile and tarfile](../guide/python/migrate-from-zipfile-and-tarfile).

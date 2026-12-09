@@ -436,6 +436,15 @@ fn decrypt(
 
 /// Expands the object streams that [`read_raw`] held.
 fn expand_object_streams(document: &mut Document) -> Result<()> {
+    expand_held_object_streams(document, MAX_DECOMPRESSED_SIZE).map_err(|_| {
+        Error::parse(
+            "the PDF file cannot be read: decoded object streams exceed the 256 MiB load budget",
+        )
+    })
+}
+
+/// Counts decoded bytes from every held stream before parsing its members.
+fn expand_held_object_streams(document: &mut Document, mut remaining: usize) -> lopdf::Result<()> {
     let containers: Vec<ObjectId> = document
         .objects
         .iter()
@@ -451,10 +460,10 @@ fn expand_object_streams(document: &mut Document) -> Result<()> {
             continue;
         };
         stream.dict.set("Type", Object::Name(b"ObjStm".to_vec()));
-        let members = match ObjectStream::new_with_limit(stream, Some(MAX_DECOMPRESSED_SIZE)) {
+        let members = match decode_held_object_stream(stream, &mut remaining) {
             Ok(object_stream) => object_stream.objects,
             Err(error @ lopdf::Error::Decompress(DecompressError::MemoryLimitExceeded { .. })) => {
-                return Err(map_error(error));
+                return Err(error);
             }
             // The members that the cross-reference data lists are missing,
             // which sets `repaired`.
@@ -475,6 +484,24 @@ fn expand_object_streams(document: &mut Document) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn decode_held_object_stream(
+    stream: &lopdf::Stream,
+    remaining: &mut usize,
+) -> lopdf::Result<ObjectStream> {
+    let content = stream.get_plain_content_with_limit(*remaining)?;
+    *remaining -= content.len();
+
+    // The object stream parser needs these fields and the decoded bytes.
+    // Keep the original stream so that saving preserves its filters.
+    let mut dictionary = Dictionary::new();
+    for key in [b"First".as_slice(), b"N"] {
+        if let Ok(value) = stream.dict.get(key).and_then(Object::as_i64) {
+            dictionary.set(key, value);
+        }
+    }
+    ObjectStream::new(&lopdf::Stream::new(dictionary, content))
 }
 
 /// Checks the security handler of the encryption dictionary, and returns the
@@ -1382,6 +1409,38 @@ mod tests {
         assert!(!loaded.repaired);
         assert_eq!(loaded.pages.len(), 1);
         assert!(!loaded.document.trailer.has(b"Encrypt"));
+    }
+
+    #[test]
+    fn held_object_streams_share_the_decoded_byte_budget() {
+        let mut document = Document::with_version("1.5");
+        let mut size = 0;
+        for (id, value) in [(1, "(First)"), (2, "(Second)")] {
+            let (first, content) = object_stream_data(&[(id, value)]);
+            size += content.len();
+            let stream = Stream::new(
+                dictionary! {
+                    "Type" => Object::Name(HELD_OBJECT_STREAM.to_vec()),
+                    "N" => 1,
+                    "First" => first as i64,
+                },
+                content,
+            );
+            document.objects.insert((id + 2, 0), Object::Stream(stream));
+        }
+
+        let mut accepted = document.clone();
+        expand_held_object_streams(&mut accepted, size).unwrap();
+        assert_eq!(accepted.objects[&(1, 0)].as_str().unwrap(), b"First");
+        assert_eq!(accepted.objects[&(2, 0)].as_str().unwrap(), b"Second");
+
+        let result = expand_held_object_streams(&mut document, size - 1);
+        assert!(matches!(
+            result,
+            Err(lopdf::Error::Decompress(
+                DecompressError::MemoryLimitExceeded { .. }
+            ))
+        ));
     }
 
     #[test]

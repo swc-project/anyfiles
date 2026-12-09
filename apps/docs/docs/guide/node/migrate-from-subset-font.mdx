@@ -1,0 +1,578 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
+# Migrate from subset-font
+
+[subset-font](https://github.com/papandreou/subset-font) makes a subset of a
+font with the WebAssembly build of HarfBuzz
+([harfbuzzjs](https://github.com/harfbuzz/harfbuzzjs)). It writes WOFF and
+WOFF2 with [fontverter](https://github.com/papandreou/fontverter).
+[`subsetFont`](../../api/font#web-font-processing) of `@swc/anyfiles-font`
+does the same work in native code:
+
+- One function selects the characters, instances the variation axes, and
+  writes TrueType, WOFF, or WOFF2.
+- It reads a path, a file URL, the bytes of a file, or a snapshot from
+  `openFont`. It also reads a face of a TrueType or OpenType collection
+  (`.ttc`). subset-font accepts only a `Buffer`, and it rejects collections.
+- It selects glyphs by text, Unicode ranges, glyph IDs, and glyph names.
+- The asynchronous function runs on the libuv thread pool, so it does not
+  block the event loop, and several subsets run at the same time.
+  subset-font runs on the main thread, and it runs one call at a time.
+- It keeps the color bitmaps (`CBDT` and `CBLC`) of emoji fonts. subset-font
+  2.10.0 drops them, so the emoji of its subset have no image.
+- The errors have a `code` property.
+- In the [measurement below](#performance), a WOFF2 subset took one seventh
+  to one eleventh of the time of subset-font, and a static instance about
+  one half. The WOFF2 files were 9 to 14% larger. See
+  [Output size](#output-size).
+
+See the [font API reference](../../api/font) for the full API. To migrate
+from fontTools in Python, read
+[Migrate from fontTools](../python/migrate-from-fonttools).
+
+## Before you migrate
+
+`@swc/anyfiles-font` does not do all of the tasks of subset-font as well as
+subset-font does. Keep subset-font, or add a step, for these tasks:
+
+- **The smallest WOFF2 files.** subset-font compresses WOFF2 with
+  [wawoff2](https://github.com/fontello/wawoff2), a WebAssembly build of the
+  WOFF2 encoder of Google. `@swc/anyfiles-font` uses Brotli quality 8 and
+  has no option to change it. Its WOFF2 files were 9 to 14% larger in the
+  measurement. When you make the subsets once, for example in a build step,
+  and each byte counts, see [Output size](#output-size) for a way to get
+  files of almost the same size.
+- **TrueType output.** For the `sfnt` format, without WOFF2 compression,
+  subset-font was about 9 to 10 times faster in the measurement. The subsetter of
+  HarfBuzz is fast. Most of the time of subset-font goes to the WOFF2
+  encoder. When you write only TrueType files, measure both packages.
+- **Old Node.js versions.** The font processing functions of
+  `@swc/anyfiles-font` need Node.js 22 or later. In Node.js 18,
+  `readFontInfo` and the `text` option fail with a `TypeError`.
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-font
+```
+
+The font processing functions are in `@swc/anyfiles-font` 0.3.0 or later.
+
+## Subset to WOFF2
+
+With subset-font:
+
+```js
+import { readFile, writeFile } from 'node:fs/promises'
+import subsetFont from 'subset-font'
+
+const font = await readFile('Inter.ttf')
+const woff2 = await subsetFont(font, 'Hello, world!', { targetFormat: 'woff2' })
+await writeFile('Inter-subset.woff2', woff2)
+```
+
+With `@swc/anyfiles-font`:
+
+```js
+import { writeFile } from 'node:fs/promises'
+import { subsetFont } from '@swc/anyfiles-font'
+
+const woff2 = await subsetFont('Inter.ttf', { text: 'Hello, world!', format: 'woff2' })
+await writeFile('Inter-subset.woff2', woff2)
+```
+
+The text is the `text` option, not the second argument. `subsetFont`
+returns a `Buffer`. `subsetFontSync` is the synchronous form, for example
+for a build script.
+
+## Output format
+
+| `targetFormat` of subset-font | `format` of `subsetFont`                           |
+| ----------------------------- | -------------------------------------------------- |
+| `'woff2'`                     | `'woff2'`                                          |
+| `'woff'`                      | `'woff'`                                           |
+| `'sfnt'` or `'truetype'`      | `'sfnt'`                                           |
+| No option                     | No option. The output has the wrapper of the input |
+
+`format` has no `'truetype'` alias. `'truetype'` fails with
+`ERR_INVALID_ARG_VALUE`. `'sfnt'` keeps the outline format of the input: a
+font with TrueType outlines gives a `.ttf` file, and a font with CFF
+outlines gives an `.otf` file. Without `format`, a WOFF2 input gives WOFF2,
+and a collection gives `sfnt`.
+
+## Inputs
+
+subset-font takes a `Buffer` of a TrueType, OpenType, WOFF, or WOFF2 file.
+`subsetFont` takes these inputs:
+
+```js
+import { readFile } from 'node:fs/promises'
+import { listFontFaces, subsetFont } from '@swc/anyfiles-font'
+
+const text = 'Hello'
+await subsetFont('Inter.ttf', { text }) // a path
+await subsetFont(new URL('./Inter.ttf', import.meta.url), { text }) // a file URL
+await subsetFont(await readFile('Inter.woff2'), { text }) // a Buffer, a Uint8Array, or an ArrayBuffer
+
+// A face of a collection, by its PostScript name or its index.
+const faces = await listFontFaces('NotoSansCJK-Regular.ttc')
+console.log(faces.map((f) => f.postscriptName))
+// => ['NotoSansCJKjp-Regular', 'NotoSansCJKkr-Regular', ...]
+const woff2 = await subsetFont('NotoSansCJK-Regular.ttc', {
+  face: 'NotoSansCJKkr-Regular',
+  text: '한글',
+  format: 'woff2',
+})
+```
+
+A string is always a path. subset-font fails with
+`Unrecognized font signature: ttcf` for a collection. Without `face`,
+`subsetFont` uses the first face.
+
+## Select the characters and glyphs
+
+subset-font selects the characters of a string. `subsetFont` also selects
+Unicode ranges, glyph IDs, and glyph names. When you give more than one
+selector, the subset has the union:
+
+```js
+import { subsetFont } from '@swc/anyfiles-font'
+
+// Basic Latin, Latin-1 Supplement, and General Punctuation.
+const latin = await subsetFont('Inter.ttf', {
+  ranges: [
+    [0x0000, 0x00ff],
+    [0x2000, 0x206f],
+  ],
+  format: 'woff2',
+})
+
+// The characters of the text and two glyphs by name.
+const subset = await subsetFont('Inter.ttf', {
+  text: 'Hello',
+  glyphNames: ['a.1', 'g.sc'],
+  format: 'woff2',
+})
+```
+
+A range is inclusive: `[0x2000, 0x206f]` includes U+206F. A glyph ID is the
+ID in the input font. An unknown glyph ID or glyph name fails with
+`ERR_INVALID_ARG_VALUE`. Set `missingGlyph: 'ignore'` to skip it.
+
+Both packages ignore a character that is not in the font. To fail for
+such a character, set `missingUnicode: 'error'`. The error names one
+missing character:
+
+```js
+await subsetFont('Inter.ttf', { text: 'Hello 한글', missingUnicode: 'error' })
+// Rejects with ERR_INVALID_ARG_VALUE: missing U+AE00
+```
+
+To find all of the missing characters, see
+[Check the characters of a font](#check-the-characters-of-a-font).
+
+`subsetFont` needs a selector. With no selector, it fails with
+`ERR_INVALID_ARG_VALUE`. `text: ''` gives the minimal font, as an empty
+string does in subset-font.
+
+## Variable fonts
+
+`variationAxes` becomes `axes`. The values have the same form: a number pins
+the axis, and an object with `min`, `max`, and `default` limits its range.
+
+With subset-font:
+
+```js
+const woff2 = await subsetFont(font, 'Hello, world!', {
+  targetFormat: 'woff2',
+  variationAxes: { wght: 700, opsz: { min: 14, max: 20 } },
+})
+```
+
+With `@swc/anyfiles-font`:
+
+```js
+const woff2 = await subsetFont('Inter.ttf', {
+  text: 'Hello, world!',
+  format: 'woff2',
+  axes: { wght: 700, opsz: { min: 14, max: 20 } },
+})
+```
+
+Pin all of the axes to make a static font. The output then has no `fvar`
+table:
+
+```js
+import { readFontInfo, subsetFont } from '@swc/anyfiles-font'
+
+const bold = await subsetFont('Inter.ttf', {
+  text: 'Hello',
+  format: 'woff2',
+  axes: { wght: 700, opsz: 14 },
+})
+const info = await readFontInfo(bold)
+console.log(info.axes, info.weightClass) // => [] 700
+```
+
+The differences:
+
+- subset-font needs both `min` and `max` in a range. `subsetFont` uses the
+  bound of the font for a missing `min` or `max`, so `{ min: 300 }` limits
+  only the lower end.
+- Without `default`, both packages keep the default of the font, clamped to
+  the new range.
+- Both packages clamp a value outside the axis to the bounds of the axis.
+  `wght: 1200` on Inter gives the weight 900.
+- An axis that is not in the font fails with `ERR_INVALID_ARG_VALUE` and the
+  message `unknown axis wdth`. A range with `min` greater than `max` fails
+  with `inverted axis range`.
+
+To instance a font with all of its glyphs, subset-font uses
+`keepAllGlyphs: true`. Use `allGlyphs: true`:
+
+```js
+const instance = await subsetFont('Inter.ttf', { allGlyphs: true, axes: { wght: 200 } })
+```
+
+`keepAllGlyphs` keeps the glyphs that a character or a layout feature
+reaches. On Inter, it kept 2926 of 2933 glyphs. `allGlyphs` keeps every
+glyph.
+
+## Names
+
+`preserveNameIds` of subset-font adds name IDs to the default set of
+HarfBuzz, the IDs 0 to 6. `nameIds` of `subsetFont` replaces the default
+set, which is the IDs 0 to 6, 13, and 14. Give the full list:
+
+With subset-font:
+
+```js
+const woff2 = await subsetFont(font, text, { targetFormat: 'woff2', preserveNameIds: [25] })
+```
+
+With `@swc/anyfiles-font`:
+
+```js
+const woff2 = await subsetFont('Inter.ttf', {
+  text,
+  format: 'woff2',
+  nameIds: [0, 1, 2, 3, 4, 5, 6, 13, 14, 25],
+})
+```
+
+Both packages also keep the names that the other tables of the subset
+refer to, for example the names of the axes and of the named instances. The
+default `name` table of `subsetFont` is larger:
+
+- It keeps the license (13) and the license URL (14).
+- It keeps the Macintosh name records. subset-font keeps only the Windows
+  records. Set `legacyNames: false` to drop the Macintosh records.
+- It keeps the names of the stylistic sets and the character variants that
+  are in the subset. subset-font drops them.
+
+To get the names of subset-font, set `nameIds: [0, 1, 2, 3, 4, 5, 6]` and
+`legacyNames: false`. `nameLanguageIds` keeps only the names of some
+languages, for example `[0x0409]` for English (United States).
+
+## Layout features and closure
+
+| subset-font                      | `subsetFont`                 |
+| -------------------------------- | ---------------------------- |
+| `keepFeatures: ['kern', 'liga']` | `features: ['kern', 'liga']` |
+| `keepFeatures: []`               | `features: []`               |
+| `noLayoutClosure: true`          | `layoutClosure: false`       |
+
+Both packages keep all of the layout features by default. Both also add the
+glyphs that the features reach from the characters of the text, for example
+ligatures and the alternates of a stylistic set. For the text `office 1/2`, both
+subsets of Inter had 58 glyphs with the closure and 12 glyphs without it.
+
+`subsetFont` also has `scripts`. It keeps only the layout data of some
+scripts, for example `['latn']`.
+
+## Hinting and other options
+
+| subset-font            | `subsetFont`             |
+| ---------------------- | ------------------------ |
+| `noHinting: true`      | `hinting: false`         |
+| `glyphNames: true`     | `retainGlyphNames: true` |
+| `notdefOutline: true`  | `notdefOutline: true`    |
+| `dropTables: ['gasp']` | `dropTables: ['gasp']`   |
+
+Both packages keep the hinting by default. `hinting: false` removes the
+`fpgm`, `prep`, and `cvt ` tables, as `noHinting` does.
+
+`subsetFont` also has `retainGlyphIds`, which keeps the glyph IDs of the
+input, `bidiClosure`, `allVariationSequences`, `updateInstanceNames`, and
+`downgradeCff2`. See the [subset options](../../api/font#subset-options).
+
+## Make many subsets of one font
+
+A site can have one subset for each page or for each Unicode range.
+subset-font copies the `Buffer` into the memory of WebAssembly and parses it
+for each call. It runs one call at a time, also when you call it with
+`Promise.all`.
+
+Open the font once with `openFont`. The snapshot keeps the bytes of the
+file, so the calls do not read the file again. `subsetFont` runs on the
+libuv thread pool, so the calls of `Promise.all` run at the same time:
+
+```js
+import { writeFile } from 'node:fs/promises'
+import { openFont, subsetFont } from '@swc/anyfiles-font'
+
+const font = await openFont('NotoSansKR.ttf')
+const pages = { home: '안녕하세요', about: '회사 소개', contact: '연락처' }
+await Promise.all(
+  Object.entries(pages).map(async ([name, text]) => {
+    await writeFile(`${name}.woff2`, await subsetFont(font, { text, format: 'woff2' }))
+  }),
+)
+```
+
+The libuv thread pool has 4 threads by default. Set the environment variable
+`UV_THREADPOOL_SIZE` to use more threads. A snapshot does not change after
+you change the file or the buffer.
+
+## Convert a font without subsetting
+
+subset-font can convert a font with `keepAllGlyphs: true` and
+`targetFormat`. This is still a subsetting pass: it trims the `name` table,
+and it can drop glyphs. `convertFont` writes the complete font in another
+wrapper:
+
+```js
+import { writeFile } from 'node:fs/promises'
+import { convertFont } from '@swc/anyfiles-font'
+
+await writeFile('Inter.woff2', await convertFont('Inter.ttf', { format: 'woff2' }))
+```
+
+`convertFont` with `format: 'sfnt'` decodes a WOFF or WOFF2 file. With
+`face`, it extracts one face of a collection.
+
+## Check the characters of a font
+
+subset-font has no function that reads a font. `readFontGlyphs` gives the
+glyph of each character of a text. The `id` is `null` when the font does
+not have the character:
+
+```js
+import { readFontGlyphs } from '@swc/anyfiles-font'
+
+const glyphs = await readFontGlyphs('Inter.ttf', { text: 'Café 한글' })
+const missing = glyphs.filter((g) => g.id === null).map((g) => String.fromCodePoint(...g.codePoints))
+console.log(missing) // => ['한', '글']
+```
+
+`readFontCoverage` gives all of the characters of a font as inclusive
+ranges. Use it to check a subset:
+
+```js
+import { readFontCoverage, readFontInfo, subsetFont } from '@swc/anyfiles-font'
+
+const woff2 = await subsetFont('Inter.ttf', { text: 'Hello, world!', format: 'woff2' })
+const { ranges } = await readFontCoverage(woff2)
+console.log(ranges)
+// => [[32, 33], [44, 44], [72, 72], [100, 101], [108, 108], [111, 111], [114, 114], [119, 119]]
+const info = await readFontInfo(woff2)
+console.log(info.format, info.numGlyphs) // => woff2 46
+```
+
+## Errors
+
+The errors of subset-font have a message only. The errors of `subsetFont`
+have a `code` property:
+
+| Problem                                  | subset-font 2.10.0                                                | `code` of the `subsetFont` error               |
+| ---------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------- |
+| The input is not a font                  | `Unrecognized font signature: ...`                                | `ERR_FONT_PARSE`                               |
+| A damaged font, for example a short file | `hb_subset_or_fail (harfbuzz) returned zero, ...`                 | `ERR_FONT_PARSE`                               |
+| A file that does not exist               | No path input. `readFile` fails with `ENOENT`                     | `ENOENT`, with the path in `path`              |
+| A collection (`.ttc`)                    | `Unrecognized font signature: ttcf`                               | No error. A wrong `face` gives `ERR_FONT_FACE` |
+| An axis that is not in the font          | `hb_subset_input_pin_axis_location (harfbuzz) returned zero, ...` | `ERR_INVALID_ARG_VALUE`                        |
+| No text                                  | `The subset text must be given as a string`                       | `ERR_INVALID_ARG_VALUE`                        |
+| A table that the subsetter does not know | No error. HarfBuzz drops the table                                | `ERR_FONT_UNSUPPORTED`                         |
+| A font larger than 256 MiB               | No size check                                                     | `ERR_FONT_LIMIT`                               |
+
+HarfBuzz drops a table that it does not know. `subsetFont` fails with
+`ERR_FONT_UNSUPPORTED` and the name of the table, for example
+`specify dropTables to omit unsupported table TSI1` for a source table of
+Visual TrueType. Add the table to `dropTables` to drop it, as HarfBuzz does:
+
+```js
+const woff2 = await subsetFont('font.ttf', {
+  text: 'Hello',
+  format: 'woff2',
+  dropTables: ['TSI0', 'TSI1', 'TSI2', 'TSI3', 'TSI5'],
+})
+```
+
+A table in `dropTables` that is not in the font is not an error.
+
+## API mapping
+
+| subset-font                               | `@swc/anyfiles-font`                                                              |
+| ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `await subsetFont(buffer, text, options)` | `await subsetFont(source, { text, ...options })`                                  |
+| No synchronous form                       | `subsetFontSync(source, options)`                                                 |
+| `targetFormat: 'sfnt'` or `'truetype'`    | `format: 'sfnt'`                                                                  |
+| `targetFormat: 'woff'` or `'woff2'`       | `format: 'woff'` or `'woff2'`                                                     |
+| `variationAxes`                           | `axes`                                                                            |
+| `preserveNameIds: ids`                    | `nameIds: [0, 1, 2, 3, 4, 5, 6, 13, 14, ...ids]`                                  |
+| `keepFeatures`                            | `features`                                                                        |
+| `noLayoutClosure: true`                   | `layoutClosure: false`                                                            |
+| `noHinting: true`                         | `hinting: false`                                                                  |
+| `glyphNames: true`                        | `retainGlyphNames: true`                                                          |
+| `notdefOutline: true`                     | `notdefOutline: true`                                                             |
+| `dropTables`                              | `dropTables`                                                                      |
+| `keepAllGlyphs: true`                     | `allGlyphs: true`, or `convertFont` with no axes                                  |
+| No equivalent                             | `ranges`, `glyphIds`, `glyphNames`, `face`, `scripts`, `missingUnicode`           |
+| No equivalent                             | `openFont`, `readFontInfo`, `readFontCoverage`, `readFontGlyphs`, `listFontFaces` |
+
+## Differences
+
+- **Output size.** The WOFF2 files of `subsetFont` are larger. See
+  [Output size](#output-size).
+- **The `name` table.** The default `name` table of `subsetFont` has more
+  records. See [Names](#names).
+- **Color bitmaps.** subset-font 2.10.0 drops the `CBDT` and `CBLC` tables.
+  A subset of Noto Color Emoji then has no images. `subsetFont` keeps the
+  tables and the images of the selected emoji.
+- **Unknown tables.** subset-font drops a table that HarfBuzz does not
+  know. `subsetFont` fails with `ERR_FONT_UNSUPPORTED`. See
+  [Errors](#errors).
+- **Unpaired surrogates.** subset-font ignores an unpaired surrogate in the
+  text. `subsetFont` fails with `ERR_INVALID_ARG_VALUE`.
+- **Concurrency.** subset-font runs on the main thread and runs one call at
+  a time. In a test, one WOFF2 subset of Noto Sans KR blocked the event loop
+  for more than 0.15 s. `subsetFont` runs on the libuv thread pool.
+
+### Output size
+
+The byte sizes of the subsets of the [measurement](#performance):
+
+| Subset                                        | subset-font | `subsetFont` | Difference |
+| --------------------------------------------- | ----------: | -----------: | ---------: |
+| Inter, ASCII, WOFF2                           |      71,860 |       81,748 |     +13.8% |
+| Noto Sans KR, 294 syllables and ASCII, WOFF2  |      93,328 |      101,784 |      +9.1% |
+| Inter, ASCII, wght 700 and opsz 14, WOFF2     |      20,428 |       22,784 |     +11.5% |
+| Inter, ASCII, `sfnt`                          |     165,616 |      167,740 |      +1.3% |
+| Noto Sans KR, 294 syllables and ASCII, `sfnt` |     204,064 |      205,296 |      +0.6% |
+
+The script reopened each file with `readFontInfoSync` and checked that
+`readFontCoverageSync` gives the characters of the text. The `sfnt` files
+are almost the same size, so the WOFF2 encoder causes most of the
+difference.
+
+To get smaller WOFF2 files, write `sfnt` with `subsetFont` and compress it
+with wawoff2 (`npm install wawoff2`), which subset-font also uses:
+
+```js
+import wawoff2 from 'wawoff2'
+import { subsetFont } from '@swc/anyfiles-font'
+
+const sfnt = await subsetFont('Inter.ttf', { text, format: 'sfnt' })
+const woff2 = Buffer.from(await wawoff2.compress(sfnt))
+```
+
+For the ASCII subset of Inter, this gave 72,580 bytes, against 71,860
+bytes from subset-font. wawoff2 runs on the main thread, as in subset-font.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22, a build of the commit `fcee25c` of anyfiles,
+before the release of 0.3.0, and subset-font 2.10.0. The inputs were Inter 4
+(a variable font with the axes `opsz` and `wght`, 857 KiB) and Noto Sans KR
+(a variable font with the axis `wght`, 10 MB), as buffers in memory. The
+Latin text was the 95 printable ASCII characters. The Korean text was every
+eighth of the 2350 Hangul syllables of KS X 1001 (294 syllables) and the
+ASCII characters. Each value is the
+median of five runs of the median time of one subset. The script is
+[`benchmarks/node/subset-font.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/subset-font.mjs)
+in the repository.
+
+<BenchmarkBars
+  title="Time of one WOFF2 subset"
+  legend={{ highlight: '@swc/anyfiles-font', other: 'subset-font 2.10.0' }}
+  groups={[
+    {
+      label: 'Inter, 95 ASCII characters',
+      bars: [
+        { label: 'subset-font', value: 391.1 },
+        { label: 'subsetFontSync', value: 34.6, highlight: true },
+        { label: 'subsetFont', value: 36.1, highlight: true },
+      ],
+    },
+    {
+      label: 'Noto Sans KR, 294 Hangul syllables and ASCII',
+      bars: [
+        { label: 'subset-font', value: 414.5 },
+        { label: 'subsetFontSync', value: 57.3, highlight: true },
+        { label: 'subsetFont', value: 59.4, highlight: true },
+      ],
+    },
+    {
+      label: 'Static instance of Inter (wght 700, opsz 14), ASCII',
+      bars: [
+        { label: 'subset-font', value: 87.5 },
+        { label: 'subsetFontSync', value: 44.6, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+A snapshot from `openFont` did not make one subset much faster: 35.3 ms for
+Inter and 56.4 ms for Noto Sans KR.
+
+The WOFF2 encoder takes most of the time of subset-font. Without it,
+subset-font is faster:
+
+<BenchmarkBars
+  title="Time of one TrueType (sfnt) subset"
+  legend={{ highlight: '@swc/anyfiles-font', other: 'subset-font 2.10.0' }}
+  groups={[
+    {
+      label: 'Inter, 95 ASCII characters',
+      bars: [
+        { label: 'subset-font', value: 3.4 },
+        { label: 'subsetFontSync', value: 29.3, highlight: true },
+      ],
+    },
+    {
+      label: 'Noto Sans KR, 294 Hangul syllables and ASCII',
+      bars: [
+        { label: 'subset-font', value: 5.1 },
+        { label: 'subsetFontSync', value: 50.7, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+The last group made 8 WOFF2 subsets of Noto Sans KR, for example for 8
+pages of a site. The 8 texts had different syllables, 293 or 294 each, and
+together all of the 2350 syllables. subset-font and `subsetFont` got the 8
+calls at the same time with `Promise.all`. `subsetFontSync` made one subset
+after the other. `subsetFontSync` and `subsetFont` used a snapshot from
+`openFont`. Each value is the median of three runs.
+
+<BenchmarkBars
+  title="Time of 8 WOFF2 subsets of Noto Sans KR"
+  legend={{ highlight: '@swc/anyfiles-font', other: 'subset-font 2.10.0' }}
+  groups={[
+    {
+      label: '8 subsets, 293 or 294 syllables each',
+      bars: [
+        { label: 'subset-font, Promise.all', value: 1303.3 },
+        { label: 'subsetFontSync, one at a time', value: 388.6, highlight: true },
+        { label: 'subsetFont, Promise.all', value: 110.9, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+subset-font runs one call at a time, so `Promise.all` does not make it
+faster. `subsetFont` used the 4 threads of the default libuv thread pool and
+was 3.5 times faster than `subsetFontSync`. Measure with your own fonts if
+the time matters.

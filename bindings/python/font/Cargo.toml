@@ -21,3 +21,7 @@ pyo3 = { workspace = true }
 
 [build-dependencies]
 pyo3-build-config = { workspace = true }
+
+# The code that PyO3 generates has no doc comments, so the binding crates
+# do not use the workspace lints.
+[lints]

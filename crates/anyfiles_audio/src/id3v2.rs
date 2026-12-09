@@ -6,7 +6,7 @@ use std::io::Read;
 use crate::PictureMode;
 use crate::input::{Input, Reader};
 use crate::tags::{ParsedBlock, Picture, PictureType, TagBlockKind, TagKey, push, push_pair};
-use crate::text::{latin1, resolve_id3_genre, utf8, utf16};
+use crate::text::{latin1, trim_end, utf8, utf16, visit_id3_genres};
 
 /// The size of the header of an ID3v2 tag.
 pub(crate) const HEADER_LEN: u64 = 10;
@@ -69,8 +69,8 @@ pub(crate) struct ParseOptions {
 }
 
 /// The error of [`parse`]: the decompressed data of the frames of the tag
-/// is larger than [`ParseOptions::max_tag_bytes`]. Has the size of the
-/// data that the parser decompressed before it stopped.
+/// or the normalized genres exceed [`ParseOptions::max_tag_bytes`].
+/// Holds the size that exceeded the limit.
 #[derive(Debug, PartialEq)]
 pub(crate) struct TooLarge(pub(crate) u64);
 
@@ -84,6 +84,7 @@ pub(crate) fn parse(
     let mut budget = Budget {
         max: options.max_tag_bytes,
         left: options.max_tag_bytes,
+        genre_left: options.max_tag_bytes,
         too_large: None,
     };
     let parsed = parse_frames(data, options, &mut budget);
@@ -100,8 +101,9 @@ pub(crate) fn parse(
 struct Budget {
     max: u64,
     left: u64,
-    /// The size of the decompressed data of all the frames when the budget
-    /// ran out. It is larger than `max`.
+    /// The budget for the normalized genre strings and their vector entries.
+    genre_left: u64,
+    /// The size that exceeded the decompression or genre budget.
     too_large: Option<u64>,
 }
 
@@ -173,7 +175,12 @@ fn parse_frames(data: &[u8], options: ParseOptions, budget: &mut Budget) -> Opti
             continue;
         };
         let native = std::str::from_utf8(id).ok()?;
-        state.frame(&mut parsed, native, &frame, options.pictures);
+        if let Err(TooLarge(size)) =
+            state.frame(&mut parsed, native, &frame, options.pictures, budget)
+        {
+            budget.too_large = Some(size);
+            return None;
+        }
     }
     state.finish(&mut parsed);
     Some(parsed)
@@ -513,17 +520,18 @@ fn split_terminated(encoding: u8, data: &[u8]) -> (&[u8], &[u8]) {
 
 /// Decodes a list of terminated strings. Skips the empty strings, so that
 /// a run of terminators makes no values.
-fn decode_list(encoding: u8, mut data: &[u8]) -> Vec<String> {
-    let mut values = Vec::new();
-    while !data.is_empty() {
-        let (value, rest) = split_terminated(encoding, data);
-        let value = decode(encoding, value);
-        if !crate::text::trim_end(&value).is_empty() {
-            values.push(value);
+fn text_values(encoding: u8, mut data: &[u8]) -> impl Iterator<Item = String> {
+    std::iter::from_fn(move || {
+        while !data.is_empty() {
+            let (value, rest) = split_terminated(encoding, data);
+            data = rest;
+            let value = decode(encoding, value);
+            if !trim_end(&value).is_empty() {
+                return Some(value);
+            }
         }
-        data = rest;
-    }
-    values
+        None
+    })
 }
 
 /// The frames that need the other frames of the tag.
@@ -546,26 +554,35 @@ impl State {
         native: &str,
         data: &[u8],
         pictures: PictureMode,
-    ) {
+        budget: &mut Budget,
+    ) -> std::result::Result<(), TooLarge> {
         let id = normalize_id(native);
         let Some((&encoding, rest)) = data.split_first() else {
-            return;
+            return Ok(());
         };
         match id {
             "TXXX" => {
                 let (description, value) = split_terminated(encoding, rest);
                 let key = format!("{native}:{}", decode(encoding, description));
-                parsed.push_entry(&key, decode_list(encoding, value));
+                parsed.push_entry(&key, text_values(encoding, value));
+            }
+            "TCON" => {
+                let mut values = Vec::new();
+                for value in text_values(encoding, rest) {
+                    visit_id3_genres(&value, |name| add_genre(parsed, budget, name))?;
+                    values.push(value);
+                }
+                parsed.push_entry(native, values);
             }
             _ if id.starts_with('T') => {
-                let values = decode_list(encoding, rest);
+                let values: Vec<_> = text_values(encoding, rest).collect();
                 self.text(parsed, id, &values);
                 parsed.push_entry(native, values);
             }
             "COMM" | "USLT" => {
                 // Encoding, language, description, text.
                 let Some(rest) = rest.get(3..) else {
-                    return;
+                    return Ok(());
                 };
                 let (description, text) = split_terminated(encoding, rest);
                 let description = decode(encoding, description);
@@ -597,6 +614,7 @@ impl State {
             }
             _ => {}
         }
+        Ok(())
     }
 
     fn text(&mut self, parsed: &mut ParsedBlock, id: &str, values: &[String]) {
@@ -618,11 +636,6 @@ impl State {
                 }
                 "TDAT" => {
                     self.day_month.get_or_insert_with(|| value.clone());
-                }
-                "TCON" => {
-                    for genre in resolve_id3_genre(value) {
-                        push(tags, TagKey::Genre, &genre);
-                    }
                 }
                 "TCOM" => push(tags, TagKey::Composer, value),
                 "TCMP" => push(tags, TagKey::Compilation, value),
@@ -662,6 +675,26 @@ impl State {
             push(&mut parsed.tags, TagKey::Encoder, &encoded_by);
         }
     }
+}
+
+/// Accounts for each normalized genre before allocating its string.
+fn add_genre(
+    parsed: &mut ParsedBlock,
+    budget: &mut Budget,
+    name: &str,
+) -> std::result::Result<(), TooLarge> {
+    let name = trim_end(name);
+    if !name.is_empty() {
+        let size = name.len() as u64 + size_of::<String>() as u64;
+        let Some(left) = budget.genre_left.checked_sub(size) else {
+            return Err(TooLarge(
+                (budget.max - budget.genre_left).saturating_add(size),
+            ));
+        };
+        budget.genre_left = left;
+        push(&mut parsed.tags, TagKey::Genre, name);
+    }
+    Ok(())
 }
 
 /// Parses the data of an `APIC` frame after its encoding byte. `apic` is
@@ -738,6 +771,31 @@ pub(crate) mod tests {
         assert_eq!(tag_len(b"ID3\x04\0\x10\0\0\0\x00"), Some(20));
         assert_eq!(tag_len(b"ID3\x04\0\0\0\0\x80\0"), None);
         assert_eq!(tag_len(b"ID3"), None);
+    }
+
+    #[test]
+    fn bounds_genre_normalization_across_frames() {
+        let data = tag(
+            4,
+            &[
+                text_frame(4, "TCON", "(17)(13)"),
+                text_frame(4, "TCON", "(4)Eurodisco"),
+            ],
+            0,
+        );
+        let size = (3 * size_of::<String>() + "RockPopEurodisco".len()) as u64;
+        let options = ParseOptions {
+            max_tag_bytes: size,
+            ..OPTIONS
+        };
+        let block = parse(&data, options).unwrap().unwrap();
+        assert_eq!(block.tags[&TagKey::Genre], ["Rock", "Pop", "Eurodisco"]);
+        assert_eq!(block.block.entries[0].values, ["(17)(13)", "(4)Eurodisco"]);
+        let options = ParseOptions {
+            max_tag_bytes: size - 1,
+            ..options
+        };
+        assert_eq!(parse(&data, options).unwrap_err(), TooLarge(size));
     }
 
     #[test]

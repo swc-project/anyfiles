@@ -1,0 +1,843 @@
+import { BenchmarkBars } from '../../../components/BenchmarkBars'
+
+# Migrate from node-tar
+
+[node-tar](https://github.com/isaacs/node-tar) (the npm package `tar`) reads
+and writes tar archives in JavaScript. `@swc/anyfiles-archive` reads and
+writes tar and tar.gz archives in native code:
+
+| node-tar                                      | `@swc/anyfiles-archive`                                            |
+| --------------------------------------------- | ------------------------------------------------------------------ |
+| `extract` (`x`)                               | `extractArchive`                                                   |
+| `list` (`t`) and `entries`                    | `scanArchive`, and `openArchive` to read a member by its name      |
+| `create` (`c`)                                | `createArchiveFile`, `createArchive`, and `createArchiveStream`    |
+| `replace` (`r`), `update` (`u`), and `delete` | No equivalent. See [Add or remove entries](#add-or-remove-entries) |
+
+These are the reasons to migrate:
+
+- The same functions also read and write ZIP archives.
+- `openArchive` reads one member by its name or its index, or a byte range
+  of a member. node-tar reads the archive from the start to the entry.
+- The extraction writes each file to a temporary file, and moves it to its
+  path when all of its content is correct. When an archive is cut off,
+  node-tar leaves a part of the last file on disk. `extractArchive` leaves
+  no partial file, and it does not change an existing file.
+- `createArchiveFile` puts the archive at its path only when the archive is
+  complete. When an error occurs, node-tar leaves an incomplete archive
+  file.
+- The extraction refuses links by default. With `links: 'safe'`, a link must
+  point to a file or a directory that the same extraction writes.
+- The number of entries, the size of each entry, and the total size have
+  limits, with defaults.
+- `reproducible: true` gives the same bytes for the same files.
+- The package needs Node.js 18 or later. tar 8 needs Node.js 22 or later.
+
+Speed is not a reason to migrate. In the [measurement below](#performance),
+tar 8 was faster than `@swc/anyfiles-archive` in each task: extraction,
+listing, and creation.
+
+See the [archive API reference](../../api/archive) for the full API. To
+migrate ZIP code, read [Migrate from adm-zip](./migrate-from-adm-zip) and
+[Migrate from archiver](./migrate-from-archiver). To migrate from `tarfile`
+in Python, read
+[Migrate from zipfile and tarfile](../python/migrate-from-zipfile-and-tarfile).
+
+## Before you migrate
+
+`@swc/anyfiles-archive` does not do all of the tasks of node-tar. Keep
+node-tar for these tasks:
+
+- **Changes to an archive file.** `replace` and `update` add entries to the
+  end of a tar file, and `delete` removes entries. `@swc/anyfiles-archive`
+  writes a new archive only. See
+  [Add or remove entries](#add-or-remove-entries).
+- **Other compression formats.** node-tar reads and writes tar with brotli
+  and zstd compression, and you can add a codec, for example for bzip2.
+  `@swc/anyfiles-archive` reads and writes only tar and tar.gz (and ZIP). A
+  `.tar.zst` or a `.tar.br` file fails with the code `INVALID_ARCHIVE`.
+  `detect` identifies a zstd, bzip2, or XZ file, but the other functions
+  cannot read it.
+- **Browsers and other file systems.** `tar/core` runs in a browser, and the
+  `fs` option of node-tar can extract into a file system of your own, for
+  example a `Map` in memory. `@swc/anyfiles-archive` writes only to the
+  file system of the process. Its [WebAssembly build](./webassembly) also
+  needs Node.js.
+- **Owners.** `preserveOwner`, `uid`, and `gid` set the owner of the
+  extracted files, and `create` writes the owner of each file into the
+  archive. `@swc/anyfiles-archive` does not set an owner. It writes the user
+  ID 0, the group ID 0, and no user name or group name.
+- **Names that Windows does not accept.** The extraction refuses a name with
+  `:`, `\`, `<`, `>`, `"`, `|`, `?`, `*`, or a control character, a name
+  that ends with a dot or a space, and a reserved name of Windows, such as
+  `con.txt` or `NUL`. It does this on each operating system, and it stops
+  with the code `UNSAFE_PATH`. node-tar extracts most of these names on
+  Linux and macOS. You cannot extract such an entry with a new name, because
+  the extraction also checks the original name. You can only skip it with
+  [`mapEntry`](#select-entries).
+- **Entries that need a repair.** node-tar removes the `/` at the start of
+  an absolute path, and it extracts the entry. It skips an entry with `..`
+  in its path with a warning, and it continues.
+  `@swc/anyfiles-archive` stops at such an entry with the code
+  `UNSAFE_PATH`. Skip the entry with `mapEntry`.
+- **Symbolic links to targets that the archive does not have.** node-tar
+  makes a symbolic link when its target is in the extraction directory.
+  With `links: 'safe'`, `@swc/anyfiles-archive` makes a link only when the
+  same extraction writes its target.
+- **Changes to the entries of a directory.** The `onWriteEntry` option of
+  `create` can change the mode or the time of each file that it finds in a
+  directory. `@swc/anyfiles-archive` has no such hook. To set the mode or the
+  time of each file, list the files yourself.
+- **The lower-level classes.** `Parser`, `Pack`, `Unpack`, `Header`, and
+  `Pax` have no equivalent. `scanArchive` gives the entries in archive
+  order, with their content.
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-archive
+```
+
+`@swc/anyfiles-archive` requires Node.js 18 or later. The functions on this
+page are in version 0.1.0 or later.
+
+The examples of node-tar use tar 8. tar 7 has the same commands and most of
+the same options. tar 8 accepts the names of version 7, for example `x`,
+`onentry`, and `onReadEntry`, as aliases.
+
+## Extract an archive
+
+With node-tar:
+
+```js
+import { mkdir } from 'node:fs/promises'
+import { extract } from 'tar'
+
+await mkdir('out', { recursive: true })
+await extract({ file: 'archive.tgz', cwd: 'out', strip: 1 })
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { extractArchive } from '@swc/anyfiles-archive'
+
+await extractArchive('archive.tgz', 'out', { stripComponents: 1 })
+```
+
+The second argument is the destination directory. `extractArchive` makes it
+if it does not exist. node-tar fails with a `CwdError` when `cwd` does not
+exist.
+
+`extractArchive` reads tar, tar.gz, and ZIP archives. It finds the format
+from the data. To read only one format, set `format` to `'tar'`,
+`'tar.gz'`, or `'zip'`.
+
+`extractArchiveSync` is the synchronous form. It replaces `extractSync`:
+
+```js
+import { extractArchiveSync } from '@swc/anyfiles-archive'
+
+extractArchiveSync('archive.tgz', 'out', { stripComponents: 1 })
+```
+
+### Existing files
+
+By default, node-tar writes over an existing file. The file keeps its mode.
+By default, `extractArchive` fails with the code `EEXIST` when a file
+exists. Set `ifExists`:
+
+| node-tar       | `ifExists` of `extractArchive`                   |
+| -------------- | ------------------------------------------------ |
+| No option      | `'replace'`. The file gets the mode of the entry |
+| `keep: true`   | `'skip'`                                         |
+| `newer: true`  | `'keep-newer'`                                   |
+| `unlink: true` | `'replace'`                                      |
+| No equivalent  | `'error'`, the default                           |
+
+```js
+await extractArchive('archive.tgz', 'out', { ifExists: 'replace' })
+```
+
+An existing directory is not a problem: the extraction adds its files to
+it. An archive can have two entries with the same name, for example after
+`replace` of node-tar. The second entry also fails with `EEXIST`, unless
+`ifExists` is `'replace'`. Then the last entry wins, as in node-tar.
+
+### Select entries
+
+node-tar selects entries with a list of paths or with `filter`.
+`@swc/anyfiles-archive` calls `mapEntry` with each entry. Return `false` to
+skip the entry, and an empty object to extract it.
+
+With node-tar:
+
+```js
+// Only the entries in package/fp.
+await extract({ file: 'archive.tgz', cwd: 'out' }, ['package/fp'])
+
+// Only the .json files.
+await extract({ file: 'archive.tgz', cwd: 'out', filter: (path) => path.endsWith('.json') })
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+// Only the entries in package/fp.
+await extractArchive('archive.tgz', 'out', {
+  mapEntry: (entry) => (entry.name.startsWith('package/fp/') ? {} : false),
+})
+
+// Only the .json files.
+await extractArchive('archive.tgz', 'out', {
+  mapEntry: (entry) => (entry.name.endsWith('.json') ? {} : false),
+})
+```
+
+`entry.name` is the name in the archive, before `stripComponents` removes a
+part. This is the same as the path that the `filter` of node-tar gets.
+`mapEntry` can also give a new name or a mode, for example
+`{ name: 'docs/' + entry.name }`. `stripComponents` removes the first parts
+of the new name.
+
+A path in the list of node-tar that no entry matches is a warning. To get an
+error for a name that is not in the archive, use an indexed reader. Its
+`entries` option takes exact names or indices, and it fails with the code
+`ENTRY_NOT_FOUND`:
+
+```js
+import { openArchive } from '@swc/anyfiles-archive'
+
+const archive = await openArchive('archive.tgz')
+try {
+  await archive.extract('out', { entries: ['package/package.json', 'package/README.md'] })
+} finally {
+  await archive.close()
+}
+```
+
+### Extract from a stream
+
+With node-tar, give the stream in `input`:
+
+```js
+import { mkdir } from 'node:fs/promises'
+import { extract } from 'tar'
+
+const res = await fetch('https://example.com/archive.tgz')
+await mkdir('out', { recursive: true })
+await extract({ input: res.body, cwd: 'out' })
+```
+
+With `@swc/anyfiles-archive`, give the stream in place of the path:
+
+```js
+import { extractArchive } from '@swc/anyfiles-archive'
+
+const res = await fetch('https://example.com/archive.tgz')
+await extractArchive(res.body, 'out')
+```
+
+The source can be a web `ReadableStream` or an async iterable of
+`Uint8Array` chunks, for example a Node.js `Readable` from
+`fs.createReadStream`. In tar 7, `stream.pipe(tar.x({ cwd: 'out' }))` did this
+work. A tar or tar.gz stream is extracted in one pass: each file is on disk
+before the next part of the stream is read. A ZIP stream is saved to a
+temporary file first, because the list of the members is at the end of a
+ZIP file.
+
+node-tar also takes an `ArrayBuffer` or a `Blob`. Give
+`new Uint8Array(arrayBuffer)` or `blob.stream()` to `extractArchive`.
+
+### Links
+
+By default, node-tar extracts symbolic links and hard links, with checks.
+The [security section of the node-tar
+README](https://github.com/isaacs/node-tar#security) tells you to refuse
+links with a `filter` for an archive that you do not trust.
+
+`extractArchive` refuses links by default. The extraction stops with the
+code `UNSAFE_PATH` at the first link. Set `links`:
+
+| `links`                 | Behavior                                               | node-tar                                              |
+| ----------------------- | ------------------------------------------------------ | ----------------------------------------------------- |
+| `'reject'`, the default | Stop with `UNSAFE_PATH` at the first link              | No equivalent                                         |
+| `'skip'`                | Do not extract links                                   | A `filter` that refuses `'SymbolicLink'` and `'Link'` |
+| `'safe'`                | Extract links whose targets the same extraction writes | The default, with other checks                        |
+
+```js
+await extractArchive('archive.tgz', 'out', { links: 'safe' })
+```
+
+With `'safe'`, each link must point to a file or a directory that the same
+extraction writes. The extraction makes the links after the files. A target
+that is outside of the archive fails with `UNSAFE_PATH`, also when the
+target is in the destination directory. A hard link must point to a regular
+file.
+
+### Permissions and times
+
+| node-tar                                             | `@swc/anyfiles-archive`                                                                                           |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| The mode of the entry, with the umask of the process | `permissions: 'archive'`, the default. The mode of the entry, with no umask                                       |
+| `fmode` and `dmode`, for entries with no mode        | `mapEntry` that returns `{ mode }`                                                                                |
+| No equivalent                                        | `permissions: 'default'`. The default mode of the process for each file                                           |
+| No equivalent                                        | `permissions: 'executable'`. The default mode of the process, and executable when the entry has an executable bit |
+| `noMtime: true`                                      | `preserveMtime: false`                                                                                            |
+| `preserveOwner`, `uid`, `gid`                        | No equivalent                                                                                                     |
+
+Both packages remove the setuid, setgid, and sticky bits. A mode of `0o666`
+in the archive gives `0o644` with node-tar and a umask of `0o022`.
+`extractArchive` gives `0o666`. To apply the umask, use
+`permissions: 'default'` or `'executable'`.
+
+node-tar gives each directory the read, write, and search permissions of
+the owner. `extractArchive` sets the mode of the entry. It sets the mode
+and the time of a directory after it writes the files in it.
+
+### Change the content
+
+Both packages have a `transform` option. In node-tar, it returns a
+`TransformStream`, or `undefined` for no change. In `@swc/anyfiles-archive`,
+it gets the entry and its content as a `ReadableStream`, and returns the new
+content. Return the input for no change.
+
+With node-tar:
+
+```js
+await extract({
+  file: 'archive.tgz',
+  cwd: 'out',
+  transform: (entry) => (entry.path.endsWith('.md') ? upperCase() : undefined),
+})
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+await extractArchive('archive.tgz', 'out', {
+  transform: (entry, input) => (entry.name.endsWith('.md') ? input.pipeThrough(upperCase()) : input),
+})
+```
+
+Both examples use this function:
+
+```js
+function upperCase() {
+  const decoder = new TextDecoder()
+  const encoder = new TextEncoder()
+  return new TransformStream({
+    transform: (chunk, controller) => {
+      controller.enqueue(encoder.encode(decoder.decode(chunk, { stream: true }).toUpperCase()))
+    },
+  })
+}
+```
+
+`transform` can also be an async generator function that yields
+`Uint8Array` chunks. In `extractArchiveSync`, it gets an iterable of chunks
+and returns an iterable of chunks. `transform` gets each regular file, not
+only the files that you change. The extraction reads all of the original
+content and checks it, also when `transform` does not read it.
+
+## List the entries
+
+With node-tar:
+
+```js
+import { list } from 'tar'
+
+await list({
+  file: 'archive.tgz',
+  onEntry: (entry) => console.log(entry.type, entry.path, entry.size),
+})
+// File package/LICENSE 1952
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { scanArchive } from '@swc/anyfiles-archive'
+
+for await (const entry of await scanArchive('archive.tgz')) {
+  console.log(entry.kind, entry.name, entry.size)
+}
+// file package/LICENSE 1952n
+```
+
+`scanArchive` reads the archive from the start, as `list` does. The source
+can also be a buffer or a stream. Use `scanArchiveSync` with a `for...of`
+loop in place of `listSync`. `openArchive` returns all entries in an array:
+
+```js
+import { openArchive } from '@swc/anyfiles-archive'
+
+const archive = await openArchive('archive.tgz')
+try {
+  const entries = await archive.entries()
+} finally {
+  await archive.close()
+}
+```
+
+The fields of an entry:
+
+| `ReadEntry` of node-tar                      | `ArchiveEntry` of `@swc/anyfiles-archive`                   |
+| -------------------------------------------- | ----------------------------------------------------------- |
+| `path`                                       | `name`                                                      |
+| `type`: `'File'`, `'Directory'`              | `kind`: `'file'`, `'directory'`                             |
+| `type`: `'SymbolicLink'`, `'Link'`           | `kind`: `'symlink'`, `'hardlink'`                           |
+| `type`: other types, for example `'FIFO'`    | `kind`: `'other'`                                           |
+| `size` (a number)                            | `size` (a `bigint`)                                         |
+| `mode`, `mtime`                              | `mode`, `mtime`. `null` when the archive does not have them |
+| `linkpath`                                   | `linkTarget`                                                |
+| `uid`, `gid`, `uname`, `gname`, `atime`, ... | No equivalent                                               |
+| No equivalent                                | `index`, the position in the archive, from 0                |
+
+## Read one file
+
+With node-tar, read the entries until you find the file:
+
+```js
+import { readFile } from 'node:fs/promises'
+import { entries } from 'tar'
+
+for await (const entry of entries(await readFile('archive.tgz'))) {
+  if (entry.path === 'package/package.json') {
+    console.log(JSON.parse(await entry.text()))
+    break
+  }
+}
+```
+
+With `@swc/anyfiles-archive`, `scanArchive` does the same work. Read the
+content of the current entry with `entry.stream()`:
+
+```js
+import { scanArchive } from '@swc/anyfiles-archive'
+
+for await (const entry of await scanArchive('archive.tgz')) {
+  if (entry.name === 'package/package.json') {
+    console.log(await new Response(await entry.stream()).json())
+    break
+  }
+}
+```
+
+The loop stops after the entry, so a stream source, for example the body of
+a `fetch` response, is not read to its end. Read the content before the next
+entry: the stream of an entry stops when the loop moves to the next entry.
+
+To read several files in a different order, open an indexed reader.
+`read` returns the content of a member as a `Buffer`, and `stream` returns a
+`ReadableStream` with an optional byte range:
+
+```js
+import { openArchive } from '@swc/anyfiles-archive'
+
+const archive = await openArchive('archive.tgz')
+try {
+  const manifest = JSON.parse(await archive.read('package/package.json'))
+  const license = await archive.read('package/LICENSE')
+} finally {
+  await archive.close()
+}
+```
+
+For a tar.gz file, `openArchive` first writes the decompressed tar to a
+temporary file. For one file, `scanArchive` is the better choice.
+
+## Create an archive
+
+With node-tar:
+
+```js
+import { create } from 'tar'
+
+await create(
+  {
+    file: 'release.tgz',
+    gzip: true,
+    cwd: 'project',
+    portable: true,
+    filter: (path) => !path.endsWith('.test.js'),
+  },
+  ['src', 'package.json'],
+)
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { createArchiveFile } from '@swc/anyfiles-archive'
+
+await createArchiveFile(
+  'release.tgz',
+  [
+    { name: 'src', path: 'project/src', filter: (name) => !name.endsWith('.test.js') },
+    { name: 'package.json', path: 'project/package.json' },
+  ],
+  { format: 'tar.gz' },
+)
+```
+
+Each entry has the name in the archive and the path on disk. A directory
+path adds all that is in it. So `name` does the work of `cwd` and `prefix`:
+`{ name: 'lodash', path: 'src' }` adds the files of `src` below `lodash/`.
+The `filter` of an entry gets the name in the archive and the `kind` of the
+file, for the path of the entry and for each file in it. When it returns
+false for a directory, the files in the directory are also not added.
+
+| `create` of node-tar | `@swc/anyfiles-archive`                                      |
+| -------------------- | ------------------------------------------------------------ |
+| `file`               | The first argument of `createArchiveFile`                    |
+| `gzip: true`         | `format: 'tar.gz'`. With no `gzip`, use `format: 'tar'`      |
+| `gzip: { level: 9 }` | `format: 'tar.gz', level: 9`                                 |
+| `brotli`, `zstd`     | No equivalent                                                |
+| `cwd`, `prefix`      | The `name` and the `path` of each entry                      |
+| `filter`             | `filter` of each entry                                       |
+| `portable: true`     | No option. The archive never has an owner                    |
+| `follow: true`       | `followLinks: true` of each entry                            |
+| `noDirRecurse: true` | `recursive: false` of each entry                             |
+| `mtime`              | `reproducible: true`, or `mtime` of each entry that you list |
+| `onWriteEntry`       | No equivalent. `onEntry` gets each entry after it is written |
+| `strict`, `onwarn`   | No option. Each problem is an error                          |
+
+`createArchiveFileSync` is the synchronous form. It replaces `createSync`
+with `file`.
+
+A socket, a FIFO, or a device file in a directory fails with the code
+`UNSUPPORTED_FEATURE`. node-tar skips it with a warning. To skip it, add a
+filter:
+
+```js
+await createArchiveFile('release.tgz', [
+  { name: 'src', path: 'project/src', filter: (name, kind) => kind !== 'other' },
+], { format: 'tar.gz' })
+```
+
+### Same output for the same files
+
+With node-tar, set `portable`, a fixed `mtime`, and the modes in
+`onWriteEntry`:
+
+```js
+await create(
+  {
+    file: 'release.tgz',
+    gzip: true,
+    portable: true,
+    mtime: new Date('1985-10-26T08:15:00.000Z'),
+    onWriteEntry: (entry) => {
+      entry.mode = entry.type === 'Directory' ? 0o755 : 0o644
+    },
+  },
+  ['src'],
+)
+```
+
+With `@swc/anyfiles-archive`, set `reproducible`:
+
+```js
+await createArchiveFile('release.tgz', [{ name: 'src', path: 'src' }], {
+  format: 'tar.gz',
+  reproducible: true,
+})
+```
+
+`reproducible: true` writes the time 1970-01-01T00:00:00Z for each entry.
+You cannot select another time. It writes the mode `0o755` for each entry
+that has an executable bit, for example a directory, and `0o644` for the
+other entries. The files of a directory are always in sorted order.
+
+### Write to a stream or to memory
+
+With no `file`, `create` of node-tar returns a `ReadableStream`. Use
+`createArchiveStream`, which returns a promise of a `ReadableStream`, or
+`createArchive`, which returns a `Buffer`.
+
+With node-tar:
+
+```js
+import { createWriteStream } from 'node:fs'
+import { Writable } from 'node:stream'
+import { create, WriteEntry } from 'tar'
+
+const stream = create({ gzip: true }, ['src'])
+await stream.pipeTo(Writable.toWeb(createWriteStream('src.tgz')))
+
+const bytes = await new Response(
+  create({ gzip: true }, [
+    new WriteEntry({ path: 'hello.txt', mode: 0o644 }, 'hello\n'),
+    new WriteEntry({ path: 'empty/', type: 'Directory', mode: 0o755 }),
+  ]),
+).bytes()
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { createWriteStream } from 'node:fs'
+import { Writable } from 'node:stream'
+import { createArchive, createArchiveStream } from '@swc/anyfiles-archive'
+
+const stream = await createArchiveStream([{ name: 'src', path: 'src' }], { format: 'tar.gz' })
+await stream.pipeTo(Writable.toWeb(createWriteStream('src.tgz')))
+
+const bytes = await createArchive(
+  [
+    { name: 'hello.txt', data: Buffer.from('hello\n'), mode: 0o644 },
+    { name: 'empty', kind: 'directory', mode: 0o755 },
+  ],
+  { format: 'tar.gz' },
+)
+```
+
+When an entry with `data` has no `mtime`, the archive has the time
+1970-01-01T00:00:00Z for it. node-tar writes no time for a `WriteEntry`
+without `mtime`. `data` can also be a stream. Then set `size`
+if you know it. Without `size`, the writer saves the content to a temporary
+file first, because a tar header has the size.
+
+## Add or remove entries
+
+`@swc/anyfiles-archive` cannot change an archive file. Write a new archive.
+An entry `{ from: reader, key }` copies a member of an open archive, with its
+name, mode, and time.
+
+With node-tar:
+
+```js
+import { delete as del, replace } from 'tar'
+
+await replace({ file: 'archive.tar' }, ['notes.txt'])
+await del({ file: 'archive.tar' }, ['package/README.md'])
+```
+
+With `@swc/anyfiles-archive`:
+
+```js
+import { createArchiveFile, openArchive } from '@swc/anyfiles-archive'
+
+const archive = await openArchive('archive.tar')
+try {
+  const entries = await archive.entries()
+  await createArchiveFile(
+    'archive-new.tar',
+    [
+      ...entries
+        .filter((entry) => entry.name !== 'package/README.md')
+        .map((entry) => ({ from: archive, key: entry.index })),
+      { name: 'notes.txt', path: 'notes.txt' },
+    ],
+    { format: 'tar' },
+  )
+} finally {
+  await archive.close()
+}
+```
+
+This also works for a tar.gz file. `replace` and `update` of node-tar refuse
+a compressed archive.
+
+## Errors and warnings
+
+node-tar reports most problems with an entry as a warning to `onwarn`, and
+continues. `strict: true` makes each warning an error.
+`@swc/anyfiles-archive` has no warnings. Each problem stops the call with an
+error. The files that the extraction wrote before the error stay on disk.
+
+The error has a `code`. For most problems with an entry, `index` is the
+position of the entry in the archive, and `entryName` is its name:
+
+```js
+try {
+  await extractArchive('archive.tgz', 'out')
+} catch (error) {
+  console.log(error.code, error.entryName)
+  // EEXIST package/LICENSE
+}
+```
+
+| Problem                                                           | node-tar                                      | `code` of the error                             |
+| ----------------------------------------------------------------- | --------------------------------------------- | ----------------------------------------------- |
+| A path with `..`, an absolute path, a link, a path through a link | Warning `TAR_ENTRY_ERROR` or `TAR_ENTRY_INFO` | `UNSAFE_PATH`                                   |
+| A device file or a FIFO                                           | Warning `TAR_ENTRY_UNSUPPORTED`               | `UNSUPPORTED_FEATURE`                           |
+| A damaged or cut-off archive                                      | Error `TAR_BAD_ARCHIVE` or `TAR_ABORT`        | `INVALID_ARCHIVE`, `INTEGRITY`, or another code |
+| A file that exists                                                | No problem. The file is written over          | `EEXIST`                                        |
+| A limit                                                           | Error `TAR_ABORT`                             | `LIMIT_EXCEEDED`                                |
+
+An error of the file system has the code of Node.js, for example `EACCES`.
+
+## Limits
+
+node-tar limits the ratio of decompressed to compressed bytes
+(`maxDecompressionRatio`, default 1000), and the size of a PAX header
+(`maxMetaEntrySize`). Its README tells you to limit the size of the entries
+with a `filter`.
+
+`@swc/anyfiles-archive` has the `limits` option:
+
+| Limit           | Default   | Meaning                                     |
+| --------------- | --------- | ------------------------------------------- |
+| `maxEntries`    | 1,000,000 | The number of entries                       |
+| `maxEntryBytes` | 8 GiB     | The size of one entry, as a `bigint`        |
+| `maxTotalBytes` | 32 GiB    | The size of all entries, as a `bigint`      |
+| `maxInputBytes` | 8 GiB     | The size of the archive data, as a `bigint` |
+
+```js
+await extractArchive('upload.tgz', 'out', {
+  limits: { maxEntries: 10_000, maxEntryBytes: 100n << 20n, maxTotalBytes: 1n << 30n },
+})
+```
+
+A limit stops the call with the code `LIMIT_EXCEEDED`.
+
+## API mapping
+
+| node-tar                                    | `@swc/anyfiles-archive`                                                     |
+| ------------------------------------------- | --------------------------------------------------------------------------- |
+| `extract({ file, cwd })`                    | `extractArchive(file, cwd)`                                                 |
+| `extract({ input, cwd })`                   | `extractArchive(input, cwd)`                                                |
+| `extractSync(options)`                      | `extractArchiveSync(source, destination, options)`                          |
+| `strip`                                     | `stripComponents`                                                           |
+| `extract(options, files)`, `filter`         | `mapEntry` that returns `false`, or `entries` of `openArchive(...).extract` |
+| `keep`, `newer`, `unlink`                   | `ifExists: 'skip'`, `'keep-newer'`, `'replace'`                             |
+| `filter` that refuses links                 | `links: 'reject'` (default) or `'skip'`                                     |
+| `noMtime`                                   | `preserveMtime: false`                                                      |
+| `umask`, `dmode`, `fmode`, `chmod`          | `permissions`, or `mapEntry` that returns `{ mode }`                        |
+| `preserveOwner`, `uid`, `gid`, `forceChown` | No equivalent                                                               |
+| `transform`                                 | `transform`                                                                 |
+| `onEntry` of `extract`                      | `mapEntry`                                                                  |
+| `list({ file, onEntry })`                   | `for await (const entry of await scanArchive(file))`                        |
+| `listSync(options)`                         | `for (const entry of scanArchiveSync(source))`                              |
+| `entries(input)`                            | `scanArchive(input)`, and `entry.stream()` for the content                  |
+| `entry.text()`, `entry.bytes()`             | `new Response(await entry.stream()).text()`, `.bytes()`                     |
+| No equivalent                               | `openArchive(source)`, then `read(name)` or `stream(name)`                  |
+| `create({ file, gzip: true }, paths)`       | `createArchiveFile(file, entries, { format: 'tar.gz' })`                    |
+| `create({ gzip: true }, paths)` (a stream)  | `createArchiveStream(entries, { format: 'tar.gz' })`                        |
+| `createSync({ file }, paths)`               | `createArchiveFileSync(file, entries, { format: 'tar' })`                   |
+| `new WriteEntry({ path }, body)`            | `{ name, data }`                                                            |
+| `portable`, `mtime`                         | `reproducible: true`                                                        |
+| `replace`, `update`, `delete`               | No equivalent. Write a new archive                                          |
+| `brotli`, `zstd`, `codecs`                  | No equivalent                                                               |
+| `maxDecompressionRatio`                     | `limits`                                                                    |
+| `strict`, `onwarn`                          | No option. Each problem is an error                                         |
+| `Parser`, `Pack`, `Unpack`                  | No equivalent                                                               |
+
+## Differences
+
+- **Unsafe entries.** node-tar skips an entry with `..` in its path, and
+  removes the `/` at the start of an absolute path and of an absolute link
+  target. It reports a warning and continues. `extractArchive` stops at the
+  entry with `UNSAFE_PATH`. In a test with crafted archives, neither package
+  wrote a file outside of the destination directory.
+- **Links.** node-tar extracts a symbolic link when its target is in the
+  extraction directory. `extractArchive` refuses each link by default, and
+  with `links: 'safe'`, it needs the target in the same extraction. It
+  writes the links after all of the files, so a link can come before its
+  target in the archive.
+- **Special files.** node-tar skips a device file or a FIFO with a warning,
+  in `extract` and in `create`. `@swc/anyfiles-archive` fails with
+  `UNSUPPORTED_FEATURE`. Skip them with `mapEntry` or `filter`.
+- **Modes.** node-tar applies the umask of the process to the mode of each
+  entry. `extractArchive` sets the mode of the entry with no umask by
+  default. Both packages remove the setuid, setgid, and sticky bits.
+- **Existing files.** node-tar writes over an existing file in place, and
+  the file keeps its mode. `extractArchive` fails with `EEXIST` by default.
+  With `ifExists: 'replace'`, it replaces the file with a new file, which
+  gets the mode of the entry.
+- **Partial files.** node-tar writes the content of a file directly to its
+  path. When the archive is cut off, a part of the file stays. In a test
+  with a cut-off copy of `typescript.tar`, node-tar left 2,997,440 of the
+  6,213,092 bytes of `lib/_tsc.js`. `extractArchive` writes each file to a
+  temporary file next to its path and renames it when the content is
+  complete. It wrote no partial file.
+- **Order of the entries.** Both packages add the files of a directory in
+  sorted order. node-tar adds the files of a directory before the files of
+  its subdirectories. `@swc/anyfiles-archive` adds the files of a
+  subdirectory at the position of the subdirectory.
+- **Headers.** Both packages write ustar headers, with a PAX header for a
+  long name. `@swc/anyfiles-archive` also writes a PAX header for a time
+  with milliseconds, so most files from a disk get one. node-tar writes the
+  time in whole seconds. So the archives of `@swc/anyfiles-archive` are a
+  little larger: 333,850 bytes against 311,545 bytes for the lodash package
+  directory as tar.gz. With `reproducible: true`, the file was 313,297
+  bytes.
+- **Owner.** `create` of node-tar writes the user ID, the group ID, and the
+  user name of each file, unless `portable` is set. `@swc/anyfiles-archive`
+  writes 0 and no names.
+- **Modes in a new archive.** With `portable`, node-tar removes the write
+  permission of the group and of others. `@swc/anyfiles-archive` writes the
+  mode of the file on disk. Use `reproducible: true`, or `mode` of each entry
+  that you list, to write other modes.
+- **Directory times.** With `portable`, node-tar writes no time for a
+  directory. `@swc/anyfiles-archive` writes the time of the directory.
+
+## Performance
+
+A measurement on one x86_64 Linux computer (Intel Core i7-13700F, 24
+threads) with Node.js 24.22, a build of the commit `fcee25c` of anyfiles,
+before the release of 0.1.0, and tar 8.1.5. The inputs were the npm
+tarballs of lodash 4.17.21 (1054 small files, 1.4 MB) and of TypeScript 5.9.3
+(132 files, 24 MB). Each extraction read the `.tgz` file from its path and
+wrote into a new directory on an ext4 file system on a SATA SSD. The time does not include the removal
+of the directories. Each value is the median of five runs of the median
+time of the operation. The script is
+[`benchmarks/node/tar.mjs`](https://github.com/swc-project/anyfiles/blob/main/benchmarks/node/tar.mjs)
+in the repository.
+
+<BenchmarkBars
+  title="Time of each task"
+  legend={{ highlight: '@swc/anyfiles-archive', other: 'tar 8.1.5' }}
+  groups={[
+    {
+      label: 'Extract lodash.tgz (1054 files, 1.4 MB)',
+      bars: [
+        { label: 'extract', value: 45.9 },
+        { label: 'extractArchive', value: 147.3, highlight: true },
+        { label: 'extractSync', value: 37.8 },
+        { label: 'extractArchiveSync', value: 176.8, highlight: true },
+      ],
+    },
+    {
+      label: 'Extract typescript.tgz (132 files, 24 MB)',
+      bars: [
+        { label: 'extract', value: 40.5 },
+        { label: 'extractArchive', value: 58.4, highlight: true },
+        { label: 'extractSync', value: 51.5 },
+        { label: 'extractArchiveSync', value: 56.1, highlight: true },
+      ],
+    },
+    {
+      label: 'List the names and sizes of lodash.tgz',
+      bars: [
+        { label: 'list', value: 2.6 },
+        { label: 'scanArchive', value: 12.9, highlight: true },
+        { label: 'listSync', value: 3.4 },
+        { label: 'scanArchiveSync', value: 9.5, highlight: true },
+      ],
+    },
+    {
+      label: 'Create a .tgz file of the lodash package directory',
+      bars: [
+        { label: 'create', value: 40.5 },
+        { label: 'createArchiveFile', value: 107.0, highlight: true },
+        { label: 'createSync', value: 26.2 },
+        { label: 'createArchiveFileSync', value: 47.9, highlight: true },
+      ],
+    },
+  ]}
+/>
+
+Before the measurement, the script checked that both packages extracted the
+same files with the same bytes, listed the same names and sizes, and made
+archives with the same files.
+
+- tar 8 was faster in each task. The difference was largest for many small
+  files: the extraction of lodash took 3 to 5 times as long with
+  `@swc/anyfiles-archive`. For the large files of TypeScript, the
+  difference was smaller.
+- `create` of node-tar used `portable: true`. `createArchiveFile` used the
+  default options, with the times and the modes of the files.
+
+Measure with your own archives if the time matters.

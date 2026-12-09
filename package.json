@@ -10,9 +10,11 @@
     "lint": "turbo run lint:rust fmt:check",
     "fmt:check": "cargo fmt --all --check",
     "lint:rust": "cargo clippy --workspace --all-targets --locked -- -D warnings",
-    "test:rust": "cargo test --workspace --locked"
+    "test:rust": "cargo test --workspace --locked",
+    "policy": "node .github/scripts/policy.mjs"
   },
   "devDependencies": {
-    "turbo": "catalog:"
+    "turbo": "catalog:",
+    "typescript": "catalog:"
   }
 }

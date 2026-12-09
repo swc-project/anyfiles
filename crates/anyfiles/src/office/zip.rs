@@ -111,9 +111,7 @@ impl<'a> LocalEntries<'a> {
         let has_size =
             flags & FLAG_DATA_DESCRIPTOR == 0 || !matches!(compressed_size, 0 | 0xffff_ffff);
         let payload = if has_size {
-            let data_end = data_start.checked_add(compressed_size)?;
-            data.get(data_start..data_end)
-                .map(|contents| (contents, &data[data_end..]))
+            data.get(data_start..)?.split_at_checked(compressed_size)
         } else {
             None
         };

@@ -9,6 +9,8 @@
 //! family, for example decoding. They do not detect formats.
 
 #![deny(unsafe_code)]
+// Detection reads untrusted input, so it must not index or slice unchecked.
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 mod isobmff;
 mod macros;
@@ -448,6 +450,15 @@ mod tests {
             assert!(
                 samples.iter().any(|(_, format)| format.family() == family),
                 "no samples of {family}"
+            );
+        }
+        // Each format has a sample in the `detect_cases` of its family.
+        for format in supported_formats() {
+            assert!(
+                samples.iter().any(|(_, sample)| *sample == format),
+                "add a sample of {}/{format} to detect_cases of the {} module",
+                format.family(),
+                format.family()
             );
         }
         for (data, expected) in &samples {
