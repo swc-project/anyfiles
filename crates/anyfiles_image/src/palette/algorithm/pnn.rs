@@ -67,8 +67,7 @@ fn histogram(input: &BuildInput<'_>, options: &PnnOptions) -> Vec<Cluster> {
 impl Cluster {
     // Alpha contributes to the output centroid. Only RGB contributes to the
     // Ward cost. Weight each squared channel before summing to preserve ties.
-    fn cost(self, other: Self) -> f64 {
-        let factor = self.weight * other.weight / (self.weight + other.weight);
+    fn cost(self, other: Self, factor: f64) -> f64 {
         let [r, g, b, _] = std::array::from_fn(|i| self.center[i] - other.center[i]);
         factor * (r * r) + factor * (g * g) + factor * (b * b)
     }
@@ -192,7 +191,13 @@ impl SearchTree {
                 let first = (index + 1).max(start);
                 for (partner, &other) in clusters[..end].iter().enumerate().skip(first) {
                     if other.population != 0 {
-                        let cost = source.cost(other);
+                        // gifenc skips this pair when its weight factor alone reaches
+                        // the current best cost, even for coincident RGB centers.
+                        let factor = source.weight * other.weight / (source.weight + other.weight);
+                        if factor >= best.cost {
+                            continue;
+                        }
+                        let cost = source.cost(other, factor);
                         if cost < best.cost {
                             best = Candidate {
                                 partner,
