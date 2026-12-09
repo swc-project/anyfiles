@@ -226,7 +226,7 @@ jobs:
           node-version: 26.14.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter anyfiles-monorepo
-      - run: node --test .github/scripts/release.test.mjs .github/scripts/ci-changes.test.mjs .github/scripts/benchmark-changes.test.mjs .github/scripts/policy.test.mjs
+      - run: node --test .github/scripts/*.test.mjs
       - run: node .github/scripts/release.mjs check
       - name: Check the repository policy
         env:

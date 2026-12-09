@@ -2,8 +2,11 @@
 // packages. The "Binary size" workflow (.github/workflows/binary-size.yml)
 // uses this script.
 //
-//   node binary-size.mjs measure <out.json>
-//     Builds the release cdylib of each binding crate in bindings/ with
+//   node binary-size.mjs select <base-ref>
+//     Writes the affected binding crates to GITHUB_OUTPUT as `crates`.
+//     An empty value selects no crates. `*` selects every binding crate.
+//   node binary-size.mjs measure <out.json> [<crate> ...]
+//     Builds the release cdylib of each selected binding crate (all by default) with
 //     Cargo, and writes the size of each library to <out.json>. For each
 //     Node.js package that has the wasm32-wasip1-threads target, it also
 //     builds the WebAssembly module with `napi build` and writes its size.
@@ -24,7 +27,8 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 // The first line of the report. The workflow finds its earlier comment on a
 // pull request by this text.
@@ -39,6 +43,31 @@ const BINDINGS = [
   { dir: 'node', label: 'Node.js' },
   { dir: 'python', label: 'Python' },
 ]
+
+const SHARED_BUILD_FILES = new Set([
+  '.gitattributes',
+  '.github/actions/install-cargo-mono/action.yml',
+  '.github/release-build.env',
+  '.github/scripts/binary-size.mjs',
+  '.github/workflows/binary-size.yml',
+  '.npmrc',
+  '.pnpmfile.cjs',
+  'Cargo.lock',
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'rust-toolchain.toml',
+])
+
+export function selectBindings({ files, changedPackages, bindingCrates }) {
+  // Measure both complete workspaces when a manifest changes. A crate can
+  // exist on only one side of the comparison or have a different name.
+  if (files.some((file) => SHARED_BUILD_FILES.has(file) || file.startsWith('.cargo/') || file.endsWith('Cargo.toml'))) {
+    return '*'
+  }
+  const changed = new Set(changedPackages)
+  return bindingCrates.filter((crate) => changed.has(crate)).sort().join(' ')
+}
 
 function libraryFileName(crate) {
   switch (process.platform) {
@@ -99,22 +128,51 @@ function hostTarget() {
   return match[1]
 }
 
-function measure(outFile) {
+function bindingPackages(workspaceRoot, manifests) {
+  const packages = []
+  for (const pkg of manifests) {
+    const packageDir = resolve(workspaceRoot, pkg.manifest_path, '..')
+    const parts = relative(workspaceRoot, packageDir).split(sep)
+    const binding = BINDINGS.find((b) => parts.length === 3 && parts[0] === 'bindings' && parts[1] === b.dir)
+    if (!binding) continue
+    packages.push({ crate: pkg.name, binding, packageDir })
+  }
+  return packages.sort((a, b) => a.crate.localeCompare(b.crate))
+}
+
+function select(base) {
+  const runMono = (args) => JSON.parse(execFileSync('cargo', ['mono', ...args, '--output', 'json', '--color', 'never'], {
+    encoding: 'utf8',
+    env: { ...process.env, RUST_LOG: 'off' },
+  }))
+  const changed = runMono([
+    'changed', '--base', base,
+    '--exclude-path', '**/AGENTS.md',
+    '--exclude-path', 'crates/*/benches/**',
+    '--exclude-path', 'crates/*/tests/**',
+  ])
+  const { workspace_root: root, packages } = runMono(['list'])
+  const crates = selectBindings({
+    files: changed.files,
+    changedPackages: changed.packages,
+    bindingCrates: bindingPackages(root, packages).map(({ crate }) => crate),
+  })
+  console.log(`Binding crates to measure: ${crates || '(none)'}`)
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `crates=${crates}\n`)
+}
+
+function measure(outFile, crates) {
   const metadata = JSON.parse(
     execFileSync('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], {
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     }),
   )
-  const packages = []
-  for (const pkg of metadata.packages) {
-    const packageDir = join(pkg.manifest_path, '..')
-    const parts = relative(metadata.workspace_root, packageDir).split(sep)
-    const binding = BINDINGS.find((b) => parts.length === 3 && parts[0] === 'bindings' && parts[1] === b.dir)
-    if (!binding) continue
-    packages.push({ crate: pkg.name, binding, packageDir })
+  const packages = bindingPackages(metadata.workspace_root, metadata.packages)
+  const selected = crates.length === 0 ? packages : packages.filter(({ crate }) => crates.includes(crate))
+  if (crates.length > 0 && selected.length !== crates.length) {
+    throw new Error(`Unknown binding crate in: ${crates.join(' ')}`)
   }
-  packages.sort((a, b) => a.crate.localeCompare(b.crate))
 
   // build-std needs an explicit target. Cargo puts the output of a build
   // with --target in target/<triple>/release.
@@ -122,7 +180,7 @@ function measure(outFile) {
   const env = { ...process.env, ...readReleaseEnv(metadata.workspace_root) }
 
   const results = []
-  for (const { crate, binding, packageDir } of packages) {
+  for (const { crate, binding, packageDir } of selected) {
     // Build each crate alone, as the release builds do, so that Cargo does
     // not unify the features of other packages into it.
     console.log(`::group::cargo build --release --target ${host} -p ${crate}`)
@@ -239,13 +297,18 @@ function report(baseFile, headFile, outFile) {
   }
 }
 
-const [command, ...args] = process.argv.slice(2)
-if (command === 'measure' && args.length === 1) {
-  measure(args[0])
-} else if (command === 'report' && args.length === 3) {
-  report(args[0], args[1], args[2])
-} else {
-  console.error('Usage: binary-size.mjs measure <out.json>')
-  console.error('       binary-size.mjs report <base.json> <head.json> <out.md>')
-  process.exit(2)
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [command, ...args] = process.argv.slice(2)
+  if (command === 'select' && args.length === 1) {
+    select(args[0])
+  } else if (command === 'measure' && args.length >= 1) {
+    measure(args[0], args.slice(1))
+  } else if (command === 'report' && args.length === 3) {
+    report(args[0], args[1], args[2])
+  } else {
+    console.error('Usage: binary-size.mjs select <base-ref>')
+    console.error('       binary-size.mjs measure <out.json> [<crate> ...]')
+    console.error('       binary-size.mjs report <base.json> <head.json> <out.md>')
+    process.exitCode = 2
+  }
 }
