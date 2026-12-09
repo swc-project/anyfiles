@@ -515,12 +515,19 @@ fn read_esds(e: &mut SampleEntry, body: &[u8]) {
         e.extradata = Some(dsi.to_vec());
     }
     if e.codec == Some("aac") {
-        // mp4_audio_types: MP3onMP4 and ALS have their own codecs.
-        let mut bits = crate::input::BitReader::new(dsi);
-        let mut aot = bits.u32(5).unwrap_or(0);
-        if aot == 31 {
-            aot = 32 + bits.u32(6).unwrap_or(0);
-        }
+        // mp4_audio_types: MP3onMP4 and ALS have their own codecs. FFmpeg
+        // maps the object type that `avpriv_mpeg4audio_get_config2` gives,
+        // so explicit PS (AOT 29) over AAC stays AAC. A config that the
+        // parser cannot read keeps its first object type.
+        let aot = crate::codec::audio::mp4_audio_object_type(dsi).unwrap_or_else(|| {
+            let mut bits = crate::input::BitReader::new(dsi);
+            let aot = bits.u32(5).unwrap_or(0);
+            if aot == 31 {
+                32 + bits.u32(6).unwrap_or(0)
+            } else {
+                aot
+            }
+        });
         e.codec = match aot {
             29 | 32..=34 => Some("mp3on4"),
             36 => Some("mp4als"),

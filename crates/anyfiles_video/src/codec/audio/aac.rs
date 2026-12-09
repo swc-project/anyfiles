@@ -176,6 +176,16 @@ pub(super) fn config_object_type(config: &[u8]) -> Option<u32> {
     object_type(&mut BitReader::new(config))
 }
 
+/// The object type of an AudioSpecificConfig as
+/// `avpriv_mpeg4audio_get_config2` gives it: for explicit SBR or PS
+/// signalling (AOT 5, or AOT 29 that is not the old MP3onMP4 draft), the
+/// type of the underlying codec.
+pub(super) fn underlying_object_type(config: &[u8]) -> Option<u32> {
+    let mut c = Config::default();
+    read_mpeg4audio_config(&mut BitReader::new(config), &mut c)?;
+    Some(c.object_type)
+}
+
 /// `ff_mpeg4audio_get_config_gb` with `sync_extension` = 1.
 fn read_mpeg4audio_config(gb: &mut BitReader, config: &mut Config) -> Option<()> {
     config.object_type = object_type(gb)?;

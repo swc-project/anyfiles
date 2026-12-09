@@ -22,6 +22,13 @@ use self::layout::Layout;
 use super::{CodecConfig, CodecState, ParsedPacket};
 use crate::info::Stream;
 
+/// The audio object type of the MPEG-4 AudioSpecificConfig `config` that
+/// the MOV demuxer of FFmpeg maps to a codec (`mp4_audio_types`): after
+/// explicit SBR or PS signalling, the type of the underlying codec.
+pub(crate) fn mp4_audio_object_type(config: &[u8]) -> Option<u32> {
+    aac::underlying_object_type(config)
+}
+
 /// The state of the audio codec parsers of a stream.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AudioState {
