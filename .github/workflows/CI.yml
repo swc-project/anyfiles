@@ -82,7 +82,7 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm turbo run fmt:check
       - name: Check that rust-version matches the toolchain
-        run: node .github/scripts/policy.mjs --only none --toolchain
+        run: node .github/scripts/policy.mjs --no-base --only none --toolchain
       - name: Run clippy and the tests of the changed packages
         env:
           RUST_ALL: ${{ needs.changes.outputs.rust-all }}
@@ -238,7 +238,7 @@ jobs:
           if [ "$PULL_REQUEST" = true ]; then
             node .github/scripts/policy.mjs --base HEAD^1
           else
-            node .github/scripts/policy.mjs
+            node .github/scripts/policy.mjs --no-base
           fi
 
   done:

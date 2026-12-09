@@ -2,9 +2,11 @@
 // AGENTS.md into a test, so that CI fails instead of a reviewer.
 //
 // Commands:
-//   node .github/scripts/policy.mjs                 run every static check
-//   node .github/scripts/policy.mjs --base <ref>    also check the change since <ref>
-//                                                   (changesets and docs redirects)
+//   node .github/scripts/policy.mjs                 run every check; the change check
+//                                                   uses the merge base with origin/main
+//   node .github/scripts/policy.mjs --base <ref>    check the change since <ref>
+//                                                   (changesets, docs redirects)
+//   node .github/scripts/policy.mjs --no-base       run only the static checks
 //   node .github/scripts/policy.mjs --toolchain     also check rust-version against rustc
 //   node .github/scripts/policy.mjs --only <a,b>    run only the named checks
 //
@@ -531,6 +533,9 @@ export function componentsOfFile(file, families) {
   if ((m = /^crates\/anyfiles\/(src|Cargo\.toml)/.exec(file))) {
     const fam = /^crates\/anyfiles\/src\/([a-z]+)(\.rs|\/)/.exec(file)?.[1]
     if (fam && allFamilies.includes(fam)) return ['anyfiles', fam]
+    // lib.rs holds the API of the anyfiles package. The shared modules
+    // (source, macros, isobmff, riff) and the manifest affect every family.
+    if (file === 'crates/anyfiles/src/lib.rs') return ['anyfiles']
     return allFamilies
   }
   if ((m = /^crates\/anyfiles_(malloc|napi)\/(src|Cargo\.toml|build\.rs)/.exec(file))) return allFamilies
@@ -567,6 +572,15 @@ export function checkChange(root, base) {
         errors.push(`apps/docs/docs/public/_redirects: add a redirect from ${old} to the new URL`)
       }
     }
+  }
+  // A change that loosens the policy must be reviewed on its own, not hidden
+  // in a feature: agents tend to add their new name to an allowlist.
+  const policyFiles = diff
+    .filter(([status]) => status === 'M')
+    .map(([, file]) => file)
+    .filter((f) => /^\.github\/scripts\/policy(\.test)?\.mjs$/.test(f))
+  if (policyFiles.length > 0 && required.size > 0) {
+    errors.push(`${policyFiles.join(', ')}: change the policy in its own pull request, not together with package code. Fix the code so that the policy passes`)
   }
   for (const [component, file] of required) {
     if (!covered.has(component)) {
@@ -613,9 +627,32 @@ export function runChecks(root = DEFAULT_ROOT, { base = null, toolchain = false,
   return results
 }
 
-function main(argv) {
+// The base of the change: --base <ref>, else origin/main or main when HEAD
+// is not on it. Returns null when there is no change to check.
+function resolveBase(argv) {
   const baseIndex = argv.indexOf('--base')
-  const base = baseIndex >= 0 ? argv[baseIndex + 1] : null
+  if (baseIndex >= 0) return argv[baseIndex + 1]
+  if (argv.includes('--no-base')) return null
+  const git = (...args) => {
+    try {
+      return execFileSync('git', args, { cwd: DEFAULT_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    } catch {
+      return null
+    }
+  }
+  for (const ref of ['origin/main', 'main']) {
+    const base = git('merge-base', ref, 'HEAD')
+    if (base && base !== git('rev-parse', 'HEAD')) {
+      console.log(`Checking the change since ${ref} (merge base ${base.slice(0, 10)}).`)
+      return base
+    }
+  }
+  console.log('HEAD is on main: no change to check. Commit on a branch, or pass --base <ref>.')
+  return null
+}
+
+function main(argv) {
+  const base = resolveBase(argv)
   const onlyIndex = argv.indexOf('--only')
   const only = onlyIndex >= 0 ? argv[onlyIndex + 1].split(',') : null
   const results = runChecks(DEFAULT_ROOT, { base, toolchain: argv.includes('--toolchain'), only })
