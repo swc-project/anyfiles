@@ -4,7 +4,7 @@
 
 use crate::codec::{self, CodecState};
 use crate::info::{ContainerDetails, Rational, Stream, StreamKind, VideoInfo};
-use crate::timing::{self, TimingState};
+use crate::timing::{self, PacketTime, TimingState, WindowState};
 use crate::{ReadVideoInfoOptions, VideoFormat, codecs, lang};
 
 /// The result of a demuxer for one stream.
@@ -43,6 +43,156 @@ impl Demuxed {
         Self {
             info: VideoInfo::new(format, details),
             streams: Vec::new(),
+        }
+    }
+}
+
+/// The first-packet step of a demuxer (§5 "First packets"): it gives the
+/// packets of each stream to the codec parsers until they have what they
+/// need, and to the FFmpeg analysis window of each video stream, and tells
+/// the demuxer when to stop.
+///
+/// The demuxer reads packets in file order, calls [`Probe::count`] for the
+/// input bytes that it reads, and [`Probe::feed`] for each packet, while
+/// [`Probe::done`] is `false`. The MediaInfo timestamp walk of Matroska and
+/// FLV is not part of this step: it is not limited by `probe_size`.
+#[derive(Clone, Debug)]
+pub(crate) struct Probe {
+    format: VideoFormat,
+    /// The bytes that the step may still read.
+    budget: u64,
+    /// For each stream: the codec parsers need more packets.
+    inspect: Vec<bool>,
+    /// For each stream: the state of its analysis window.
+    window: Vec<WindowState>,
+    /// The step has ended for every stream.
+    stopped: bool,
+    /// MPEG-PS with a video stream: FFmpeg reads on after every stream is
+    /// complete, until the stream-time limit or `probe_size`, because the
+    /// format has no header that lists the streams.
+    reads_on: bool,
+}
+
+impl Probe {
+    /// Starts the step for `streams`. With `first_packets` off, the step is
+    /// done at once.
+    pub(crate) fn new(
+        format: VideoFormat,
+        options: &ReadVideoInfoOptions,
+        streams: &[StreamState],
+    ) -> Self {
+        let inspect = streams
+            .iter()
+            .map(|s| matches!(s.stream.kind(), StreamKind::Video | StreamKind::Audio))
+            .map(|wanted| wanted && options.first_packets)
+            .collect();
+        let window: Vec<WindowState> = streams
+            .iter()
+            .map(|s| {
+                if options.first_packets
+                    && s.stream.kind() == StreamKind::Video
+                    && !s.stream.disposition.attached_picture
+                    && timing::needs_window(&s.timing)
+                {
+                    WindowState::Open
+                } else {
+                    WindowState::Complete
+                }
+            })
+            .collect();
+        let reads_on = format == VideoFormat::MpegPs && window.contains(&WindowState::Open);
+        Self {
+            format,
+            budget: options.probe_size,
+            inspect,
+            window,
+            stopped: !options.first_packets,
+            reads_on,
+        }
+    }
+
+    /// Returns `true` when the step has ended: every stream has what it
+    /// needs, the stream-time limit was reached, or `probe_size` bytes were
+    /// read.
+    pub(crate) fn done(&self) -> bool {
+        self.stopped
+            || (!self.reads_on
+                && self.inspect.iter().all(|&wanted| !wanted)
+                && !self.window.contains(&WindowState::Open))
+    }
+
+    /// Returns `true` when stream `index` still needs packets.
+    pub(crate) fn wants(&self, index: usize) -> bool {
+        !self.stopped
+            && (self.inspect.get(index).copied().unwrap_or(false)
+                || self.window.get(index) == Some(&WindowState::Open))
+    }
+
+    /// Returns `true` when the analysis window of stream `index` takes
+    /// packets: FFmpeg adds every packet of a video stream while any window
+    /// is open.
+    pub(crate) fn wants_timing(&self, index: usize) -> bool {
+        !self.stopped
+            && (self.window.contains(&WindowState::Open) || self.reads_on)
+            && self.window.get(index).is_some()
+    }
+
+    /// Counts `bytes` of input that the step read. The step ends when the
+    /// total reaches `probe_size`.
+    pub(crate) fn count(&mut self, bytes: u64) {
+        self.budget = self.budget.saturating_sub(bytes);
+        if self.budget == 0 {
+            self.stopped = true;
+        }
+    }
+
+    /// Gives a packet of stream `index` to the codec parsers and to the
+    /// analysis window. `time` has the timestamps of the packet in the time
+    /// base of the stream; `repeat_pict` and `size` are filled here.
+    pub(crate) fn feed(
+        &mut self,
+        streams: &mut [StreamState],
+        index: usize,
+        data: &[u8],
+        mut time: PacketTime,
+    ) {
+        if self.stopped {
+            return;
+        }
+        let all_complete = !self.window.contains(&WindowState::Open);
+        let Some(state) = streams.get_mut(index) else {
+            return;
+        };
+        if self.inspect.get(index) == Some(&true)
+            && codec::inspect_packet(&mut state.stream, &mut state.codec, data)
+        {
+            self.inspect[index] = false;
+        }
+        if state.stream.kind() != StreamKind::Video
+            || state.stream.disposition.attached_picture
+            || !self.wants_timing(index)
+        {
+            return;
+        }
+        time.repeat_pict =
+            codec::parse_packet(&state.stream, &mut state.codec, data).map(|p| p.repeat_pict);
+        time.size = u32::try_from(data.len()).unwrap_or(u32::MAX);
+        match timing::push_packet(
+            self.format,
+            &state.stream,
+            &state.codec,
+            &mut state.timing,
+            time,
+            all_complete,
+        ) {
+            WindowState::Stop => self.stopped = true,
+            new_state => {
+                if let Some(slot) = self.window.get_mut(index)
+                    && *slot == WindowState::Open
+                {
+                    *slot = new_state;
+                }
+            }
         }
     }
 }
@@ -241,5 +391,36 @@ mod tests {
         assert_eq!(info.mime_type, "audio/mp4");
         assert_eq!(info.video, None);
         assert!(info.tags.is_empty());
+    }
+
+    #[test]
+    fn ends_the_first_packet_step() {
+        let mut streams = vec![
+            StreamState::new(StreamKind::Audio),
+            StreamState::new(StreamKind::Subtitle),
+        ];
+        let off = ReadVideoInfoOptions {
+            first_packets: false,
+            ..ReadVideoInfoOptions::default()
+        };
+        assert!(Probe::new(VideoFormat::Mp4, &off, &streams).done());
+
+        let options = ReadVideoInfoOptions {
+            probe_size: 100,
+            ..ReadVideoInfoOptions::default()
+        };
+        let mut probe = Probe::new(VideoFormat::Mp4, &options, &streams);
+        assert!(!probe.done());
+        assert!(probe.wants(0));
+        assert!(!probe.wants(1));
+        // An audio stream without a codec name needs one packet.
+        probe.feed(&mut streams, 0, b"data", PacketTime::default());
+        assert!(probe.done());
+
+        let mut probe = Probe::new(VideoFormat::Mp4, &options, &streams);
+        probe.count(60);
+        assert!(!probe.done());
+        probe.count(60);
+        assert!(probe.done());
     }
 }
