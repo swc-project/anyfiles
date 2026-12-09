@@ -2,6 +2,8 @@
 
 mod zip;
 
+pub(crate) use zip::LOCAL_FILE_HEADER_SIGNATURE;
+
 use std::io;
 use std::path::Path;
 
@@ -68,12 +70,7 @@ pub fn detect_prefix_len(data: &[u8]) -> usize {
 /// size in a data descriptor, also checks the central directory for XLSX.
 pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<OfficeFormat>> {
     let data = read_prefix(source, detect_prefix_len)?;
-    match detect_local(&data) {
-        LocalDetection::Format(format) => Ok(Some(format)),
-        LocalDetection::NeedsDirectory => zip::directory_has_workbook(source)
-            .map(|has_workbook| has_workbook.then_some(OfficeFormat::Xlsx)),
-        LocalDetection::Unknown => Ok(None),
-    }
+    resolve_local_detection(source, detect_local(&data))
 }
 
 /// Returns whether a ZIP data descriptor stops the local header scan
@@ -82,14 +79,24 @@ pub fn needs_zip_directory(prefix: &[u8]) -> bool {
     matches!(detect_local(prefix), LocalDetection::NeedsDirectory)
 }
 
-pub(crate) fn detect_directory<S: ByteSource + ?Sized>(
+/// Identifies an office document from a ZIP prefix and, if needed, its directory.
+pub(crate) fn detect_zip_source<S: ByteSource + ?Sized>(
     source: &mut S,
     prefix: &[u8],
 ) -> io::Result<Option<OfficeFormat>> {
-    if needs_zip_directory(prefix) && zip::directory_has_workbook(source)? {
-        return Ok(Some(OfficeFormat::Xlsx));
+    resolve_local_detection(source, detect_zip(prefix))
+}
+
+fn resolve_local_detection<S: ByteSource + ?Sized>(
+    source: &mut S,
+    detection: LocalDetection,
+) -> io::Result<Option<OfficeFormat>> {
+    match detection {
+        LocalDetection::Format(format) => Ok(Some(format)),
+        LocalDetection::NeedsDirectory => zip::directory_has_workbook(source)
+            .map(|has_workbook| has_workbook.then_some(OfficeFormat::Xlsx)),
+        LocalDetection::Unknown => Ok(None),
     }
-    Ok(None)
 }
 
 /// Identifies the office document format of the file at `path`.

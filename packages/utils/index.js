@@ -3,14 +3,15 @@
 // Helpers that every anyfiles Node.js package shares.
 
 const { describe, invalidType, isUint8Array } = require('./args.js')
-const { BOOLEAN, NUMBER, STRING, STRINGS, normalizeError, normalizeOptions, wrap } = require('./call.js')
-const { fileFunction, fileFunctionSync, streamFunction, toPath } = require('./input.js')
+const { BOOLEAN, NUMBER, STRING, STRINGS, normalizeError, normalizeOptions, withStack, wrap } = require('./call.js')
+const { chunkReader, fileFunction, fileFunctionSync, streamFunction, toPath } = require('./input.js')
 
 module.exports = {
   BOOLEAN,
   NUMBER,
   STRING,
   STRINGS,
+  chunkReader,
   describe,
   fileFunction,
   fileFunctionSync,
@@ -20,5 +21,6 @@ module.exports = {
   normalizeOptions,
   streamFunction,
   toPath,
+  withStack,
   wrap,
 }

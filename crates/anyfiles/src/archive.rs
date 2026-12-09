@@ -3,7 +3,7 @@
 use std::io;
 use std::path::Path;
 
-use crate::office;
+use crate::office::{self, LOCAL_FILE_HEADER_SIGNATURE};
 use crate::source::{ByteSource, FileSource, MAX_PREFIX_LEN, read_prefix};
 
 crate::macros::define_formats! {
@@ -31,9 +31,6 @@ crate::macros::define_formats! {
     }
 }
 
-/// The local file header of a ZIP archive. The office family reads the
-/// entries after it.
-const ZIP_LOCAL_FILE_HEADER: &[u8] = b"PK\x03\x04";
 /// The end of central directory record. An empty ZIP archive starts with it.
 const ZIP_END_OF_CENTRAL_DIRECTORY: &[u8] = b"PK\x05\x06";
 const GZIP_MAGIC: &[u8] = b"\x1f\x8b\x08";
@@ -64,7 +61,7 @@ const DETECT_PREFIX_LEN: usize = TAR_MAGIC_OFFSET + TAR_MAGIC.len();
 /// [`office::detect_prefix_len`], because [`detect`] uses the office family
 /// to reject office documents. The maximum value is 16 MiB.
 pub fn detect_prefix_len(data: &[u8]) -> usize {
-    let zip_len = if data.starts_with(ZIP_LOCAL_FILE_HEADER) {
+    let zip_len = if data.starts_with(LOCAL_FILE_HEADER_SIGNATURE) {
         office::detect_prefix_len(data)
     } else {
         0
@@ -77,11 +74,11 @@ pub fn detect_prefix_len(data: &[u8]) -> usize {
 /// central directory to rule out XLSX.
 pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<ArchiveFormat>> {
     let data = read_prefix(source, detect_prefix_len)?;
-    let detected = detect(&data);
-    if detected == Some(ArchiveFormat::Zip) && office::detect_directory(source, &data)?.is_some() {
-        return Ok(None);
+    if data.starts_with(LOCAL_FILE_HEADER_SIGNATURE) {
+        let office_format = office::detect_zip_source(source, &data)?;
+        return Ok(office_format.is_none().then_some(ArchiveFormat::Zip));
     }
-    Ok(detected)
+    Ok(detect_non_local_zip(&data))
 }
 
 /// Identifies the archive or compression format of the file at `path`.
@@ -98,9 +95,13 @@ pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<ArchiveFormat>> 
 /// [`office::detect`] needs: this function returns `None` for an archive
 /// that the office family identifies, for example a DOCX file.
 pub fn detect(data: &[u8]) -> Option<ArchiveFormat> {
-    if data.starts_with(ZIP_LOCAL_FILE_HEADER) {
+    if data.starts_with(LOCAL_FILE_HEADER_SIGNATURE) {
         return office::detect(data).is_none().then_some(ArchiveFormat::Zip);
     }
+    detect_non_local_zip(data)
+}
+
+fn detect_non_local_zip(data: &[u8]) -> Option<ArchiveFormat> {
     if data.starts_with(ZIP_END_OF_CENTRAL_DIRECTORY) {
         return Some(ArchiveFormat::Zip);
     }

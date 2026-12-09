@@ -55,6 +55,13 @@ export interface OptionsSchema {
 export declare function normalizeError(error: unknown): unknown
 
 /**
+ * Replaces the stack frames of an `Error` with the frames of `stack`, the
+ * `stack` of an object that `Error.captureStackTrace` filled at the call.
+ * Returns other values as they are.
+ */
+export declare function withStack<E>(error: E, stack: string | undefined): E
+
+/**
  * Returns a plain copy of an options object with the options of `schema`.
  * Leaves out an option that is null or undefined. Throws a `TypeError` with
  * the code `ERR_INVALID_ARG_TYPE` for an option of a wrong type. `name`
@@ -124,6 +131,29 @@ export declare function fileFunction<T>(
   fn: (path: string) => T | Promise<T>,
   binding?: Binding,
 ): (path: string | URL) => Promise<T>
+
+/** Reads the chunks of a stream. See `chunkReader`. */
+export interface ChunkReader {
+  /** Reads the next chunk. */
+  next(): Promise<IteratorResult<Uint8Array>>
+  /**
+   * Cancels a `ReadableStream`, or calls `return` on the iterator of an
+   * async iterable. Also releases the lock of the reader.
+   */
+  cancel(reason?: unknown): Promise<void>
+  /** Releases the lock of the reader of a `ReadableStream`. Call it only when no read is pending. */
+  release(): void
+}
+
+/**
+ * Returns an object that reads the chunks of a `ReadableStream` or of an
+ * async iterable, for example a Node.js `Readable`. Throws a `TypeError`
+ * with the code `ERR_INVALID_ARG_TYPE` for a value of another type. The
+ * chunks are not checked.
+ */
+export declare function chunkReader(
+  stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+): ChunkReader
 
 /** The result of a stream function. */
 export interface StreamResult<T> {

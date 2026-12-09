@@ -1,0 +1,640 @@
+# Migrate from mediainfo.js
+
+[mediainfo.js](https://github.com/buzz/mediainfo.js) is MediaInfoLib
+compiled to WebAssembly. It reads the metadata of media files and returns
+the fields of MediaInfo, for example `Format`, `FrameRate`, and
+`HDR_Format`. [`readVideoInfoFile`](../../api/video#readvideoinfofile) and
+the other read functions of `@swc/anyfiles-video` read the metadata of video
+files in native code:
+
+- They read the container, the duration, the bitrate, the tags, the
+  chapters, and each stream: the codec, the profile and the level, the size,
+  the rotation, the frame rates, the color and HDR metadata, the audio
+  channels, and the language. They do not decode media data.
+- The values follow ffprobe (FFmpeg 7.0.2), not MediaInfo. For example, the
+  codec of an H.264 stream is `'h264'`, not `'AVC'`. The tables below map
+  the MediaInfo fields to the new fields. Two fields use the rules of
+  MediaInfo: `variableFrameRate` (`FrameRate_Mode`) and `hdrFormats`
+  (`HDR_Format`).
+- `readVideoInfoFile` reads only the byte ranges that it needs. You do not
+  write a `readChunk` function to read a file.
+- The asynchronous functions parse the file off the main thread, so they do
+  not block the event loop.
+
+See the [video API reference](../../api/video) for the full API. To migrate
+from pymediainfo in Python, read
+[Migrate from pymediainfo](../python/migrate-from-pymediainfo). Other guides
+for the video family:
+[fluent-ffmpeg](./migrate-from-fluent-ffmpeg),
+[@remotion/media-parser](./migrate-from-remotion-media-parser), and
+[mp4box](./migrate-from-mp4box).
+
+## Before you migrate
+
+`@swc/anyfiles-video` does not do all of the tasks of mediainfo.js. Keep
+mediainfo.js for these tasks:
+
+- **Reports.** mediainfo.js writes the MediaInfo report as text, HTML, XML,
+  or JSON (`format: 'text'` and the other formats), and `full: true` adds
+  the display strings, for example `Duration/String`. `@swc/anyfiles-video`
+  returns values only. Make the strings that you show from the values.
+- **Encoder settings.** `@swc/anyfiles-video` does not read
+  `Encoded_Library_Settings` (for example the x264 options),
+  `Format_Settings_CABAC`, `Format_Settings_RefFrames`, or
+  `Format_Settings_GOP`.
+- **Other formats.** `@swc/anyfiles-video` reads MP4, M4A, MOV, 3GP, WebM,
+  Matroska, AVI, FLV, MPEG-TS (and M2TS), and MPEG-PS. MediaInfo also reads
+  Ogg, ASF (WMV), MXF, DV, raw elementary streams, and images. For MP3,
+  FLAC, WAV, and other audio files, use
+  [`@swc/anyfiles-audio`](../../api/audio). Use
+  [`formatSupport`](../../api/video#formatsupport) to find the formats that
+  the package can read.
+- **Browsers.** mediainfo.js runs in browsers. `@swc/anyfiles-video` is a
+  package for Node.js.
+- **Byte counts of the container.** `HeaderSize`, `DataSize`, `FooterSize`,
+  and the `StreamSize` of the General track have no replacement. The
+  `size` of each stream is available.
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-video
+```
+
+See [Getting started](./getting-started) for the supported Node.js versions.
+
+## Read a file
+
+With mediainfo.js, you give the size of the file and a function that reads
+a chunk:
+
+```js
+import { open } from 'node:fs/promises'
+import mediaInfoFactory from 'mediainfo.js'
+
+const mediainfo = await mediaInfoFactory()
+const file = await open('clip.mp4')
+const { size } = await file.stat()
+const result = await mediainfo.analyzeData(size, async (chunkSize, offset) => {
+  const buffer = new Uint8Array(chunkSize)
+  const { bytesRead } = await file.read(buffer, 0, chunkSize, offset)
+  return buffer.subarray(0, bytesRead)
+})
+await file.close()
+mediainfo.close()
+
+const general = result.media.track.find((track) => track['@type'] === 'General')
+const video = result.media.track.find((track) => track['@type'] === 'Video')
+console.log(general.Duration, video.Format, video.Width, video.Height, video.FrameRate)
+// => 1 AVC 160 120 25
+```
+
+With `@swc/anyfiles-video`:
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+const info = await readVideoInfoFile('clip.mp4')
+console.log(info.duration, info.video?.codec, info.video?.width, info.video?.height, info.video?.frameRate)
+// => 1 h264 160 120 25
+```
+
+The result is one plain object:
+
+- The fields of the General track are at the top level, for example
+  `info.duration` and `info.bitrate`.
+- `info.streams` has every stream in the order of FFmpeg. `stream.index`
+  is the FFmpeg stream index. `stream.kind` is `'video'`, `'audio'`,
+  `'subtitle'`, `'data'`, or `'attachment'`.
+- `info.video` and `info.audio` are the default video and audio streams.
+  They are the same objects as the items of `info.streams`.
+- `JSON.stringify(info)` gives JSON. The shape is not the shape of the
+  MediaInfo JSON.
+
+## Read a buffer, a Blob, a stream, or a remote file
+
+For data in memory, use [`readVideoInfo`](../../api/video#readvideoinfo):
+
+```js
+import { readFile } from 'node:fs/promises'
+import { readVideoInfo } from '@swc/anyfiles-video'
+
+const data = await readFile('clip.mp4')
+
+// mediainfo.js:
+//   await mediainfo.analyzeData(data.length, (chunkSize, offset) =>
+//     data.subarray(offset, offset + chunkSize))
+const info = await readVideoInfo(data)
+```
+
+For a `Blob` or a `File`, for example from `request.formData()`, use
+[`readVideoInfoSource`](../../api/video#readvideoinfosource). It reads only
+the slices that it needs:
+
+```js
+import { openAsBlob } from 'node:fs'
+import { readVideoInfoSource } from '@swc/anyfiles-video'
+
+const blob = await openAsBlob('clip.mp4')
+
+// mediainfo.js:
+//   await mediainfo.analyzeData(blob.size, async (chunkSize, offset) =>
+//     new Uint8Array(await blob.slice(offset, offset + chunkSize).arrayBuffer()))
+const info = await readVideoInfoSource(blob)
+```
+
+For a stream, for example an upload, use
+[`readVideoInfoStream`](../../api/video#readvideoinfostream). It reads the
+stream forward and stops when it has the info:
+
+```js
+import { createReadStream } from 'node:fs'
+import { readVideoInfoStream } from '@swc/anyfiles-video'
+
+const info = await readVideoInfoStream(createReadStream('clip.mp4'))
+```
+
+For a file on an HTTP server or in S3, give `readVideoInfoSource` an object
+with the size and a `read` function. The function asks for aligned blocks of
+at least `blockSize` bytes and keeps recent blocks, so it makes few
+requests:
+
+```js
+import { readVideoInfoSource } from '@swc/anyfiles-video'
+
+// mediainfo.js:
+//   await mediainfo.analyzeData(size, async (chunkSize, offset) => { ... })
+const info = await readVideoInfoSource({
+  size,
+  blockSize: 1 << 20,
+  read: async (offset, length) => {
+    const end = Math.min(offset + length, size) - 1
+    const res = await fetch(url, { headers: { Range: `bytes=${offset}-${end}` } })
+    if (res.status !== 206) throw new Error(`range request failed: ${res.status}`)
+    return new Uint8Array(await res.arrayBuffer())
+  },
+})
+```
+
+:::warning
+The arguments are in a different order. The `readChunk` function of
+mediainfo.js is `(size, offset)`. The `read` function of a
+[`VideoSource`](../../api/video#readvideoinfosource) is `(offset, length)`,
+the order of `fs.read` positions and of HTTP ranges. If you reuse a
+`readChunk` function, swap its arguments.
+:::
+
+[`readVideoInfoSource`](../../api/video#readvideoinfosource) shows how to
+get the size of a remote file with a range request. An error that `read`
+throws rejects the call unchanged. To stop a read, pass `signal`, for example
+`AbortSignal.timeout(10_000)`. See
+[Cancellation and timeouts](../../api/video#cancellation-and-timeouts).
+
+`readVideoInfoStream` and `readVideoInfoSource` parse on a separate thread
+and call your stream or your `read` function on the main thread.
+
+## Files that are not video files
+
+mediainfo.js returns a result for every file, for example a General track
+only. `@swc/anyfiles-video` rejects a file that it cannot read with an error
+whose `code` is `ERR_UNSUPPORTED_FORMAT`. The `detected` property tells what
+the file is, when `@swc/anyfiles` knows it:
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+try {
+  await readVideoInfoFile('song.mp3')
+} catch (error) {
+  if (error.code !== 'ERR_UNSUPPORTED_FORMAT') throw error
+  console.log(error.detected)
+  // => { family: 'audio', format: 'mp3', mimeType: 'audio/mpeg' }
+}
+```
+
+See [Errors](../../api/video#errors) for the other codes.
+
+## API mapping
+
+| mediainfo.js                                         | `@swc/anyfiles-video`                                                                   |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `mediaInfoFactory()`, then `analyzeData` on a file   | `readVideoInfoFile(path)` or `readVideoInfoFileSync(path)`                               |
+| `analyzeData` on a `Buffer`                          | `readVideoInfo(data)` or `readVideoInfoSync(data)`                                       |
+| `analyzeData` on a `Blob` or a `File`                | `readVideoInfoSource(blob)`                                                             |
+| `analyzeData` with HTTP range requests               | `readVideoInfoSource({ size, read })`                                                   |
+| `readChunk(size, offset)`                            | `read(offset, length)`. The arguments are in the other order                             |
+| `chunkSize`                                          | `blockSize` of the source. The default is 262144                                         |
+| `format: 'object'`                                   | The default. The result is a plain object                                               |
+| `format: 'JSON'`                                     | `JSON.stringify(info)`. The shape is different                                          |
+| `format: 'text'`, `'XML'`, `'HTML'`                  | No replacement                                                                          |
+| `full: true`                                         | No option. The result has values, not display strings                                   |
+| `coverData: true`                                    | `attachmentData: true`. The data is a `Buffer` in `stream.attachment.data`, not base64   |
+| `mediainfo.close()`, `mediainfo.reset()`             | No replacement. There is nothing to close                                               |
+| `openBufferInit`, `openBufferContinue`, and the other low-level functions | `readVideoInfoSource` or `readVideoInfoStream`                  |
+| The callback form of `analyzeData`                   | The promise                                                                             |
+| A result with a General track only                   | An error with `code` `ERR_UNSUPPORTED_FORMAT` and `detected`                            |
+
+## Field mapping
+
+The values of mediainfo.js are in the units of the MediaInfo JSON output:
+`Duration` in seconds and `BitRate` in bits per second. Some values are
+strings, for example `FileSize`, `StreamOrder`, `ID`, and `Rotation`. The
+new fields have the same units, and their values are numbers.
+
+### General
+
+| MediaInfo (General)                     | `@swc/anyfiles-video`                                                                                     |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `Format` (`'MPEG-4'`, `'Matroska'`, `'WebM'`, `'AVI'`, `'Flash Video'`, `'MPEG-TS'`, `'BDAV'`, `'MPEG-PS'`) | `info.format` (`'mp4'`, `'mov'`, `'3gp'`, `'mkv'`, `'webm'`, `'avi'`, `'flv'`, `'ts'`, `'mpg'`) and `info.formatLongName` |
+| `Format_Profile` (`'QuickTime'`, `'Base Media'`, `'3GPP Media Release 4'`) | `info.format`: `'mov'`, `'mp4'`, or `'3gp'`                                 |
+| `CodecID`                               | `info.majorBrand`, with its padding, for example `'qt  '`                                                 |
+| `CodecID_Compatible` (`'isom/iso2/avc1/mp41'`) | `info.compatibleBrands` (`['isom', 'iso2', 'avc1', 'mp41']`)                                     |
+| `FileSize` (a string)                   | `info.size`                                                                                              |
+| `Duration`                              | `info.duration`, and `info.durationExact`. See [Duration](../../api/video#duration)                       |
+| `OverallBitRate`                        | `info.bitrate`                                                                                           |
+| `FrameRate`, `FrameCount`               | `info.video?.frameRate`, `info.video?.frameCount`                                                        |
+| `VideoCount`, `AudioCount`, `TextCount` | `info.streams.filter((s) => s.kind === 'video').length`, and so on                                       |
+| `IsStreamable`                          | `info.fastStart` for MP4                                                                                 |
+| `Encoded_Date`                          | `info.creationTime`, an ISO 8601 string                                                                  |
+| `Tagged_Date`                           | `info.modificationTime`                                                                                  |
+| `Encoded_Application`                   | Matroska: `info.writingApp`. AVI: `info.tags.software`. MP4: `info.tags.encoder`                         |
+| `Encoded_Library`                       | Matroska: `info.muxingApp`                                                                               |
+| `Title`, `Movie`                        | `info.tags.title`                                                                                        |
+| `Performer`, `Recorded_Date`, `Comment` | `info.tags.artist`, `info.tags.date`, `info.tags.comment`. See [Tags](../../api/video#tags)               |
+| `Recorded_Location` (`'48.858398°N 2.294495°E'`) | `info.location` (`{ latitude: 48.8584, longitude: 2.2945, altitude: null }`)                   |
+| `Cover`, `Cover_Mime`                   | The stream with `disposition.attachedPicture`, and its `attachment.mimeType`                             |
+| `extra.TimeCode_FirstFrame`             | `info.timecode`                                                                                          |
+| `HeaderSize`, `DataSize`, `FooterSize`, `StreamSize` | No replacement                                                                              |
+
+`info.tags` has the keys of the FFmpeg metadata dictionary, as ffprobe
+prints them, for example `title`, `artist`, `date`, and `encoder`. Matroska
+tags keep their case, for example `ARTIST`.
+
+### Video
+
+| MediaInfo (Video)                          | `VideoStream`                                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `StreamOrder` (a string)                   | `index`                                                                                    |
+| `ID` (a string)                            | `id`                                                                                       |
+| `Format`                                   | `codec`. See [Codec names](#codec-names)                                                   |
+| `Format_Profile`                           | `profile`                                                                                  |
+| `Format_Level`                             | `level` (text) and `levelIdc` (the integer of ffprobe)                                      |
+| `Format_Tier` (`'Main'`, `'High'`)         | `tier` (`'main'`, `'high'`)                                                                |
+| `CodecID`                                  | `codecTag`. `codecString` has the RFC 6381 codec string, for example `'avc1.64000b'`       |
+| `Width`, `Height`                          | `width`, `height`                                                                          |
+| `Stored_Height`, `Sampled_Width`           | No replacement                                                                             |
+| `PixelAspectRatio`                         | `sampleAspectRatio`, a `Rational`                                                          |
+| `DisplayAspectRatio` (`1.333`)             | `displayAspectRatio` (`{ numerator: 4, denominator: 3 }`)                                  |
+| `Rotation` (`'90.000'`)                    | `rotation` (`90`). See [Rotation](#rotation)                                               |
+| `FrameRate`                                | `frameRate`. See [Frame rates](#frame-rates)                                               |
+| `FrameRate_Num`, `FrameRate_Den`           | `frameRateRational`                                                                        |
+| `FrameRate_Mode` (`'CFR'`, `'VFR'`)        | `variableFrameRate` (`false`, `true`)                                                      |
+| `FrameCount`                               | `frameCount`. See [Frame counts](#frame-counts)                                            |
+| `Duration`, `BitRate`, `StreamSize`        | `duration`, `bitrate`, `size`                                                              |
+| `BitDepth`, `ChromaSubsampling`            | `bitDepth`, `chromaSubsampling`                                                            |
+| `ColorSpace` (`'YUV'`)                     | `pixelFormat`, for example `'yuv420p'`                                                     |
+| `ScanType` (`'Progressive'`, `'Interlaced'`) | `interlaced`, and `fieldOrder` (`'progressive'`, `'tt'`, `'bb'`, `'tb'`, `'bt'`)          |
+| `ScanOrder` (`'TFF'`, `'BFF'`)             | `fieldOrder` (`'tt'`, `'bb'`)                                                              |
+| `ScanOrder` `'2:3 Pulldown'`               | No replacement. See [Soft telecine](#soft-telecine)                                        |
+| `colour_range`, `colour_primaries`, `transfer_characteristics`, `matrix_coefficients` | `colorRange`, `colorPrimaries`, `colorTransfer`, `colorSpace`. See [Color](#color) |
+| `HDR_Format`, `HDR_Format_Compatibility`   | `hdrFormats`. See [HDR](#hdr)                                                              |
+| `HDR_Format_Profile`, `HDR_Format_Level`, `HDR_Format_Settings` | `dolbyVision`                                                         |
+| `MasteringDisplay_ColorPrimaries`, `MasteringDisplay_Luminance` | `masteringDisplay`: the chromaticity of each primary, and `minLuminance` and `maxLuminance` in cd/m² |
+| `MaxCLL`, `MaxFALL`                        | `contentLightLevel.maxCll`, `contentLightLevel.maxFall`                                    |
+| `Language`                                 | `languageTag`, and `language`. See [Language](#language)                                   |
+| `Title`                                    | `title`                                                                                    |
+| `Default`, `Forced`                        | `disposition.default`, `disposition.forced`                                                |
+| `TimeCode_FirstFrame`                      | `info.timecode`. See [Timecode](#timecode)                                                 |
+| `Encoded_Library`                          | `tags.encoder`, when the container has the tag                                             |
+| `Encoded_Library_Settings`, `Format_Settings_*` | No replacement                                                                        |
+
+### Audio
+
+| MediaInfo (Audio)                    | `AudioStream`                                                                                  |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `Format`                             | `codec`. See [Codec names](#codec-names)                                                        |
+| `Format_AdditionalFeatures` (`'LC'`) | `profile` (`'LC'`, `'HE-AAC'`, `'HE-AACv2'`)                                                     |
+| `Format_Commercial_IfAny`            | No replacement. `profile` names the variant, for example `'Dolby Digital Plus + Dolby Atmos'`, `'Dolby TrueHD + Dolby Atmos'`, `'DTS-HD MA'`, or `'DTS-HD MA + DTS:X'`. `codecLongName` has the FFmpeg long name |
+| `Channels`                           | `channels`                                                                                     |
+| `ChannelPositions`, `ChannelLayout`  | `channelLayout`. See [Channel layouts](#channel-layouts)                                       |
+| `SamplingRate`                       | `sampleRate`                                                                                   |
+| `BitDepth`                           | `bitsPerSample`. It is `null` for lossy codecs                                                  |
+| `BitRate`, `StreamSize`, `Duration`  | `bitrate`, `size`, `duration`                                                                  |
+| `Format_Settings_Endianness`, `Format_Settings_Sign` | Part of `codec`, for example `'pcm_s16le'`                                     |
+| `Language`, `Title`, `Default`, `Forced` | `languageTag` and `language`, `title`, `disposition.default`, `disposition.forced`         |
+
+### Text, Other, Menu, and Image
+
+| MediaInfo                                         | `@swc/anyfiles-video`                                                                        |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Text track                                        | A stream with `kind: 'subtitle'`                                                            |
+| Text `Format` `'UTF-8'`, `'ASS'`, `'Timed Text'`  | `codec` `'subrip'`, `'ass'`, `'mov_text'`                                                    |
+| Other track with `Type` `'Time code'`             | A stream with `kind: 'data'` and `codecTag: 'tmcd'`, and `info.timecode`                     |
+| Menu track (keys such as `_00_00_00_400`)         | `info.chapters`: `{ id, start, end, title, tags }`, with `start` and `end` in seconds          |
+| Image track (a cover)                             | A stream with `kind: 'video'` and `disposition.attachedPicture`                              |
+| Attachments of a Matroska file                    | Streams with `kind: 'attachment'` and `attachment.fileName`, `attachment.mimeType`, `attachment.size` |
+
+### Codec names
+
+`codec` is the FFmpeg codec name, as ffprobe `codec_name`. The audio family
+uses other names for some codecs: the `codec` of
+[`@swc/anyfiles-audio`](../../api/audio#audioinfo) is `'pcm'` where this
+package gives `'pcm_s16le'` or `'pcm_s24be'`, because this package keeps the
+sample layout.
+
+| MediaInfo `Format`                          | `codec`                           |
+| ------------------------------------------- | --------------------------------- |
+| `AVC`                                       | `'h264'`                          |
+| `HEVC`                                      | `'hevc'`                          |
+| `AV1`                                       | `'av1'`                           |
+| `VP8`, `VP9`                                | `'vp8'`, `'vp9'`                  |
+| `MPEG Video`, `Format_Version` 2            | `'mpeg2video'`                    |
+| `MPEG Video`, `Format_Version` 1            | `'mpeg1video'`                    |
+| `MPEG-4 Visual`, and `xvid` in AVI          | `'mpeg4'`. A Microsoft MPEG-4 stream, for example `MP42` in Matroska, is `'msmpeg4v2'` |
+| `H.263`                                     | `'h263'`                          |
+| `Sorenson Spark`                            | `'flv1'`                          |
+| `JPEG` (in AVI)                             | `'mjpeg'`                         |
+| `AAC`                                       | `'aac'`                           |
+| `AC-3`, `E-AC-3`                            | `'ac3'`, `'eac3'`                 |
+| `MPEG Audio`, `Format_Profile` `'Layer 3'`  | `'mp3'`                           |
+| `MPEG Audio`, `Format_Profile` `'Layer 2'`  | `'mp2'`                           |
+| `Opus`, `Vorbis`, `FLAC`, `ALAC`            | `'opus'`, `'vorbis'`, `'flac'`, `'alac'` |
+| `PCM` (Little, Signed, 16 bits)             | `'pcm_s16le'`                     |
+| `AMR` (Narrow band)                         | `'amr_nb'`                        |
+
+Some profile names are different too:
+
+| MediaInfo `Format_Profile`  | `profile`          |
+| --------------------------- | ------------------ |
+| `High`, `Main 10`           | `'High'`, `'Main 10'` |
+| `Main 4:4:4` (HEVC)         | `'Rext'`           |
+| `Simple` (MPEG-4 Visual)    | `'Simple Profile'` |
+| `0` (VP9)                   | `'Profile 0'`      |
+
+### Color
+
+The color fields have the FFmpeg names, as ffprobe prints them:
+
+| MediaInfo                                              | `@swc/anyfiles-video`                               |
+| ------------------------------------------------------ | --------------------------------------------------- |
+| `colour_range` `'Limited'`, `'Full'`                   | `colorRange` `'tv'`, `'pc'`                          |
+| `colour_primaries` `'BT.709'`, `'BT.2020'`             | `colorPrimaries` `'bt709'`, `'bt2020'`               |
+| `colour_primaries` `'BT.601 NTSC'`, `'BT.601 PAL'`     | `colorPrimaries` `'smpte170m'`, `'bt470bg'`          |
+| `colour_primaries` `'Display P3'`                      | `colorPrimaries` `'smpte432'`                        |
+| `transfer_characteristics` `'BT.709'`, `'BT.601'`      | `colorTransfer` `'bt709'`, `'smpte170m'`             |
+| `transfer_characteristics` `'PQ'`, `'HLG'`             | `colorTransfer` `'smpte2084'`, `'arib-std-b67'`      |
+| `matrix_coefficients` `'BT.709'`, `'BT.601'`           | `colorSpace` `'bt709'`, `'smpte170m'`                |
+| `matrix_coefficients` `'BT.470 System B/G'`            | `colorSpace` `'bt470bg'`                             |
+| `matrix_coefficients` `'BT.2020 non-constant'`         | `colorSpace` `'bt2020nc'`                            |
+
+## Notes
+
+### Frame rates
+
+`frameRate` and `frameRateRational` are the average frame rate of ffprobe
+(`avg_frame_rate`). For most files, it is the same value as `FrameRate` of
+MediaInfo. For some files, the two programs compute it differently. See
+[Differences](#differences) and [Frame rates](../../api/video#frame-rates).
+
+`baseFrameRate` is the `r_frame_rate` of ffprobe, and `guessedFrameRate` is
+the rate of `av_guess_frame_rate`.
+
+For a WebM file without `DefaultDuration`, for example a browser
+MediaRecorder file, `frameRate` comes from the timestamps of the first
+packets. When the timestamps are not regular, `frameRate` is `null`, as
+ffprobe gives `0/0`. MediaInfo with its default parse speed also gave no
+`FrameRate` for such a file. To get a rate for the whole file, call again
+with `scan: true`:
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+let info = await readVideoInfoFile('recording.webm')
+if (info.video && info.video.frameRate === null) {
+  info = await readVideoInfoFile('recording.webm', { scan: true })
+}
+console.log(info.video.frameRate, info.video.frameCount / info.duration)
+// => 29.885829415715246 30.221625251846874
+```
+
+With `scan: true`, `frameRate` is (the number of distinct timestamps − 1) /
+(the last timestamp − the first timestamp). A full parse of MediaInfo
+(`ParseSpeed` 1, which mediainfo.js does not expose) gives the frame count
+divided by the duration, which is `frameCount / duration` above.
+
+### Variable frame rate
+
+`variableFrameRate` follows the `FrameRate_Mode` rules of MediaInfoLib 26.10,
+with the jitter test of MediaInfoLib master commit 2d8698be: `true` for
+`'VFR'`, `false` for `'CFR'`, and `null` when MediaInfo gives no mode. On the
+44 test files with video of this package, `variableFrameRate` was the same as
+`FrameRate_Mode` of mediainfo.js 0.3.9 (MediaInfoLib 26.10) for every file.
+See [Variable frame rate](../../api/video#variable-frame-rate).
+
+`scan: true` does not change `variableFrameRate`, with one exception: a
+fragmented MP4 file whose `allFragmentsRead` is `false`. Then `scan: true`
+also uses the fragments after the first one. See
+[Fragmented MP4](#fragmented-mp4).
+
+### Frame counts
+
+`frameCount` is never an estimate. It comes from the container, for example
+the MP4 sample table, the Matroska `NUMBER_OF_FRAMES` tag, or the AVI index,
+or from `scan: true`. Otherwise, it is `null`. MediaInfo gives an estimate
+when the container does not store the count. To get the same estimate, use
+the duration and the frame rate:
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+const info = await readVideoInfoFile('movie.mkv')
+const video = info.video
+const duration = video.duration ?? info.duration
+const frames =
+  video.frameCount ??
+  (duration !== null && video.frameRate !== null ? Math.round(duration * video.frameRate) : null)
+```
+
+Use the duration of the video stream when it is known, as MediaInfo does.
+The duration of the file can be longer, for example when the audio stream
+is longer.
+
+To count the frames, pass `scan: true`. The function then reads the packet
+headers of the whole file. The time of the call grows with the size of the
+file.
+
+### Fragmented MP4
+
+MediaInfo ignores the `sidx` box and reads every fragment of a fragmented
+MP4 file. `@swc/anyfiles-video` reads every fragment of a local file, unless
+a `sidx` box covers the file, as FFmpeg does. For a `VideoSource` and for a
+stream, it reads the first fragment only, because each fragment would cost
+one more request.
+
+`allFragmentsRead` tells which case applies. When it is `false`, the frame
+count is `null`, and the average frame rate, the stream bitrates, the stream
+sizes, and `variableFrameRate` come from the first fragment. To get the
+values of every fragment, as MediaInfo does, call again with `scan: true`:
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+let info = await readVideoInfoFile('fragmented.mp4')
+if ('allFragmentsRead' in info && !info.allFragmentsRead) {
+  info = await readVideoInfoFile('fragmented.mp4', { scan: true })
+}
+console.log(info.video.frameCount)
+// => 25
+```
+
+See [Fragmented MP4](../../api/video#fragmented-mp4).
+
+### Soft telecine
+
+For MPEG-2 video with 2:3 pulldown flags (soft telecine), MediaInfo gives
+the film rate, `FrameRate` 23.976, and `ScanOrder` `'2:3 Pulldown'`.
+`frameRateRational` is the average rate of ffprobe, which is not the film
+rate. To get the film rate, divide the counted frames by the duration. The result is close to the film rate for a file of more than a few
+seconds:
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+const info = await readVideoInfoFile('film.mpg', { scan: true })
+console.log(info.video.frameRateRational, info.video.frameCount / info.duration)
+// => { numerator: 175, denominator: 6 } 24.05622420721711
+```
+
+### HDR
+
+`hdrFormats` lists every HDR format of a stream. Its `'hdr10'` rule is the
+rule of MediaInfo: PQ transfer, BT.2020 primaries, a bit depth of 10 or
+more, and a mastering display.
+
+| MediaInfo                                                        | `hdrFormats`        |
+| ---------------------------------------------------------------- | ------------------- |
+| `HDR_Format` `'SMPTE ST 2086'`, `HDR_Format_Compatibility` `'HDR10'` | `'hdr10'`        |
+| `HDR_Format` `'SMPTE ST 2094 App 4'` (HDR10+)                    | `'hdr10+'`          |
+| `HDR_Format` `'Dolby Vision'`                                    | `'dolby-vision'`    |
+| No `HDR_Format`, `transfer_characteristics` `'HLG'`              | `'hlg'`             |
+
+MediaInfo gives no `HDR_Format` for an HLG stream. `hdrFormats` has
+`'hlg'`. A PQ stream without a mastering display has no `'hdr10'`; check
+`colorTransfer === 'smpte2084'` for it. HDR10+ and the mastering display of
+an MPEG-TS file come from the first packets, so they need the default
+`firstPackets: true`. See [HDR](../../api/video#hdr).
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+const info = await readVideoInfoFile('hdr.mp4')
+console.log(info.video.hdrFormats, info.video.contentLightLevel)
+// => [ 'hdr10' ] { maxCll: 1000, maxFall: 400 }
+```
+
+### Rotation
+
+`rotation` is the same number as `Rotation` of MediaInfo, for example 90 for
+a portrait phone video, as a number. ffprobe shows −90 for the same file.
+`displayWidth` and `displayHeight` are the size after the rotation and the
+sample aspect ratio. A Matroska `ProjectionPoseRoll` also sets `rotation`;
+MediaInfo does not read it.
+
+### Language
+
+MediaInfo gives the shortest language code, for example `'en'` or
+`'pt-BR'`. `languageTag` is the same normalized BCP 47 tag. `language` is the
+ISO 639-2 code, for example `'eng'`, with the bibliographic codes, for
+example `'ger'` and `'fre'`. `languageTag` is `null` for `'und'`.
+
+### Timecode
+
+`info.timecode` is the start timecode, for example `'01:00:00:00'`. It comes
+from the first sample of a QuickTime `tmcd` track (MediaInfo: the
+`TimeCode_FirstFrame` of the Other track), the Matroska `TIMECODE` tag
+(MediaInfo: `extra.TimeCode_FirstFrame` of the General track), the first GOP
+header of MPEG-2 video, or the timecode SEI of H.264 and HEVC. See
+[Timecode](../../api/video#timecode).
+
+### Channel layouts
+
+`channelLayout` is the FFmpeg layout name. MediaInfo gives the positions
+(`ChannelPositions`) and the channels in stream order (`ChannelLayout`).
+This table gives the positions of each FFmpeg name. `L`, `C`, and `R` are
+left, center, and right.
+
+| `channelLayout`  | Positions                                  |
+| ---------------- | ------------------------------------------ |
+| `mono`           | Front: C                                   |
+| `stereo`         | Front: L R                                 |
+| `2.1`            | Front: L R, LFE                            |
+| `3.0`            | Front: L C R                               |
+| `3.0(back)`      | Front: L R, Back: C                        |
+| `4.0`            | Front: L C R, Back: C                      |
+| `quad`           | Front: L R, Back: L R                      |
+| `quad(side)`     | Front: L R, Side: L R                      |
+| `3.1`            | Front: L C R, LFE                          |
+| `4.1`            | Front: L C R, Back: C, LFE                 |
+| `5.0`            | Front: L C R, Back: L R                    |
+| `5.0(side)`      | Front: L C R, Side: L R                    |
+| `5.1`            | Front: L C R, Back: L R, LFE               |
+| `5.1(side)`      | Front: L C R, Side: L R, LFE               |
+| `6.0`            | Front: L C R, Side: L R, Back: C           |
+| `6.1`            | Front: L C R, Side: L R, Back: C, LFE      |
+| `7.0`            | Front: L C R, Side: L R, Back: L R         |
+| `7.1`            | Front: L C R, Side: L R, Back: L R, LFE    |
+| `7.1(wide)`      | Front: L Lc C Rc R, Back: L R, LFE         |
+| `7.1(wide-side)` | Front: L Lc C Rc R, Side: L R, LFE         |
+| `5.1.2`          | Front: L C R, Back: L R, Top front: L R, LFE |
+| `7.1.4`          | Front: L C R, Side: L R, Back: L R, Top front: L R, Top back: L R, LFE |
+
+The two programs can name a surround pair differently. For AAC 5.1,
+MediaInfo gave `Front: L C R, Side: L R, LFE`, and `channelLayout` was
+`'5.1'`, which has back speakers, as ffprobe. When FFmpeg has no name for
+the layout, `channelLayout` is `null` and `channels` has the number of
+channels.
+
+## Differences
+
+These differences were found with mediainfo.js 0.3.9 (MediaInfoLib 26.10)
+and ffprobe 7.0.2 on the test files of `@swc/anyfiles-video` and on files
+that FFmpeg made. For most files, the codec, the size, the duration, the
+sample rate, the frame rate, and `FrameRate_Mode` were the same.
+
+- **MP4 frame count.** For a variable frame rate MP4 file with 24 samples,
+  MediaInfo gave `FrameCount` 21 and `FrameRate` 15.441. `frameCount` was
+  24, the number of samples, and `frameRate` was 16.667 (50/3), as ffprobe.
+- **Estimated frame counts.** For a Matroska file without statistics tags,
+  MediaInfo gave `FrameCount` 25. `frameCount` was `null`, and 25 with
+  `scan: true`. For a DVD file (MPEG-PS), MediaInfo gave 30, and
+  `frameCount` was `null`, and 30 with `scan: true`.
+- **Matroska without `DefaultDuration`.** For a 30000/1001 H.264 file,
+  MediaInfo gave 30.048, and for a 30000/1001 HEVC file, 29.97.
+  `frameRateRational` was 1000/33 (30.303) for both, as ffprobe.
+- **FLV without a frame rate.** For a 23.976 H.264 FLV file without a
+  `framerate` value, MediaInfo gave 23.976. `frameRateRational` was 293/12
+  (24.417), as ffprobe. The timestamps of FLV have a precision of 1 ms.
+- **MediaRecorder WebM.** For a WebM file with Clusters of unknown size,
+  MediaInfo gave no duration and no frame rate. `duration` was 1.501 with
+  `durationExact: false`, and `frameRate` was 30.
+- **MPEG-TS duration.** MediaInfo gave 1.145 s for a 1-second MPEG-TS file.
+  `duration` was 1.021: the last timestamp minus the first timestamp.
+- **AVI.** `duration` is the end of the longest stream, as FFmpeg. For an
+  MPEG-4 and MP3 file, MediaInfo gave 1.045 s and `duration` was 1.044898.
+  For the same file, MediaInfo gave `FrameCount` 26 from the stream header.
+  `frameCount` was 25: the index has one empty chunk, and `frameCount`
+  counts the chunks with data, as `ffprobe -count_packets`. The `ISFT` value
+  (MediaInfo `Encoded_Application`) is in `info.tags.software`.
+- **AAC in FLV.** For a mono AAC stream whose FLV tag header says stereo,
+  MediaInfo gave 2 channels. `channels` was 1, from the AAC configuration,
+  as ffprobe.
+- **Opus bit depth.** MediaInfo gave `BitDepth` 16 for Opus.
+  `bitsPerSample` is `null` for lossy codecs.
+- **HLG.** MediaInfo gave no `HDR_Format` for an HLG stream. `hdrFormats`
+  was `['hlg']`.
+- **Matroska rotation.** For a Matroska file with a `ProjectionPoseRoll`,
+  MediaInfo gave no rotation. `rotation` was 270.
+- **Soft telecine.** For a 20-second MPEG-2 file with 2:3 pulldown,
+  MediaInfo gave `FrameRate` 23.976 and `FrameCount` 478.
+  `frameRateRational` was 175/6, as ffprobe, and `frameCount` with
+  `scan: true` was 480.

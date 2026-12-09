@@ -1,17 +1,65 @@
 # anyfiles-video
 
-Video format detection for Python, written in Rust. `anyfiles-video`
-identifies 9 video formats from the leading bytes of a file: MP4, MOV, 3GP,
-WebM, Matroska, AVI, FLV, MPEG transport stream, and MPEG program stream.
+Fast video metadata for Python, written in Rust. `anyfiles-video` reads the
+container metadata and the stream metadata of MP4, MOV, 3GP, WebM, Matroska,
+AVI, FLV, MPEG-TS, and MPEG-PS files without decoding media data: the
+duration, the bitrate, the codecs with their FFmpeg names, profiles, levels,
+and RFC 6381 codec strings, the dimensions, the rotation, the frame rates, the
+color and HDR metadata, the audio sample rate and channels, the languages,
+the tags, and the chapters. The values follow ffprobe.
 
-Today the package only identifies formats. More video processing will come
-later.
+- It replaces calls of `ffprobe` (ffmpeg-python, PyAV) and pymediainfo for
+  reading metadata. It needs no FFmpeg or MediaInfo installation.
+- It reads bytes, a file path, a binary file object (seekable or
+  forward-only), or a random-access source such as an object in S3.
+- It releases the GIL, so Python threads read files in parallel.
+- It identifies 9 video formats from the leading bytes of a file.
+
+The package has no Python dependencies.
 
 ## Install
 
 ```sh
 pip install anyfiles-video
 ```
+
+## Read the info of a video file
+
+```python
+import json
+
+import anyfiles_video
+
+info = anyfiles_video.read_video_info_file("clip.mp4", timeout=30)
+info.duration  # => 12.345
+v = info.video
+(v.codec, v.width, v.height, v.frame_rate_rational)  # => ('h264', 1920, 1080, Fraction(30000, 1001))
+info.audio.channel_layout  # => 'stereo'
+json.dumps(info.to_dict())
+```
+
+The result classes are frozen. They support `==`, `copy`, and `pickle`, and
+`to_dict()` gives the same shape as the JSON of the Node.js package, with
+snake_case keys. A file that the package cannot read raises
+`UnsupportedFormatError`; its `detected` attribute tells what the file is,
+for example a PNG or an MP3 file.
+
+## Read a file in S3
+
+```python
+import anyfiles_video
+
+info = anyfiles_video.read_video_info_source(
+    lambda offset, length: s3.get_object(
+        Bucket=bucket, Key=key, Range=f"bytes={offset}-{offset + length - 1}"
+    )["Body"].read(),
+    size=s3.head_object(Bucket=bucket, Key=key)["ContentLength"],
+    block_size=1 << 20,
+)
+```
+
+The function asks for aligned blocks of at least `block_size` bytes and
+keeps recent blocks, so it makes only a few requests.
 
 ## Detect the format of a file
 
@@ -32,6 +80,9 @@ recognized, it returns `None`.
 
 - [Getting started](https://anyfiles.swc.rs/guide/python/getting-started)
 - [API reference](https://anyfiles.swc.rs/api/video)
+- [Migrate from ffmpeg-python](https://anyfiles.swc.rs/guide/python/migrate-from-ffmpeg-python)
+- [Migrate from PyAV](https://anyfiles.swc.rs/guide/python/migrate-from-pyav)
+- [Migrate from pymediainfo](https://anyfiles.swc.rs/guide/python/migrate-from-pymediainfo)
 
 ## Requirements
 

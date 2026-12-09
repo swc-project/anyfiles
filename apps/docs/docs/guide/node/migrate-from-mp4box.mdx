@@ -1,0 +1,347 @@
+# Migrate from mp4box.js
+
+[mp4box.js](https://github.com/gpac/mp4box.js) (the `mp4box` package) parses
+MP4 files in JavaScript. Many programs use only `createFile`, `onReady`, and
+the `Movie` object of `onReady` to read the duration, the codecs, and the
+track properties of a file.
+[`readVideoInfoFile`](../../api/video#readvideoinfofile) and the other read
+functions of `@swc/anyfiles-video` read the same data in native code:
+
+- They read MP4, MOV, 3GP, and M4A files, and also WebM, Matroska, AVI,
+  FLV, MPEG-TS, and MPEG-PS files.
+- They read the container headers and the first packets of each stream. They
+  do not decode media data.
+- The values follow ffprobe: the FFmpeg codec names, the profiles and
+  levels, the frame rates, the rotation, the color and HDR metadata, and the
+  tags. The codec strings use the form of the W3C WebCodecs codec registry,
+  as mp4box.js does.
+- `readVideoInfoFile` reads only the byte ranges that it needs. The size of
+  the media data does not change the time of the call.
+
+See the [video API reference](../../api/video) for the full API. The other
+video guides are [Migrate from fluent-ffmpeg](./migrate-from-fluent-ffmpeg),
+[Migrate from @remotion/media-parser](./migrate-from-remotion-media-parser),
+and [Migrate from mediainfo.js](./migrate-from-mediainfo-js).
+
+## Before you migrate
+
+`@swc/anyfiles-video` reads metadata only. Keep mp4box.js for these tasks:
+
+- **Samples.** `setExtractionOptions`, `onSamples`, and `getTrackSamplesInfo`
+  give the samples of a track, for example to decode them with WebCodecs.
+  `@swc/anyfiles-video` does not give samples or a sample table.
+- **Segmentation and writing.** `setSegmentOptions`, `initializeSegmentation`,
+  `onSegment`, and `save` write MP4 files and fragments.
+  `@swc/anyfiles-video` does not write files.
+- **Boxes.** mp4box.js gives the parsed box tree, for example
+  `file.moov.traks[0]`. `@swc/anyfiles-video` gives only the values in the
+  result.
+- **Track layout.** The `tkhd` values `layer`, `alternate_group`, `volume`,
+  `track_width`, and `track_height`, the `tref` references, and `hasIOD` are
+  not in the result. For the size that a player shows, use `displayWidth` and
+  `displayHeight`.
+- **Browsers.** mp4box.js runs in browsers. `@swc/anyfiles-video` is a
+  package for Node.js.
+
+Install the package:
+
+```sh
+npm install @swc/anyfiles-video
+```
+
+See [Getting started](./getting-started) for the supported Node.js versions.
+
+## Read a file
+
+With mp4box.js, you append the bytes and wait for `onReady`:
+
+```js
+import { readFile } from 'node:fs/promises'
+import { createFile, MP4BoxBuffer } from 'mp4box'
+
+function parseMp4(data) {
+  return new Promise((resolve, reject) => {
+    const file = createFile()
+    file.onError = (module, message) => reject(new Error(message))
+    file.onReady = resolve
+    const buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+    file.appendBuffer(MP4BoxBuffer.fromArrayBuffer(buffer, 0))
+    file.flush()
+  })
+}
+
+const info = await parseMp4(await readFile('clip.mp4'))
+console.log(info.duration / info.timescale, info.mime)
+// 1 video/mp4; codecs="avc1.64000b,mp4a.40.2,text"; profiles="isom,iso2,avc1,mp41"
+const video = info.videoTracks[0]
+console.log(video.codec, video.video.width, video.video.height, video.nb_samples)
+// avc1.64000b 160 120 25
+```
+
+With `@swc/anyfiles-video`:
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+const info = await readVideoInfoFile('clip.mp4')
+console.log(info.duration, `${info.mimeType}; codecs="${info.codecs}"`)
+// 1 video/mp4; codecs="avc1.64000b,mp4a.40.2"
+const video = info.video
+console.log(video.codecString, video.width, video.height, video.frameCount)
+// avc1.64000b 160 120 25
+```
+
+The function rejects when the file is not valid. `info.duration` is in seconds. `info.video` is
+the default video stream, and `info.audio` is the default audio stream.
+`info.streams` has every stream, in the order of the FFmpeg stream index.
+
+## Read a buffer, a stream, or a Blob
+
+```js
+import { createReadStream, openAsBlob } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { readVideoInfo, readVideoInfoSource, readVideoInfoStream } from '@swc/anyfiles-video'
+
+// The bytes of a file in memory.
+const fromBuffer = await readVideoInfo(await readFile('clip.mp4'))
+
+// A forward-only stream, for example an upload.
+const fromStream = await readVideoInfoStream(createReadStream('clip.mp4'))
+
+// A Blob or a File, for example from `request.formData()`.
+const fromBlob = await readVideoInfoSource(await openAsBlob('clip.mp4'))
+```
+
+- [`readVideoInfo`](../../api/video#readvideoinfo) replaces one
+  `appendBuffer` of the whole file and `flush`.
+- [`readVideoInfoStream`](../../api/video#readvideoinfostream) replaces a
+  loop that appends chunks with `fileStart` until `onReady`. When the
+  function has the info, it cancels the stream. When the `moov` box is at
+  the end of the file, it reads to the end, but it does not keep the media
+  data in memory.
+- [`readVideoInfoSource`](../../api/video#readvideoinfosource) reads a
+  `Blob`, or a random-access source with a `read(offset, length)` function,
+  for example an object in S3 that you read with HTTP range requests. It
+  replaces the use of the return value of `appendBuffer`, which tells the
+  next position to read.
+
+`readVideoInfoStream` and `readVideoInfoSource` parse on a separate thread,
+not on the libuv thread pool. They call the stream or `read` on the main
+thread.
+
+## API mapping
+
+| mp4box.js                                                  | `@swc/anyfiles-video`                                                                             |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `createFile()`, `appendBuffer(buffer)`, `flush()`, `onReady` | `readVideoInfo(data)`, `readVideoInfoFile(path)`, `readVideoInfoStream(stream)`, or `readVideoInfoSource(source)` |
+| `onError`                                                  | The promise rejects. See [Errors](../../api/video#errors)                                          |
+| `onError` for a file that is not an MP4 file               | An error with `code` `ERR_UNSUPPORTED_FORMAT`. `error.detected` tells what the file is, for example a PNG or an MP3 file |
+| `MP4BoxBuffer.fromArrayBuffer(buffer, fileStart)`          | No replacement. The functions take a `Uint8Array`, a path, a stream, or a source                   |
+| The return value of `appendBuffer` (the next position)     | `readVideoInfoSource` asks for the ranges that it needs                                            |
+| `setExtractionOptions`, `onSamples`, `getTrackSamplesInfo` | No replacement                                                                                     |
+| `setSegmentOptions`, `onSegment`, `save`                   | No replacement                                                                                     |
+
+## Result mapping
+
+### `Movie`
+
+| mp4box.js `Movie`                          | `@swc/anyfiles-video`                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `duration / timescale`                     | `info.duration`, in seconds                                                                                  |
+| `duration`, `timescale`                    | `Math.round(info.duration * info.timescale)` and `info.timescale` give the `mvhd` duration and time scale    |
+| `fragment_duration` (fragmented file)      | `info.duration`. For a fragmented file, it comes from `mehd`, `sidx`, or `mfra`. See [Duration](../../api/video#duration) |
+| `isFragmented`                             | `info.fragmented`: the `moov` box has an `mvex` box                                                         |
+| `isProgressive`                            | `info.fastStart`                                                                                             |
+| `hasMoov`                                  | No field. A file without `moov` is an `ERR_VIDEO_DECODE` error whose message has "moov box not found"        |
+| `hasIOD`                                   | No replacement                                                                                               |
+| `brands`                                   | `[info.majorBrand, ...info.compatibleBrands]`. A brand keeps its padding, for example `'qt  '`               |
+| `created`, `modified`                      | `info.creationTime`, `info.modificationTime`: ISO 8601 strings, or `null` when the value is 0               |
+| `mime`                                     | `` `${info.mimeType}; codecs="${info.codecs}"` ``. See [MIME types and codec strings](#mime-types-and-codec-strings) |
+| `tracks`                                   | `info.streams`                                                                                               |
+| `videoTracks[0]`                           | `info.video`: the default video stream, or the first video stream that is not a cover image                 |
+| `audioTracks[0]`                           | `info.audio`                                                                                                 |
+| `videoTracks`, `audioTracks`               | `info.streams.filter((s) => s.kind === 'video')`, and the same with `'audio'`                               |
+| `subtitleTracks`, `metadataTracks`         | `info.streams.filter((s) => s.kind === 'subtitle')`, and the same with `'data'`                             |
+
+### `Track`
+
+| mp4box.js `Track`                                | `@swc/anyfiles-video` stream                                                                             |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `id`                                             | `id`. `index` is the FFmpeg stream index                                                                  |
+| `type`                                           | `kind`: `'video'`, `'audio'`, `'subtitle'`, `'data'`, or `'attachment'`                                   |
+| `codec`                                          | `codecString`. The FFmpeg codec name is `codec`, and the sample-entry type is `codecTag`                  |
+| `name` (the `hdlr` name)                         | `tags.handler_name`. `title` is the `udta` name                                                          |
+| `language`                                       | `language` or `languageTag`. See [Languages](#languages)                                                  |
+| `kind` (`udta/kind`)                             | The flags of `disposition`                                                                                |
+| `created`, `modified`                            | `tags.creation_time` (from `mdhd`)                                                                        |
+| `duration / timescale`                           | `duration`, in seconds, after the edit list                                                               |
+| `timescale`                                      | `timeBase`: `{ numerator: 1, denominator: timescale }`                                                    |
+| `duration`                                       | `durationTs`, in `timeBase` units, after the edit list                                                    |
+| `edits`                                          | `startTime` and `startPts`. The edit list is applied as FFmpeg applies it                                 |
+| `nb_samples`                                     | `frameCount`                                                                                              |
+| `size`                                           | `size`                                                                                                    |
+| `bitrate`                                        | `bitrate`, an integer in bits per second                                                                  |
+| `video.width`, `video.height`                    | `width`, `height`: the coded size after the cropping that the codec signals                               |
+| `track_width`, `track_height`                    | `displayWidth`, `displayHeight`: the size after the sample aspect ratio and the rotation                  |
+| `matrix`                                         | `rotation` (clockwise) and `mirrored`                                                                     |
+| `audio.sample_rate`, `audio.channel_count`       | `sampleRate`, `channels`                                                                                  |
+| `audio.sample_size`                              | `bitsPerSample`. `null` for lossy codecs                                                                  |
+| `movie_duration`, `movie_timescale`              | No field. Use `Math.round(stream.duration * info.timescale)`                                              |
+| `samples_duration`, `cts_shift`                  | No replacement                                                                                            |
+| `layer`, `alternate_group`, `volume`, `references` | No replacement                                                                                          |
+
+A stream also has values that mp4box.js does not give, for example
+`profile`, `level`, `frameRate`, `pixelFormat`, `colorTransfer`,
+`hdrFormats`, `channelLayout`, and `tags`. See
+[Streams](../../api/video#streams).
+
+The rotation of a phone video is the same number that the common
+calculation from `matrix` gives:
+
+```js
+// mp4box.js
+const [a, b] = new Int32Array(Array.from(info.videoTracks[0].matrix))
+Math.atan2(b, a) * (180 / Math.PI) // 90
+
+// @swc/anyfiles-video
+info.video.rotation // 90
+```
+
+## MIME types and codec strings
+
+`codecString` has the form of the W3C WebCodecs codec registry, the same
+form as the `codec` of mp4box.js for most codecs. These spellings differ:
+
+| mp4box.js `codec`                 | `codecString`       | Codec                                                                  |
+| --------------------------------- | ------------------- | ---------------------------------------------------------------------- |
+| `Opus`                            | `opus`              | Opus                                                                   |
+| `fLaC`                            | `flac`              | FLAC                                                                   |
+| `mp4a.6b`                         | `mp4a.6B`           | MP3. Object types are uppercase hexadecimal                            |
+| `vp09.00.10.08.01.02.02.02.00`    | `vp09.00.10.08`     | VP9. The optional color fields are not in the string                   |
+| `encv`, `enca`                    | `avc1.64000b`, `mp4a.40.2` | Encrypted streams. The codec string of the original sample entry (`frma`) |
+
+`info.codecs` joins the `codecString` of each stream that has one, so it is
+ready for a `codecs` parameter. It does not have the subtitle and data
+tracks that mp4box.js puts in `mime`, for example `tx3g`, `text`, and
+`tmcd`. `info.mimeType` has no parameters, and there is no `profiles`
+parameter. For the MP4 family, `mimeType` is `'audio/mp4'` when the file has
+no video stream other than cover images, `'video/quicktime'` for a MOV file,
+and `'video/3gpp'` for a 3GP file. mp4box.js gave `'application/mp4'` for an
+Apple Lossless M4A file and for a 3GP file, and `'video/mp4'` for a MOV file.
+
+`codec` is the FFmpeg codec name, for example `'h264'`, `'hevc'`, `'aac'`,
+or `'pcm_s16le'`, as ffprobe gives it. The audio family
+(`@swc/anyfiles-audio`) uses other names for PCM codecs, for example
+`'pcm'` and `'alaw'`. For an encrypted stream, `encrypted` is true,
+`codecTag` is `'encv'` or `'enca'`, and `codec` comes from the original
+sample entry.
+
+## Languages
+
+`language` has an ISO 639-2 code. For 20 languages, ISO 639-2 has two
+codes: a bibliographic code (639-2/B) and a terminology code (639-2/T). An
+MP4 file stores the code that the writer chose, and mp4box.js gives that
+code, as does the `language` tag (`tags.language`). `language` always has
+the bibliographic code:
+
+| mp4box.js (639-2/T) | `language` (639-2/B) | `languageTag` | Language  |
+| ------------------- | -------------------- | ------------- | --------- |
+| `sqi`               | `alb`                | `sq`          | Albanian  |
+| `hye`               | `arm`                | `hy`          | Armenian  |
+| `eus`               | `baq`                | `eu`          | Basque    |
+| `mya`               | `bur`                | `my`          | Burmese   |
+| `zho`               | `chi`                | `zh`          | Chinese   |
+| `ces`               | `cze`                | `cs`          | Czech     |
+| `nld`               | `dut`                | `nl`          | Dutch     |
+| `fra`               | `fre`                | `fr`          | French    |
+| `kat`               | `geo`                | `ka`          | Georgian  |
+| `deu`               | `ger`                | `de`          | German    |
+| `ell`               | `gre`                | `el`          | Greek     |
+| `isl`               | `ice`                | `is`          | Icelandic |
+| `mkd`               | `mac`                | `mk`          | Macedonian |
+| `mri`               | `mao`                | `mi`          | Maori     |
+| `msa`               | `may`                | `ms`          | Malay     |
+| `fas`               | `per`                | `fa`          | Persian   |
+| `ron`               | `rum`                | `ro`          | Romanian  |
+| `slk`               | `slo`                | `sk`          | Slovak    |
+| `bod`               | `tib`                | `bo`          | Tibetan   |
+| `cym`               | `wel`                | `cy`          | Welsh     |
+
+The other codes are the same, for example `eng`, `spa`, and `jpn`. To
+compare languages, use `languageTag`: it is the BCP 47 tag with the shortest
+subtags, for example `'fr'`, and it is `null` for `und`. See
+[Language](../../api/video#language).
+
+## Fragmented MP4
+
+mp4box.js gives the fragments that you append before `onReady`. When you
+append the whole file at once, `nb_samples` and `bitrate` count every
+fragment. When you append chunks and stop at `onReady`, they count only the
+fragments in the chunks, so the result depends on the chunk size.
+
+`@swc/anyfiles-video` tells which fragments it read in `allFragmentsRead`:
+
+- `readVideoInfo`, `readVideoInfoFile`, and `readVideoInfoSource` with a
+  `Blob` read every `moof` box. When a `sidx` box covers the file, they read
+  only the first fragment, as ffprobe does.
+- `readVideoInfoSource` with a source and `readVideoInfoStream` read only the
+  first fragment. Over HTTP, each fragment would be one more request.
+- With `scan: true`, every function reads every `moof` box.
+
+When `allFragmentsRead` is false, `frameCount` and `size` are `null`, and the
+average frame rate and the bitrates come from the first fragment. To get the
+values of the whole file, call again with `scan: true`:
+
+```js
+import { readVideoInfoSource } from '@swc/anyfiles-video'
+
+let info = await readVideoInfoSource(source)
+if ('allFragmentsRead' in info && !info.allFragmentsRead) {
+  // The values come from the first fragment only. Read every fragment.
+  info = await readVideoInfoSource(source, { scan: true })
+}
+```
+
+Then `frameCount` is the number of samples in `moov` and in the `trun` boxes
+of every fragment, the same as `nb_samples` of mp4box.js after one
+`appendBuffer` of the whole file.
+
+An init segment, a file with `moov` and no fragments, has
+`duration: null` and `frameCount: 0`. See
+[Fragmented MP4](../../api/video#fragmented-mp4).
+
+## Differences
+
+These differences were found with mp4box 2.6.0 on the MP4 test files of
+`crates/anyfiles_video/tests/fixtures/mp4`, which FFmpeg 7.0.2 made.
+
+- **Duration of a fragmented file.** mp4box.js gave `duration: 0` for
+  `fragmented.mp4` and the duration in `fragment_duration` (51840/48000).
+  `info.duration` was 1.08.
+- **Stream duration.** `duration` and `durationTs` are after the edit list.
+  For the Opus track of `opus-flac.mp4`, mp4box.js gave `duration` 48312 in
+  the `mdhd` time scale of 48000 (1.0065 s). `durationTs` was 48000 (1 s),
+  the value of ffprobe.
+- **Bitrate.** The bitrate is the sum of the sample sizes × 8 × the time
+  scale / the sum of the `stts` durations, as mp4box.js computes it. It is an
+  integer. For the MP3 track of `mpeg4-mp3-text.mp4`, mp4box.js gave
+  64561.735, and `bitrate` was 64561.
+- **A `sidx` that covers the file.** For `fragmented-sidx.mp4`,
+  `readVideoInfoFile` read only the first fragment, as ffprobe does: the
+  video `bitrate` was 27592 and `frameCount` was `null`. mp4box.js, after
+  one `appendBuffer` of the whole file, gave 67512 and 25. With
+  `scan: true`, `bitrate` was 67512 and `frameCount` was 25.
+- **Creation time.** mp4box.js gave `1904-01-01T00:00:00.000Z` when the file
+  stores 0. `creationTime` is `null`.
+- **Track types.** In `moov-at-end-tmcd.mov`, mp4box.js gave the type
+  `metadata` for the `sowt` PCM audio track. Its `kind` is `'audio'` and its
+  `codec` is `'pcm_s16le'`. The `tmcd` track is a data stream, and the start
+  timecode is in `info.timecode` (`'01:00:00:00'`).
+- **Unset language.** In the same file, mp4box.js gave the language
+  ``'```'`` for a track whose `mdhd` stores the Macintosh language code 0.
+  `language` was `'eng'`, as ffprobe gives it.
+- **Cover images.** The cover image of an M4A file (`covr`) is not a track
+  in mp4box.js. It is a video stream with `disposition.attachedPicture`.
+  With `attachmentData: true`, `attachment.data` has the image.
+- **Chapters.** A QuickTime chapter track is a data stream, and the chapters
+  are in `info.chapters` with their titles and times.

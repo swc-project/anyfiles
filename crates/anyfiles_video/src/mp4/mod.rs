@@ -188,6 +188,13 @@ impl Walk {
                         self.first_mdat = Some(h.offset);
                     }
                     if stop == Stop::AtMdat && self.movie.is_some() {
+                        // Go on after the box later: the reads of the
+                        // samples in it can move a forward-only input
+                        // past its header.
+                        match h.end() {
+                            Some(end) if end > h.offset => self.offset = end,
+                            _ => self.ended = true,
+                        }
                         return Ok(());
                     }
                 }
@@ -409,6 +416,9 @@ fn first_sample(walk: &Walk, movie: &Movie, index: usize) -> Option<Sample> {
 
 /// Reads the sample data that the first-packet step, the timecode, and the
 /// chapter titles need, in file order, so that a forward-only input works.
+/// The first samples share one budget of `probe_size` bytes, as the
+/// first-packet step counts them (`avformat_find_stream_info` stops at
+/// `probesize` bytes for all streams together).
 fn prefetch(
     input: &mut Input<'_>,
     walk: &Walk,
@@ -433,9 +443,7 @@ fn prefetch(
             && !encrypted
             && let Some(sample) = first_sample(walk, movie, index)
         {
-            let len = u64::from(sample.size)
-                .min(options.probe_size)
-                .min(MAX_SAMPLE_READ);
+            let len = u64::from(sample.size).min(MAX_SAMPLE_READ);
             plan.push((Purpose::First(index), sample, len));
         }
         if options.first_packets
@@ -455,8 +463,15 @@ fn prefetch(
         }
     }
     plan.sort_by_key(|(_, sample, _)| sample.offset);
+    let mut budget = options.probe_size;
     let mut fetched = Vec::with_capacity(plan.len());
-    for (purpose, sample, len) in plan {
+    for (purpose, sample, mut len) in plan {
+        let first = matches!(purpose, Purpose::First(_));
+        if first {
+            // The step stops when the budget is spent: the later first
+            // samples are not read.
+            len = len.min(budget);
+        }
         if len == 0 || !can_read_range(input, sample.offset, len) {
             continue;
         }
@@ -467,6 +482,9 @@ fn prefetch(
         }
         let data = input.read(sample.offset, len)?;
         input.tick(data.len() as u64)?;
+        if first {
+            budget = budget.saturating_sub(data.len() as u64);
+        }
         fetched.push(Fetched {
             purpose,
             sample,
@@ -625,6 +643,7 @@ pub(crate) fn demux(
         frags,
         sidx,
         truncated,
+        complete,
         ..
     } = walk;
     let Some(movie) = movie else {
@@ -664,7 +683,15 @@ pub(crate) fn demux(
     let duration = if fragmented {
         if let Some(d) = movie.fragment_duration.filter(|&d| d > 0) {
             Some(d as f64 / f64::from(movie.timescale))
-        } else if !sidx.is_empty() || all_fragments_read {
+        } else if all_fragments_read
+            || complete
+            || (!sidx.is_empty() && input.kind() == SourceKind::Forward)
+        {
+            // A `sidx` that covers the file gives the duration. A seekable
+            // input without one goes on to the last fragment, as FFmpeg
+            // reads every fragment of a seekable input then; a forward-only
+            // input keeps the `sidx` of the fragments that were read, as
+            // FFmpeg on a pipe.
             span(&mut built.iter().filter_map(|b| b.end))
         } else {
             let ends = last_fragment_end(input, &movie, size, options.max_header_bytes)?;
@@ -1021,5 +1048,138 @@ mod tests {
         assert_eq!(time.repeat_pict, Some(1));
         assert_eq!(repeat_pict(Some("hevc")), None);
         assert_eq!(repeat_pict(Some("vp9")), Some(0));
+    }
+
+    /// A box with `kind` and `body`.
+    fn boxed(kind: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut out = u32::try_from(body.len() + 8)
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// A fragmented MP4 of one video track with a time scale of 1000, and
+    /// `segments` segments of one sample of 1 s, each with its own `sidx`.
+    fn segmented(segments: u32) -> Vec<u8> {
+        let be = |v: u32| v.to_be_bytes();
+        let mut mvhd = vec![0; 100];
+        mvhd[12..16].copy_from_slice(&be(1000));
+        let mut tkhd = vec![0, 0, 0, 1];
+        tkhd.extend_from_slice(&[0; 8]);
+        tkhd.extend_from_slice(&be(1));
+        tkhd.extend_from_slice(&[0; 68]);
+        let mut mdhd = vec![0; 24];
+        mdhd[12..16].copy_from_slice(&be(1000));
+        let mut hdlr = vec![0; 25];
+        hdlr[8..12].copy_from_slice(b"vide");
+        let stbl = [
+            boxed(b"stts", &[0; 8]),
+            boxed(b"stsc", &[0; 8]),
+            boxed(b"stsz", &[0; 12]),
+            boxed(b"stco", &[0; 8]),
+        ]
+        .concat();
+        let minf = boxed(b"minf", &boxed(b"stbl", &stbl));
+        let mdia = boxed(
+            b"mdia",
+            &[boxed(b"mdhd", &mdhd), boxed(b"hdlr", &hdlr), minf].concat(),
+        );
+        let trak = boxed(b"trak", &[boxed(b"tkhd", &tkhd), mdia].concat());
+        let trex = boxed(
+            b"trex",
+            &[[0; 4], be(1), be(1), be(1000), be(0), be(0)].concat(),
+        );
+        let moov = boxed(
+            b"moov",
+            &[boxed(b"mvhd", &mvhd), trak, boxed(b"mvex", &trex)].concat(),
+        );
+        let mut data = [boxed(b"ftyp", b"isom\0\0\0\0isom"), moov].concat();
+        for k in 0..segments {
+            let moof = |data_offset: u32| {
+                let traf = [
+                    boxed(b"tfhd", &[[0, 2, 0, 0], be(1)].concat()),
+                    boxed(b"tfdt", &[be(0), be(k * 1000)].concat()),
+                    boxed(
+                        b"trun",
+                        &[[0, 0, 2, 1], be(1), be(data_offset), be(16)].concat(),
+                    ),
+                ]
+                .concat();
+                let mfhd = boxed(b"mfhd", &[be(0), be(k + 1)].concat());
+                boxed(b"moof", &[mfhd, boxed(b"traf", &traf)].concat())
+            };
+            let moof_len = u32::try_from(moof(0).len()).unwrap();
+            let fragment = [moof(moof_len + 8), boxed(b"mdat", &[0; 16])].concat();
+            let reference = u32::try_from(fragment.len()).unwrap();
+            let sidx = boxed(
+                b"sidx",
+                &[
+                    be(0),
+                    be(1),
+                    be(1000),
+                    be(k * 1000),
+                    be(0),
+                    be(1),
+                    be(reference),
+                    be(1000),
+                    be(0x9000_0000),
+                ]
+                .concat(),
+            );
+            data.extend_from_slice(&sidx);
+            data.extend_from_slice(&fragment);
+        }
+        data
+    }
+
+    /// A remote source in memory.
+    struct Remote<'a>(&'a [u8]);
+
+    impl crate::VideoSource for Remote<'_> {
+        fn size(&self) -> Option<u64> {
+            Some(self.0.len() as u64)
+        }
+
+        fn kind(&self) -> SourceKind {
+            SourceKind::Remote
+        }
+
+        fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+            let rest = self
+                .0
+                .get(usize::try_from(offset).unwrap_or(usize::MAX)..)
+                .unwrap_or_default();
+            let n = buf.len().min(rest.len());
+            buf.get_mut(..n)
+                .unwrap()
+                .copy_from_slice(rest.get(..n).unwrap());
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn trusts_only_a_covering_segment_index() {
+        // Each segment has a `sidx` for that segment only. A file reads
+        // every fragment. A remote source reads the first fragment, whose
+        // `sidx` does not cover the file: the duration comes from the last
+        // fragment, as ffprobe gives it for an HTTP URL. A forward-only
+        // stream gives the `sidx` duration of the first segment, as
+        // `cat file | ffprobe -`.
+        let data = segmented(3);
+        let options = ReadVideoInfoOptions::default();
+        let file = crate::read_video_info(&data, &options).unwrap().unwrap();
+        assert_eq!((file.duration, file.duration_exact), (Some(3.0), true));
+        let remote = crate::read_video_info_source(&mut Remote(&data), &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!((remote.duration, remote.duration_exact), (Some(3.0), false));
+        let mut forward = crate::ForwardSource::new(data.as_slice()).with_block_size(4096);
+        let forward = crate::read_video_info_source(&mut forward, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(forward.duration, Some(1.0));
     }
 }

@@ -52,6 +52,10 @@ head -c 36008 long.m2ts > cut.m2ts
 # MPEG-1 video CD (MPEG-PS).
 ffmpeg -f lavfi -i testsrc=size=352x288:rate=25:duration=1 $A -target pal-vcd vcd.mpg
 
+# MPEG-PS cut in the payload of its first PES packet (31032 bytes).
+ffmpeg $V -c:v mpeg1video -b:v 2M -f mpeg -packetsize 40000 big-pes.mpg
+head -c 12000 big-pes.mpg > cut-pes.mpg
+
 # DVD (MPEG-PS with navigation packets and AC-3 in private stream 1).
 ffmpeg -f lavfi -i testsrc=size=720x480:rate=30000/1001:duration=1 $A \
   -target ntsc-dvd -b:v 400k -maxrate 1000k -ac 2 dvd.vob

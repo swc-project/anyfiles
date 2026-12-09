@@ -129,14 +129,14 @@ pub fn ssim(a: RawImageRef<'_>, b: RawImageRef<'_>, map: bool) -> Result<SsimRes
         None
     };
     // The sum of the SSIM values of each row that is in the mean.
-    let mut row_sums = vec![0.0; height];
+    let mut row_sums = zeros(height)?;
     filter_rows(
         &filter,
         0,
         &mut row_sums,
         map.as_mut().map(RawImage::data_mut),
         rows_per_job,
-    );
+    )?;
 
     // Add the rows in order, so that the result does not depend on the
     // number of threads.
@@ -202,12 +202,12 @@ fn filter_rows(
     row_sums: &mut [f64],
     map: Option<&mut [u8]>,
     rows_per_job: usize,
-) {
+) -> Result<(), ImageError> {
     let rows = row_sums.len();
     if rows <= rows_per_job {
-        let mut scratch = Scratch::new(filter.width);
+        let mut scratch = Scratch::new(filter.width)?;
         dispatch!(Level::new(), simd => filter.rows_with(simd, y0, row_sums, map, &mut scratch));
-        return;
+        return Ok(());
     }
     let mid = rows / 2;
     let (sums_l, sums_r) = row_sums.split_at_mut(mid);
@@ -218,10 +218,11 @@ fn filter_rows(
         }
         None => (None, None),
     };
-    par::join_unit(
+    let (left, right) = par::join(
         || filter_rows(filter, y0, sums_l, map_l, rows_per_job),
         || filter_rows(filter, y0 + mid, sums_r, map_r, rows_per_job),
     );
+    left.and(right)
 }
 
 /// Returns the luma of each pixel after the pixel is composited over white.
@@ -288,12 +289,15 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn new(width: usize) -> Self {
-        Self {
-            columns: vec![0.0; 5 * width],
-            filtered: vec![0.0; 5 * width],
-            ssim: vec![0.0; width],
-        }
+    fn new(width: usize) -> Result<Self, ImageError> {
+        let moments = width
+            .checked_mul(5)
+            .ok_or_else(|| ImageError::invalid_image("SSIM scratch width is too large"))?;
+        Ok(Self {
+            columns: zeros(moments)?,
+            filtered: zeros(moments)?,
+            ssim: zeros(width)?,
+        })
     }
 }
 
@@ -542,6 +546,12 @@ fn write_map(ssim: &[f64], out: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejects_unrepresentable_scratch_allocations() {
+        let width = isize::MAX as usize / (5 * size_of::<f64>()) + 1;
+        assert!(Scratch::new(width).is_err());
+    }
+
     use super::*;
     use crate::codec::{EncodeOptions, encode};
     use crate::error::{CompareInput, Dimensions};

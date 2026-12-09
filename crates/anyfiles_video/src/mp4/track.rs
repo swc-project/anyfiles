@@ -235,6 +235,9 @@ fn walk(
                         isom: cx.isom,
                         qt_compatible: cx.qt_compatible,
                         timescale: track.timescale,
+                        // `walk` reads the body of `trak` at depth 0;
+                        // FFmpeg parses the boxes in it at atom depth 3.
+                        depth: depth + 3,
                     };
                     let mut kind = track.kind;
                     track.entry = read_stsd(body, &mut kind, track.handler_codec, ecx);

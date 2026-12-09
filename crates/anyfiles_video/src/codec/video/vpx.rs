@@ -7,9 +7,11 @@
 //! The VP9 codec string has the form `vp09.PP.LL.DD[.CC.cp.tc.mc.FF]` of
 //! the VP codec ISO media file format binding, which the WebCodecs
 //! registry uses. The optional fields are left out when they have their
-//! default values (4:2:0, BT.709 or unspecified color, limited range), as
-//! mp4box and FFmpeg write it, for example `vp09.00.20.08`. Otherwise all
-//! of them are written, for example `vp09.02.20.10.01.09.18.09.00`. When
+//! default values (4:2:0 with chroma colocated with luma, BT.709 or
+//! unspecified color, limited range), as mp4box and FFmpeg write it, for
+//! example `vp09.00.20.08`. Otherwise all of them are written, for example
+//! `vp09.02.20.10.01.09.18.09.00`. Chroma 0 (4:2:0 vertical) is not the
+//! default, so it gives the long form. When
 //! the container has no level (WebM), the level comes from the picture
 //! size as `ff_isom_get_vpcc_features` computes it without a frame rate,
 //! which is also the level that FFmpeg writes in `vpcC`.
@@ -423,13 +425,15 @@ fn vp9_codec_string(stream: &Stream, vp9: &Vp9Config) -> Option<String> {
         .filter(|level| *level > 0)
         .unwrap_or_else(|| level_from_size(video.width.unwrap_or(0), video.height.unwrap_or(0)));
     let mut text = format!("vp09.{profile:02}.{level:02}.{bit_depth:02}");
+    // A stream without `vpcC` or `CodecPrivate` signals no chroma siting:
+    // it has the default value 1.
     let chroma = vp9.chroma.unwrap_or(1);
     let primaries = code_of(video.color_primaries, color::primaries);
     let transfer = code_of(video.color_transfer, color::transfer);
     let matrix = code_of(video.color_space, color::matrix);
     let full_range = video.color_range == Some(ColorRange::Pc);
     let default_color = matches!((primaries, transfer, matrix), (1, 1, 1) | (2, 2, 2));
-    if !(chroma <= 1 && default_color && !full_range) {
+    if !(chroma == 1 && default_color && !full_range) {
         text.push_str(&format!(
             ".{chroma:02}.{primaries:02}.{transfer:02}.{matrix:02}.{:02}",
             u8::from(full_range)
@@ -522,6 +526,30 @@ mod tests {
         assert_eq!(
             stream.codec_string.as_deref(),
             Some("vp09.01.20.08.03.02.02.02.01")
+        );
+    }
+
+    #[test]
+    fn writes_nondefault_chroma_siting() {
+        // 4:2:0 with chroma 0 (vertical) is not the default 1 (colocated):
+        // the long form keeps it.
+        let codec_string = |vpcc: &[u8]| {
+            let mut stream = new_stream("vp9");
+            let mut state = CodecState {
+                config: CodecConfig::Vp(vpcc.to_vec()),
+                ..CodecState::default()
+            };
+            apply_config(&mut stream, &mut state);
+            finish(&mut stream, &state);
+            stream.codec_string
+        };
+        assert_eq!(
+            codec_string(&[0x00, 0x14, 0x80, 0x01, 0x01, 0x01, 0x00, 0x00]).as_deref(),
+            Some("vp09.00.20.08.00.01.01.01.00")
+        );
+        assert_eq!(
+            codec_string(&[0x00, 0x14, 0x82, 0x01, 0x01, 0x01, 0x00, 0x00]).as_deref(),
+            Some("vp09.00.20.08")
         );
     }
 

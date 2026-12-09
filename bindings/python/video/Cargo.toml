@@ -16,6 +16,7 @@ test = false
 [dependencies]
 anyfiles = { workspace = true }
 anyfiles_malloc = { workspace = true }
+anyfiles_video = { workspace = true }
 pyo3 = { workspace = true }
 
 [build-dependencies]
