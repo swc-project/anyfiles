@@ -87,6 +87,25 @@ ffmpeg $V $A $X264 -c:a aac -b:a 64k -encryption_scheme cenc-aes-ctr \
   -encryption_key 00112233445566778899aabbccddeeff \
   -encryption_kid 0123456789abcdef0123456789abcdef -fflags +bitexact encrypted.mp4
 
+# MPEG-4 Part 2, MP3, and a 3GPP Timed Text subtitle in French; the audio
+# track has a udta name.
+cat > sub.srt <<'S'
+1
+00:00:00,000 --> 00:00:00,500
+Hello
+
+2
+00:00:00,500 --> 00:00:01,000
+World
+S
+ffmpeg $V $A -i sub.srt -map 0 -map 1 -map 2 -c:v mpeg4 -c:a mp3 -c:s mov_text \
+  -metadata:s:s:0 language=fra -metadata:s:a:0 title="Main audio" -fflags +bitexact \
+  mpeg4-mp3-text.mp4
+
+# Apple Lossless.
+ffmpeg -f lavfi -i sine=frequency=440:sample_rate=44100:duration=0.5 -c:a alac -fflags +bitexact \
+  alac.m4a
+
 # Variable frame rate: 10 frames at 12.5 fps, then 15 frames at 25 fps.
 ffmpeg -f lavfi -i testsrc=size=160x120:rate=25:duration=1 \
   -vf "setpts='if(lt(N,10),N*2,20+(N-10))/25/TB'" -fps_mode vfr $X264 -fflags +bitexact vfr.mp4

@@ -118,6 +118,8 @@ const FIXTURES: &[&str] = &[
     "opus-flac.mp4",
     "encrypted.mp4",
     "vfr.mp4",
+    "mpeg4-mp3-text.mp4",
+    "alac.m4a",
 ];
 
 #[test]
@@ -144,6 +146,14 @@ fn every_input_gives_the_same_result() {
             continue;
         }
         assert_eq!(remote, file, "{name}: remote");
+        if !mp4(&file).fast_start {
+            // The samples have passed when the forward-only stream reaches
+            // the `moov` box: the values of the first packets can be
+            // missing.
+            assert_eq!(forward.duration, file.duration, "{name}");
+            assert_eq!(forward.streams.len(), file.streams.len(), "{name}");
+            continue;
+        }
         assert_eq!(forward, file, "{name}: forward");
     }
 }
@@ -597,6 +607,52 @@ fn reads_av1_vp9_opus_and_flac() {
         flac.audio().unwrap().channel_layout.as_deref(),
         Some("mono")
     );
+}
+
+#[test]
+fn reads_mpeg4_mp3_and_timed_text() {
+    let info = read("mpeg4-mp3-text.mp4");
+    assert_eq!(info.codecs.as_deref(), Some("mp4v.20.1,mp4a.6B"));
+    let video = &info.streams[0];
+    assert_eq!(video.codec.as_deref(), Some("mpeg4"));
+    assert_eq!(video.profile.as_deref(), Some("Simple Profile"));
+    assert_eq!(video.level_idc, Some(1));
+    assert_eq!(video.bitrate, Some(236_152));
+    let audio = &info.streams[1];
+    // objectTypeIndication 0x6B.
+    assert_eq!(audio.codec.as_deref(), Some("mp3"));
+    assert_eq!(audio.bitrate, Some(64561));
+    assert_eq!(audio.frame_count, Some(43));
+    // The udta name of the track; ffprobe does not show it.
+    assert_eq!(audio.title.as_deref(), Some("Main audio"));
+    assert_eq!(audio.tags.get("title"), None);
+    let a = audio.audio().unwrap();
+    assert_eq!((a.sample_rate, a.channels), (Some(48000), Some(1)));
+    let text = &info.streams[2];
+    assert_eq!(text.kind(), StreamKind::Subtitle);
+    assert_eq!(text.codec.as_deref(), Some("mov_text"));
+    assert_eq!(text.codec_tag.as_deref(), Some("tx3g"));
+    assert_eq!(text.codec_string, None);
+    assert_eq!(text.time_base, q(1, 1_000_000));
+    assert_eq!(
+        (text.duration_ts, text.bitrate),
+        (Some(1_000_000), Some(128))
+    );
+    assert_eq!(text.frame_count, Some(3));
+    assert_eq!(text.language.as_deref(), Some("fre"));
+    assert_eq!(text.language_tag.as_deref(), Some("fr"));
+    assert_eq!(text.tags.get("language"), Some("fra"));
+
+    let info = read("alac.m4a");
+    let audio = &info.streams[0];
+    assert_eq!(audio.codec.as_deref(), Some("alac"));
+    assert_eq!(audio.codec_string.as_deref(), Some("alac"));
+    assert_eq!((audio.bitrate, audio.frame_count), (Some(142_336), Some(6)));
+    assert_eq!(audio.duration_ts, Some(22050));
+    let a = audio.audio().unwrap();
+    assert_eq!((a.sample_rate, a.channels), (Some(44100), Some(1)));
+    assert_eq!(a.channel_layout.as_deref(), Some("mono"));
+    assert_eq!(a.bits_per_sample, Some(16));
 }
 
 #[test]
