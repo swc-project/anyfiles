@@ -319,6 +319,19 @@ fn reads_cut_files() {
 }
 
 #[test]
+fn reads_program_streams_cut_in_a_packet() {
+    // The first PES packet declares 31032 bytes, and the file ends after
+    // 12000 bytes. A source without a size finds the end only while it
+    // reads the payload.
+    let info = read_default("cut-pes.mpg");
+    check_file(&info, VideoFormat::MpegPs, 0.54, 0.02, 4_800_000);
+    assert!(info.truncated);
+    let video = &info.streams[0];
+    check_stream(video, 0x1e0, "mpeg1video", Some(48_600), Some(1_800), None);
+    check_size(video, 160, 120);
+}
+
+#[test]
 fn reads_mpeg1_video_cd() {
     let info = read_default("vcd.mpg");
     check_file(&info, VideoFormat::MpegPs, 0.469089, 1.018778, 1_350_449);
