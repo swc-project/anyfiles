@@ -117,7 +117,15 @@ pub(super) struct EntryContext {
     pub(super) qt_compatible: bool,
     /// The `mdhd` time scale.
     pub(super) timescale: u32,
+    /// The FFmpeg atom depth of the `stsd` box (`atom_depth` of
+    /// `MOVContext`): 1 for a top-level box, 6 for `moov/trak/mdia/minf/stbl/stsd`.
+    pub(super) depth: u32,
 }
+
+/// The deepest FFmpeg atom depth whose child boxes `mov_read_default`
+/// reads. FFmpeg fails the file for a deeper box ("Atoms too deeply
+/// nested").
+const MAX_ATOM_DEPTH: u32 = 10;
 
 /// Reads the `stsd` box of a track. `kind` is the kind from the handler
 /// and `codec` the codec from the handler (`m1a `); both change as FFmpeg
@@ -160,7 +168,7 @@ pub(super) fn read_stsd(
             &[]
         }
     };
-    read_children(&mut e, kind, children);
+    read_children(&mut e, kind, children, cx.depth);
     finalize(&mut e, *kind, cx);
     Some(e)
 }
@@ -321,8 +329,13 @@ fn read_data(e: &mut SampleEntry, entry: &[u8]) {
 }
 
 /// Reads the child boxes of a sample entry and of its `wave` and `sinf`
-/// boxes.
-fn read_children(e: &mut SampleEntry, kind: &mut StreamKind, data: &[u8]) {
+/// boxes. `depth` is the FFmpeg atom depth of the box whose body `data` is
+/// (the `stsd` box for the sample entry). As the track walk, the read stops
+/// at the FFmpeg depth limit, so deep nesting cannot overflow the stack.
+fn read_children(e: &mut SampleEntry, kind: &mut StreamKind, data: &[u8], depth: u32) {
+    if depth > MAX_ATOM_DEPTH {
+        return;
+    }
     for atom in Atoms::new(data) {
         let body = atom.body;
         match &atom.kind {
@@ -368,8 +381,7 @@ fn read_children(e: &mut SampleEntry, kind: &mut StreamKind, data: &[u8]) {
                     e.vpcc = Some(rest.to_vec());
                 }
             }
-            b"wave" => read_children(e, kind, body),
-            b"sinf" | b"schi" => read_children(e, kind, body),
+            b"wave" | b"sinf" | b"schi" => read_children(e, kind, body, depth + 1),
             b"frma" => {
                 if let Some(original) = Reader::new(body).array::<4>()
                     && e.encrypted
@@ -1050,6 +1062,7 @@ mod tests {
             isom: true,
             qt_compatible: false,
             timescale: 48000,
+            depth: 6,
         }
     }
 
@@ -1093,7 +1106,7 @@ mod tests {
         data.extend_from_slice(b"\0\0\0\x10pasp\0\0\0\x04\0\0\0\x03");
         data.extend_from_slice(b"\0\0\0\x0afiel\x02\x0e");
         data.extend_from_slice(b"\0\0\0\x0cclli\x03\xe8\x01\x90");
-        read_children(&mut e, &mut kind, &data);
+        read_children(&mut e, &mut kind, &data, 6);
         let color = e.color.unwrap();
         assert_eq!(color.primaries, Some("bt2020"));
         assert_eq!(color.transfer, Some("smpte2084"));
@@ -1108,6 +1121,42 @@ mod tests {
                 max_fall: 400
             })
         );
+    }
+
+    /// `n` nested boxes of type `kind`, each in the body of the one before.
+    fn nested(kind: &[u8; 4], n: u32) -> Vec<u8> {
+        let mut data = Vec::with_capacity(n as usize * 8);
+        for i in 0..n {
+            data.extend_from_slice(&(8 * (n - i)).to_be_bytes());
+            data.extend_from_slice(kind);
+        }
+        data
+    }
+
+    #[test]
+    fn stops_at_the_atom_depth_limit() {
+        // Deep nesting must not overflow the stack of the test thread.
+        for kind in [b"wave", b"sinf", b"schi"] {
+            let mut e = SampleEntry::default();
+            let mut kind_ = StreamKind::Audio;
+            read_children(&mut e, &mut kind_, &nested(kind, 100_000), 6);
+        }
+        // FFmpeg reads a box in 4 nested `sinf` boxes of a sample entry in
+        // `stbl`, and fails the file at 5; this function then ignores it.
+        let btrt = b"\0\0\0\x14btrt\0\0\0\0\0\0\0\0\0\0\x03\xe8";
+        for (levels, expected) in [(4, Some(1000)), (5, None)] {
+            let mut data = btrt.to_vec();
+            for _ in 0..levels {
+                let mut outer = (8 + data.len() as u32).to_be_bytes().to_vec();
+                outer.extend_from_slice(b"sinf");
+                outer.extend_from_slice(&data);
+                data = outer;
+            }
+            let mut e = SampleEntry::default();
+            let mut kind = StreamKind::Audio;
+            read_children(&mut e, &mut kind, &data, 6);
+            assert_eq!(e.btrt_bitrate, expected, "{levels} levels");
+        }
     }
 
     #[test]
