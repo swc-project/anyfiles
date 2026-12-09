@@ -18,6 +18,7 @@ mod codec;
 mod codecs;
 mod demux;
 mod error;
+mod flv;
 mod info;
 mod input;
 mod lang;
@@ -82,6 +83,7 @@ const fn readable(format: VideoFormat) -> bool {
             | VideoFormat::Webm
             | VideoFormat::Matroska
             | VideoFormat::Avi
+            | VideoFormat::Flv
     )
 }
 
@@ -158,6 +160,7 @@ fn demux(
         }
         VideoFormat::Webm | VideoFormat::Matroska => matroska::demux(input, format, options),
         VideoFormat::Avi => avi::demux(input, options),
+        VideoFormat::Flv => flv::demux(input, options),
         _ => Err(VideoError::UnsupportedFormat {
             format: Some(format),
             detected: None,
