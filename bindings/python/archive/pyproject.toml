@@ -7,6 +7,7 @@ name = "anyfiles-archive"
 description = "Archive and compression format detection for Python, written in Rust: ZIP, tar, gzip, bzip2, XZ, Zstandard, LZ4, 7z, and RAR"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 keywords = [
     "archive",
@@ -58,6 +59,7 @@ exclude = ["python/**/__pycache__/**"]
 # Rebuild the extension when Rust sources change.
 cache-keys = [
     { file = "pyproject.toml" },
+    { file = "LICENSE" },
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
     { file = "../../../Cargo.toml" },
