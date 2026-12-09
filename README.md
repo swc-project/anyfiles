@@ -61,6 +61,18 @@ Python threads read files in parallel. See the [audio API reference](https://any
 [Migrate from tinytag](https://anyfiles.swc.rs/guide/python/migrate-from-tinytag),
 and [Migrate from mutagen](https://anyfiles.swc.rs/guide/python/migrate-from-mutagen).
 
+The video family also reads the container metadata and the stream metadata
+of MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, and MPEG-PS files
+without decoding the media data: the duration, the codecs with their FFmpeg
+names and RFC 6381 codec strings, the dimensions, the rotation, the frame
+rates, the color and HDR metadata, the audio channels, the languages, the
+tags, and the chapters. The values follow ffprobe of FFmpeg 7.0.2. It reads
+a file path, bytes, a stream, or a random-access source such as an object in
+S3, and it needs no FFmpeg installation. It replaces the metadata reads of
+fluent-ffmpeg, @remotion/media-parser, mp4box, and mediainfo.js in Node.js,
+and of ffmpeg-python, PyAV, and pymediainfo in Python. See the
+[video API reference](https://anyfiles.swc.rs/api/video).
+
 The font family reads metadata and Unicode coverage, extracts collection faces,
 and produces standalone SFNT, WOFF, and WOFF2 subsets. See the [font API reference](https://anyfiles.swc.rs/api/font).
 
@@ -121,6 +133,18 @@ await detect(await readFile('upload.bin'))
 // => { family: 'video', format: 'mp4', mimeType: 'video/mp4', extensions: ['mp4', 'm4v'] }
 ```
 
+Read the info of a video file. The function reads only the headers and the
+first packets, not the whole file:
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+const info = await readVideoInfoFile('clip.mp4')
+info.duration // => 1
+info.video.codec // => 'h264'
+info.audio.channelLayout // => 'stereo'
+```
+
 Merge two PDF files, off the main thread:
 
 ```js
@@ -152,6 +176,7 @@ from pathlib import Path
 import anyfiles
 import anyfiles_image
 import anyfiles_pdf
+import anyfiles_video
 
 # Reads only the leading bytes of the file.
 anyfiles_image.detect_file("photo.avif")
@@ -170,6 +195,10 @@ if result.diff_pixels > 0 and result.diff_encoded is not None:
     Path("diff.png").write_bytes(result.diff_encoded)
 
 Path("merged.pdf").write_bytes(anyfiles_pdf.merge_pdfs(["a.pdf", "b.pdf"]))
+
+info = anyfiles_video.read_video_info_file("clip.mp4")
+info.video.codec, info.video.frame_rate_rational
+# => ('h264', Fraction(25, 1))
 ```
 
 ## Documentation

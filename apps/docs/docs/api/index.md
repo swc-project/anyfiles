@@ -2,15 +2,15 @@
 
 Each format family is one package for Node.js and one package for Python. The
 two packages of a family have the same functions and options. Most Node.js
-functions also have a synchronous form with the `Sync` suffix, and the image
-and audio families also have the constant `formatSupport` (`FORMAT_SUPPORT` in
-Python).
+functions also have a synchronous form with the `Sync` suffix, and the image,
+audio, and video families also have the constant `formatSupport`
+(`FORMAT_SUPPORT` in Python).
 
 | Family             | Node.js functions                                                                                                                                                                         | Python functions                                                                                                                                                                                      |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Image](./image)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readImageInfo`, `readImageInfoFile`, `decode`, `decodeFile`, `encode`, `compareImages`, `ssim`, `resize`, `crop`, `alphaBounds`, `hashImage`, `hashDistanceSync`, `extractPalette`, `extractSwatches`, `selectSwatchesSync`, `applyPalette`, `quantize`, `nearestColorSync`, `remapPaletteSync` | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_image_info`, `read_image_info_file`, `decode`, `decode_file`, `encode`, `compare_images`, `ssim`, `resize`, `crop`, `alpha_bounds`, `hash_image`, `hash_distance`, `extract_palette`, `extract_swatches`, `select_swatches`, `apply_palette`, `quantize`, `nearest_color`, `remap_palette` |
 | [Audio](./audio)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readAudioInfo`, `readAudioInfoFile`                                                                       | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_audio_info`, `read_audio_info_file`                                                                         |
-| [Video](./video)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`                                                                                                             | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`                                                                                                                    |
+| [Video](./video)   | `detect`, `detectFile`, `detectStream`, `detectPrefixLenSync`, `supportedFormats`, `readVideoInfo`, `readVideoInfoFile`, `readVideoInfoStream`, `readVideoInfoSource` | `detect`, `detect_file`, `detect_stream`, `detect_prefix_len`, `supported_formats`, `read_video_info`, `read_video_info_file`, `read_video_info_stream`, `read_video_info_source` |
 | [Font](./font) | Detection, `openFont`, `listFontFaces`, `readFontInfo`, `readFontCoverage`, `readFontGlyphs`, `convertFont`, `subsetFont` | Detection, `open_font`, `list_font_faces`, `read_font_info`, `read_font_coverage`, `read_font_glyphs`, `convert_font`, `subset_font` |
 | [Archive](./archive) | `openArchive`, `scanArchive`, `createArchiveFile`, `extractArchive`, format detection | `open_archive`, `scan_archive`, `create_archive_file`, `extract_archive`, format detection |
 | [PDF](./pdf)       | `isPdf`, `detectVersion`, `isPdfFile`, `detectVersionFile`, `isPdfStream`, `readPdfInfo`, `mergePdfs`, `selectPages`, `removePages`, `splitPdf`, `rotatePages`, `parsePageRanges`             | `is_pdf`, `detect_version`, `is_pdf_file`, `detect_version_file`, `is_pdf_stream`, `read_pdf_info`, `merge_pdfs`, `select_pages`, `remove_pages`, `split_pdf`, `rotate_pages`, `parse_page_ranges` |
@@ -71,6 +71,13 @@ The functions whose names end with `Stream` (Python: `_stream`), for example
 - In Python, the input is a seekable binary file object. The function seeks
   back to the position before the call. For an object that cannot seek, read
   the prefix that `detect_prefix_len` asks for and call `detect`.
+
+The video family also has `readVideoInfoStream` (Python:
+`read_video_info_stream`), which reads the info of a whole video file from a
+stream, and `readVideoInfoSource` (Python: `read_video_info_source`), which
+reads it from a random-access source, for example an object in S3. In
+Python, `read_video_info_stream` also accepts a file object that cannot
+seek. See [`readVideoInfoStream`](./video#readvideoinfostream).
 
 `detectPrefixLenSync` (Python: `detect_prefix_len`) tells how many leading bytes
 `detect` needs for an input. The value can grow when more bytes are
