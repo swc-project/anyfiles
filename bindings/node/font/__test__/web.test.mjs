@@ -8,6 +8,16 @@ import {
 
 const fixture = new URL('../../../../crates/anyfiles_font/tests/fixtures/web.ttf', import.meta.url)
 
+test('read font info for a bitmap-only face', async () => {
+  const info = await readFontInfo(new URL('bitmap-only.ttf', fixture))
+  assert.equal(info.outline, null)
+  assert.equal(info.numGlyphs, 3)
+  assert.equal(info.unitsPerEm, 1000)
+  assert.equal(info.created, 3800000000n)
+  assert.ok(info.tables.includes('sbix'))
+  assert.equal((await readFontInfo(fixture)).outline, 'glyf')
+})
+
 test('snapshot a byte view and share it between independent subset operations', async () => {
   const original = await readFile(fixture)
   const padded = Buffer.concat([Buffer.alloc(13), original])

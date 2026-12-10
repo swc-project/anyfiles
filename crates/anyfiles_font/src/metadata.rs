@@ -243,20 +243,20 @@ impl FontFile {
         let (layout, features) = super::layout::features(&mut font, options)?;
         let stat = super::layout::stat(&mut font)?;
         let outline = if font.contains(Tag::new(b"glyf")) {
-            "glyf"
+            Some("glyf".into())
         } else if font.contains(Tag::new(b"CFF ")) {
-            "cff"
+            Some("cff".into())
         } else if font.contains(Tag::new(b"CFF2")) {
-            "cff2"
+            Some("cff2".into())
         } else {
-            return Err(Error::Unsupported("unknown outline format".into()));
+            None
         };
         let mut tables: Vec<_> = font.tags().iter().map(ToString::to_string).collect();
         tables.sort_unstable();
         Ok(FontInfo {
             face,
             format: self.format.to_string(),
-            outline: outline.into(),
+            outline,
             best_family_name,
             best_subfamily_name,
             best_full_name,
@@ -316,6 +316,18 @@ impl FontFile {
 mod tests {
     use super::*;
     use font_test_data::{VAZIRMATN_VAR, ttc::TTC};
+
+    #[test]
+    fn inspect_bitmap_only_font() {
+        let data = include_bytes!("../tests/fixtures/bitmap-only.ttf");
+        let font = FontFile::from_bytes(data.as_slice().into()).unwrap();
+        let info = font.info(&FontInfoOptions::default()).unwrap();
+        assert_eq!(info.outline, None);
+        assert_eq!(info.units_per_em, 1000);
+        assert_eq!(info.num_glyphs, 3);
+        assert_eq!(info.created, 3_800_000_000);
+        assert!(info.tables.iter().any(|tag| tag == "sbix"));
+    }
 
     #[test]
     fn inspect_variable_font() {
