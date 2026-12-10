@@ -5,8 +5,7 @@ name: Benchmark
 # results do not depend on the load of the runner. CodSpeed compares a pull
 # request with its base branch and reports the change on the pull request.
 #
-# The action authenticates with the OpenID Connect token of the job, so the
-# repository needs no CodSpeed token secret.
+# CodSpeed accepts tokenless uploads for this public repository.
 #
 # For a pull request, the `changes` job selects only the crates whose
 # benchmarks the change can affect: the changed crates and the crates that
@@ -80,9 +79,8 @@ jobs:
       fail-fast: false
       matrix:
         crate: ${{ fromJSON(needs.changes.outputs.crates) }}
-    permissions:
-      contents: read
-      id-token: write
+    env:
+      CRATE: ${{ matrix.crate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -96,8 +94,8 @@ jobs:
         with:
           tool: cargo-codspeed
       - name: Build the benchmarks
-        run: cargo codspeed build -p ${{ matrix.crate }} --locked
+        run: cargo codspeed build -p "$CRATE" --locked
       - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5
         with:
           mode: simulation
-          run: cargo codspeed run -p ${{ matrix.crate }}
+          run: cargo codspeed run -p "$CRATE"
