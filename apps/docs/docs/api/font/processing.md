@@ -132,8 +132,9 @@ Coordinates clamp to the source axis bounds. Pin every axis to emit a static fon
 
 The retention options cover glyph IDs, glyph names, hinting, the missing glyph's
 outline, layout closure, Unicode mirroring, variation sequences and naming
-records. Use `dropTables` (`drop_tables`) to explicitly discard an optional
-table that the subsetter cannot remap.
+records. Subsetting always removes `DSIG`, `LTSH`, `JSTF`, and `EBSC`. Use
+`dropTables` (`drop_tables`) to discard another optional table that the
+subsetter cannot remap.
 
 The following options have the same meaning in both bindings.
 

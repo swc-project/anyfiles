@@ -501,10 +501,10 @@ KR, both variable fonts.
 - **Tables that cannot be subset.** fontTools drops `JSTF`, `DSIG`, `EBDT`,
   `EBLC`, `EBSC`, `PCLT`, `LTSH`, and the Graphite tables by default. It
   also drops, with a warning, each table that it cannot subset.
-  `subset_font` drops only `DSIG`, and the Graphite tables of a font that
+  `subset_font` drops `DSIG`, `LTSH`, `JSTF`, `EBSC`, and the Graphite tables of a font that
   has `GSUB` or `GPOS`. It subsets `EBDT` and `EBLC`, and copies `PCLT`.
-  For another table that it cannot subset, for example `LTSH` or a private
-  table, it raises `UnsupportedFontError`. Name the table in `drop_tables`
+  For another table that it cannot subset, for example a private table,
+  it raises `UnsupportedFontError`. Name the table in `drop_tables`
   to drop it.
 - **`cmap`.** The `cmap` of a subset has one format 12 subtable (platform 3,
   encoding 10). fontTools writes format 4 subtables (platforms 0 and 3) when

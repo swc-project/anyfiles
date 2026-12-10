@@ -408,7 +408,8 @@ have a `code` property:
 | A table that the subsetter does not know | No error. HarfBuzz drops the table                                | `ERR_FONT_UNSUPPORTED`                         |
 | A font larger than 256 MiB               | No size check                                                     | `ERR_FONT_LIMIT`                               |
 
-HarfBuzz drops a table that it does not know. `subsetFont` fails with
+HarfBuzz drops a table that it does not know. `subsetFont` always drops
+`DSIG`, `LTSH`, `JSTF`, and `EBSC`. For other unsupported tables, it fails with
 `ERR_FONT_UNSUPPORTED` and the name of the table, for example
 `specify dropTables to omit unsupported table TSI1` for a source table of
 Visual TrueType. Add the table to `dropTables` to drop it, as HarfBuzz does:

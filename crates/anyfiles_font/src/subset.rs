@@ -143,7 +143,9 @@ fn configure(font: &Font, opts: &SubsetOptions) -> Result<Options> {
         }
     }
     let drop_graphite = font.contains(Tag::new(b"GSUB")) || font.contains(Tag::new(b"GPOS"));
-    options.drop_tables = vec![Item::Str("DSIG".into())];
+    options.drop_tables = ["DSIG", "LTSH", "JSTF", "EBSC"]
+        .map(|tag| Item::Str(tag.into()))
+        .into();
     if drop_graphite {
         options
             .drop_tables
@@ -449,6 +451,43 @@ impl FontFile {
 mod tests {
     use super::*;
     use font_test_data::{NOTO_COLOR_EMOJI_FLAGS, NOTO_SANS_JP_CFF, VAZIRMATN_VAR};
+
+    #[test]
+    fn drops_obsolete_tables_only_when_subsetting() {
+        use fontoxide_ttlib::table::DefaultTable;
+
+        let source = FontFile::from_bytes(
+            include_bytes!("../tests/fixtures/web.ttf")
+                .as_slice()
+                .into(),
+        )
+        .unwrap();
+        let options = SubsetOptions {
+            text: Some("A".into()),
+            ..Default::default()
+        };
+        let expected = source.subset(&options).unwrap();
+        for tag in [b"LTSH", b"JSTF", b"EBSC", b"zzzz"] {
+            let mut font = source.load(0).unwrap();
+            font.insert(Box::new(DefaultTable::new(Tag::new(tag), vec![0; 8])));
+            let bytes = write_font(&mut font, OutputFormat::Sfnt).unwrap();
+            let input = FontFile::from_bytes(bytes.into()).unwrap();
+            let explicit = SubsetOptions {
+                text: options.text.clone(),
+                drop_tables: vec![String::from_utf8_lossy(tag).into_owned()],
+                ..Default::default()
+            };
+            assert_eq!(input.subset(&explicit).unwrap(), expected);
+            if tag == b"zzzz" {
+                assert!(matches!(input.subset(&options), Err(Error::Unsupported(_))));
+            } else {
+                assert_eq!(input.subset(&options).unwrap(), expected);
+                let bytes = input.convert(OutputFormat::Sfnt, None).unwrap();
+                let converted = FontFile::from_bytes(bytes.into()).unwrap().load(0).unwrap();
+                assert!(converted.contains(Tag::new(tag)));
+            }
+        }
+    }
 
     #[test]
     fn subset_keeps_requested_mapping_and_format() {
