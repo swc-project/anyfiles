@@ -126,11 +126,11 @@ struct SampleEntry {
     mpeg_audio: bool,
 }
 
-/// Parses the first sample entry of an `stsd` box. Returns `None` when the
-/// box has no complete entry.
-fn sample_entry(stsd: &[u8]) -> Option<SampleEntry> {
+/// Parses the one-based sample description selected from an `stsd` box.
+fn sample_entry(stsd: &[u8], description: u32) -> Option<SampleEntry> {
     let mut entry = SampleEntry::default();
-    let (kind, body) = stsd.get(8..).and_then(|d| inner_boxes(d).next())?;
+    let index = usize::try_from(description.checked_sub(1)?).ok()?;
+    let (kind, body) = inner_boxes(stsd.get(8..)?).nth(index)?;
     let mut reader = Reader::new(body);
     let fields = reader.skip(8).and_then(|()| {
         let version = reader.u16_be()?;
@@ -772,7 +772,10 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         // A sound track without a complete sample description has an
         // invalid stream header.
         let stsd = match find(&stbl, b"stsd") {
-            Some(stsd) => sample_entry(&read_body(cx, &stsd)?),
+            Some(stsd) => {
+                let description = first_chunk_description(cx, &stbl)?;
+                sample_entry(&read_body(cx, &stsd)?, description)
+            }
             None => None,
         };
         let Some(stsd) = stsd else {
@@ -922,6 +925,24 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         }
     }
     Ok(stream)
+}
+
+/// Returns the sample description of chunk 1. A track without an initial
+/// sample-to-chunk mapping uses its first description.
+fn first_chunk_description(cx: &mut Context<'_, '_>, stbl: &[BoxHeader]) -> Result<u32> {
+    let Some(stsc) = find(stbl, b"stsc").filter(|b| b.end - b.body >= 20) else {
+        return Ok(1);
+    };
+    let mut reader = Reader::new(cx.input.peek(stsc.body, 20)?);
+    let description = reader.skip(4).and_then(|()| {
+        let entries = reader.u32_be()?;
+        let first_chunk = reader.u32_be()?;
+        let samples_per_chunk = reader.u32_be()?;
+        let description = reader.u32_be()?;
+        (entries > 0 && first_chunk == 1 && samples_per_chunk > 0 && description > 0)
+            .then_some(description)
+    });
+    Ok(description.unwrap_or(1))
 }
 
 /// Returns the offset of the first chunk that the `stco` or `co64` box of a
@@ -1268,7 +1289,8 @@ mod tests {
         items: &[Vec<u8>],
         full_meta: bool,
     ) -> Vec<u8> {
-        let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        let mut stsd = vec![0; 4];
+        stsd.extend((inner_boxes(&entry).count() as u32).to_be_bytes());
         stsd.extend(entry);
         let stbl = mp4_box(b"stbl", &[&mp4_box(b"stsd", &stsd), stbl_extra].concat());
         let minf = mp4_box(b"minf", &stbl);
@@ -1487,11 +1509,42 @@ mod tests {
         body.extend(mp4_box(b"wave", &wave));
         let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
         stsd.extend(mp4_box(b"alac", &body));
-        let entry = sample_entry(&stsd).unwrap();
+        let entry = sample_entry(&stsd, 1).unwrap();
         assert_eq!(entry.codec, Some(Codec::Alac));
         assert_eq!(entry.bits_per_sample, Some(24));
         assert_eq!(entry.channels, Some(2));
         assert_eq!(entry.sample_rate, Some(44_100));
+    }
+
+    #[test]
+    fn reads_the_first_chunks_sample_description() {
+        let pcm = |rate: u32, channels: u16, bits: u16| {
+            let mut body = [0; 28];
+            body[16..18].copy_from_slice(&channels.to_be_bytes());
+            body[18..20].copy_from_slice(&bits.to_be_bytes());
+            body[24..28].copy_from_slice(&(rate << 16).to_be_bytes());
+            mp4_box(b"sowt", &body)
+        };
+        let descriptions = [pcm(44_100, 1, 16), pcm(48_000, 2, 24)].concat();
+        for (index, rate, channels, bits) in [(1u32, 44_100, 1, 16), (2, 48_000, 2, 24)] {
+            let mut body = vec![0; 4];
+            for field in [1, 1, rate, index] {
+                body.extend(field.to_be_bytes());
+            }
+            let data = file_with(
+                descriptions.clone(),
+                &mp4_box(b"stsc", &body),
+                &[],
+                &[],
+                true,
+            );
+            let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+            assert_eq!(info.duration, Some(10.0));
+            assert_eq!(info.sample_rate, Some(rate));
+            assert_eq!(info.channels, Some(channels));
+            assert_eq!(info.bits_per_sample, Some(bits));
+            assert_eq!(info.sample_frames, Some(u64::from(rate) * 10));
+        }
     }
 
     #[test]
@@ -1583,7 +1636,7 @@ mod tests {
             body.extend(children);
             let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
             stsd.extend(mp4_box(kind, &body));
-            sample_entry(&stsd).unwrap()
+            sample_entry(&stsd, 1).unwrap()
         };
         let twos = entry(b"twos", 16, &[]);
         assert_eq!(twos.codec, Some(Codec::Pcm));
@@ -1625,7 +1678,7 @@ mod tests {
             body.extend(mp4_box(b"pcmC", &[0, 0, 0, 0, 1, 32]));
             let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
             stsd.extend(mp4_box(kind, &body));
-            sample_entry(&stsd).unwrap()
+            sample_entry(&stsd, 1).unwrap()
         };
         for (kind, codec) in [(b"fpcm", Codec::PcmFloat), (b"ipcm", Codec::Pcm)] {
             let entry = v1(kind);
@@ -1652,7 +1705,7 @@ mod tests {
             body.extend([0; 8]);
             let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
             stsd.extend(mp4_box(b"lpcm", &body));
-            sample_entry(&stsd).unwrap()
+            sample_entry(&stsd, 1).unwrap()
         };
         let float = lpcm(32, 0x09);
         assert_eq!(float.codec, Some(Codec::PcmFloat));
