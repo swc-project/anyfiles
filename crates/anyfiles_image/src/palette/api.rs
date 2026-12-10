@@ -1268,15 +1268,15 @@ fn search_pillow_palette(
         return Ok(best);
     }
     let goal = target_mse * 2.0 / 3.0;
-    // Pillow can return fewer colors than requested, and its error does
-    // not necessarily decrease with each larger requested palette.
+    // Median cut can return fewer colors than requested. Maximum coverage
+    // and octree return the requested count for a nonempty image.
     for count in 1..options.colors {
         let candidate = quantize(count)?;
         if candidate.0.len() < best.0.len()
             && mse(&pixels.pixels, &colors_of(&candidate.0), &candidate.1) <= goal
         {
             best = candidate;
-            if best.0.len() == 1 {
+            if method != pillow::Method::MedianCut || best.0.len() == 1 {
                 break;
             }
         }
@@ -1790,6 +1790,31 @@ mod tests {
         });
         let error = quantize(input(&image), &options).unwrap_err();
         assert_eq!(error.code(), "ERR_IMAGE_QUALITY");
+    }
+
+    #[test]
+    fn pillow_fixed_size_methods_choose_the_first_qualifying_count() {
+        let mut pixels = vec![Color::rgb(0, 0, 0); 15];
+        pixels.push(Color::rgb(255, 255, 255));
+        let image = raw(&Sample::row(pixels));
+        for algorithm in [PaletteAlgorithm::MaxCoverage, PaletteAlgorithm::Octree] {
+            let options = QuantizeOptions {
+                palette: PaletteOptions {
+                    algorithm: Some(algorithm),
+                    colors: Some(256),
+                    ..preset(Preset::Pillow)
+                },
+                quality: Some(QualityOptions {
+                    min: 0.0,
+                    target: 0.1,
+                }),
+                ..Default::default()
+            };
+            let PaletteResult::Indexed(result) = quantize(input(&image), &options).unwrap() else {
+                panic!("indexed output");
+            };
+            assert_eq!(result.palette().len(), 2, "{algorithm:?}");
+        }
     }
 
     #[test]
