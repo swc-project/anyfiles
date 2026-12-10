@@ -21,9 +21,9 @@ on:
     paths:
       - .cargo/**
       - .gitattributes
-      - .github/actions/install-cargo-mono/action.yml
       - .github/release-build.env
       - .github/scripts/binary-size.mjs
+      - .github/scripts/cargo-changes.mjs
       - .github/workflows/binary-size.yml
       - .npmrc
       - .pnpmfile.cjs
@@ -68,10 +68,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26.14.0
-      - uses: ./.github/actions/install-cargo-mono
       - name: Select affected bindings
         id: select
         env:
+          # The script runs `cargo metadata`, which works with the stable
+          # toolchain of the runner.
           RUSTUP_TOOLCHAIN: stable
           # Include both paths when a file moves between crates.
           GIT_CONFIG_COUNT: 1
@@ -100,8 +101,9 @@ jobs:
         env:
           CRATES: ${{ steps.select.outputs.crates }}
         run: |
-          # Use the script of the pull request for both measurements.
-          cp .github/scripts/binary-size.mjs "$RUNNER_TEMP/"
+          # Use the script of the pull request for both measurements. The
+          # script imports cargo-changes.mjs.
+          cp .github/scripts/binary-size.mjs .github/scripts/cargo-changes.mjs "$RUNNER_TEMP/"
           git checkout --detach HEAD^1
           rustup toolchain install
           rustup target add wasm32-wasip1-threads

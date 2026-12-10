@@ -5,6 +5,9 @@
 //   node binary-size.mjs select <base-ref>
 //     Writes the affected binding crates to GITHUB_OUTPUT as `crates`.
 //     An empty value selects no crates. `*` selects every binding crate.
+//     cargo-changes.mjs finds the affected crates. A change to the root
+//     Cargo.toml or Cargo.lock selects only the crates that use the changed
+//     dependencies.
 //   node binary-size.mjs measure <out.json> [<crate> ...]
 //     Builds the release cdylib of each selected binding crate (all by default) with
 //     Cargo, and writes the size of each library to <out.json>. For each
@@ -22,13 +25,16 @@
 //     compared commits in the report.
 //
 // The script runs with the Node.js of the runner, so it uses only the
-// standard library.
+// standard library and cargo-changes.mjs. The workflow copies both files out
+// of the checkout before it checks out the base branch.
 
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+
+import { affectedPackages, changedPackages, readChanges, workspacePackages } from './cargo-changes.mjs'
 
 // The first line of the report. The workflow finds its earlier comment on a
 // pull request by this text.
@@ -46,27 +52,64 @@ const BINDINGS = [
 
 const SHARED_BUILD_FILES = new Set([
   '.gitattributes',
-  '.github/actions/install-cargo-mono/action.yml',
   '.github/release-build.env',
   '.github/scripts/binary-size.mjs',
+  '.github/scripts/cargo-changes.mjs',
   '.github/workflows/binary-size.yml',
   '.npmrc',
   '.pnpmfile.cjs',
-  'Cargo.lock',
   'package.json',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
   'rust-toolchain.toml',
 ])
 
-export function selectBindings({ files, changedPackages, bindingCrates }) {
-  // Measure both complete workspaces when a manifest changes. A crate can
-  // exist on only one side of the comparison or have a different name.
-  if (files.some((file) => SHARED_BUILD_FILES.has(file) || file.startsWith('.cargo/') || file.endsWith('Cargo.toml'))) {
+// The manifest of a binding crate. A change to it can add, remove, or rename
+// a binding crate.
+const BINDING_MANIFEST_RE = /^bindings\/[^/]+\/[^/]+\/Cargo\.toml$/
+
+// Changed files that cannot change the size of a module.
+const IGNORED = [/(^|\/)AGENTS\.md$/, /^crates\/[^/]+\/(benches|tests)\//]
+
+const isBindingDir = (dir) => BINDINGS.some((binding) => new RegExp(`^bindings/${binding.dir}/[^/]+$`).test(dir))
+
+/**
+ * Selects the binding crates to measure.
+ *
+ * @param {object} input
+ * @param {string[]} input.files Changed file paths, relative to the root.
+ * @param {object[]} input.packages The workspace packages, from
+ *   `workspacePackages` in cargo-changes.mjs.
+ * @param {{ base: string, head: string }} [input.manifest] The root
+ *   `Cargo.toml`, when it changed.
+ * @param {{ base: string, head: string }} [input.lock] `Cargo.lock`, when it
+ *   changed.
+ * @param {(message: string) => void} [input.log]
+ * @returns {string} The space-separated binding crates, or `*` for all.
+ */
+export function selectBindings({ files, packages, manifest, lock, log = () => {} }) {
+  // Measure both complete workspaces when a binding crate can exist on only
+  // one side of the comparison or have a different name.
+  const shared = files.find(
+    (file) => SHARED_BUILD_FILES.has(file) || file.startsWith('.cargo/') || BINDING_MANIFEST_RE.test(file),
+  )
+  if (shared) {
+    log(`Every binding crate is affected by ${shared}`)
     return '*'
   }
-  const changed = new Set(changedPackages)
-  return bindingCrates.filter((crate) => changed.has(crate)).sort().join(' ')
+  const relevant = files.filter((file) => !IGNORED.some((pattern) => pattern.test(file)))
+  const result = changedPackages({ files: relevant, packages, manifest, lock })
+  if (result.all) {
+    log(`Every binding crate is affected: ${result.all}`)
+    return '*'
+  }
+  const affected = affectedPackages(packages, result.changed, result.devChanged)
+  const crates = packages
+    .filter((pkg) => isBindingDir(pkg.dir) && affected.has(pkg.name))
+    .map((pkg) => pkg.name)
+    .sort()
+  for (const crate of crates) log(`${crate}: affected by ${affected.get(crate)}`)
+  return crates.join(' ')
 }
 
 function libraryFileName(crate) {
@@ -141,22 +184,7 @@ function bindingPackages(workspaceRoot, manifests) {
 }
 
 function select(base) {
-  const runMono = (args) => JSON.parse(execFileSync('cargo', ['mono', ...args, '--output', 'json', '--color', 'never'], {
-    encoding: 'utf8',
-    env: { ...process.env, RUST_LOG: 'off' },
-  }))
-  const changed = runMono([
-    'changed', '--base', base,
-    '--exclude-path', '**/AGENTS.md',
-    '--exclude-path', 'crates/*/benches/**',
-    '--exclude-path', 'crates/*/tests/**',
-  ])
-  const { workspace_root: root, packages } = runMono(['list'])
-  const crates = selectBindings({
-    files: changed.files,
-    changedPackages: changed.packages,
-    bindingCrates: bindingPackages(root, packages).map(({ crate }) => crate),
-  })
+  const crates = selectBindings({ ...readChanges(base), packages: workspacePackages(), log: console.log })
   console.log(`Binding crates to measure: ${crates || '(none)'}`)
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `crates=${crates}\n`)
 }
