@@ -9,7 +9,6 @@ use std::ops::Range;
 
 use fearless_simd::{Level, Simd};
 
-use super::algorithm::exact::KeyMap;
 use super::color::Color;
 use super::distance::{
     ColorDistance, Lab, euclidean, lab_of, manhattan, pngquant_channel, to_int32,
@@ -272,6 +271,67 @@ fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError>
     Ok(())
 }
 
+/// Slots in [`ExactCache`]. The length is a power of two, so the slot index
+/// is a shift of the hash. 16384 slots occupy 128 KiB.
+const EXACT_CACHE_BITS: u32 = 14;
+const EXACT_CACHE_LEN: usize = 1 << EXACT_CACHE_BITS;
+
+/// Palette index stored for an empty slot. `nearest` does not cache this
+/// index: a palette index does not use it unless the index does not fit in
+/// `u32`, and then the search runs again.
+const EXACT_CACHE_EMPTY: u32 = u32::MAX;
+
+/// Open-addressed cache of the palette index for one exact RGBA key.
+///
+/// The key is the little-endian RGBA word. Each key has one slot, the high
+/// bits of a multiplicative hash. A lookup returns the stored index when
+/// that slot holds the key. A different key replaces the slot. A later
+/// lookup of the replaced key misses, and the search computes the same
+/// index. The distance does not read the cache.
+struct ExactCache {
+    /// Packed slots. The low 32 bits are the key and the high 32 bits are
+    /// the palette index. [`EXACT_CACHE_EMPTY`] in the high half means the
+    /// slot is empty.
+    slots: Vec<u64>,
+}
+
+impl ExactCache {
+    fn new() -> Self {
+        Self {
+            slots: vec![u64::from(EXACT_CACHE_EMPTY) << 32; EXACT_CACHE_LEN],
+        }
+    }
+
+    /// Returns the slot of `key`. The multiplier is odd, so the hash is a
+    /// bijection, and the high bits mix the whole key.
+    #[inline]
+    fn slot(key: u32) -> usize {
+        let mixed = u64::from(key).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        (mixed >> (64 - EXACT_CACHE_BITS)) as usize
+    }
+
+    /// Returns the palette index stored for `key`.
+    #[inline]
+    fn get(&self, key: u32) -> Option<u32> {
+        let packed = self.slots[Self::slot(key)];
+        let index = (packed >> 32) as u32;
+        if index != EXACT_CACHE_EMPTY && packed as u32 == key {
+            Some(index)
+        } else {
+            None
+        }
+    }
+
+    /// Stores `index` for `key`. `index` must not be [`EXACT_CACHE_EMPTY`].
+    /// A key that already occupies the slot is replaced.
+    #[inline]
+    fn insert(&mut self, key: u32, index: u32) {
+        debug_assert!(index != EXACT_CACHE_EMPTY);
+        let packed = u64::from(index) << 32 | u64::from(key);
+        self.slots[Self::slot(key)] = packed;
+    }
+}
+
 /// Finds the nearest palette color, as image-q `Palette.getNearestColor`,
 /// with a cache by the exact RGBA value. image-q caches by the same key.
 struct Searcher {
@@ -284,7 +344,7 @@ struct Searcher {
     labs: Vec<Lab>,
     /// The chromas of `labs`.
     chromas: Vec<f64>,
-    cache: KeyMap<u32, u32>,
+    cache: ExactCache,
     /// The index that the last call of `nearest` returned.
     last: usize,
 }
@@ -306,7 +366,7 @@ impl Searcher {
             level: Level::new(),
             labs,
             chromas,
-            cache: KeyMap::default(),
+            cache: ExactCache::new(),
             last: 0,
         }
     }
@@ -320,9 +380,9 @@ impl Searcher {
     /// the color.
     fn nearest(&mut self, color: Color) -> u32 {
         let key = u32::from_le_bytes(color.to_rgba());
-        if let Some(index) = self.cache.get(&key) {
-            self.last = *index as usize;
-            return *index;
+        if let Some(index) = self.cache.get(key) {
+            self.last = index as usize;
+            return index;
         }
         // Neighbor pixels have similar colors: the last result is a good
         // first guess for the L*a*b* search.
@@ -331,7 +391,11 @@ impl Searcher {
         // The palette length fits in `u32` for every caller; a larger index
         // saturates and then maps to `(0, 0, 0, 0)` in `color`.
         let index = u32::try_from(index).unwrap_or(u32::MAX);
-        self.cache.insert(key, index);
+        // `u32::MAX` is the empty mark. Skipping the store leaves the
+        // previous key in the slot. The returned index stays `u32::MAX`.
+        if index != EXACT_CACHE_EMPTY {
+            self.cache.insert(key, index);
+        }
         index
     }
 
@@ -1458,6 +1522,61 @@ const EXPECTED: [u32; 442] = [
                     );
                     let expected = (index, value.expect("a finite distance"));
                     assert_eq!(searcher.search(color), expected, "{distance:?} {len}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn exact_cache_returns_the_stored_index_until_the_slot_is_replaced() {
+        let mut cache = ExactCache::new();
+        let key = 0xAABB_CCDD;
+        assert_eq!(cache.get(key), None);
+        cache.insert(key, 3);
+        assert_eq!(cache.get(key), Some(3));
+
+        let slot = ExactCache::slot(key);
+        let mut other = key.wrapping_add(1);
+        for _ in 0..EXACT_CACHE_LEN.saturating_mul(8) {
+            if other != key && ExactCache::slot(other) == slot {
+                break;
+            }
+            other = other.wrapping_add(1);
+        }
+        assert_eq!(ExactCache::slot(other), slot);
+        assert_ne!(other, key);
+        cache.insert(other, 4);
+        assert_eq!(cache.get(key), None);
+        assert_eq!(cache.get(other), Some(4));
+        cache.insert(key, 3);
+        assert_eq!(cache.get(key), Some(3));
+        assert_eq!(cache.get(other), None);
+    }
+
+    #[test]
+    fn cached_nearest_matches_the_search_after_a_slot_is_replaced() {
+        let palette = test_palette("random16");
+        let colors: Vec<Color> = (0..EXACT_CACHE_LEN * 2)
+            .map(|i| Color::from_rgba(u32::try_from(i).unwrap().to_le_bytes()))
+            .collect();
+        // One distance for each search path: planes, the scalar metric, and
+        // L*a*b*. More colors than slots, so some stored keys are replaced.
+        for distance in [
+            ColorDistance::Euclidean,
+            ColorDistance::ColorMetric,
+            ColorDistance::Ciede2000,
+        ] {
+            let mut cached = Searcher::new(&palette, distance);
+            let plain = Searcher::new(&palette, distance);
+            for _ in 0..2 {
+                for color in &colors {
+                    let index = cached.nearest(*color);
+                    let (expected, _) = plain.search(color.to_f64());
+                    assert_eq!(
+                        index,
+                        u32::try_from(expected).unwrap_or(u32::MAX),
+                        "{distance:?} {color:?}"
+                    );
                 }
             }
         }
