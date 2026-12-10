@@ -44,8 +44,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26.14.0
-      - uses: ./.github/actions/install-cargo-mono
-      # cargo-mono runs `cargo metadata`, which works with the stable
+      # The script runs `cargo metadata`, which works with the stable
       # toolchain of the runner. This skips the install of the nightly
       # toolchain in rust-toolchain.toml.
       - id: select
