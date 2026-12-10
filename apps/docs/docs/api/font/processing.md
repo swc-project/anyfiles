@@ -96,6 +96,10 @@ Path("full.otf").write_bytes(fonts.convert_font(font, face=face, format="sfnt"))
 Path("subset.woff2").write_bytes(fonts.subset_font(font, face=face, text="한글", format="woff2"))
 ```
 
+Font metadata reports the outline type as `glyf`, `cff`, or `cff2`. When
+the face has no outline tables, such as a bitmap-only face, `outline` is
+`null` in Node.js and `None` in Python.
+
 ### Face and character selection
 
 Metadata, coverage, glyph reads and subsets default to face zero. Select a face

@@ -173,7 +173,7 @@ fn mp4_mdhd(timescale: u32, duration: u32) -> Vec<u8> {
     mp4_box(b"mdhd", &body)
 }
 
-fn mp4_mp4a() -> Vec<u8> {
+fn mp4_mp4a(average_bitrate: u32) -> Vec<u8> {
     let mut entry = vec![0; 16];
     entry.extend(2u16.to_be_bytes());
     entry.extend(16u16.to_be_bytes());
@@ -181,7 +181,7 @@ fn mp4_mp4a() -> Vec<u8> {
     entry.extend((44100u32 << 16).to_be_bytes());
     let mut config = vec![0x40, 0x15, 0, 0, 0];
     config.extend(160_000u32.to_be_bytes());
-    config.extend(128_000u32.to_be_bytes());
+    config.extend(average_bitrate.to_be_bytes());
     config.extend([0x05, 0x80, 0x80, 0x80, 0x02, 0x12, 0x10]);
     let mut es = vec![0, 1, 0, 0x04, config.len() as u8];
     es.extend(config);
@@ -253,6 +253,19 @@ static MP3: LazyLock<Vec<u8>> = LazyLock::new(|| {
     data
 });
 
+/// An MP3 file with leading data and an ID3v2 tag between frame groups.
+static MP3_GAPPED: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut data = id3v24_tag();
+    data.resize(data.len() + 64 * 1024 - 1, 0);
+    let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
+    frame.resize(417, 0);
+    let frames = frame.repeat(64);
+    data.extend_from_slice(&frames);
+    data.extend(id3v24_tag());
+    data.extend(frames);
+    data
+});
+
 /// An MP3 file with an ID3v2.4 tag and a Xing VBR header in the first frame.
 static MP3_XING: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut data = id3v24_tag();
@@ -268,6 +281,35 @@ static MP3_XING: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
     frame.resize(417, 0);
     data.extend(frame.repeat(64));
+    data
+});
+
+/// An MP3 file with a 64 KiB cover picture in an unsynchronised ID3v2.4 frame.
+static MP3_UNSYNC_PICTURE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut picture = cover();
+    for offset in (256..picture.len()).step_by(256) {
+        picture[offset] = 0xff;
+    }
+    let mut apic = vec![3];
+    apic.extend(b"image/png\0\x03Cover\0");
+    for &byte in &picture {
+        apic.push(byte);
+        if byte == 0xff {
+            apic.push(0);
+        }
+    }
+    let mut frame = id3_frame("APIC", &apic);
+    frame[9] = 0x02;
+    let mut data = b"ID3\x04\0\0".to_vec();
+    data.extend(synchsafe(frame.len()));
+    data.extend(frame);
+    let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
+    frame.resize(417, 0);
+    data.extend(frame.repeat(64));
+    let mut options = ReadInfoOptions::default();
+    options.pictures = PictureMode::Data;
+    let info = read_info(&data, &options).unwrap();
+    assert_eq!(info.pictures[0].data.as_deref(), Some(picture.as_slice()));
     data
 });
 
@@ -417,7 +459,7 @@ static WAV: LazyLock<Vec<u8>> = LazyLock::new(|| {
 /// An M4A file with AAC audio metadata, iTunes `ilst` tags, and a 64 KiB cover picture.
 static M4A: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
-    stsd.extend(mp4_mp4a());
+    stsd.extend(mp4_mp4a(128_000));
     let stbl = mp4_box(b"stbl", &mp4_box(b"stsd", &stsd));
     let minf = mp4_box(b"minf", &stbl);
     let mut hdlr = vec![0; 8];
@@ -460,10 +502,54 @@ static M4A: LazyLock<Vec<u8>> = LazyLock::new(|| {
     data
 });
 
+/// An M4A file with audio and metadata tracks. Its AAC config has no average
+/// bitrate, so the reader uses the sizes of the 65,536 audio samples.
+static M4A_SAMPLE_SIZES: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let count = 65_536u32;
+    let sample_frames = count * 1024;
+    let mut sizes = vec![0; 8];
+    sizes.extend(count.to_be_bytes());
+    let mut bytes = 0;
+    for i in 0..count {
+        let size = 160 + i % 64;
+        sizes.extend(size.to_be_bytes());
+        bytes += size;
+    }
+
+    let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+    stsd.extend(mp4_mp4a(0));
+    let stbl = mp4_box(
+        b"stbl",
+        &[mp4_box(b"stsd", &stsd), mp4_box(b"stsz", &sizes)].concat(),
+    );
+    let audio = mp4_box(
+        b"mdia",
+        &[
+            mp4_mdhd(44_100, sample_frames),
+            mp4_box(b"hdlr", b"\0\0\0\0\0\0\0\0soun"),
+            mp4_box(b"minf", &stbl),
+        ]
+        .concat(),
+    );
+    let meta = mp4_box(b"mdia", &mp4_box(b"hdlr", b"\0\0\0\0\0\0\0\0meta"));
+    let moov = mp4_box(
+        b"moov",
+        &[mp4_box(b"trak", &audio), mp4_box(b"trak", &meta)].concat(),
+    );
+    let mut data = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
+    data.extend(moov);
+    data.extend(mp4_box(b"mdat", &vec![0; bytes as usize + 64 * 1024]));
+
+    let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+    let bitrate = (f64::from(bytes) * 8.0 * 44_100.0 / f64::from(sample_frames)).round();
+    assert_eq!(info.bitrate, Some(bitrate as u32));
+    data
+});
+
 /// A fragmented M4A file with 200 `moof` + `mdat` fragments.
 static M4A_FRAGMENTED: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
-    stsd.extend(mp4_mp4a());
+    stsd.extend(mp4_mp4a(128_000));
     let stbl = mp4_box(b"stbl", &mp4_box(b"stsd", &stsd));
     let mut hdlr = vec![0; 8];
     hdlr.extend(b"soun");
@@ -762,6 +848,15 @@ fn read_info_picture_data(bencher: Bencher, input: PictureInput) {
     bencher.bench(|| read_info(black_box(data), &options).unwrap());
 }
 
+/// Reads the full cover picture from an unsynchronised ID3v2.4 frame.
+#[divan::bench(name = "audio/read_info_mp3_unsync_picture")]
+fn read_info_mp3_unsync_picture(bencher: Bencher) {
+    let data = &*MP3_UNSYNC_PICTURE;
+    let mut options = ReadInfoOptions::default();
+    options.pictures = PictureMode::Data;
+    bencher.bench(|| read_info(black_box(data), &options).unwrap());
+}
+
 /// Reads the stream properties and tags while skipping pictures.
 #[divan::bench(name = "audio/read_info_picture_none", args = PictureInput::ALL)]
 fn read_info_picture_none(bencher: Bencher, input: PictureInput) {
@@ -779,12 +874,34 @@ fn read_info_mp3_variant(bencher: Bencher, variant: Mp3Variant) {
     bencher.bench(|| read_info(black_box(data), &options).unwrap());
 }
 
+/// Finds MPEG audio frames across data outside the audio stream.
+#[divan::bench(name = "audio/read_info_mp3_gapped_exact_duration")]
+fn read_info_mp3_gapped_exact_duration(bencher: Bencher) {
+    let data = &*MP3_GAPPED;
+    let mut options = ReadInfoOptions::default();
+    options.tags = false;
+    options.duration = DurationMode::Exact;
+    assert_eq!(
+        read_info(data, &options).unwrap().sample_frames,
+        Some(128 * 1152)
+    );
+    bencher.bench(|| read_info(black_box(data), &options).unwrap());
+}
+
 /// Counts every MPEG audio frame to find the exact duration.
 #[divan::bench(name = "audio/read_info_mp3_exact_duration")]
 fn read_info_mp3_exact_duration(bencher: Bencher) {
     let data = Input::Mp3.data();
     let mut options = ReadInfoOptions::default();
     options.duration = DurationMode::Exact;
+    bencher.bench(|| read_info(black_box(data), &options).unwrap());
+}
+
+/// Sums the variable sample sizes of an AAC track to calculate its bitrate.
+#[divan::bench(name = "audio/read_info_m4a_sample_sizes")]
+fn read_info_m4a_sample_sizes(bencher: Bencher) {
+    let data = &*M4A_SAMPLE_SIZES;
+    let options = ReadInfoOptions::default();
     bencher.bench(|| read_info(black_box(data), &options).unwrap());
 }
 

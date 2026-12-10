@@ -172,6 +172,28 @@ documentation. We could not verify permission to reuse all the recordings
 and embedded pictures. The current scripts use only the generated files,
 even if the old `inputs/audio` directory is present. [Upstream license](https://github.com/Borewit/music-metadata/blob/54ad863513c843fe829c44ca684955ba70af50a9/LICENSE.txt)
 
+## Paired wall-time comparison
+
+The [Paired Wall Time workflow](../.github/workflows/paired-walltime.yml)
+compares the wall time of a `base` and a `head` revision with the Rust
+benchmarks in `crates/*/benches`, without CodSpeed. It runs only by manual
+dispatch, for the `optimize-performance` skill. Each architecture builds both
+revisions on one GitHub-hosted runner (`ubuntu-24.04` for x86_64,
+`ubuntu-24.04-arm` for arm64) and runs them in alternating rounds, so both
+see the same runner noise. By default it measures only the benchmark targets
+that depend on a changed file:
+
+```sh
+gh workflow run paired-walltime.yml -f base=<base-sha> -f head=<head-sha>
+```
+
+The job summary and the `paired-walltime-<arch>` artifact contain the
+results. Add `-f targets=all` or `-f targets=image,pdf` to change the
+targets, or `-f rounds=<even number>` to change the number of rounds. The
+workflow must be on the default branch before it can be dispatched.
+`.github/scripts/paired-walltime.mjs` does the work; its header describes how
+to run it locally.
+
 ## Dependencies
 
 - `node` is a private package of the pnpm workspace. It uses the local

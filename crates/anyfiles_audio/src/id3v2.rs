@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::io::Read;
 
+use memchr::memmem;
+
 use crate::PictureMode;
 use crate::input::{Input, Reader};
 use crate::tags::{ParsedBlock, Picture, PictureType, TagBlockKind, TagKey, push, push_pair};
@@ -48,28 +50,41 @@ fn synchsafe(bytes: &[u8]) -> Option<u32> {
 
 /// Reverses the unsynchronisation scheme: removes each zero byte after a
 /// 0xFF byte.
-fn resync(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len());
-    let mut previous = 0u8;
-    for &b in data {
-        if !(previous == 0xff && b == 0) {
-            out.push(b);
-        }
-        previous = b;
+fn resync(data: &[u8]) -> Cow<'_, [u8]> {
+    if data.len() < 32 {
+        let escapes = data
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, pair)| (pair == b"\xff\0").then_some(i));
+        return copy_without_escapes(data, escapes);
     }
-    out
+    copy_without_escapes(data, memmem::find_iter(data, b"\xff\0"))
+}
+
+fn copy_without_escapes(data: &[u8], mut escapes: impl Iterator<Item = usize>) -> Cow<'_, [u8]> {
+    let Some(first) = escapes.next() else {
+        return Cow::Borrowed(data);
+    };
+    let mut out = Vec::with_capacity(data.len() - 1);
+    let mut start = 0;
+    for at in std::iter::once(first).chain(escapes) {
+        out.extend_from_slice(&data[start..=at]);
+        start = at + 2;
+    }
+    out.extend_from_slice(&data[start..]);
+    Cow::Owned(out)
 }
 
 /// The options of a tag parser.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ParseOptions {
     pub(crate) pictures: PictureMode,
-    /// The maximum size of decompressed frame data.
+    /// The maximum size of decompressed frame data or retained tag text.
     pub(crate) max_tag_bytes: u64,
 }
 
 /// The error of [`parse`]: the decompressed data of the frames of the tag
-/// or the normalized genres exceed [`ParseOptions::max_tag_bytes`].
+/// or retained tag text exceeds [`ParseOptions::max_tag_bytes`].
 /// Holds the size that exceeded the limit.
 #[derive(Debug, PartialEq)]
 pub(crate) struct TooLarge(pub(crate) u64);
@@ -85,6 +100,7 @@ pub(crate) fn parse(
         max: options.max_tag_bytes,
         left: options.max_tag_bytes,
         genre_left: options.max_tag_bytes,
+        text_left: options.max_tag_bytes,
         too_large: None,
     };
     let parsed = parse_frames(data, options, &mut budget);
@@ -103,8 +119,20 @@ struct Budget {
     left: u64,
     /// The budget for the normalized genre strings and their vector entries.
     genre_left: u64,
-    /// The size that exceeded the decompression or genre budget.
+    /// The budget for ordinary text values and their owned copies.
+    text_left: u64,
+    /// The size that exceeded a budget.
     too_large: Option<u64>,
+}
+
+impl Budget {
+    fn charge_text(&mut self, size: u64) -> std::result::Result<(), TooLarge> {
+        self.text_left = self
+            .text_left
+            .checked_sub(size)
+            .ok_or_else(|| TooLarge((self.max - self.text_left).saturating_add(size)))?;
+        Ok(())
+    }
 }
 
 fn parse_frames(data: &[u8], options: ParseOptions, budget: &mut Budget) -> Option<ParsedBlock> {
@@ -124,7 +152,7 @@ fn parse_frames(data: &[u8], options: ParseOptions, budget: &mut Budget) -> Opti
     }
     let tag_unsync = flags & 0x80 != 0;
     let body: Cow<'_, [u8]> = if tag_unsync && major < 4 {
-        Cow::Owned(resync(body))
+        resync(body)
     } else {
         Cow::Borrowed(body)
     };
@@ -431,10 +459,12 @@ fn frame_data<'a>(
         return None;
     }
     skip = skip.min(frame.len());
-    let mut data = Cow::Borrowed(&frame[skip..]);
-    if unsync {
-        data = Cow::Owned(resync(&data));
-    }
+    let data = &frame[skip..];
+    let mut data = if unsync {
+        resync(data)
+    } else {
+        Cow::Borrowed(data)
+    };
     if compressed {
         let mut out = Vec::new();
         flate2::read::ZlibDecoder::new(&data[..])
@@ -534,6 +564,22 @@ fn text_values(encoding: u8, mut data: &[u8]) -> impl Iterator<Item = String> {
     })
 }
 
+/// Charges for the bytes and String slots before retaining each value.
+fn bounded_text_values(
+    encoding: u8,
+    data: &[u8],
+    copies: u64,
+    budget: &mut Budget,
+) -> std::result::Result<Vec<String>, TooLarge> {
+    let mut values = Vec::new();
+    for value in text_values(encoding, data) {
+        let size = value.capacity() as u64 + size_of::<String>() as u64;
+        budget.charge_text(size.saturating_mul(copies))?;
+        values.push(value);
+    }
+    Ok(values)
+}
+
 /// The frames that need the other frames of the tag.
 #[derive(Default)]
 struct State {
@@ -563,8 +609,13 @@ impl State {
         match id {
             "TXXX" => {
                 let (description, value) = split_terminated(encoding, rest);
-                let key = format!("{native}:{}", decode(encoding, description));
-                parsed.push_entry(&key, text_values(encoding, value));
+                let values = bounded_text_values(encoding, value, 1, budget)?;
+                if !values.is_empty() {
+                    let key = format!("{native}:{}", decode(encoding, description));
+                    // The native entry and its lookup index both own the key.
+                    budget.charge_text(2 * (key.capacity() as u64 + size_of::<String>() as u64))?;
+                    parsed.push_entry(&key, values);
+                }
             }
             "TCON" => {
                 let mut values = Vec::new();
@@ -575,7 +626,9 @@ impl State {
                 parsed.push_entry(native, values);
             }
             _ if id.starts_with('T') => {
-                let values: Vec<_> = text_values(encoding, rest).collect();
+                // The native block, normalized block and merged tags can
+                // each own the value.
+                let values = bounded_text_values(encoding, rest, 3, budget)?;
                 self.text(parsed, id, &values);
                 parsed.push_entry(native, values);
             }
@@ -774,6 +827,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn removes_only_the_zero_immediately_after_each_ff() {
+        let mut data = vec![b'x'; 31];
+        data.extend(b"\xff\0\0\xff\xff\0\xff\0\xff");
+        data.extend([b'x'; 64]);
+        data.extend(b"\xff\0");
+        for start in [0, 1, 30, 31, 32] {
+            for end in start..=data.len() {
+                let input = &data[start..end];
+                let expected: Vec<_> = input
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &b)| (b != 0 || i == 0 || input[i - 1] != 0xff).then_some(b))
+                    .collect();
+                assert_eq!(resync(input), expected, "{start}..{end}");
+            }
+        }
+    }
+
+    #[test]
     fn bounds_genre_normalization_across_frames() {
         let data = tag(
             4,
@@ -944,6 +1016,9 @@ pub(crate) mod tests {
             ..OPTIONS
         };
         assert_eq!(parse(&data, small).unwrap_err(), TooLarge(11));
+        // Use a non-text frame to isolate the decompression budget.
+        f[..4].copy_from_slice(b"PRIV");
+        let data = tag(4, &[f.clone()], 0);
         let exact = ParseOptions {
             max_tag_bytes: text.len() as u64,
             ..OPTIONS
@@ -962,8 +1037,7 @@ pub(crate) mod tests {
             max_tag_bytes: text.len() as u64 * 2,
             ..OPTIONS
         };
-        let parsed = parse(&data, both).unwrap().unwrap();
-        assert_eq!(parsed.tags[&TagKey::Title].len(), 2);
+        assert!(parse(&data, both).is_ok());
     }
 
     #[test]

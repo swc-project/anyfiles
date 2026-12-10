@@ -34,6 +34,22 @@ fn field_size(fields: &Fields, key: &str) -> Result<Option<u64>> {
     fields.get(key).map(|v| number(v)).transpose()
 }
 
+fn header_checksum(bytes: &[u8; 512]) -> u32 {
+    // Each lane sums 32 bytes, so it fits in u16. The compiler can
+    // vectorize the sums of the 16 lanes.
+    let mut lanes = [0u16; 16];
+    let (blocks, _) = bytes.as_chunks::<16>();
+    for block in blocks {
+        for (lane, &byte) in lanes.iter_mut().zip(block) {
+            *lane += u16::from(byte);
+        }
+    }
+    let total = lanes.into_iter().map(u32::from).sum::<u32>();
+    // Treat the eight bytes of the checksum field as spaces.
+    let field = bytes[148..156].iter().copied().map(u32::from).sum::<u32>();
+    total - field + 8 * u32::from(b' ')
+}
+
 pub(crate) fn index(archive: &mut Archive) -> Result<()> {
     let src = archive.source.clone();
     visit(&src, &archive.options().clone(), |entry, loc, _| {
@@ -94,13 +110,7 @@ pub(crate) fn visit(
             break;
         }
         let header = Header::from_byte_slice(&bytes);
-        let expected: u32 = bytes[..148]
-            .iter()
-            .chain(&bytes[156..])
-            .map(|b| u32::from(*b))
-            .sum::<u32>()
-            + 8 * 32;
-        if header.cksum().ok() != Some(expected) {
+        if header.cksum().ok() != Some(header_checksum(&bytes)) {
             return Err(Error::invalid("invalid tar header checksum"));
         }
         let tag = header.entry_type().as_byte();
@@ -342,4 +352,18 @@ fn extents(map: &[u64], size: u64, mut offset: u64, end: u64) -> Result<Vec<(Ran
         return Err(Error::invalid("sparse payload size mismatch"));
     }
     Ok(ranges)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::header_checksum;
+
+    #[test]
+    fn checksum_sums_unsigned_bytes_and_substitutes_spaces() {
+        let mut bytes = [u8::MAX; 512];
+        let expected = 504 * u32::from(u8::MAX) + 8 * u32::from(b' ');
+        assert_eq!(header_checksum(&bytes), expected);
+        bytes[148..156].copy_from_slice(b"012345\0 ");
+        assert_eq!(header_checksum(&bytes), expected);
+    }
 }

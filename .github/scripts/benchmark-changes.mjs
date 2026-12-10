@@ -3,15 +3,17 @@
 // Usage:
 //   node .github/scripts/benchmark-changes.mjs [--base <ref>] [--all]
 //
-// A crate has benchmarks when it has a `benches` directory. The script
+// A crate has benchmarks when it has a `[[bench]]` target. The script
 // compares HEAD with the base ref (default `HEAD^1`, the base branch side of
-// the merge commit that GitHub checks out for a pull request). `cargo mono
-// changed` gives the changed Cargo packages and the packages that depend on
-// them. The script selects the crates with benchmarks in that list.
+// the merge commit that GitHub checks out for a pull request). It selects the
+// crates with benchmarks that the change affects. See cargo-changes.mjs for
+// the rules, including the rules for the root `Cargo.toml` and `Cargo.lock`.
 //
 // Changes to files that cannot change the benchmark results do not select a
 // crate: Markdown files, and the `tests` directories, which also hold the
-// test fixtures. The benchmarks make their inputs in code.
+// test fixtures. The benchmarks make their inputs in code. Changes to the
+// toolchain, `.cargo/`, the change detection scripts, and the Benchmark
+// workflow affect every benchmark.
 //
 // `--all` selects every crate with benchmarks. The Benchmark workflow uses it
 // for events other than `pull_request`, for example a push to `main`, so that
@@ -21,65 +23,72 @@
 // variable is not set:
 //   crates: JSON array of the Cargo package names to benchmark.
 
-import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const ROOT = resolve(import.meta.dirname, '..', '..')
+import { affectedPackages, changedPackages, readChanges, workspacePackages } from './cargo-changes.mjs'
 
 // Changes to these files can change the result of every benchmark.
-// `cargo mono` already selects every package for `Cargo.toml` and
-// `Cargo.lock`.
 const ALL_FILES = [
   '.github/workflows/benchmark.yml',
   '.github/scripts/benchmark-changes.mjs',
-  '.github/actions/install-cargo-mono/action.yml',
-  'Cargo.toml',
-  'Cargo.lock',
+  '.github/scripts/cargo-changes.mjs',
+  'rust-toolchain',
   'rust-toolchain.toml',
 ]
 const ALL_PREFIXES = ['.cargo/']
 
-// `cargo mono changed` ignores the changed files that match these globs.
-export const EXCLUDE_PATHS = ['**/*.md', 'crates/*/tests/**']
+// Changed files that cannot change a benchmark result. The same rule is in
+// .github/scripts/paired-walltime.mjs.
+export const IGNORED = [/\.md$/, /^crates\/[^/]+\/tests\//]
 
 const NAME_RE = /^[A-Za-z0-9_-]+$/
+
+const hasBenches = (pkg) => pkg.targets.some((target) => target.kind.includes('bench'))
 
 /**
  * Selects the crates to benchmark.
  *
  * @param {object} input
  * @param {string[]} input.files Changed file paths, relative to the root.
- * @param {string[]} input.changedPackages Changed Cargo packages and their
- *   dependents, from `cargo mono changed`.
- * @param {string[]} input.benchPackages The Cargo packages with benchmarks.
+ * @param {object[]} input.packages The workspace packages, from
+ *   `workspacePackages` in cargo-changes.mjs.
+ * @param {{ base: string, head: string }} [input.manifest] The root
+ *   `Cargo.toml`, when it changed.
+ * @param {{ base: string, head: string }} [input.lock] `Cargo.lock`, when it
+ *   changed.
  * @param {boolean} [input.all] Select every crate with benchmarks.
+ * @param {(message: string) => void} [input.log]
  * @returns {string[]} The sorted names of the crates to benchmark.
  */
-export function selectBenchmarks({ files, changedPackages, benchPackages, all = false }) {
-  const runAll =
-    all || files.some((file) => ALL_FILES.includes(file) || ALL_PREFIXES.some((prefix) => file.startsWith(prefix)))
-  const changed = new Set(changedPackages)
-  const crates = benchPackages.filter((name) => runAll || changed.has(name)).sort()
-  for (const name of crates) {
+export function selectBenchmarks({ files, packages, manifest, lock, all = false, log = () => {} }) {
+  const benchPackages = packages
+    .filter(hasBenches)
+    .map((pkg) => pkg.name)
+    .sort()
+  for (const name of benchPackages) {
     if (!NAME_RE.test(name)) {
       throw new Error(`Unexpected package name: ${JSON.stringify(name)}`)
     }
   }
-  return crates
-}
+  if (all) return benchPackages
 
-function cargoMono(args) {
-  const stdout = execFileSync('cargo', ['mono', ...args, '--output', 'json', '--color', 'never'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    // cargo-mono writes its logs to standard output. Turn them off so that
-    // the output is only the JSON result.
-    env: { ...process.env, RUST_LOG: 'off' },
-    stdio: ['ignore', 'pipe', 'inherit'],
+  const relevant = files.filter((file) => !IGNORED.some((pattern) => pattern.test(file)))
+  const global = relevant.find((file) => ALL_FILES.includes(file) || ALL_PREFIXES.some((p) => file.startsWith(p)))
+  if (global) {
+    log(`Every benchmark is affected by ${global}`)
+    return benchPackages
+  }
+  const result = changedPackages({ files: relevant, packages, manifest, lock })
+  if (result.all) {
+    log(`Every benchmark is affected: ${result.all}`)
+    return benchPackages
+  }
+  const affected = affectedPackages(packages, result.changed, result.devChanged)
+  return benchPackages.filter((name) => {
+    log(affected.has(name) ? `${name}: affected by ${affected.get(name)}` : `${name}: not affected`)
+    return affected.has(name)
   })
-  return JSON.parse(stdout)
 }
 
 function parseArgs(argv) {
@@ -98,24 +107,17 @@ function parseArgs(argv) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2))
-  const benchPackages = cargoMono(['list'])
-    .packages.filter((pkg) => existsSync(resolve(pkg.manifest_path, '..', 'benches')))
-    .map((pkg) => pkg.name)
-  let files = []
-  let changedPackages = []
+  const packages = workspacePackages()
+  let changes = { files: [] }
   if (!options.all) {
-    // `--exclude-path` replaces the default glob of cargo-mono,
-    // `**/AGENTS.md`. `**/*.md` includes it.
-    const excludes = EXCLUDE_PATHS.flatMap((glob) => ['--exclude-path', glob])
-    const changed = cargoMono(['changed', '--base', options.base, ...excludes])
-    files = changed.files
-    changedPackages = changed.packages
-    console.log(`Changed files:\n${files.map((file) => `  ${file}`).join('\n') || '  (none)'}`)
+    changes = readChanges(options.base)
+    console.log(`Changed files:\n${changes.files.map((file) => `  ${file}`).join('\n') || '  (none)'}`)
   }
 
-  const crates = selectBenchmarks({ files, changedPackages, benchPackages, all: options.all })
+  const crates = selectBenchmarks({ ...changes, packages, all: options.all, log: console.log })
   const line = `crates=${JSON.stringify(crates)}`
-  console.log(`Crates with benchmarks: ${benchPackages.join(' ')}`)
+  const benchPackages = packages.filter(hasBenches).map((pkg) => pkg.name)
+  console.log(`Crates with benchmarks: ${benchPackages.sort().join(' ')}`)
   console.log(`Outputs:\n  ${line}`)
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, `${line}\n`)

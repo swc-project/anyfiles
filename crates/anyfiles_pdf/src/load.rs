@@ -286,13 +286,23 @@ fn is_white_space(byte: u8) -> bool {
     matches!(byte, b'\0' | b'\t' | b'\n' | b'\x0C' | b'\r' | b' ')
 }
 
-/// Reads `n g obj` after optional white space at the start of `data`.
+/// Reads `n g obj`, treating whitespace and line comments as token separators.
 fn object_header(data: &[u8]) -> Option<ObjectId> {
     let mut rest = data;
     let skip_space = |rest: &mut &[u8], required: bool| {
-        let count = rest.iter().take_while(|&&b| is_white_space(b)).count();
-        *rest = rest.get(count..).unwrap_or_default();
-        !required || count > 0
+        let original_len = rest.len();
+        loop {
+            let count = rest.iter().take_while(|&&b| is_white_space(b)).count();
+            *rest = &rest[count..];
+            if rest.first() != Some(&b'%') {
+                return !required || rest.len() < original_len;
+            }
+            let comment = rest
+                .iter()
+                .take_while(|&&b| b != b'\r' && b != b'\n')
+                .count();
+            *rest = &rest[comment..];
+        }
     };
     let number = |rest: &mut &[u8]| {
         let count = rest.iter().take_while(|b| b.is_ascii_digit()).count();
@@ -911,6 +921,35 @@ mod tests {
         assert!(!loaded.encrypted);
         assert!(!loaded.repaired);
         assert_eq!(loaded.pages.len(), 1);
+    }
+
+    #[test]
+    fn accepts_comments_between_object_header_tokens() {
+        use std::fmt::Write as _;
+
+        let mut pdf = String::from("%PDF-1.7\n");
+        let mut offsets = Vec::new();
+        for object in [
+            "1 % object number\r\n0 obj\n<< /Type /Catalog /Pages 2 0 R >>",
+            "2 0 % generation\nobj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>",
+        ] {
+            offsets.push(pdf.len());
+            writeln!(pdf, "{object}\nendobj").unwrap();
+        }
+        let xref = pdf.len();
+        pdf.push_str("xref\n0 4\n0000000000 65535 f \n");
+        for offset in offsets {
+            writeln!(pdf, "{offset:010} 00000 n ").unwrap();
+        }
+        writeln!(
+            pdf,
+            "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+        )
+        .unwrap();
+        let info = crate::read_pdf_info(pdf.as_bytes(), None).unwrap();
+        assert_eq!(info.pages.len(), 1);
+        assert!(!info.repaired);
     }
 
     #[test]

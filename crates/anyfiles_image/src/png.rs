@@ -662,22 +662,57 @@ impl<'a> Packed<'a> {
 /// Packs indexed pixels with `bits` bits for each pixel. Each row starts on
 /// a new byte.
 fn pack_indices(indices: &[u8], width: usize, bits: u8) -> Vec<u8> {
-    if bits == 8 {
-        return indices.to_vec();
-    }
-    let per_byte = usize::from(8 / bits);
-    let row_bytes = width.div_ceil(per_byte);
-    let mut out = Vec::with_capacity(row_bytes * (indices.len() / width));
-    for row in indices.chunks_exact(width) {
-        for chunk in row.chunks(per_byte) {
-            let mut byte = 0u8;
-            for (i, &index) in chunk.iter().enumerate() {
-                byte |= index << (8 - bits as usize * (i + 1));
-            }
-            out.push(byte);
-        }
+    let pack: fn(&[u8], &mut [u8]) = match bits {
+        1 => |row, out| {
+            pack_index_row(row, out, |group| {
+                // Pack adjacent indices into pairs, then into groups of four.
+                let word = u64::from_le_bytes(group);
+                let pairs = ((word << 1) | (word >> 8)) & 0x0003_0003_0003_0003;
+                let quads = ((pairs << 2) | (pairs >> 16)) & 0x0000_000f_0000_000f;
+                ((quads << 4) | (quads >> 32)) as u8
+            });
+        },
+        2 => |row, out| {
+            pack_index_row(row, out, |group| {
+                let word = u32::from_le_bytes(group);
+                let pairs = ((word << 2) | (word >> 8)) & 0x000f_000f;
+                ((pairs << 4) | (pairs >> 16)) as u8
+            });
+        },
+        4 => |row, out| {
+            pack_index_row(row, out, |group| {
+                let word = u16::from_le_bytes(group);
+                ((word << 4) | (word >> 8)) as u8
+            });
+        },
+        8 => return indices.to_vec(),
+        _ => unreachable!(),
+    };
+    let row_bytes = width.div_ceil(usize::from(8 / bits));
+    let mut out = vec![0; row_bytes * (indices.len() / width)];
+    for (row, packed) in indices
+        .chunks_exact(width)
+        .zip(out.chunks_exact_mut(row_bytes))
+    {
+        pack(row, packed);
     }
     out
+}
+
+/// Packs complete groups with a fixed width so the compiler can vectorize
+/// the loop. The last group of each row has zero padding when needed.
+#[inline(always)]
+fn pack_index_row<const N: usize>(row: &[u8], out: &mut [u8], pack: impl Fn([u8; N]) -> u8) {
+    let (groups, tail) = row.as_chunks::<N>();
+    let (whole, remainder) = out.split_at_mut(groups.len());
+    for (target, &group) in whole.iter_mut().zip(groups) {
+        *target = pack(group);
+    }
+    if let Some(last) = remainder.first_mut() {
+        let mut group = [0; N];
+        group[..tail.len()].copy_from_slice(tail);
+        *last = pack(group);
+    }
 }
 
 /// Returns `(opaque, grayscale)` for `rgba` in one block-wise pass.
@@ -1442,7 +1477,7 @@ mod tests {
             (256, 8, &[255], 256),
         ];
         for (colors, bit_depth, transparent, trns_len) in cases {
-            for (width, height) in [(1, 1), (7, 3), (33, 9)] {
+            for (width, height) in [(1, 1), (7, 3), (33, 9), (128, 3), (129, 3)] {
                 let image = indexed_image(colors, width, height, transparent);
                 for color_type in [None, Some(PngEncodeColorType::Indexed)] {
                     let data = encode_indexed_png(&image, color_type);

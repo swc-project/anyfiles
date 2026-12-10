@@ -5,10 +5,12 @@
 //
 // The script compares HEAD with the base ref (default `HEAD^1`, the base
 // branch side of the merge commit that GitHub checks out for a pull request).
-// `cargo mono changed` gives the changed Cargo packages and the packages that
-// depend on them. Each Node.js and Python binding is also a Cargo package, so
-// the same list selects the bindings to test. The script adds the files that
-// affect more than one package, for example the lock files.
+// It selects the Cargo packages that the change affects: the changed packages
+// and the packages that use them. See cargo-changes.mjs for the rules,
+// including the rules for the root `Cargo.toml` and `Cargo.lock`. Each
+// Node.js and Python binding is also a Cargo package, so the same list
+// selects the bindings to test. The script adds the files that affect more
+// than one package, for example the pnpm lock file.
 //
 // `--all` selects every job and every package. The CI workflow uses it for
 // events other than `pull_request`, for example a push to `main`.
@@ -20,23 +22,25 @@
 //   rust-packages, node-packages, python-packages: space-separated Cargo
 //   package names or package directories to test.
 
-import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const ROOT = resolve(import.meta.dirname, '..', '..')
+import { affectedPackages, changedPackages, readChanges, workspacePackages } from './cargo-changes.mjs'
 
 // Changes to these files can change the result of every job.
-const CI_FILES = ['.github/workflows/CI.yml', '.github/scripts/ci-changes.mjs']
+const CI_FILES = ['.github/workflows/CI.yml', '.github/scripts/ci-changes.mjs', '.github/scripts/cargo-changes.mjs']
 const CI_PREFIXES = ['.github/actions/']
 
 // Changes to these files can change the result of every Cargo package.
-// `cargo mono` already selects every package for `Cargo.toml` and
-// `Cargo.lock`. `.gitattributes` selects the files that Git LFS stores, for
-// example the test fixtures.
-const CARGO_FILES = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.gitattributes']
+// `.gitattributes` selects the files that Git LFS stores, for example the
+// test fixtures. cargo-changes.mjs reads the root `Cargo.toml` and
+// `Cargo.lock`: a change to them selects only the packages that use the
+// changed dependencies.
+const CARGO_FILES = ['rust-toolchain.toml', '.gitattributes']
 const CARGO_PREFIXES = ['.cargo/']
+
+// Changed files that do not change a Cargo package.
+const IGNORED = [/(^|\/)AGENTS\.md$/]
 
 // Changes to these files can change the result of every Turborepo task, and
 // of `pnpm install` in every job.
@@ -55,31 +59,42 @@ function matches(files, names, prefixes = []) {
   return files.some((file) => names.includes(file) || prefixes.some((prefix) => file.startsWith(prefix)))
 }
 
-function packageDir(pkg) {
-  return pkg.manifestPath.replace(/\/?Cargo\.toml$/, '')
-}
-
 /**
  * Selects the jobs and packages to test.
  *
  * @param {object} input
  * @param {string[]} input.files Changed file paths, relative to the root.
- * @param {string[]} input.changedPackages Changed Cargo packages and their
- *   dependents, from `cargo mono changed`.
- * @param {{ name: string, manifestPath: string }[]} input.packages Every
- *   Cargo package of the workspace, from `cargo mono list`.
+ * @param {object[]} input.packages Every Cargo package of the workspace,
+ *   from `workspacePackages` in cargo-changes.mjs.
+ * @param {{ base: string, head: string }} [input.manifest] The root
+ *   `Cargo.toml`, when it changed.
+ * @param {{ base: string, head: string }} [input.lock] `Cargo.lock`, when it
+ *   changed.
  * @param {boolean} [input.all] Select every job and package.
+ * @param {(message: string) => void} [input.log]
  */
-export function selectJobs({ files, changedPackages, packages, all = false }) {
+export function selectJobs({ files, packages, manifest, lock, all = false, log = () => {} }) {
   const ci = all || matches(files, CI_FILES, CI_PREFIXES)
-  const cargoAll = ci || matches(files, CARGO_FILES, CARGO_PREFIXES)
+  let cargoAll = ci || matches(files, CARGO_FILES, CARGO_PREFIXES)
+  let affected = new Map()
+  if (!cargoAll) {
+    const relevant = files.filter((file) => !IGNORED.some((pattern) => pattern.test(file)))
+    const result = changedPackages({ files: relevant, packages, manifest, lock })
+    if (result.all) {
+      log(`Every Cargo package is affected: ${result.all}`)
+      cargoAll = true
+    } else {
+      affected = affectedPackages(packages, result.changed, result.devChanged)
+      for (const [name, cause] of affected) log(`${name}: affected by ${cause}`)
+    }
+  }
   const js = ci || matches(files, JS_FILES)
   const python = ci || matches(files, PYTHON_FILES)
   const utils = files.some((file) => file.startsWith('packages/'))
   const docs = ci || js || files.some((file) => file.startsWith('apps/docs/'))
 
   const rustAll = cargoAll || files.includes('rustfmt.toml')
-  const rust = new Set(cargoAll ? packages.map((pkg) => pkg.name) : changedPackages)
+  const rust = new Set(cargoAll ? packages.map((pkg) => pkg.name) : affected.keys())
   if (files.some((file) => FIXTURE_RE.test(file)) && packages.some((pkg) => pkg.name === 'anyfiles')) {
     rust.add('anyfiles')
   }
@@ -87,7 +102,7 @@ export function selectJobs({ files, changedPackages, packages, all = false }) {
   const selected = packages.filter((pkg) => rust.has(pkg.name))
   const bindingDirs = (kind, allPackages) =>
     (allPackages ? packages : selected)
-      .map(packageDir)
+      .map((pkg) => pkg.dir)
       .filter((dir) => dir.startsWith(`bindings/${kind}/`))
       .sort()
 
@@ -113,18 +128,6 @@ export function selectJobs({ files, changedPackages, packages, all = false }) {
   }
 }
 
-function cargoMono(args) {
-  const stdout = execFileSync('cargo', ['mono', ...args, '--output', 'json', '--color', 'never'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    // cargo-mono writes its logs to standard output. Turn them off so that
-    // the output is only the JSON result.
-    env: { ...process.env, RUST_LOG: 'off' },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  return JSON.parse(stdout)
-}
-
 function parseArgs(argv) {
   const options = { base: 'HEAD^1', all: false }
   for (let i = 0; i < argv.length; i++) {
@@ -141,20 +144,14 @@ function parseArgs(argv) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2))
-  const packages = cargoMono(['list']).packages.map((pkg) => ({
-    name: pkg.name,
-    manifestPath: pkg.manifest_path.replaceAll('\\', '/'),
-  }))
-  let files = []
-  let changedPackages = []
+  const packages = workspacePackages()
+  let changes = { files: [] }
   if (!options.all) {
-    const changed = cargoMono(['changed', '--base', options.base])
-    files = changed.files
-    changedPackages = changed.packages
-    console.log(`Changed files:\n${files.map((file) => `  ${file}`).join('\n') || '  (none)'}`)
+    changes = readChanges(options.base)
+    console.log(`Changed files:\n${changes.files.map((file) => `  ${file}`).join('\n') || '  (none)'}`)
   }
 
-  const outputs = selectJobs({ files, changedPackages, packages, all: options.all })
+  const outputs = selectJobs({ ...changes, packages, all: options.all, log: console.log })
   const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}`)
   console.log(`Outputs:\n${lines.map((line) => `  ${line}`).join('\n')}`)
   if (process.env.GITHUB_OUTPUT) {
