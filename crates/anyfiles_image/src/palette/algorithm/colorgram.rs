@@ -8,44 +8,83 @@
 //! its pixels. colorgram.js 0.2.0 computes the hue in floating point, but its
 //! top two bits are the same for every r, g, and b.
 
+use fearless_simd::{Level, Simd};
+
 use super::BuildInput;
 use super::exact::sort_by_population;
 use crate::error::ImageError;
 use crate::palette::color::{Color, PaletteColor};
+use crate::simd::dispatch;
 
 /// The number of buckets.
 const BUCKETS: usize = 64;
+const LUMA_BOUNDARY: u8 = 1 << 6;
 
-/// Returns the bucket of a pixel: `0bYYhhll`, the top two bits of the luma,
-/// the hue, and the lightness. The bucket key of colorgram.py is this value
-/// multiplied by 64.
-fn bucket(r: u8, g: u8, b: u8) -> usize {
-    let (h, l) = hue_lightness(i32::from(r), i32::from(g), i32::from(b));
-    // `int(r * 0.2126 + g * 0.7152 + b * 0.0722)`, from 0 to 255.
-    let luma = (f64::from(r) * 0.2126 + f64::from(g) * 0.7152 + f64::from(b) * 0.0722) as i32;
-    let top = |value: i32| ((value >> 6) & 3) as usize;
-    top(luma) << 4 | top(h) << 2 | top(l)
-}
-
-/// Returns the hue and the lightness of `hsl` in colorgram.py: integers
-/// from 0 to 255, with floor division.
-fn hue_lightness(r: i32, g: i32, b: i32) -> (i32, i32) {
+/// Returns `0bBYYhhll`, where `YY`, `hh`, and `ll` hold the luma, hue, and
+/// lightness buckets. `B` marks an exact luma threshold.
+#[inline(always)]
+fn bucket(pixel: Color) -> u8 {
+    let (r, g, b) = (i32::from(pixel.r), i32::from(pixel.g), i32::from(pixel.b));
     let most = r.max(g).max(b);
     let least = r.min(g).min(b);
-    let l = (most + least) >> 1;
-    if most == least {
-        return (0, l);
-    }
-    let diff = most - least;
-    // The order of the cases is the order of colorgram.py.
-    let h = if most == r {
-        ((g - b) * 255).div_euclid(diff) + if g < b { 1530 } else { 0 }
+    let chroma = most - least;
+    // Compare the numerator before both divisions. The hue bucket increases
+    // at 64, 128, and 192. Gray has chroma zero and always uses hue bucket zero.
+    let hue_numerator = if most == r {
+        (g - b) * 255 + if g < b { 1530 * chroma } else { 0 }
     } else if most == g {
-        ((b - r) * 255).div_euclid(diff) + 510
+        (b - r) * 255 + 510 * chroma
     } else {
-        ((r - g) * 255).div_euclid(diff) + 1020
+        (r - g) * 255 + 1020 * chroma
     };
-    (h.div_euclid(6), l)
+    let hue = if chroma == 0 {
+        0
+    } else {
+        u8::from(hue_numerator >= 384 * chroma)
+            + u8::from(hue_numerator >= 768 * chroma)
+            + u8::from(hue_numerator >= 1152 * chroma)
+    };
+    // Scale the luma formula by 10,000 so all lanes use integer arithmetic.
+    // Away from a threshold the smallest possible difference is 1 / 10,000.
+    // Only exact thresholds can round down to another bucket in colorgram.py.
+    let luma = r * 2126 + g * 7152 + b * 722;
+    let boundary = (luma == 640_000) | (luma == 1_280_000) | (luma == 1_920_000);
+    let luma =
+        u8::from(luma >= 640_000) + u8::from(luma >= 1_280_000) + u8::from(luma >= 1_920_000);
+    let lightness = ((most + least) >> 7) as u8;
+    (u8::from(boundary) * LUMA_BOUNDARY) | (luma << 4) | (hue << 2) | lightness
+}
+
+// Keep the scalar histogram outside the fixed-size loop compiled for each
+// SIMD level. The extra pixel lets the compiler vectorize RGB loads without
+// reading beyond the last color when it skips the alpha channel.
+const BLOCK: usize = 257;
+
+#[inline(always)]
+fn classify_block<S: Simd>(_simd: S, pixels: &[Color; BLOCK], bins: &mut [u8; BLOCK]) {
+    for (bin, &pixel) in bins.iter_mut().zip(pixels) {
+        *bin = bucket(pixel);
+    }
+}
+
+fn adjust_luma(bin: u8, pixel: Color) -> u8 {
+    if bin & LUMA_BOUNDARY == 0 {
+        return bin;
+    }
+    let bin = bin ^ LUMA_BOUNDARY;
+    let luma =
+        f64::from(pixel.r) * 0.2126 + f64::from(pixel.g) * 0.7152 + f64::from(pixel.b) * 0.0722;
+    let threshold = f64::from((bin >> 4) * 64);
+    bin - 16 * u8::from(luma < threshold)
+}
+
+fn add_pixel(sums: &mut [[u64; 4]; BUCKETS], bin: u8, pixel: Color) {
+    let bin = adjust_luma(bin, pixel);
+    let sum = &mut sums[usize::from(bin)];
+    sum[0] += u64::from(pixel.r);
+    sum[1] += u64::from(pixel.g);
+    sum[2] += u64::from(pixel.b);
+    sum[3] += 1;
 }
 
 /// Builds the palette: up to `input.colors` buckets, by count, largest
@@ -53,14 +92,18 @@ fn hue_lightness(r: i32, g: i32, b: i32) -> (i32, i32) {
 /// the count of its bucket. The alpha of the samples is ignored.
 pub(crate) fn build(input: &BuildInput<'_>) -> Result<Vec<PaletteColor>, ImageError> {
     let mut sums = [[0_u64; 4]; BUCKETS];
+    let level = Level::new();
+    let mut bins = [0; BLOCK];
     for image in input.images {
-        for pixel in &image.pixels {
-            if let Some(sum) = sums.get_mut(bucket(pixel.r, pixel.g, pixel.b)) {
-                sum[0] += u64::from(pixel.r);
-                sum[1] += u64::from(pixel.g);
-                sum[2] += u64::from(pixel.b);
-                sum[3] += 1;
+        let (blocks, tail) = image.pixels.as_chunks::<BLOCK>();
+        for pixels in blocks {
+            dispatch!(level, simd => classify_block(simd, pixels, &mut bins));
+            for (&bin, &pixel) in bins.iter().zip(pixels) {
+                add_pixel(&mut sums, bin, pixel);
             }
+        }
+        for &pixel in tail {
+            add_pixel(&mut sums, bucket(pixel), pixel);
         }
     }
     let mut colors: Vec<PaletteColor> = sums
@@ -164,6 +207,47 @@ mod tests {
         for &(names, colors, expected) in CASES {
             let images: Vec<Sample> = names.split('+').map(image).collect();
             assert_eq!(format(&run(&images, colors)), expected, "{names} {colors}");
+        }
+    }
+
+    fn hue_lightness(r: i32, g: i32, b: i32) -> (i32, i32) {
+        let most = r.max(g).max(b);
+        let least = r.min(g).min(b);
+        let l = (most + least) >> 1;
+        if most == least {
+            return (0, l);
+        }
+        let diff = most - least;
+        let h = if most == r {
+            ((g - b) * 255).div_euclid(diff) + if g < b { 1530 } else { 0 }
+        } else if most == g {
+            ((b - r) * 255).div_euclid(diff) + 510
+        } else {
+            ((r - g) * 255).div_euclid(diff) + 1020
+        };
+        (h.div_euclid(6), l)
+    }
+
+    #[test]
+    fn buckets_match_at_hue_and_luma_boundaries() {
+        fn reference(pixel: Color) -> u8 {
+            let (r, g, b) = (i32::from(pixel.r), i32::from(pixel.g), i32::from(pixel.b));
+            let (h, l) = hue_lightness(r, g, b);
+            let luma =
+                (f64::from(r) * 0.2126 + f64::from(g) * 0.7152 + f64::from(b) * 0.0722) as i32;
+            (((luma >> 6) << 4) | ((h >> 6) << 2) | (l >> 6)) as u8
+        }
+
+        let level = Level::new();
+        let mut bins = [0; BLOCK];
+        for r in 0..=255 {
+            for g in 0..=255 {
+                let pixels = std::array::from_fn(|i| Color::rgb(r, g, i as u8));
+                dispatch!(level, simd => classify_block(simd, &pixels, &mut bins));
+                for (&bin, &pixel) in bins.iter().zip(&pixels) {
+                    assert_eq!(adjust_luma(bin, pixel), reference(pixel), "{pixel:?}");
+                }
+            }
         }
     }
 
