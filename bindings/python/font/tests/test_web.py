@@ -6,6 +6,16 @@ import anyfiles_font as font
 FIXTURE = Path(__file__).resolve().parents[4] / "crates/anyfiles_font/tests/fixtures/web.ttf"
 
 
+def test_read_font_info_for_bitmap_only_face():
+    info = font.read_font_info(FIXTURE.with_name("bitmap-only.ttf"))
+    assert info.outline is None
+    assert info.num_glyphs == 3
+    assert info.units_per_em == 1000
+    assert info.created == 3800000000
+    assert "sbix" in info.tables
+    assert font.read_font_info(FIXTURE).outline == "glyf"
+
+
 def test_subset_from_snapshot():
     source = bytearray(FIXTURE.read_bytes())
     file = font.open_font(memoryview(source))
