@@ -12,6 +12,7 @@ const ranges = {
   name: 'an array of Unicode range pairs',
   test: v => Array.isArray(v) && v.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(integer.test)),
 }
+const unpairedSurrogate = /\p{Surrogate}/u
 const schemas = {
   open: {},
   faces: { language: STRING },
@@ -50,7 +51,7 @@ function prepare(source, operation, options) {
   }
   const copy = normalizeOptions(options, schemas[operation], 'options') ?? {}
   if (operation === 'convert' && copy.format === undefined) throw invalidType('"options.format" property', 'a string', undefined)
-  if (copy.text !== undefined && !copy.text.isWellFormed()) throw invalidValue('text contains an unpaired surrogate')
+  if (copy.text !== undefined && unpairedSurrogate.test(copy.text)) throw invalidValue('text contains an unpaired surrogate')
   if (typeof copy.face === 'number' && (!Number.isSafeInteger(copy.face) || copy.face < 0)) throw invalidValue('invalid face index')
   if (copy.axes) {
     const axes = Object.create(null)
@@ -78,17 +79,21 @@ function prepare(source, operation, options) {
   return [source, JSON.stringify({ operation, options: copy })]
 }
 
-function decode(result) {
+function decode(result, operation) {
   if (typeof result !== 'string') return result
-  return JSON.parse(result, function (key, value, context) {
-    if ((key === 'created' || key === 'modified') && typeof value === 'number') return BigInt(context.source)
+  if (operation !== 'info') return JSON.parse(result)
+  // Keep the decimal digits until BigInt reads them. Quotes inside JSON
+  // string values are escaped, so they cannot match this key pattern.
+  const quoted = result.replace(/"(created|modified)":(-?\d+)/g, '"$1":"$2"')
+  return JSON.parse(quoted, (key, value) => {
+    if ((key === 'created' || key === 'modified') && typeof value === 'string') return BigInt(value)
     return value
   })
 }
 
 function operation(name, sync) {
-  if (sync) return (source, options) => decode(binding.processFontSync(...prepare(source, name, options)))
-  return async (source, options) => decode(await binding.processFont(...prepare(source, name, options)))
+  if (sync) return (source, options) => decode(binding.processFontSync(...prepare(source, name, options)), name)
+  return async (source, options) => decode(await binding.processFont(...prepare(source, name, options)), name)
 }
 
 module.exports = { operation }

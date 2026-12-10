@@ -171,7 +171,7 @@ export interface FontInfo {
   readonly palettes: readonly FontPalette[]
   readonly face: FontFace
   readonly format: FontFormat
-  readonly outline: Outline
+  readonly outline: Outline | null
   readonly fullName: string | null
   readonly version: string | null
   readonly copyright: string | null
