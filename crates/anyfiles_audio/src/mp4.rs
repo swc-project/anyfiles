@@ -971,12 +971,15 @@ fn sample_bytes(cx: &mut Context<'_, '_>, stbl: &[BoxHeader]) -> Result<u64> {
     while offset < end {
         let len = (end - offset).min(PART);
         let data = cx.input.read(offset, len)?;
-        total += data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&b| u64::from(u32::from_be_bytes(b)))
-            .sum::<u64>();
+        // Each part has at most 16,384 sizes, so the sum of either
+        // 16-bit half fits in u32. The compiler can vectorize both sums.
+        let mut high = 0u32;
+        let mut low = 0u32;
+        for &[a, b, c, d] in data.as_chunks::<4>().0 {
+            high += u32::from(u16::from_be_bytes([a, b]));
+            low += u32::from(u16::from_be_bytes([c, d]));
+        }
+        total += (u64::from(high) << 16) + u64::from(low);
         if (data.len() as u64) < len {
             break;
         }
@@ -1522,6 +1525,38 @@ mod tests {
         let data = file_with(alac(), &[], &video, &[], true);
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.bitrate, Some(1_411_200));
+    }
+
+    #[test]
+    fn sums_full_width_sample_sizes_across_parts() {
+        let sizes = [0x8123_4567, 0xfedc_ba98, u32::MAX, 7];
+        let repeats = 4097;
+        let count = sizes.len() as u32 * repeats;
+        let mut data = vec![0; 8];
+        data.extend((count + 1).to_be_bytes());
+        for _ in 0..repeats {
+            for size in sizes {
+                data.extend(size.to_be_bytes());
+            }
+        }
+        // The final sample size is incomplete.
+        data.extend([0xff; 3]);
+        let stsz = BoxHeader {
+            kind: *b"stsz",
+            body: 0,
+            end: data.len() as u64,
+        };
+        let mut source = data.as_slice();
+        let mut input = crate::input::Input::new(&mut source);
+        let mut cx = Context {
+            input: &mut input,
+            options: &ReadInfoOptions::default(),
+            format: AudioFormat::M4a,
+            guess: false,
+            blocks: Vec::new(),
+        };
+        let expected = sizes.into_iter().map(u64::from).sum::<u64>() * u64::from(repeats);
+        assert_eq!(sample_bytes(&mut cx, &[stsz]).unwrap(), expected);
     }
 
     #[test]
