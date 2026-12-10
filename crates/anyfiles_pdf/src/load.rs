@@ -525,8 +525,37 @@ fn unlock(
     }
 
     for candidate in password_candidates(password, revision) {
-        match document.authenticate_raw_password(&candidate) {
-            Ok(()) => return EncryptionState::decode(&document, &candidate).map_err(map_error),
+        // Each password check of revisions 5 and 6 is a slow hash
+        // (Algorithm 2.B). `EncryptionState::decode` checks the owner and
+        // then the user password itself, so try it first.
+        let mut decoded = None;
+        let checked = if revision >= 5 {
+            match EncryptionState::decode(&document, &candidate) {
+                Ok(state) => return Ok(state),
+                // The owner password check ran and failed: only the user
+                // password check decides the result of
+                // `authenticate_raw_password`.
+                Err(error @ lopdf::Error::Decryption(DecryptionError::IncorrectPassword)) => {
+                    decoded = Some(error);
+                    document.authenticate_raw_user_password(&candidate)
+                }
+                Err(error) => {
+                    decoded = Some(error);
+                    document.authenticate_raw_password(&candidate)
+                }
+            }
+        } else {
+            document.authenticate_raw_password(&candidate)
+        };
+        match checked {
+            Ok(()) => {
+                return match decoded {
+                    // The password is right, but the decryption state is
+                    // not.
+                    Some(error) => Err(map_error(error)),
+                    None => EncryptionState::decode(&document, &candidate).map_err(map_error),
+                };
+            }
             Err(
                 lopdf::Error::InvalidPassword
                 | lopdf::Error::Decryption(DecryptionError::IncorrectPassword),
