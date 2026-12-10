@@ -62,10 +62,11 @@ jobs:
       has_python: ${{ steps.plan.outputs.has_python }}
       tags: ${{ steps.plan.outputs.tags }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26.14.0
       - name: Plan the components to publish
@@ -135,8 +136,9 @@ jobs:
             target: wasm32-wasip1-threads
     runs-on: ${{ matrix.host }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           ref: ${{ needs.plan.outputs.checkout_ref }}
       # The release builds compile the standard library with the settings in
       # release-build.env. See the comments in that file.
@@ -146,14 +148,14 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: node-${{ matrix.target }}
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         if: matrix.flags == '-x'
         with:
           version: 0.15.2
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
         if: matrix.flags == '-x'
         with:
           tool: cargo-zigbuild
@@ -178,8 +180,8 @@ jobs:
             exit 1
           }
           echo "TARGET_CC=/usr/bin/clang" >> "$GITHUB_ENV"
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26.14.0
           cache: pnpm
@@ -213,7 +215,7 @@ jobs:
             done
           done
           exit $status
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: node-${{ matrix.target }}
           # The WebAssembly build also makes the loaders and the workers that
@@ -228,8 +230,8 @@ jobs:
             bindings/node/*/wasi-worker*.mjs
           if-no-files-found: error
 
-  node-publish:
-    name: Node.js publish
+  node-pack:
+    name: Pack Node.js packages
     needs: [plan, node-build]
     if: >-
       always() &&
@@ -237,59 +239,44 @@ jobs:
       needs.plan.outputs.has_node == 'true' &&
       (needs.plan.outputs.has_node_bindings != 'true' || needs.node-build.result == 'success')
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      # Trusted publishing to npm. npm also creates provenance statements.
-      id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           ref: ${{ needs.plan.outputs.checkout_ref }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26.14.0
           cache: pnpm
-          registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: needs.plan.outputs.has_node_bindings == 'true'
         with:
           pattern: node-*
           path: artifacts
           merge-multiple: true
-      # The packages in packages/ are plain JavaScript. Publish them before
-      # the bindings, because the bindings can depend on them.
-      - name: Publish the JavaScript packages
+      - name: Pack the JavaScript packages
         if: needs.plan.outputs.has_js_packages == 'true'
         env:
-          DRY_RUN: ${{ needs.plan.outputs.publish != 'true' }}
+          TARBALLS: ${{ runner.temp }}/npm-tarballs
           JS_PACKAGES: ${{ needs.plan.outputs.js_packages }}
         run: |
+          mkdir -p "$TARBALLS/js"
           for pkg in $JS_PACKAGES; do
             (
               cd "packages/$pkg"
-              name=$(node -p "require('./package.json').name")
-              version=$(node -p "require('./package.json').version")
-              echo "::group::$name@$version"
-              pnpm pack --out ../../package.tgz
-              tar -tzf ../../package.tgz
-              if [ "$DRY_RUN" = true ]; then
-                echo "Dry run: $name@$version is not published"
-              elif npm view "$name@$version" version > /dev/null 2>&1; then
-                echo "$name@$version is already published"
-              else
-                npm publish ../../package.tgz
-              fi
-              echo "::endgroup::"
+              pnpm pack --out "$TARBALLS/js/$pkg.tgz"
+              tar -tzf "$TARBALLS/js/$pkg.tgz"
             )
           done
-      - name: Publish the bindings
+      - name: Pack the bindings
         if: needs.plan.outputs.has_node_bindings == 'true'
         env:
-          DRY_RUN: ${{ needs.plan.outputs.publish != 'true' }}
           NODE_BINDINGS: ${{ needs.plan.outputs.node_bindings }}
+          TARBALLS: ${{ runner.temp }}/npm-tarballs
         run: |
+          mkdir -p "$TARBALLS/platform" "$TARBALLS/binding"
           for family in $NODE_BINDINGS; do
             (
               cd "bindings/node/$family"
@@ -315,29 +302,60 @@ jobs:
                   ' "$platform"
                 fi
               done
-              if [ "$DRY_RUN" = true ]; then
-                pnpm napi prepublish --tag-style npm --no-gh-release --skip-optional-publish
-                for platform in npm/*/; do
-                  tarball=$(cd "$platform" && npm pack --pack-destination "$RUNNER_TEMP")
-                  tar -xOzf "$RUNNER_TEMP/$tarball" package/LICENSE | cmp "$GITHUB_WORKSPACE/LICENSE" -
-                done
-                pnpm pack --out ../../../package.tgz
-                tar -tzf ../../../package.tgz
-              else
-                # Publish the platform packages before the main package.
-                # Versions that are already published are skipped.
-                pnpm napi prepublish --tag-style npm --no-gh-release
-                if npm view "$name@$version" version > /dev/null 2>&1; then
-                  echo "$name@$version is already published"
-                else
-                  # pnpm pack replaces the catalog: versions. npm publish uses
-                  # the OIDC token of the workflow.
-                  pnpm pack --out ../../../package.tgz
-                  npm publish ../../../package.tgz
-                fi
-              fi
+              pnpm napi prepublish --tag-style npm --no-gh-release --skip-optional-publish
+              for platform in npm/*/; do
+                tarball=$(cd "$platform" && npm pack --pack-destination "$TARBALLS/platform")
+                tar -xOzf "$TARBALLS/platform/$tarball" package/LICENSE | cmp "$GITHUB_WORKSPACE/LICENSE" -
+              done
+              pnpm pack --out "$TARBALLS/binding/$family.tgz"
+              tar -tzf "$TARBALLS/binding/$family.tgz"
               echo "::endgroup::"
             )
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.plan.outputs.publish == 'true'
+        with:
+          name: npm-tarballs
+          path: ${{ runner.temp }}/npm-tarballs/**/*.tgz
+          if-no-files-found: error
+
+  node-publish:
+    name: Node.js publish
+    needs: [plan, node-pack]
+    if: >-
+      !cancelled() && needs.node-pack.result == 'success' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tarballs
+          path: ${{ runner.temp }}/npm-tarballs
+      - name: Publish missing versions in dependency order
+        env:
+          TARBALLS: ${{ runner.temp }}/npm-tarballs
+        run: |
+          shopt -s nullglob
+          packages=("$TARBALLS"/js/*.tgz "$TARBALLS"/platform/*.tgz "$TARBALLS"/binding/*.tgz)
+          if (( ${#packages[@]} == 0 )); then
+            echo "::error::The npm artifact contains no package tarballs."
+            exit 1
+          fi
+          for package in "${packages[@]}"; do
+            spec=$(tar -xOzf "$package" package/package.json | jq -er '.name + "@" + .version')
+            if npm view "$spec" version > /dev/null 2>&1; then
+              echo "$spec is already published"
+            else
+              npm publish "$package" --access public --ignore-scripts
+            fi
           done
 
   python-build:
@@ -372,8 +390,9 @@ jobs:
             flags: --zig --compatibility musllinux_1_2
     runs-on: ${{ matrix.host }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           ref: ${{ needs.plan.outputs.checkout_ref }}
       # The release builds compile the standard library with the settings in
       # release-build.env. See the comments in that file.
@@ -383,13 +402,13 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: python-${{ matrix.target }}
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.15.2'
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build the wheels
         env:
           PYTHON_BINDINGS: ${{ needs.plan.outputs.python_bindings }}
@@ -420,7 +439,7 @@ jobs:
           done
       - name: Check the wheel licenses
         run: python .github/scripts/check-python-licenses.py dist/*.whl
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: python-${{ matrix.target }}
           path: dist/*.whl
@@ -432,10 +451,11 @@ jobs:
     if: needs.plan.outputs.has_python == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           ref: ${{ needs.plan.outputs.checkout_ref }}
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build the source distributions
         env:
           PYTHON_BINDINGS: ${{ needs.plan.outputs.python_bindings }}
@@ -447,7 +467,7 @@ jobs:
           done
       - name: Check the source distribution licenses
         run: python3 .github/scripts/check-python-licenses.py dist/*.tar.gz
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: python-sdist
           path: dist/*.tar.gz
@@ -456,21 +476,21 @@ jobs:
   python-publish:
     name: Python publish
     needs: [plan, python-build, python-sdist]
-    if: needs.plan.outputs.has_python == 'true'
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      needs.plan.outputs.publish == 'true' && needs.plan.outputs.has_python == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
       # Trusted publishing to PyPI.
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: python-*
           path: dist
           merge-multiple: true
       - run: ls -l dist
-      - uses: pypa/gh-action-pypi-publish@v1.14.3
-        if: needs.plan.outputs.publish == 'true'
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           skip-existing: true
 
@@ -480,6 +500,7 @@ jobs:
     if: >-
       always() &&
       needs.plan.result == 'success' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       needs.plan.outputs.publish == 'true' &&
       (needs.plan.outputs.has_node != 'true' || needs.node-publish.result == 'success') &&
       (needs.plan.outputs.has_python != 'true' || needs.python-publish.result == 'success')
@@ -487,13 +508,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/create-github-app-token@v3
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         id: bot-token
         with:
           client-id: ${{ vars.BOT_APP_CLIENT_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           permission-contents: write
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.plan.outputs.release_sha }}
           persist-credentials: false

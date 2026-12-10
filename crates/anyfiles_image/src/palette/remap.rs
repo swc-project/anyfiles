@@ -5,6 +5,8 @@
 
 //! Maps pixels to the colors of a palette, with or without dithering.
 
+use std::ops::Range;
+
 use fearless_simd::{Level, Simd};
 
 use super::algorithm::exact::KeyMap;
@@ -605,6 +607,9 @@ impl Context<'_> {
 /// scan direction, and the row offset.
 type KernelEntry = (f64, isize, usize);
 
+// Stucki and Jarvis have the most neighbors.
+const MAX_KERNEL_ENTRIES: usize = 12;
+
 /// Returns the kernel of image-q `ErrorDiffusionArray._setKernel`.
 fn kernel_entries(kernel: DitherKernel) -> &'static [KernelEntry] {
     const FLOYD_STEINBERG: &[KernelEntry] = &[
@@ -710,6 +715,16 @@ fn zeroed<T: Clone + Default>(len: usize, what: &str) -> Result<Vec<T>, ImageErr
     Ok(values)
 }
 
+/// A kernel entry prepared for one row and scan direction.
+#[derive(Default)]
+struct DiffusionNeighbor {
+    weight: f64,
+    /// The source columns for which this neighbor is inside the image.
+    columns: Range<usize>,
+    /// The ring index for a valid column `x` is `x.wrapping_add(offset)`.
+    offset: usize,
+}
+
 /// image-q `ErrorDiffusionArray.quantize`.
 fn error_diffusion(
     context: &Context<'_>,
@@ -725,10 +740,14 @@ fn error_diffusion(
         strength,
         ..
     } = *context;
+    if width == 0 {
+        return Ok(());
+    }
     // The error lines form a ring: `base` is the line of the current row,
     // and the line `dy` rows below is `(base + dy) % lines`.
     let lines = kernel.iter().map(|entry| entry.2 + 1).max().unwrap_or(1);
     let mut errors: Vec<[f64; 4]> = zeroed(lines.saturating_mul(width), "the image")?;
+    let mut neighbors: [DiffusionNeighbor; MAX_KERNEL_ENTRIES] = Default::default();
     let mut base = 0;
     let max_distance = searcher.distance.max();
     let mut dir: isize = 1;
@@ -743,6 +762,33 @@ fn error_diffusion(
             line.fill([0.0; 4]);
         }
         base = (base + 1) % lines;
+
+        // Prepare the in-image neighbors once per row. image-q walks the
+        // kernel backwards when the row goes left.
+        let mut count = 0;
+        let mut interior = 0..width;
+        for k in 0..kernel.len() {
+            let (weight, dx, dy) = kernel[if dir == 1 { k } else { kernel.len() - 1 - k }];
+            if dy >= height - y {
+                continue;
+            }
+            let dx = dx * dir;
+            let columns = (-dx).max(0) as usize..width.saturating_sub(dx.max(0) as usize);
+            if columns.is_empty() {
+                continue;
+            }
+            interior.start = interior.start.max(columns.start);
+            interior.end = interior.end.min(columns.end);
+            let line = (base + dy) % lines;
+            neighbors[count] = DiffusionNeighbor {
+                weight,
+                columns,
+                offset: (line * width).wrapping_add_signed(dx),
+            };
+            count += 1;
+        }
+        let row_neighbors = &neighbors[..count];
+
         for step in 0..width {
             let x = if dir == 1 { step } else { width - 1 - step };
             let index = y * width + x;
@@ -781,20 +827,22 @@ fn error_diffusion(
                 original
             };
             let e: [f64; 4] = std::array::from_fn(|c| (source[c] - palette_color[c]) * strength);
-            // image-q walks the kernel backwards when the row goes left.
-            for k in 0..kernel.len() {
-                let &(weight, dx, dy) = &kernel[if dir == 1 { k } else { kernel.len() - 1 - k }];
-                let Some(tx) = x.checked_add_signed(dx * dir) else {
-                    continue;
-                };
-                if tx >= width || y + dy >= height {
-                    continue;
+            let mut diffuse = |neighbor: &DiffusionNeighbor| {
+                let cell = &mut errors[x.wrapping_add(neighbor.offset)];
+                for c in 0..4 {
+                    cell[c] += e[c] * neighbor.weight;
                 }
-                let line = (base + dy) % lines;
-                if let Some(cell) = errors.get_mut(line * width + tx) {
-                    for c in 0..4 {
-                        cell[c] += e[c] * weight;
-                    }
+            };
+            if interior.contains(&x) {
+                for neighbor in row_neighbors {
+                    diffuse(neighbor);
+                }
+            } else {
+                for neighbor in row_neighbors
+                    .iter()
+                    .filter(|neighbor| neighbor.columns.contains(&x))
+                {
+                    diffuse(neighbor);
                 }
             }
         }

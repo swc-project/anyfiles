@@ -884,10 +884,14 @@ fn colorthief_fallback(
     }
     let count = count as f64;
     let average = |sum: f64| js_round(sum / count).clamp(0.0, 255.0) as u8;
-    Ok(Some(vec![PaletteColor::new(
-        Color::rgb(average(r), average(g), average(b)),
-        1,
-    )]))
+    let mean = Color::rgb(average(r), average(g), average(b));
+    let mut palette = build_palette(options, Vec::new())?;
+    if let Some(entry) = palette.iter_mut().find(|entry| entry.color == mean) {
+        entry.population = 1;
+    } else if palette.len() < options.colors as usize {
+        palette.push(PaletteColor::new(mean, 1));
+    }
+    Ok(Some(palette))
 }
 
 /// JavaScript `Math.round`: halves round up.
@@ -1386,14 +1390,7 @@ pub fn quantize(
                         .collect();
                     let empty = selected.iter().all(|sample| sample.pixels.is_empty());
                     if empty {
-                        vec![PaletteColor::new(
-                            if resolved.alpha {
-                                Color::TRANSPARENT
-                            } else {
-                                Color::rgb(0, 0, 0)
-                            },
-                            0,
-                        )]
+                        build_palette(&resolved, Vec::new())?
                     } else {
                         search_palette(&resolved, &selected, &pixels, target_mse)?
                     }
@@ -1744,6 +1741,64 @@ mod tests {
             extract_palette(&[input(&white)], &options)
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn colorthief_average_keeps_fixed_colors_first() {
+        let image = raw(&Sample::row(vec![Color::rgb(0, 0, 0); 4]));
+        let fixed = vec![Color::rgb(255, 0, 0), Color::rgb(0, 255, 0)];
+        let options = PaletteOptions {
+            colors: Some(3),
+            fixed_colors: fixed,
+            fallback: Some(Fallback::Colorthief),
+            sample: SampleSettings {
+                black_threshold: Some(1),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let palette = extract_palette(&[input(&image)], &options).unwrap();
+        assert_eq!(
+            colors(&palette),
+            [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 0, 255]]
+        );
+    }
+
+    #[test]
+    fn quantize_empty_selection_keeps_fixed_colors_first() {
+        let image = raw(&Sample::row(vec![Color::rgb(128, 128, 128); 4]));
+        let palette = PaletteOptions {
+            fixed_colors: vec![Color::rgb(255, 0, 0), Color::rgb(0, 255, 0)],
+            sample: SampleSettings {
+                min_saturation: Some(0.1),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let PaletteResult::Indexed(result) = quantize(
+            input(&image),
+            &QuantizeOptions {
+                palette,
+                quality: Some(QualityOptions {
+                    min: 0.0,
+                    target: 50.0,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap() else {
+            panic!("indexed output");
+        };
+        assert_eq!(
+            colors(result.palette()),
+            [[255, 0, 0, 255], [0, 255, 0, 255]]
+        );
+        assert!(
+            result
+                .data()
+                .iter()
+                .all(|&index| usize::from(index) < result.palette().len())
         );
     }
 

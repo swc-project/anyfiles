@@ -109,6 +109,34 @@ impl<R: Read> Read for Bounded<R> {
     }
 }
 
+// Mark errors from the compressed source so the decoder's own errors can
+// be distinguished from I/O failures and scan limits.
+struct GzipInput<R>(R);
+impl<R: Read> Read for GzipInput<R> {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        self.0.read(b).map_err(|error| {
+            if error.kind() == io::ErrorKind::Interrupted {
+                error
+            } else {
+                io::Error::other(Error::from(error))
+            }
+        })
+    }
+}
+
+struct Gzip<R>(MultiGzDecoder<GzipInput<R>>);
+impl<R: Read> Read for Gzip<R> {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        self.0.read(b).map_err(|error| {
+            if error.get_ref().is_some_and(|cause| cause.is::<Error>()) {
+                error
+            } else {
+                io::Error::other(Error::invalid(error))
+            }
+        })
+    }
+}
+
 // A tar scan moves forward. Sparse-map parsing may read one buffer into the
 // first extent. Retain that window so the payload reader can consume it.
 struct Window {
@@ -279,7 +307,7 @@ fn run(port: &Arc<Port>, size: Option<u64>, opts: OpenOptions) -> Result<()> {
             port.advance()?;
             let stream = if format == Format::TarGz {
                 Some(Forward::new(Bounded {
-                    inner: MultiGzDecoder::new(input),
+                    inner: Gzip(MultiGzDecoder::new(GzipInput(input))),
                     left: opts.limits.expanded_tar_bytes(),
                 }))
             } else if positional.is_none() {
@@ -324,9 +352,14 @@ fn serve(port: &Port, one: &mut Archive, entry: Entry, loc: Location, index: u64
                     None => reader.insert(one.payload(0, 0, None)?),
                 };
                 let mut b = vec![0; CHUNK];
-                let n = r
-                    .read(&mut b)
-                    .map_err(|e| Error::new("INTEGRITY", e.to_string()).at(index as usize))?;
+                let n = r.read(&mut b).map_err(|error| {
+                    if error.get_ref().is_some_and(|cause| cause.is::<Error>()) {
+                        Error::from(error)
+                    } else {
+                        Error::new("INTEGRITY", error.to_string())
+                    }
+                    .at(index as usize)
+                })?;
                 b.truncate(n);
                 port.send(ScanEvent::Bytes(b))?;
             }

@@ -211,6 +211,18 @@ const B64_INVALID: u8 = 255;
 /// the text after the first `=`. Returns `None` for a character that is not
 /// base64.
 pub(crate) fn base64(text: &[u8]) -> Option<Vec<u8>> {
+    if text.len() >= 64 {
+        let decoder = if text.ends_with(b"=") {
+            base64_simd::STANDARD
+        } else {
+            base64_simd::STANDARD_NO_PAD
+        };
+        if let Ok(data) = decoder.decode_to_vec(text) {
+            return Some(data);
+        }
+    }
+    // The scalar path accepts line breaks and noncanonical padding and
+    // trailing bits.
     base64_prefix(text, usize::MAX)
 }
 
@@ -346,6 +358,44 @@ pub(crate) mod tests {
         assert!(base64(b"a*").is_none());
         let data: Vec<u8> = (0..=255).collect();
         assert_eq!(base64(encode_base64(&data).as_bytes()).unwrap(), data);
+    }
+
+    #[test]
+    fn preserves_base64_decoding_for_long_inputs() {
+        let prefix = b"YWJj".repeat(40);
+        for suffix in [
+            &b""[..],
+            b"Z",
+            b"ZA",
+            b"ZGU",
+            b"ZA==",
+            b"ZGU=",
+            b"ZB==",
+            b"ZGV=",
+            b"==",
+            b"ZA=",
+            b"ZA=*garbage",
+            b"Z\r\nA==\r\n",
+        ] {
+            let text = [prefix.as_slice(), suffix].concat();
+            assert_eq!(
+                base64(&text),
+                base64_prefix(&text, usize::MAX),
+                "suffix {suffix:?}"
+            );
+        }
+
+        for at in [0, 31, 32, prefix.len() - 1] {
+            for byte in [b'\n', b'=', b' ', b'*', 0, 0xff] {
+                let mut text = prefix.clone();
+                text[at] = byte;
+                assert_eq!(
+                    base64(&text),
+                    base64_prefix(&text, usize::MAX),
+                    "byte {byte} at {at}"
+                );
+            }
+        }
     }
 
     #[test]
