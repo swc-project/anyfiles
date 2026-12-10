@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createArchiveSync, extractArchive, extractArchiveSync, openArchive, openArchiveSync } from '../index.js'
+import { createArchiveSync, extractArchive, extractArchiveSync, openArchive, openArchiveSync, scanArchive } from '../index.js'
 
 function directory(t) {
   const dir = mkdtempSync(join(tmpdir(), 'archive-extract-'))
@@ -50,6 +50,29 @@ test('direct extraction publishes each completed tar file before requesting the 
   }
   await extractArchive(chunks(), dir)
   assert.equal(readFileSync(join(dir, 'second'), 'utf8'), 'two')
+})
+
+test('async scan streams and extraction preserve payload source errors', async t => {
+  const dir = directory(t)
+  const tar = createArchiveSync([{ name: 'file', data: Buffer.from('payload') }], { format: 'tar' })
+  const error = Object.assign(new Error('payload read failed'), { code: 'ESOURCE' })
+  async function *chunks() {
+    yield tar.subarray(0, 512)
+    throw error
+  }
+  const scan = await scanArchive(chunks())
+  const { value: entry } = await scan.next()
+  const reader = (await entry.stream()).getReader()
+  await assert.rejects(reader.read(), caught => caught === error)
+  assert.equal((await scan.next()).done, true)
+  await assert.rejects(extractArchive(chunks(), dir), caught => caught === error)
+  assert.deepEqual(readdirSync(dir), [])
+
+  const complete = await scanArchive(tar)
+  const { value: stale } = await complete.next()
+  const staleReader = (await stale.stream()).getReader()
+  await complete.return()
+  await assert.rejects(staleReader.read(), { code: 'CLOSED' })
 })
 
 test('a failed transform, checksum or output limit preserves the existing file', t => {
