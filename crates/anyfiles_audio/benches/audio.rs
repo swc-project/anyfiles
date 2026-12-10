@@ -271,6 +271,35 @@ static MP3_XING: LazyLock<Vec<u8>> = LazyLock::new(|| {
     data
 });
 
+/// An MP3 file with a 64 KiB cover picture in an unsynchronised ID3v2.4 frame.
+static MP3_UNSYNC_PICTURE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut picture = cover();
+    for offset in (256..picture.len()).step_by(256) {
+        picture[offset] = 0xff;
+    }
+    let mut apic = vec![3];
+    apic.extend(b"image/png\0\x03Cover\0");
+    for &byte in &picture {
+        apic.push(byte);
+        if byte == 0xff {
+            apic.push(0);
+        }
+    }
+    let mut frame = id3_frame("APIC", &apic);
+    frame[9] = 0x02;
+    let mut data = b"ID3\x04\0\0".to_vec();
+    data.extend(synchsafe(frame.len()));
+    data.extend(frame);
+    let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
+    frame.resize(417, 0);
+    data.extend(frame.repeat(64));
+    let mut options = ReadInfoOptions::default();
+    options.pictures = PictureMode::Data;
+    let info = read_info(&data, &options).unwrap();
+    assert_eq!(info.pictures[0].data.as_deref(), Some(picture.as_slice()));
+    data
+});
+
 /// An MP3 file with APEv2 and ID3v1.1 footer tags (no leading ID3v2).
 static MP3_ID3V1_APE: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
@@ -757,6 +786,15 @@ fn read_info_without_tags(bencher: Bencher, input: Input) {
 #[divan::bench(name = "audio/read_info_picture_data", args = PictureInput::ALL)]
 fn read_info_picture_data(bencher: Bencher, input: PictureInput) {
     let data = input.data();
+    let mut options = ReadInfoOptions::default();
+    options.pictures = PictureMode::Data;
+    bencher.bench(|| read_info(black_box(data), &options).unwrap());
+}
+
+/// Reads the full cover picture from an unsynchronised ID3v2.4 frame.
+#[divan::bench(name = "audio/read_info_mp3_unsync_picture")]
+fn read_info_mp3_unsync_picture(bencher: Bencher) {
+    let data = &*MP3_UNSYNC_PICTURE;
     let mut options = ReadInfoOptions::default();
     options.pictures = PictureMode::Data;
     bencher.bench(|| read_info(black_box(data), &options).unwrap());
