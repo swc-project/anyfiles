@@ -141,17 +141,18 @@ fn check_existing(parent: &Path, name: &str) -> Result<Option<fs::Metadata>> {
 }
 
 // Use a no-replace rename where the host has one. WASI preview 1 exposes
-// atomic link creation but has no no-replace rename primitive.
-fn publish_new(stage: &Path, destination: &Path) -> io::Result<()> {
+// atomic link creation but has no no-replace rename primitive. On WASI the
+// temporary name is removed when `stage` drops, after the new link exists.
+fn publish_new(stage: tempfile::TempPath, destination: &Path) -> io::Result<()> {
     #[cfg(not(target_os = "wasi"))]
     {
-        tempfile::TempPath::try_from_path(stage)?
+        stage
             .persist_noclobber(destination)
             .map_err(|error| error.error)
     }
     #[cfg(target_os = "wasi")]
     {
-        fs::hard_link(stage, destination)
+        fs::hard_link(&stage, destination)
     }
 }
 
@@ -334,35 +335,37 @@ impl<'a> Extraction<'a> {
                 self.directories.insert(path.clone(), (mode, mtime));
             }
             Kind::File => 'regular: {
-                let staged = tempfile::Builder::new()
-                    .prefix(".anyfiles-")
-                    .tempdir_in(&parent)?;
-                let stage = staged.path().join("data");
                 let dest = parent.join(leaf);
                 let executable = mode.is_none()
                     && self.options.permissions == Permissions::Executable
                     && entry.mode.is_some_and(|m| m & 0o111 != 0);
-                let mut opts = OpenOptions::new();
-                opts.create_new(true).write(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    if executable {
-                        opts.mode(0o777);
+                // One temporary file in the destination parent. Its name is not
+                // the final name, so a crash cannot leave a partial member.
+                let mut builder = tempfile::Builder::new();
+                builder.prefix(".anyfiles-");
+                let mut staged = builder.make_in(&parent, |path| {
+                    let mut opts = OpenOptions::new();
+                    opts.create_new(true).write(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        if executable {
+                            opts.mode(0o777);
+                        }
                     }
-                }
-                let mut file = opts.open(&stage)?;
+                    opts.open(path)
+                })?;
                 let limit = self
                     .limits
                     .max_entry_bytes
                     .min(self.limits.max_total_bytes - self.total);
-                let size = io::copy(&mut (&mut data).take(limit), &mut file)?;
+                let size = io::copy(&mut (&mut data).take(limit), &mut staged)?;
                 if data.read(&mut [0])? != 0 {
                     return Err(Error::limit());
                 }
                 self.total += size;
-                self.attributes(&stage, mode, mtime, executable)?;
-                drop(file);
+                self.attributes(staged.path(), mode, mtime, executable)?;
+                let mut stage = staged.into_temp_path();
                 if let Some(existing) = check_existing(&parent, leaf)? {
                     if !existing.is_file() {
                         return Err(unsafe_path());
@@ -381,7 +384,7 @@ impl<'a> Extraction<'a> {
                     }
                 }
                 if matches!(self.options.collision, Collision::Error | Collision::Skip) {
-                    match publish_new(&stage, &dest) {
+                    match publish_new(stage, &dest) {
                         Ok(()) => {}
                         Err(e)
                             if self.options.collision == Collision::Skip
@@ -392,7 +395,9 @@ impl<'a> Extraction<'a> {
                         Err(e) => return Err(e.into()),
                     }
                 } else {
-                    fs::rename(&stage, &dest)?
+                    fs::rename(&stage, &dest)?;
+                    // Rename removed the temporary name. Do not unlink it on drop.
+                    stage.disable_cleanup(true);
                 }
             }
             Kind::Symlink | Kind::Hardlink => {
@@ -532,5 +537,296 @@ impl Member {
                 data,
             )
             .map_err(|e| e.at(self.index))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Entry, Kind, Limits};
+    use std::time::Duration;
+
+    const WHEN: i64 = 1_700_000_000_000;
+
+    fn file(name: &str, mode: Option<u32>, mtime: Option<i64>) -> Entry {
+        Entry {
+            name: name.to_owned(),
+            kind: Kind::File,
+            size: 0,
+            mode,
+            mtime,
+            link_target: None,
+            zip: None,
+        }
+    }
+
+    fn publish(
+        destination: &Path,
+        options: &ExtractOptions,
+        limits: Limits,
+        members: &[(&Entry, &[u8])],
+    ) -> Result<()> {
+        let mut extraction = Extraction::new(destination, options, limits)?;
+        for (entry, data) in members {
+            extraction.put(entry, &entry.name, None, *data)?;
+        }
+        extraction.finish()
+    }
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        let mut found = Vec::new();
+        for item in fs::read_dir(dir).unwrap() {
+            let item = item.unwrap();
+            let name = item.file_name().into_string().unwrap();
+            if name.starts_with(".anyfiles-") {
+                found.push(item.path().strip_prefix(dir).unwrap().display().to_string());
+            } else if item.file_type().unwrap().is_dir() {
+                found.extend(leftovers(&item.path()));
+            }
+        }
+        found
+    }
+
+    fn stamp(path: &Path, ms: i64) {
+        let time = UNIX_EPOCH + Duration::from_millis(ms as u64);
+        fs::set_times(path, fs::FileTimes::new().set_modified(time)).unwrap();
+    }
+
+    #[test]
+    fn regular_file_keeps_bytes_metadata_and_removes_the_temporary_file() {
+        let destination = tempfile::tempdir().unwrap();
+        let options = ExtractOptions::default();
+        let entry = file("dir/file", Some(0o640), Some(WHEN));
+        publish(
+            destination.path(),
+            &options,
+            Limits::default(),
+            &[(&entry, b"payload")],
+        )
+        .unwrap();
+        let path = destination.path().join("dir/file");
+        assert_eq!(fs::read(&path).unwrap(), b"payload");
+        assert!(leftovers(destination.path()).is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o640
+            );
+        }
+        let modified = fs::metadata(&path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(modified, Duration::from_millis(WHEN as u64));
+    }
+
+    #[test]
+    fn collisions_keep_the_previous_rules() {
+        let destination = tempfile::tempdir().unwrap();
+        let path = destination.path().join("a");
+        fs::write(&path, b"old").unwrap();
+        stamp(&path, WHEN + 60_000);
+        let entry = file("a", Some(0o640), Some(WHEN));
+        let error = publish(
+            destination.path(),
+            &ExtractOptions::default(),
+            Limits::default(),
+            &[(&entry, b"new")],
+        )
+        .unwrap_err();
+        assert_eq!(error.io.unwrap().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+
+        for collision in [Collision::Skip, Collision::KeepNewer] {
+            let options = ExtractOptions {
+                collision,
+                ..ExtractOptions::default()
+            };
+            publish(
+                destination.path(),
+                &options,
+                Limits::default(),
+                &[(&entry, b"new")],
+            )
+            .unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"old");
+        }
+
+        stamp(&path, WHEN - 60_000);
+        let options = ExtractOptions {
+            collision: Collision::KeepNewer,
+            ..ExtractOptions::default()
+        };
+        publish(
+            destination.path(),
+            &options,
+            Limits::default(),
+            &[(&entry, b"newer")],
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"newer");
+
+        let options = ExtractOptions {
+            collision: Collision::Replace,
+            ..ExtractOptions::default()
+        };
+        publish(
+            destination.path(),
+            &options,
+            Limits::default(),
+            &[(&entry, b"replaced")],
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"replaced");
+        assert!(leftovers(destination.path()).is_empty());
+    }
+
+    #[test]
+    fn a_rejected_write_does_not_replace_or_create_the_final_name() {
+        let destination = tempfile::tempdir().unwrap();
+        fs::write(destination.path().join("a"), b"old").unwrap();
+        let limits = Limits {
+            max_entry_bytes: 3,
+            ..Limits::default()
+        };
+        let existing = file("a", None, None);
+        let created = file("b", None, None);
+        let options = ExtractOptions {
+            collision: Collision::Replace,
+            ..ExtractOptions::default()
+        };
+        let error = publish(
+            destination.path(),
+            &options,
+            limits,
+            &[(&existing, b"abcd"), (&created, b"abcd")],
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "LIMIT_EXCEEDED");
+        assert_eq!(fs::read(destination.path().join("a")).unwrap(), b"old");
+        assert!(!destination.path().join("b").exists());
+        assert!(leftovers(destination.path()).is_empty());
+    }
+
+    #[test]
+    fn skipped_bytes_still_count_toward_the_total_limit() {
+        let destination = tempfile::tempdir().unwrap();
+        fs::write(destination.path().join("a"), b"old").unwrap();
+        let limits = Limits {
+            max_total_bytes: 10,
+            ..Limits::default()
+        };
+        let options = ExtractOptions {
+            collision: Collision::Skip,
+            ..ExtractOptions::default()
+        };
+        let first = file("a", None, None);
+        let second = file("b", None, None);
+        let error = publish(
+            destination.path(),
+            &options,
+            limits,
+            &[(&first, b"123456"), (&second, b"12345")],
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "LIMIT_EXCEEDED");
+        assert_eq!(fs::read(destination.path().join("a")).unwrap(), b"old");
+        assert!(!destination.path().join("b").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn creation_mode_follows_the_permission_policy() {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+        fn created(mode: Option<u32>) -> u32 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("control");
+            let mut opts = OpenOptions::new();
+            opts.create_new(true).write(true);
+            if let Some(mode) = mode {
+                opts.mode(mode);
+            }
+            opts.open(&path).unwrap();
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777
+        }
+
+        let destination = tempfile::tempdir().unwrap();
+        let options = ExtractOptions {
+            permissions: Permissions::Default,
+            ..ExtractOptions::default()
+        };
+        let entry = file("plain", Some(0o751), None);
+        publish(
+            destination.path(),
+            &options,
+            Limits::default(),
+            &[(&entry, b"x")],
+        )
+        .unwrap();
+        let mode = fs::metadata(destination.path().join("plain"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, created(None));
+
+        let options = ExtractOptions {
+            permissions: Permissions::Executable,
+            ..ExtractOptions::default()
+        };
+        let executable = file("program", Some(0o755), None);
+        publish(
+            destination.path(),
+            &options,
+            Limits::default(),
+            &[(&executable, b"x")],
+        )
+        .unwrap();
+        let mode = fs::metadata(destination.path().join("program"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, created(Some(0o777)));
+    }
+
+    #[test]
+    fn a_skipped_file_remains_a_hardlink_target() {
+        let destination = tempfile::tempdir().unwrap();
+        fs::write(destination.path().join("a"), b"old").unwrap();
+        let options = ExtractOptions {
+            collision: Collision::Skip,
+            links: Links::Safe,
+            ..ExtractOptions::default()
+        };
+        let existing = file("a", None, Some(WHEN));
+        let mut link = file("b", None, None);
+        link.kind = Kind::Hardlink;
+        link.link_target = Some("a".to_owned());
+        publish(
+            destination.path(),
+            &options,
+            Limits::default(),
+            &[(&existing, b"new"), (&link, b"")],
+        )
+        .unwrap();
+        assert_eq!(fs::read(destination.path().join("b")).unwrap(), b"old");
+        assert_eq!(
+            fs::metadata(destination.path().join("a")).unwrap().len(),
+            fs::metadata(destination.path().join("b")).unwrap().len()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(destination.path().join("a")).unwrap().ino(),
+                fs::metadata(destination.path().join("b")).unwrap().ino()
+            );
+        }
     }
 }
