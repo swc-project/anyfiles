@@ -963,14 +963,15 @@ fn sample_bytes(cx: &mut Context<'_, '_>, stbl: &[BoxHeader]) -> Result<u64> {
     if size > 0 {
         return Ok(u64::from(size) * u64::from(count));
     }
-    // A table of a size for each sample. Read it in parts.
+    // Read the variable sample sizes in parts from the input buffer. The
+    // box end is bounded by the input length.
     const PART: u64 = 64 * 1024;
     let mut total = 0u64;
     let mut offset = stsz.body + 12;
     let end = offset.saturating_add(4 * u64::from(count)).min(stsz.end);
     while offset < end {
         let len = (end - offset).min(PART);
-        let data = cx.input.read(offset, len)?;
+        let data = cx.input.peek(offset, len as usize)?;
         // Each part has at most 16,384 sizes, so the sum of either
         // 16-bit half fits in u32. The compiler can vectorize both sums.
         let mut high = 0u32;
