@@ -18,11 +18,14 @@
 //! inputs by `255 / 2040 = 1 / 8` or do not use the white point, and a
 //! scale by a power of two is exact.
 
+use fearless_simd::{Level, Simd};
+
 use super::BuildInput;
 use super::imageq_sort::{finish, to_int32};
 use crate::error::ImageError;
 use crate::palette::color::{Color, PaletteColor};
 use crate::palette::distance::ColorDistance;
+use crate::simd::dispatch;
 
 /// The bias of the color values.
 const NETWORK_BIAS_SHIFT: u32 = 3;
@@ -88,6 +91,7 @@ struct Network {
     rad_power: Vec<f64>,
     distance: ColorDistance,
     max_distance: f64,
+    level: Level,
     /// The `dist` of `_contest` of each neuron for the current point.
     dist: Vec<f64>,
     /// The `biasdist` of `_contest` of each neuron for the current point.
@@ -122,6 +126,7 @@ impl Network {
             rad_power: Vec::new(),
             distance,
             max_distance: distance.max(),
+            level: Level::new(),
             dist: vec![0.0; size],
             bias_dist: vec![0.0; size],
         }
@@ -166,40 +171,10 @@ impl Network {
         let dist = &mut self.dist[..];
         let terms = self.distance.linear_weights();
         match terms {
-            // The same formulas as `ColorDistance::raw`, in loops that the
-            // compiler can vectorize.
-            Some((k, true)) => {
-                let len = dist
-                    .len()
-                    .min(r.len())
-                    .min(g.len())
-                    .min(b.len())
-                    .min(a.len());
-                for i in 0..len {
-                    let dr = p[0] - r[i] / 8.0;
-                    let dg = p[1] - g[i] / 8.0;
-                    let db = p[2] - b[i] / 8.0;
-                    let da = p[3] - a[i] / 8.0;
-                    let raw =
-                        (k[0] * dr * dr + k[1] * dg * dg + k[2] * db * db + k[3] * da * da).sqrt();
-                    dist[i] = raw / max * MULTIPLIER;
-                }
-            }
-            Some((k, false)) => {
-                let len = dist
-                    .len()
-                    .min(r.len())
-                    .min(g.len())
-                    .min(b.len())
-                    .min(a.len());
-                for i in 0..len {
-                    let dr = (p[0] - r[i] / 8.0).abs();
-                    let dg = (p[1] - g[i] / 8.0).abs();
-                    let db = (p[2] - b[i] / 8.0).abs();
-                    let da = (p[3] - a[i] / 8.0).abs();
-                    let raw = k[0] * dr + k[1] * dg + k[2] * db + k[3] * da;
-                    dist[i] = raw / max * MULTIPLIER;
-                }
+            Some((k, euclidean)) => {
+                dispatch!(self.level, simd => fill_linear_distances(
+                    simd, p, max, k, euclidean, [r, g, b, a], dist,
+                ));
             }
             None => {
                 for (i, out) in dist.iter_mut().enumerate() {
@@ -293,6 +268,46 @@ impl Network {
                 self.subtract(k as usize, a, point);
                 k -= 1;
             }
+        }
+    }
+}
+
+/// Computes Euclidean or Manhattan distances in the order of
+/// [`ColorDistance::raw`]. The four channel arrays let the compiler calculate
+/// distances for several neurons at once at each SIMD level.
+#[inline(always)]
+fn fill_linear_distances<S: Simd>(
+    _simd: S,
+    p: [f64; 4],
+    max: f64,
+    k: [f64; 4],
+    euclidean: bool,
+    [r, g, b, a]: [&[f64]; 4],
+    dist: &mut [f64],
+) {
+    let len = dist
+        .len()
+        .min(r.len())
+        .min(g.len())
+        .min(b.len())
+        .min(a.len());
+    if euclidean {
+        for i in 0..len {
+            let dr = p[0] - r[i] / 8.0;
+            let dg = p[1] - g[i] / 8.0;
+            let db = p[2] - b[i] / 8.0;
+            let da = p[3] - a[i] / 8.0;
+            let raw = (k[0] * dr * dr + k[1] * dg * dg + k[2] * db * db + k[3] * da * da).sqrt();
+            dist[i] = raw / max * MULTIPLIER;
+        }
+    } else {
+        for i in 0..len {
+            let dr = (p[0] - r[i] / 8.0).abs();
+            let dg = (p[1] - g[i] / 8.0).abs();
+            let db = (p[2] - b[i] / 8.0).abs();
+            let da = (p[3] - a[i] / 8.0).abs();
+            let raw = k[0] * dr + k[1] * dg + k[2] * db + k[3] * da;
+            dist[i] = raw / max * MULTIPLIER;
         }
     }
 }
