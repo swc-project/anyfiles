@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 use std::io::Read;
 
+use memchr::memmem;
+
 use crate::PictureMode;
 use crate::input::{Input, Reader};
 use crate::tags::{ParsedBlock, Picture, PictureType, TagBlockKind, TagKey, push, push_pair};
@@ -48,16 +50,29 @@ fn synchsafe(bytes: &[u8]) -> Option<u32> {
 
 /// Reverses the unsynchronisation scheme: removes each zero byte after a
 /// 0xFF byte.
-fn resync(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len());
-    let mut previous = 0u8;
-    for &b in data {
-        if !(previous == 0xff && b == 0) {
-            out.push(b);
-        }
-        previous = b;
+fn resync(data: &[u8]) -> Cow<'_, [u8]> {
+    if data.len() < 32 {
+        let escapes = data
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, pair)| (pair == b"\xff\0").then_some(i));
+        return copy_without_escapes(data, escapes);
     }
-    out
+    copy_without_escapes(data, memmem::find_iter(data, b"\xff\0"))
+}
+
+fn copy_without_escapes(data: &[u8], mut escapes: impl Iterator<Item = usize>) -> Cow<'_, [u8]> {
+    let Some(first) = escapes.next() else {
+        return Cow::Borrowed(data);
+    };
+    let mut out = Vec::with_capacity(data.len() - 1);
+    let mut start = 0;
+    for at in std::iter::once(first).chain(escapes) {
+        out.extend_from_slice(&data[start..=at]);
+        start = at + 2;
+    }
+    out.extend_from_slice(&data[start..]);
+    Cow::Owned(out)
 }
 
 /// The options of a tag parser.
@@ -124,7 +139,7 @@ fn parse_frames(data: &[u8], options: ParseOptions, budget: &mut Budget) -> Opti
     }
     let tag_unsync = flags & 0x80 != 0;
     let body: Cow<'_, [u8]> = if tag_unsync && major < 4 {
-        Cow::Owned(resync(body))
+        resync(body)
     } else {
         Cow::Borrowed(body)
     };
@@ -431,10 +446,12 @@ fn frame_data<'a>(
         return None;
     }
     skip = skip.min(frame.len());
-    let mut data = Cow::Borrowed(&frame[skip..]);
-    if unsync {
-        data = Cow::Owned(resync(&data));
-    }
+    let data = &frame[skip..];
+    let mut data = if unsync {
+        resync(data)
+    } else {
+        Cow::Borrowed(data)
+    };
     if compressed {
         let mut out = Vec::new();
         flate2::read::ZlibDecoder::new(&data[..])
@@ -771,6 +788,25 @@ pub(crate) mod tests {
         assert_eq!(tag_len(b"ID3\x04\0\x10\0\0\0\x00"), Some(20));
         assert_eq!(tag_len(b"ID3\x04\0\0\0\0\x80\0"), None);
         assert_eq!(tag_len(b"ID3"), None);
+    }
+
+    #[test]
+    fn removes_only_the_zero_immediately_after_each_ff() {
+        let mut data = vec![b'x'; 31];
+        data.extend(b"\xff\0\0\xff\xff\0\xff\0\xff");
+        data.extend([b'x'; 64]);
+        data.extend(b"\xff\0");
+        for start in [0, 1, 30, 31, 32] {
+            for end in start..=data.len() {
+                let input = &data[start..end];
+                let expected: Vec<_> = input
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &b)| (b != 0 || i == 0 || input[i - 1] != 0xff).then_some(b))
+                    .collect();
+                assert_eq!(resync(input), expected, "{start}..{end}");
+            }
+        }
     }
 
     #[test]
