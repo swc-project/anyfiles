@@ -47,7 +47,7 @@ pub(crate) fn build(
         return Ok(Vec::new());
     }
     let palette = reduce(&idxi32, colors, input);
-    Ok(finish(palette, input))
+    finish(palette, input)
 }
 
 /// `_buildPalette` without the final sort.

@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 
 use super::BuildInput;
-use super::exact::stable_sort_u32;
+use crate::error::ImageError;
 use crate::palette::color::{Color, PaletteColor};
 use crate::palette::distance::ColorDistance;
 
@@ -20,16 +20,18 @@ pub(crate) const HUE_GROUPS: u32 = 10;
 
 /// Sorts `colors` as image-q `Palette.sort()`: by hue group, then by
 /// luminosity, then by saturation.
-pub(crate) fn sort(colors: &mut Vec<Color>) {
+fn sort(colors: &mut Vec<Color>) -> Result<(), ImageError> {
     // The comparator of image-q is a consistent order of three keys, and V8
     // sorts stably, so a stable sort by the keys gives the same order.
-    let keys: Vec<SortKey> = colors.iter().map(|&c| SortKey::of(c)).collect();
-    let mut order: Vec<u32> = (0..colors.len()).map(|i| i as u32).collect();
-    stable_sort_u32(&mut order, &mut |a, b| {
-        keys[a as usize].cmp(&keys[b as usize])
-    });
-    let reordered: Vec<Color> = order.into_iter().map(|i| colors[i as usize]).collect();
+    let mut keys = reserve(colors.len())?;
+    keys.extend(colors.iter().map(|&c| SortKey::of(c)));
+    let mut order = reserve(colors.len())?;
+    order.extend(0..colors.len());
+    order.sort_unstable_by(|&a, &b| keys[a].cmp(&keys[b]).then(a.cmp(&b)));
+    let mut reordered = reserve(colors.len())?;
+    reordered.extend(order.into_iter().map(|i| colors[i]));
     *colors = reordered;
+    Ok(())
 }
 
 /// The keys of the comparator of `Palette.sort()`.
@@ -156,32 +158,35 @@ pub(crate) fn unpack(v: u32) -> Color {
     Color::from_rgba(v.to_le_bytes())
 }
 
-/// Returns the distinct colors of the samples of every image, in ascending
-/// order of their packed value, with the number of samples of each.
-pub(crate) fn distinct_colors(input: &BuildInput<'_>) -> Vec<(Color, u64)> {
+fn reserve<T>(size: usize) -> Result<Vec<T>, ImageError> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(size)
+        .map_err(|_| ImageError::invalid_image("cannot allocate image-q palette working memory"))?;
+    Ok(values)
+}
+
+fn sorted_pixels(input: &BuildInput<'_>) -> Result<Vec<u32>, ImageError> {
     let total: usize = input.images.iter().map(|i| i.pixels.len()).sum();
-    let mut keys = Vec::with_capacity(total);
+    let mut keys = reserve(total)?;
     for image in input.images {
         keys.extend(image.pixels.iter().map(|&c| pack(c)));
     }
     keys.sort_unstable();
+    Ok(keys)
+}
+
+/// Returns the distinct colors of the samples of every image, in ascending
+/// order of their packed value, with the number of samples of each.
+pub(crate) fn distinct_colors(input: &BuildInput<'_>) -> Result<Vec<(Color, u64)>, ImageError> {
+    let keys = sorted_pixels(input)?;
     let mut out: Vec<(Color, u64)> = Vec::new();
-    let mut iter = keys.into_iter();
-    let Some(mut current) = iter.next() else {
-        return out;
-    };
-    let mut count = 1u64;
-    for key in iter {
-        if key == current {
-            count += 1;
-        } else {
-            out.push((unpack(current), count));
-            current = key;
-            count = 1;
-        }
+    for run in keys.chunk_by(|a, b| a == b) {
+        out.try_reserve(1)
+            .map_err(|_| ImageError::invalid_image("cannot allocate distinct palette colors"))?;
+        out.push((unpack(run[0]), run.len() as u64));
     }
-    out.push((unpack(current), count));
-    out
+    Ok(out)
 }
 
 /// The weights of a distance formula that is a sum of one term for each
@@ -218,7 +223,7 @@ pub(crate) struct Nearest {
 
 impl Nearest {
     /// Prepares the search in `palette`.
-    pub(crate) fn new(palette: Vec<[f64; 4]>, distance: ColorDistance) -> Self {
+    pub(crate) fn new(palette: Vec<[f64; 4]>, distance: ColorDistance) -> Result<Self, ImageError> {
         let terms = match distance {
             ColorDistance::Euclidean => Terms::Euclidean([1.0; 4]),
             ColorDistance::EuclideanBt709 => Terms::Euclidean([0.2126, 0.7152, 0.0722, 1.0]),
@@ -243,23 +248,22 @@ impl Nearest {
                 }
             }
         }
-        let mut order: Vec<u32> = (0..palette.len()).map(|i| i as u32).collect();
-        stable_sort_u32(&mut order, &mut |a, b| {
-            palette[a as usize][axis]
-                .total_cmp(&palette[b as usize][axis])
+        let mut order = reserve(palette.len())?;
+        order.extend(0..palette.len());
+        order.sort_unstable_by(|&a, &b| {
+            palette[a][axis]
+                .total_cmp(&palette[b][axis])
                 .then(a.cmp(&b))
         });
-        let sorted: Vec<(f64, usize)> = order
-            .into_iter()
-            .map(|i| (palette[i as usize][axis], i as usize))
-            .collect();
-        Self {
+        let mut sorted = reserve(palette.len())?;
+        sorted.extend(order.into_iter().map(|i| (palette[i][axis], i)));
+        Ok(Self {
             distance,
             palette,
             terms,
             axis,
             sorted,
-        }
+        })
     }
 
     /// Returns the index of the color nearest to `color`. `palette_first`
@@ -337,23 +341,26 @@ impl Nearest {
 /// Sorts the colors of an image-q algorithm with `Palette.sort()` and counts
 /// the population of each: the number of samples whose nearest palette color
 /// is that color. A sample counts for the lowest index among equal colors.
-pub(crate) fn finish(mut colors: Vec<Color>, input: &BuildInput<'_>) -> Vec<PaletteColor> {
-    sort(&mut colors);
-    let mut populations = vec![0u64; colors.len()];
+pub(crate) fn finish(
+    mut colors: Vec<Color>,
+    input: &BuildInput<'_>,
+) -> Result<Vec<PaletteColor>, ImageError> {
+    sort(&mut colors)?;
+    let mut palette = reserve(colors.len())?;
+    palette.extend(colors.iter().map(|&color| PaletteColor::new(color, 0)));
     if !colors.is_empty() {
-        let nearest = Nearest::new(colors.iter().map(|c| c.to_f64()).collect(), input.distance);
-        for (color, count) in distinct_colors(input) {
-            let index = nearest.find(color.to_f64(), false);
-            if let Some(population) = populations.get_mut(index) {
-                *population += count;
+        let mut lookups = reserve(colors.len())?;
+        lookups.extend(colors.into_iter().map(|color| color.to_f64()));
+        let nearest = Nearest::new(lookups, input.distance)?;
+        let keys = sorted_pixels(input)?;
+        for run in keys.chunk_by(|a, b| a == b) {
+            let index = nearest.find(unpack(run[0]).to_f64(), false);
+            if let Some(color) = palette.get_mut(index) {
+                color.population += run.len() as u64;
             }
         }
     }
-    colors
-        .into_iter()
-        .zip(populations)
-        .map(|(color, population)| PaletteColor::new(color, population))
-        .collect()
+    Ok(palette)
 }
 
 #[cfg(test)]
@@ -377,7 +384,7 @@ mod tests {
             Color::rgb(255, 0, 10),
             Color::rgb(255, 10, 0),
         ];
-        sort(&mut colors);
+        sort(&mut colors).unwrap();
         let hex: Vec<String> = colors
             .iter()
             .map(|c| format!("{}{:02x}", c.hex(), c.a))
@@ -435,7 +442,7 @@ mod tests {
                     }
                 })
                 .collect();
-            let nearest = Nearest::new(palette.clone(), distance);
+            let nearest = Nearest::new(palette.clone(), distance).unwrap();
             for _ in 0..300 {
                 let color = [channel(), channel(), channel(), channel()];
                 for palette_first in [false, true] {
@@ -480,7 +487,8 @@ mod tests {
                 Color::rgb(9, 9, 9),
             ],
             &input,
-        );
+        )
+        .unwrap();
         let populations: Vec<u64> = colors.iter().map(|c| c.population).collect();
         assert_eq!(colors[0].color, Color::rgb(9, 9, 9));
         assert_eq!(populations, [1, 2, 0]);
