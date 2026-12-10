@@ -49,10 +49,14 @@ impl TextEncoding {
         })
     }
     pub(crate) fn decode(self, bytes: &[u8]) -> Result<String> {
-        match self {
-            Self::Utf8 => std::str::from_utf8(bytes)
+        let utf8 = || {
+            std::str::from_utf8(bytes)
                 .map(str::to_owned)
-                .map_err(Error::invalid),
+                .map_err(Error::invalid)
+        };
+        match self {
+            Self::Utf8 => utf8(),
+            Self::Cp437 if bytes.is_ascii() => utf8(),
             Self::Cp437 => Ok(bytes
                 .iter()
                 .map(|&b| {
@@ -90,6 +94,7 @@ impl TextEncoding {
         };
         match self {
             Self::Utf8 => Ok(text.as_bytes().to_vec()),
+            Self::Cp437 if text.is_ascii() => Ok(text.as_bytes().to_vec()),
             Self::Latin1 => text
                 .chars()
                 .map(|c| u8::try_from(u32::from(c)).map_err(|_| invalid()))
@@ -123,6 +128,18 @@ impl TextEncoding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cp437_decodes_ascii_and_high_bytes() {
+        let encoding = TextEncoding::Cp437;
+        assert_eq!(
+            encoding.decode(b"readings/001.jsonl").unwrap(),
+            "readings/001.jsonl"
+        );
+        assert_eq!(encoding.decode(b"caf\xC3\xA9.txt").unwrap(), "caf├⌐.txt");
+        assert_eq!(encoding.encode("café.txt").unwrap(), b"caf\x82.txt");
+    }
+
     #[test]
     fn rejects_substitute_output_encodings() {
         for label in ["utf-16le", "utf-16be"] {

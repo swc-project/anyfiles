@@ -5,13 +5,14 @@ name: Benchmark
 # results do not depend on the load of the runner. CodSpeed compares a pull
 # request with its base branch and reports the change on the pull request.
 #
-# The action authenticates with the OpenID Connect token of the job, so the
-# repository needs no CodSpeed token secret.
+# CodSpeed accepts tokenless uploads for this public repository.
 #
 # For a pull request, the `changes` job selects only the crates whose
 # benchmarks the change can affect: the changed crates and the crates that
-# depend on them. A push to `main` and a manual run benchmark every crate, so
-# that CodSpeed has a full baseline. See .github/scripts/benchmark-changes.mjs.
+# depend on them. A change to `Cargo.toml` or `Cargo.lock` selects only the
+# crates that use the changed dependencies. A push to `main` and a manual run
+# benchmark every crate, so that CodSpeed has a full baseline. See
+# .github/scripts/benchmark-changes.mjs.
 
 on:
   push:
@@ -19,8 +20,8 @@ on:
   pull_request:
     paths:
       - .cargo/**
-      - .github/actions/install-cargo-mono/action.yml
       - .github/scripts/benchmark-changes.mjs
+      - .github/scripts/cargo-changes.mjs
       - .github/workflows/benchmark.yml
       - Cargo.lock
       - Cargo.toml
@@ -49,14 +50,14 @@ jobs:
     outputs:
       crates: ${{ steps.select.outputs.crates }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 2
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26.14.0
-      - uses: ./.github/actions/install-cargo-mono
-      # cargo-mono runs `cargo metadata`, which works with the stable
+      # The script runs `cargo metadata`, which works with the stable
       # toolchain of the runner. This skips the install of the nightly
       # toolchain in rust-toolchain.toml.
       - id: select
@@ -79,22 +80,23 @@ jobs:
       fail-fast: false
       matrix:
         crate: ${{ fromJSON(needs.changes.outputs.crates) }}
-    permissions:
-      contents: read
-      id-token: write
+    env:
+      CRATE: ${{ matrix.crate }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install the Rust toolchain
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: codspeed-${{ matrix.crate }}
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
         with:
           tool: cargo-codspeed
       - name: Build the benchmarks
-        run: cargo codspeed build -p ${{ matrix.crate }} --locked
-      - uses: CodSpeedHQ/action@v5
+        run: cargo codspeed build -p "$CRATE" --locked
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5
         with:
           mode: simulation
-          run: cargo codspeed run -p ${{ matrix.crate }}
+          run: cargo codspeed run -p "$CRATE"

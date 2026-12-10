@@ -3,7 +3,7 @@
 use std::{io::Read, path::Path, sync::LazyLock};
 
 use anyfiles_archive::{
-    Archive, ArchiveWriter, CreateOptions, Format, OpenOptions, Source, WriteEntry,
+    Archive, ArchiveWriter, CreateOptions, Format, OpenOptions, Source, TextEncoding, WriteEntry,
     adapter::{WriterEvent, WriterSession},
     scan::{ScanEvent, ScanSession},
 };
@@ -17,6 +17,7 @@ fn main() {
 #[derive(Clone, Copy, Debug)]
 enum Container {
     ZipStored,
+    ZipStoredCp437,
     ZipDeflate,
     Zip64,
     Tar,
@@ -24,8 +25,9 @@ enum Container {
 }
 
 impl Container {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::ZipStored,
+        Self::ZipStoredCp437,
         Self::ZipDeflate,
         Self::Zip64,
         Self::Tar,
@@ -34,14 +36,19 @@ impl Container {
 
     fn format(self) -> Format {
         match self {
-            Self::ZipStored | Self::ZipDeflate | Self::Zip64 => Format::Zip,
+            Self::ZipStored | Self::ZipStoredCp437 | Self::ZipDeflate | Self::Zip64 => Format::Zip,
             Self::Tar => Format::Tar,
             Self::TarGz => Format::TarGz,
         }
     }
 
+    fn zip_stored(self) -> bool {
+        matches!(self, Self::ZipStored | Self::ZipStoredCp437)
+    }
+
     fn input(self) -> &'static Input {
-        static INPUTS: LazyLock<[Input; 5]> = LazyLock::new(|| Container::ALL.map(Input::new));
+        static INPUTS: LazyLock<[Input; Container::ALL.len()]> =
+            LazyLock::new(|| Container::ALL.map(Input::new));
         &INPUTS[self as usize]
     }
 }
@@ -80,10 +87,13 @@ fn write_archive(members: &[Member], container: Container) -> Vec<u8> {
     let mut options = CreateOptions::new(container.format());
     options.reproducible = true;
     options.force_zip64 = matches!(container, Container::Zip64);
+    if matches!(container, Container::ZipStoredCp437) {
+        options.encoding = TextEncoding::Cp437;
+    }
     let mut writer = ArchiveWriter::new(Vec::new(), options).unwrap();
     for member in members {
         let mut entry = WriteEntry::file(member.name.clone(), Some(member.data.len() as u64));
-        if matches!(container, Container::ZipStored) {
+        if container.zip_stored() {
             entry.method = Some(0);
         }
         writer.append(entry, member.data.as_slice()).unwrap();
@@ -114,14 +124,7 @@ impl Input {
             MEMBERS[LARGE_ENTRY].data
         );
         if let Some(zip) = &archive.entries[LARGE_ENTRY].zip {
-            assert_eq!(
-                zip.method,
-                if matches!(container, Container::ZipStored) {
-                    0
-                } else {
-                    8
-                }
-            );
+            assert_eq!(zip.method, if container.zip_stored() { 0 } else { 8 });
         }
         archive.verify().unwrap();
         let total_bytes = MEMBERS.iter().map(|member| member.data.len()).sum();
