@@ -4,6 +4,8 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 
+use memchr::memchr_iter;
+
 use crate::source::{ByteSource, FileSource, read_prefix};
 
 /// The PDF specification lets a header start anywhere in the first 1024 bytes.
@@ -86,31 +88,16 @@ pub fn detect(data: &[u8]) -> Option<PdfFormat> {
 /// Returns `None` when the first 1024 bytes of `data` do not contain a PDF
 /// header.
 pub fn detect_version(data: &[u8]) -> Option<PdfVersion> {
-    let window = data.get(..HEADER_PREFIX_LEN).unwrap_or(data);
-    // The positions where a whole header can start.
-    let starts = window
-        .len()
-        .saturating_sub(HEADER_LEN - 1)
-        .min(HEADER_SEARCH_LIMIT);
-    // Most data has no `%`, so look for it in blocks first. The check of a
-    // block has no branches, so the compiler vectorizes it.
-    const BLOCK: usize = 32;
-    let searched = window.get(..starts).unwrap_or_default();
-    for (block_index, block) in searched.chunks(BLOCK).enumerate() {
-        if !block
-            .iter()
-            .fold(false, |found, &byte| found | (byte == b'%'))
-        {
-            continue;
-        }
-        for (offset, _) in block.iter().enumerate().filter(|(_, byte)| **byte == b'%') {
-            let start = block_index * BLOCK + offset;
-            if let Some(version) = window.get(start..start + HEADER_LEN).and_then(parse_header) {
-                return Some(version);
-            }
-        }
+    if let Some(version) = parse_header(data.get(..HEADER_LEN)?) {
+        return Some(version);
     }
-    None
+    let window = data.get(..HEADER_PREFIX_LEN).unwrap_or(data);
+    // Search only the positions where a whole header can start.
+    let starts = window.len() - HEADER_LEN + 1;
+    memchr_iter(b'%', window.get(1..starts)?).find_map(|offset| {
+        let start = offset + 1;
+        window.get(start..start + HEADER_LEN).and_then(parse_header)
+    })
 }
 
 /// Reads the version of a header of [`HEADER_LEN`] bytes.
@@ -154,7 +141,7 @@ pub(crate) fn detect_cases() -> Vec<(Vec<u8>, PdfVersion)> {
 mod tests {
     use super::*;
 
-    /// The search of each position, without the block check.
+    /// Checks each possible header position.
     fn reference_version(data: &[u8]) -> Option<PdfVersion> {
         let window = &data[..data.len().min(HEADER_PREFIX_LEN)];
         window
@@ -164,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn block_search_matches_the_reference() {
+    fn search_matches_the_reference() {
         let mut state = 0x1234_5678_u32;
         let mut next = move || {
             state ^= state << 13;
@@ -204,6 +191,14 @@ mod tests {
             assert_eq!(detect(&data), Some(PdfFormat::Pdf));
         }
         assert_eq!(PdfVersion { major: 1, minor: 7 }.to_string(), "1.7");
+    }
+
+    #[test]
+    fn reads_the_first_valid_header() {
+        let data = b"%PDF-x.y\n%PDF-1.4\n%PDF-2.0";
+        let expected = Some(PdfVersion { major: 1, minor: 4 });
+        assert_eq!(detect_version(data), expected);
+        assert_eq!(detect_version(&data[9..]), expected);
     }
 
     #[test]

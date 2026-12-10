@@ -80,6 +80,7 @@ dependencies = [
  "anyfiles_malloc",
  "codspeed-divan-compat",
  "libc",
+ "memchr",
  "rawzip",
 ]
 

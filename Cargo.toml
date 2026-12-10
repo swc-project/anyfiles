@@ -41,6 +41,7 @@ anyfiles_video = { path = "crates/anyfiles_video" }
 aes = "0.9.4"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 encoding_rs = "0.8.44"
+memchr = "2.8.3"
 rawzip = "0.5.3"
 tar = { version = "0.4.46", default-features = false }
 tempfile = { version = "3.27", default-features = false }

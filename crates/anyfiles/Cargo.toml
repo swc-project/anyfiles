@@ -9,6 +9,7 @@ rust-version.workspace = true
 version = "0.2.6"
 
 [dependencies]
+memchr = { workspace = true }
 rawzip = { workspace = true }
 
 # The error code of a loop of symbolic links (ELOOP) for `errno_name`.
