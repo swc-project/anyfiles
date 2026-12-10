@@ -4,7 +4,9 @@
 use super::algorithm::exact::{
     KeyMap, rgba_key, sort_by_population as sort_palette_by_population, stable_sort_u32,
 };
-use super::algorithm::{self, BuildInput, MmcqColorSpace, MmcqVariant, PaletteAlgorithm, pillow};
+use super::algorithm::{
+    self, BuildCache, BuildInput, MmcqColorSpace, MmcqVariant, PaletteAlgorithm, pillow,
+};
 use super::color::{Color, PaletteColor};
 use super::distance::ColorDistance;
 use super::indexed::IndexedImage;
@@ -748,6 +750,17 @@ fn build_palette(
     options: &Resolved,
     samples: Vec<Sample>,
 ) -> Result<Vec<PaletteColor>, ImageError> {
+    build_palette_cached(options, samples, &mut BuildCache::default())
+}
+
+/// [`build_palette`], with the work in `cache` that does not depend on the
+/// number of colors. Each build with the same `cache` must have the same
+/// samples and options; only `options.colors` can change.
+fn build_palette_cached(
+    options: &Resolved,
+    samples: Vec<Sample>,
+    cache: &mut BuildCache,
+) -> Result<Vec<PaletteColor>, ImageError> {
     let mut samples = samples;
     opaque_samples(&mut samples, options.alpha);
     // The fixed colors count the samples that are equal to them, and these
@@ -789,7 +802,7 @@ fn build_palette(
             PaletteAlgorithm::MaxCoverage if options.kmeans > 0 && fixed.is_empty() => {
                 pillow::build_with_kmeans(&input, pillow::Method::MaxCoverage, options.kmeans)?
             }
-            _ => algorithm::build(&options.algorithm, &input)?,
+            _ => algorithm::build_cached(&options.algorithm, &input, cache)?,
         }
     };
     let mut palette: Vec<PaletteColor> = fixed
@@ -1488,7 +1501,10 @@ fn search_palette(
     pixels: &Sample,
     target_mse: f64,
 ) -> Result<Vec<PaletteColor>, ImageError> {
-    let full = build_palette(options, selected.to_vec())?;
+    // Each build has the same samples, so the work that does not depend on
+    // the number of colors is done once.
+    let mut cache = BuildCache::default();
+    let full = build_palette_cached(options, selected.to_vec(), &mut cache)?;
     if target_mse <= 0.0 {
         return Ok(full);
     }
@@ -1515,12 +1531,13 @@ fn search_palette(
     let mut best = full;
     while low < high {
         let middle = low + (high - low) / 2;
-        let candidate = build_palette(
+        let candidate = build_palette_cached(
             &Resolved {
                 colors: middle,
                 ..options.clone()
             },
             selected.to_vec(),
+            &mut cache,
         )?;
         if error_of(&candidate)? <= goal {
             best = candidate;

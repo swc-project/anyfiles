@@ -276,6 +276,27 @@ pub(crate) struct BuildInput<'a> {
     pub(crate) distance: ColorDistance,
 }
 
+/// The work of [`build_cached`] that does not depend on the number of
+/// colors, kept between builds of the same samples.
+#[derive(Default)]
+pub(crate) struct BuildCache {
+    wu: Option<wu::Prepared>,
+}
+
+/// [`build`], with the work in `cache` that does not depend on the number of
+/// colors. Each build with the same `cache` must have the same samples; only
+/// the number of colors can change. The result is the result of [`build`].
+pub(crate) fn build_cached(
+    algorithm: &PaletteAlgorithm,
+    input: &BuildInput<'_>,
+    cache: &mut BuildCache,
+) -> Result<Vec<PaletteColor>, ImageError> {
+    match *algorithm {
+        PaletteAlgorithm::Wu { bits } => wu::build_with(input, bits, &mut cache.wu),
+        _ => build(algorithm, input),
+    }
+}
+
 /// Builds a palette with `algorithm`. Returns the colors in the order of the
 /// algorithm, with the population that the algorithm gives each color.
 pub(crate) fn build(

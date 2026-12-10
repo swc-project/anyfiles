@@ -345,16 +345,56 @@ impl Wu {
     }
 }
 
+/// The distinct colors and the cumulative moments of one input. They do not
+/// depend on the number of colors.
+pub(crate) struct Prepared {
+    bits: u8,
+    alpha: bool,
+    distinct: Vec<(Color, u64)>,
+    /// The tables and the number of non-empty cells, or `None` for no
+    /// distinct color.
+    tables: Option<(Wu, usize)>,
+}
+
 /// Builds the palette.
 pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor>, ImageError> {
+    build_with(input, bits, &mut None)
+}
+
+/// Builds the palette, and keeps the distinct colors and the moments in
+/// `prepared` for the next build. The caller must give the same samples to
+/// each build with the same `prepared`; only the number of colors and the
+/// distance can change.
+pub(crate) fn build_with(
+    input: &BuildInput<'_>,
+    bits: u8,
+    prepared: &mut Option<Prepared>,
+) -> Result<Vec<PaletteColor>, ImageError> {
     if !(1..=8).contains(&bits) {
         return Err(ImageError::InvalidArgument {
             message: format!("the significant bits of 'wu' must be from 1 to 8, not {bits}"),
         });
     }
+    let prepared = match prepared {
+        Some(prepared) if prepared.bits == bits && prepared.alpha == input.alpha => prepared,
+        _ => prepared.insert(prepare(input, bits)?),
+    };
+    match &prepared.tables {
+        Some((wu, non_empty)) => Ok(cut(input, &prepared.distinct, wu, *non_empty, bits)),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Makes the distinct colors and the cumulative moments of `input`.
+fn prepare(input: &BuildInput<'_>, bits: u8) -> Result<Prepared, ImageError> {
     let distinct = distinct_colors(input);
     if distinct.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Prepared {
+            bits,
+            alpha: input.alpha,
+            distinct,
+            tables: None,
+        });
     }
     let shift = 8 - u32::from(bits);
     let max_side = 1usize << bits;
@@ -403,6 +443,23 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
             Some(max_side as u64)
         },
     };
+    Ok(Prepared {
+        bits,
+        alpha: input.alpha,
+        distinct,
+        tables: Some((wu, non_empty)),
+    })
+}
+
+/// Cuts the cubes of `input.colors` colors and returns their palette.
+fn cut(
+    input: &BuildInput<'_>,
+    distinct: &[(Color, u64)],
+    wu: &Wu,
+    non_empty: usize,
+    bits: u8,
+) -> Vec<PaletteColor> {
+    let max_side = 1usize << bits;
 
     // A cut leaves two non-empty cubes, so there are never more cubes than
     // non-empty cells. image-q makes `colors` cubes; with more than that
@@ -474,7 +531,7 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
     // `calculateRaw(lookup, sample)`.
     let nearest = Nearest::new(lookups, input.distance);
     let mut sums = vec![[0.0f64; 5]; colors];
-    for &(color, count) in &distinct {
+    for &(color, count) in distinct {
         let color = if input.alpha { color } else { color.opaque() };
         let c = color.to_f64();
         if let Some(sum) = sums.get_mut(nearest.find(c, true)) {
@@ -495,7 +552,7 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
             Color::new(channel(s[0]), channel(s[1]), channel(s[2]), channel(s[3]))
         })
         .collect();
-    Ok(finish(palette, input))
+    finish(palette, input)
 }
 
 /// image-q `_calculateMoments`: turns the histogram into cumulative moments.
@@ -560,6 +617,34 @@ mod tests {
             distance: ColorDistance::Euclidean,
         };
         assert!(build(&input, 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn reused_tables_give_the_same_palette() {
+        let images = [
+            test_image(8, 40, 30, Kind::Photo),
+            test_image(9, 20, 50, Kind::Alpha),
+        ];
+        for alpha in [false, true] {
+            let mut prepared = None;
+            for colors in [32, 2, 17, 9, 13, 11, 12, 256] {
+                let input = BuildInput {
+                    images: &images,
+                    colors,
+                    alpha,
+                    distance: ColorDistance::EuclideanBt709,
+                };
+                let reused = build_with(&input, 5, &mut prepared).unwrap();
+                let expected = build(&input, 5).unwrap();
+                let key = |palette: &[PaletteColor]| -> Vec<_> {
+                    palette
+                        .iter()
+                        .map(|color| (color.color.to_rgba(), color.population))
+                        .collect()
+                };
+                assert_eq!(key(&reused), key(&expected), "{alpha} {colors}");
+            }
+        }
     }
 
     #[test]
