@@ -1,6 +1,6 @@
 //! The scanline filters of the PNG encoder.
 
-use fearless_simd::{Level, Simd};
+use fearless_simd::{Level, prelude::*};
 
 use crate::simd::dispatch;
 
@@ -125,10 +125,34 @@ const CHUNK: usize = 256;
 
 /// The sum of the absolute values of the bytes as signed bytes, for a chunk
 /// of at most [`CHUNK`] bytes.
+///
+/// Each byte `b` contributes `(b as i8).unsigned_abs()`. Those magnitudes are
+/// added in `u16` lanes and then reduced to one `u16`. `CHUNK * 128` fits in
+/// `u16`, and wrapping `u16` addition is associative, so the total matches a
+/// scalar `u16` accumulator.
 #[inline(always)]
-fn cost_chunk_with<S: Simd>(_simd: S, chunk: &[u8]) -> u64 {
+fn cost_chunk_with<S: Simd>(simd: S, chunk: &[u8]) -> u64 {
+    let width = vector_len::<S>();
+    let mut pieces = chunk.chunks_exact(width);
     let mut sum = 0u16;
-    for &byte in chunk {
+    if chunk.len() >= width {
+        // Each widened lane receives one byte from each vector. A full chunk
+        // puts at most `CHUNK / width` values in a lane, so the lane sum fits
+        // in `u16`.
+        let mut low = S::u16s::splat(simd, 0);
+        let mut high = S::u16s::splat(simd, 0);
+        for piece in pieces.by_ref() {
+            let bytes = S::u8s::from_slice(simd, piece);
+            // `unsigned_abs` of `i8::MIN` is 128. The bit pattern matches
+            // `(byte as i8).unsigned_abs()`.
+            let magnitude: S::u8s = bytes.cast_signed().unsigned_abs();
+            let (part_low, part_high) = magnitude.widen();
+            low += part_low;
+            high += part_high;
+        }
+        sum += low.reduce_sum() + high.reduce_sum();
+    }
+    for &byte in pieces.remainder() {
         sum += u16::from((byte as i8).unsigned_abs());
     }
     u64::from(sum)
@@ -169,11 +193,12 @@ fn apply_first(filter: RowFilter, previous: &[u8], current: &[u8], first: &mut [
 
 /// Applies `filter` to a slice of bytes after the first pixel.
 ///
-/// Each filtered byte depends only on the bytes of `tail`, `left`, `up`, and
-/// `up_left`, so the compiler vectorizes the loops for every value of `bpp`.
+/// Each filtered byte depends only on the bytes at the same index of `tail`,
+/// `left`, `up`, and `up_left`. Full vectors use `simd`. The bytes after the
+/// last full vector use the same scalar formulas.
 #[inline(always)]
 fn apply_tail_with<S: Simd>(
-    _simd: S,
+    simd: S,
     filter: RowFilter,
     tail: &[u8],
     left: &[u8],
@@ -183,25 +208,126 @@ fn apply_tail_with<S: Simd>(
 ) {
     match filter {
         RowFilter::None => unreachable!(),
-        RowFilter::Sub | RowFilter::Up => {
-            let other = if filter == RowFilter::Sub { left } else { up };
-            for ((out, &x), &p) in out.iter_mut().zip(tail).zip(other) {
-                *out = x.wrapping_sub(p);
-            }
-        }
-        RowFilter::Average => {
-            for (((out, &x), &a), &b) in out.iter_mut().zip(tail).zip(left).zip(up) {
-                // The average of two bytes without overflow.
-                *out = x.wrapping_sub((a & b) + ((a ^ b) >> 1));
-            }
-        }
-        RowFilter::Paeth => {
-            for ((((out, &x), &a), &b), &c) in
-                out.iter_mut().zip(tail).zip(left).zip(up).zip(up_left)
-            {
-                *out = x.wrapping_sub(paeth(a, b, c));
-            }
-        }
+        RowFilter::Sub => sub_bytes(simd, tail, left, out),
+        RowFilter::Up => sub_bytes(simd, tail, up, out),
+        RowFilter::Average => average_bytes(simd, tail, left, up, out),
+        RowFilter::Paeth => paeth_bytes(simd, tail, left, up, up_left, out),
+    }
+}
+
+/// The number of bytes in one native vector of `S`.
+#[inline(always)]
+fn vector_len<S: Simd>() -> usize {
+    S::u8s::LEN
+}
+
+/// Writes `x.wrapping_sub(predictor)` for each byte.
+#[inline(always)]
+fn sub_bytes<S: Simd>(simd: S, current: &[u8], predictor: &[u8], out: &mut [u8]) {
+    let width = vector_len::<S>();
+    let mut current_chunks = current.chunks_exact(width);
+    let mut predictor_chunks = predictor.chunks_exact(width);
+    let mut out_chunks = out.chunks_exact_mut(width);
+    for ((x, p), dst) in (&mut current_chunks)
+        .zip(&mut predictor_chunks)
+        .zip(&mut out_chunks)
+    {
+        let xv = S::u8s::from_slice(simd, x);
+        let pv = S::u8s::from_slice(simd, p);
+        (xv - pv).store_slice(dst);
+    }
+    for ((dst, &x), &p) in out_chunks
+        .into_remainder()
+        .iter_mut()
+        .zip(current_chunks.remainder())
+        .zip(predictor_chunks.remainder())
+    {
+        *dst = x.wrapping_sub(p);
+    }
+}
+
+/// Writes the Average predictor. `(a & b) + ((a ^ b) >> 1)` is `floor((a + b) / 2)`
+/// and the sum fits in one byte.
+#[inline(always)]
+fn average_bytes<S: Simd>(simd: S, current: &[u8], left: &[u8], up: &[u8], out: &mut [u8]) {
+    let width = vector_len::<S>();
+    let mut current_chunks = current.chunks_exact(width);
+    let mut left_chunks = left.chunks_exact(width);
+    let mut up_chunks = up.chunks_exact(width);
+    let mut out_chunks = out.chunks_exact_mut(width);
+    for (((x, a), b), dst) in (&mut current_chunks)
+        .zip(&mut left_chunks)
+        .zip(&mut up_chunks)
+        .zip(&mut out_chunks)
+    {
+        let xv = S::u8s::from_slice(simd, x);
+        let av = S::u8s::from_slice(simd, a);
+        let bv = S::u8s::from_slice(simd, b);
+        let average = (av & bv) + ((av ^ bv) >> 1);
+        (xv - average).store_slice(dst);
+    }
+    for (((dst, &x), &a), &b) in out_chunks
+        .into_remainder()
+        .iter_mut()
+        .zip(current_chunks.remainder())
+        .zip(left_chunks.remainder())
+        .zip(up_chunks.remainder())
+    {
+        *dst = x.wrapping_sub((a & b) + ((a ^ b) >> 1));
+    }
+}
+
+/// The Paeth predictor for one vector. The comparisons use the same order as
+/// [`paeth`], so equal distances select the same neighbor.
+#[inline(always)]
+fn paeth_vector<S: Simd>(simd: S, a: S::u8s, b: S::u8s, c: S::u8s) -> S::u8s {
+    let pa = b.max(c) - b.min(c);
+    let pb = a.max(c) - a.min(c);
+    let same_side = a.simd_lt(c).simd_eq(c.simd_lt(b));
+    let near = pa.max(pb) - pa.min(pb);
+    let pc = same_side.select(near, S::u8s::splat(simd, 255));
+    let choose_a = pa.simd_le(pb) & pa.simd_le(pc);
+    let choose_b = pb.simd_le(pc);
+    choose_a.select(a, choose_b.select(b, c))
+}
+
+/// Writes the Paeth predictor.
+#[inline(always)]
+fn paeth_bytes<S: Simd>(
+    simd: S,
+    current: &[u8],
+    left: &[u8],
+    up: &[u8],
+    up_left: &[u8],
+    out: &mut [u8],
+) {
+    let width = vector_len::<S>();
+    let mut current_chunks = current.chunks_exact(width);
+    let mut left_chunks = left.chunks_exact(width);
+    let mut up_chunks = up.chunks_exact(width);
+    let mut up_left_chunks = up_left.chunks_exact(width);
+    let mut out_chunks = out.chunks_exact_mut(width);
+    for ((((x, a), b), c), dst) in (&mut current_chunks)
+        .zip(&mut left_chunks)
+        .zip(&mut up_chunks)
+        .zip(&mut up_left_chunks)
+        .zip(&mut out_chunks)
+    {
+        let xv = S::u8s::from_slice(simd, x);
+        let av = S::u8s::from_slice(simd, a);
+        let bv = S::u8s::from_slice(simd, b);
+        let cv = S::u8s::from_slice(simd, c);
+        (xv - paeth_vector(simd, av, bv, cv)).store_slice(dst);
+    }
+    for ((((dst, &x), &a), &b), &c) in out_chunks
+        .into_remainder()
+        .iter_mut()
+        .zip(current_chunks.remainder())
+        .zip(left_chunks.remainder())
+        .zip(up_chunks.remainder())
+        .zip(up_left_chunks.remainder())
+    {
+        *dst = x.wrapping_sub(paeth(a, b, c));
     }
 }
 
