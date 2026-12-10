@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use anyfiles::office::OfficeFormat;
+use anyfiles::source::ByteSource;
 use anyfiles_malloc as _;
 use pyo3::exceptions::PyBlockingIOError;
 use pyo3::prelude::*;
@@ -69,18 +70,43 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 }
 
 /// Identifies the office document format of the seekable binary file object `f`. Reads
-/// the bytes that `detect_prefix_len` asks for from the position of `f`, and
-/// then seeks back to that position.
+/// the detection prefix from the position of `f`, checks the ZIP directory
+/// when needed, and then seeks back to that position.
 ///
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
-    let data = read_stream_prefix(
-        f,
-        anyfiles::office::detect_prefix_len,
-        "read a prefix of detect_prefix_len(data) bytes and call detect",
-    )?;
-    Ok(anyfiles::office::detect(&data).map(DetectedFormat::from))
+    if !f.call_method0("seekable")?.is_truthy()? {
+        return Err(UnsupportedOperation::new_err(
+            "the file object is not seekable; read a prefix of detect_prefix_len(data) bytes and call detect",
+        ));
+    }
+    let position = f.call_method0("tell")?;
+    let result = (|| {
+        let data = read_prefix(f, anyfiles::office::detect_prefix_len)?;
+        if !anyfiles::office::needs_zip_directory(&data) {
+            return Ok(anyfiles::office::detect(&data));
+        }
+        let start = position.extract::<u64>()?;
+        f.call_method1("seek", (0, 2))?;
+        let end = f.call_method0("tell")?.extract::<u64>()?;
+        let mut source = StreamSource {
+            file: f,
+            start,
+            len: end.saturating_sub(start),
+        };
+        anyfiles::office::detect_source(&mut source).map_err(|error| {
+            if error.get_ref().is_some_and(|cause| cause.is::<PyErr>()) {
+                *error.into_inner().unwrap().downcast::<PyErr>().unwrap()
+            } else {
+                error.into()
+            }
+        })
+    })();
+    let seek = f.call_method1("seek", (position,));
+    let format = result?;
+    seek?;
+    Ok(format.map(DetectedFormat::from))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -121,26 +147,46 @@ fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
     }
 }
 
-/// Reads the leading bytes that `prefix_len` asks for from the binary file
-/// object `f`, and seeks back to the position of `f` before the call.
-/// `fallback` tells what to do when `f` is not seekable.
-fn read_stream_prefix(
-    f: &Bound<'_, PyAny>,
-    prefix_len: impl Fn(&[u8]) -> usize,
-    fallback: &str,
-) -> PyResult<Vec<u8>> {
-    if !f.call_method0("seekable")?.is_truthy()? {
-        return Err(UnsupportedOperation::new_err(format!(
-            "the file object is not seekable; {fallback}"
-        )));
+struct StreamSource<'a, 'py> {
+    file: &'a Bound<'py, PyAny>,
+    start: u64,
+    len: u64,
+}
+
+impl ByteSource for StreamSource<'_, '_> {
+    fn len(&self) -> u64 {
+        self.len
     }
-    let position = f.call_method0("tell")?;
-    let result = read_prefix(f, prefix_len);
-    // Seek back also after an error of `read`.
-    let seek = f.call_method1("seek", (position,));
-    let data = result?;
-    seek?;
-    Ok(data)
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        let len = (buf.len() as u64).min(self.len.saturating_sub(offset)) as usize;
+        if len == 0 {
+            return Ok(0);
+        }
+        self.file
+            .call_method1("seek", (self.start + offset,))
+            .map_err(io::Error::other)?;
+        let chunk = read_binary(self.file, len).map_err(io::Error::other)?;
+        let chunk = chunk.as_bytes();
+        if chunk.len() > len {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "read returned more bytes than requested",
+            ));
+        }
+        buf[..chunk.len()].copy_from_slice(chunk);
+        Ok(chunk.len())
+    }
+}
+
+fn read_binary<'py>(f: &Bound<'py, PyAny>, len: usize) -> PyResult<Bound<'py, PyBytes>> {
+    let chunk = f.call_method1("read", (len,))?;
+    if chunk.is_none() {
+        return Err(PyBlockingIOError::new_err(
+            "the file object is in non-blocking mode and has no data",
+        ));
+    }
+    Ok(chunk.cast_into::<PyBytes>()?)
 }
 
 fn read_prefix(f: &Bound<'_, PyAny>, prefix_len: impl Fn(&[u8]) -> usize) -> PyResult<Vec<u8>> {
@@ -151,13 +197,7 @@ fn read_prefix(f: &Bound<'_, PyAny>, prefix_len: impl Fn(&[u8]) -> usize) -> PyR
             return Ok(data);
         }
         while data.len() < len {
-            let chunk = f.call_method1("read", (len - data.len(),))?;
-            if chunk.is_none() {
-                return Err(PyBlockingIOError::new_err(
-                    "the file object is in non-blocking mode and has no data",
-                ));
-            }
-            let chunk = chunk.cast_into::<PyBytes>()?;
+            let chunk = read_binary(f, len - data.len())?;
             if chunk.as_bytes().is_empty() {
                 return Ok(data);
             }

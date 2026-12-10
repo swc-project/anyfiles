@@ -29,7 +29,7 @@ Identifies the office document format of `data` from its leading bytes. Returns
 For the ZIP-based formats, `data` must contain the local file headers up to the
 first entry that identifies the format. Office applications write that entry
 near the start of the file, so the first few kilobytes are usually enough.
-If an XLSX file stores entry sizes in ZIP data descriptors, pass the complete
+If an Office file stores entry sizes in ZIP data descriptors, pass the complete
 file so that detection can read the central directory.
 
 ### Node.js
@@ -163,8 +163,9 @@ with open("report.docx", "rb") as f:
 ```
 
 `f` must be a seekable binary file object. The function records `f.tell()`,
-reads the bytes that `detect_prefix_len` asks for, and seeks back to the
-recorded position. When `f.seekable()` is false, the function raises
+reads the bytes that `detect_prefix_len` asks for, and checks the ZIP
+central directory when a data descriptor stops the local header scan.
+It then seeks back to the recorded position. When `f.seekable()` is false, the function raises
 `io.UnsupportedOperation`. For such an object, read a prefix with
 `detect_prefix_len` and call `detect`:
 
@@ -189,7 +190,7 @@ value is 16 MiB.
 
 Use this function to read a prefix. When a ZIP data descriptor stops the
 header scan, a prefix can end before the central directory that file
-detection uses to identify XLSX.
+detection uses to identify the document.
 
 ### Node.js
 

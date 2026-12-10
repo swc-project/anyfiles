@@ -3,6 +3,7 @@ import io
 import sys
 import sysconfig
 import threading
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, TypeVar
@@ -131,6 +132,30 @@ def test_detect_stream_gives_the_result_of_detect() -> None:
             f.seek(4)
             assert MODULE.detect_stream(f) == MODULE.detect(data), index
             assert f.tell() == 4
+
+
+@pytest.mark.parametrize("entry", ["xl/workbook.xml", "unrelated.xml"])
+def test_detect_stream_checks_zip_directory(tmp_path: Path, entry: str) -> None:
+    class StreamingZip(io.BytesIO):
+        def seek(self, *args: int) -> int:
+            raise io.UnsupportedOperation("streaming ZIP output")
+
+    out = StreamingZip()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("[Content_Types].xml", b"x" * (256 * 1024))
+        archive.writestr(entry, b"<workbook/>")
+    data = out.getvalue()
+    path = tmp_path / "streamed.zip"
+    path.write_bytes(data)
+    expected = MODULE.detect(data)
+    assert (expected.format if expected else None) == (
+        "xlsx" if entry == "xl/workbook.xml" else None
+    )
+    f = _CountingReader(b"pad!" + data)
+    f.seek(4)
+    assert MODULE.detect_stream(f) == MODULE.detect_file(path) == expected
+    assert f.tell() == 4
+    assert f.bytes_read < len(data)
 
 
 def test_detect_stream_reads_only_the_prefix() -> None:

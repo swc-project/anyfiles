@@ -71,7 +71,7 @@ pub fn detect_prefix_len(data: &[u8]) -> usize {
 
 /// Identifies the archive or compression format of `source`. Reads the
 /// leading bytes that [`detect_prefix_len`] asks for, and may check the ZIP
-/// central directory to rule out XLSX.
+/// central directory to rule out Office documents.
 pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<ArchiveFormat>> {
     let data = read_prefix(source, detect_prefix_len)?;
     if data.starts_with(LOCAL_FILE_HEADER_SIGNATURE) {
