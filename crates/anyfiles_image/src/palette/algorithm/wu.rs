@@ -11,10 +11,13 @@
 //! `2^bits * (2^bits + 1)^3` cells, because the alpha layer 0 is always
 //! zero. Each cell has six `f64` moments.
 
+use fearless_simd::{Level, Simd, SimdBase, f64x4};
+
 use super::BuildInput;
 use super::imageq_sort::{Nearest, distinct_colors, finish, to_int32};
 use crate::error::ImageError;
 use crate::palette::color::{Color, PaletteColor};
+use crate::simd::dispatch;
 
 /// The moments of a cell: the weight, the sums of r, g, b, and a, and the
 /// sum of the squares.
@@ -57,10 +60,6 @@ struct Moments {
 
 /// The moments of `maximize`, in the order of image-q.
 const CUT_MOMENTS: [usize; 5] = [RED, GREEN, BLUE, ALPHA, WEIGHT];
-
-/// The eight corners of an inclusion-exclusion sum, `c0 - c1 - c2 + c3 - (c4
-/// - c5 - c6 + c7)`, read once for all the moments.
-type Corners = [[f64; 6]; 8];
 
 /// The corners of a face of a cube, in the order of image-q `_top` and
 /// `_bottom`. Each corner takes the maximum (`true`) or the minimum (`false`)
@@ -179,21 +178,80 @@ impl Moments {
     /// The sums of the moments of `maximize` over `face` at the position `p`
     /// of the cut axis: `c0 - c1 - c2 + c3 - (c4 - c5 - c6 + c7)`, as image-q
     /// `_top`, without the `| 0`.
-    fn face_sums(&self, face: &Face, p: usize) -> [f64; 5] {
-        let offset = if face.alpha {
-            if p == 0 {
-                return [0.0; 5];
-            }
-            (p - 1) * face.stride
-        } else {
-            p * face.stride
+    ///
+    /// Weight, red, green, and blue are contiguous. One vector load reads
+    /// them. The square moment is not read. Alpha uses the same operations.
+    #[inline(always)]
+    fn face_sums<S: Simd>(&self, simd: S, face: &Face, p: usize) -> [f64; 5] {
+        let Some(offset) = cut_offset(face, p) else {
+            return [0.0; 5];
         };
-        let corners: Corners = face
+        let (high_prefix, high_alpha) = self.corner_group(simd, face, offset, [0, 1, 2, 3]);
+        let (low_prefix, low_alpha) = self.corner_group(simd, face, offset, [4, 5, 6, 7]);
+        let [weight, red, green, blue] = (high_prefix - low_prefix).to_array();
+        let sums = [red, green, blue, high_alpha - low_alpha, weight];
+        #[cfg(debug_assertions)]
+        {
+            let scalar = self.face_sums_scalar(face, p);
+            debug_assert!(
+                sums.iter()
+                    .zip(scalar)
+                    .all(|(lane, reference)| lane.to_bits() == reference.to_bits()),
+                "Wu face sums diverged: simd {sums:?} scalar {scalar:?}"
+            );
+        }
+        sums
+    }
+
+    /// `c0 - c1 - c2 + c3` for one group of four corners.
+    #[inline(always)]
+    fn corner_group<S: Simd>(
+        &self,
+        simd: S,
+        face: &Face,
+        offset: usize,
+        slots: [usize; 4],
+    ) -> (f64x4<S>, f64) {
+        let (c0, a0) = self.cut_moments(simd, face.corners[slots[0]], offset);
+        let (c1, a1) = self.cut_moments(simd, face.corners[slots[1]], offset);
+        let (c2, a2) = self.cut_moments(simd, face.corners[slots[2]], offset);
+        let (c3, a3) = self.cut_moments(simd, face.corners[slots[3]], offset);
+        (c0 - c1 - c2 + c3, a0 - a1 - a2 + a3)
+    }
+
+    /// Weight, red, green, and blue of one corner, then alpha.
+    ///
+    /// A missing corner is the zero cell. The square moment is not read.
+    #[inline(always)]
+    fn cut_moments<S: Simd>(
+        &self,
+        simd: S,
+        index: Option<usize>,
+        offset: usize,
+    ) -> (f64x4<S>, f64) {
+        let Some(index) = index else {
+            return (f64x4::splat(simd, 0.0), 0.0);
+        };
+        let cell = &self.data[index + offset];
+        (
+            f64x4::from_slice(simd, &cell[WEIGHT..(BLUE + 1)]),
+            cell[ALPHA],
+        )
+    }
+
+    /// Scalar `face_sums`, used to check that each SIMD lane matches.
+    #[cfg(debug_assertions)]
+    fn face_sums_scalar(&self, face: &Face, p: usize) -> [f64; 5] {
+        let Some(offset) = cut_offset(face, p) else {
+            return [0.0; 5];
+        };
+        let corners: [[f64; 6]; 8] = face
             .corners
             .map(|index| index.map_or([0.0; 6], |index| self.data[index + offset]));
         CUT_MOMENTS.map(|k| {
-            let v = |i: usize| corners[i][k];
-            v(0) - v(1) - v(2) + v(3) - (v(4) - v(5) - v(6) + v(7))
+            let moment = |i: usize| corners[i][k];
+            moment(0) - moment(1) - moment(2) + moment(3)
+                - (moment(4) - moment(5) - moment(6) + moment(7))
         })
     }
 
@@ -221,22 +279,39 @@ impl Moments {
         whole: [f64; 5],
     ) -> (f64, Option<usize>) {
         let face = self.face(c, direction);
-        // image-q `_bottom` is `-c0 + c1 + c2 - c3 - (-c4 + c5 + c6 - c7)` at
-        // the minimum of the cut axis. Negation is exact, so it is the
-        // negated sum of `face_sums`.
         let low = match direction {
             Direction::Alpha => c.a0,
             Direction::Red => c.r0,
             Direction::Green => c.g0,
             Direction::Blue => c.b0,
         };
+        dispatch!(
+            Level::new(),
+            simd => self.maximize_with(simd, &face, low, first, last, whole)
+        )
+    }
+
+    /// The position scan of image-q `_maximize` for one SIMD level.
+    #[inline(always)]
+    fn maximize_with<S: Simd>(
+        &self,
+        simd: S,
+        face: &Face,
+        low: usize,
+        first: usize,
+        last: usize,
+        whole: [f64; 5],
+    ) -> (f64, Option<usize>) {
+        // image-q `_bottom` is `-c0 + c1 + c2 - c3 - (-c4 + c5 + c6 - c7)` at
+        // the minimum of the cut axis. Negation is exact, so it is the
+        // negated sum of `face_sums`.
         let bottom = self
-            .face_sums(&face, low)
+            .face_sums(simd, face, low)
             .map(|sum| f64::from(to_int32(-sum)));
         let mut result = 0.0;
         let mut cut = None;
         for position in first..last {
-            let top = self.face_sums(&face, position);
+            let top = self.face_sums(simd, face, position);
             let half: [f64; 5] = std::array::from_fn(|i| bottom[i] + f64::from(to_int32(top[i])));
             let [mut hr, mut hg, mut hb, mut ha, mut hw] = half;
             if hw != 0.0 {
@@ -258,6 +333,20 @@ impl Moments {
             }
         }
         (result, cut)
+    }
+}
+
+/// Index offset of cut position `position` along `face`.
+///
+/// Alpha layer 0 is not stored. Position 0 on the alpha axis is the zero
+/// cell, so this returns `None`.
+fn cut_offset(face: &Face, position: usize) -> Option<usize> {
+    if face.alpha {
+        position
+            .checked_sub(1)
+            .map(|position| position * face.stride)
+    } else {
+        Some(position * face.stride)
     }
 }
 
