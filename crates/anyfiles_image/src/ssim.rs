@@ -364,8 +364,18 @@ impl Filter<'_> {
         let (cbb, cab) = rest.split_at_mut(width);
         let cab = &mut cab[..width];
         let (a0, b0) = row(0);
-        filter_center_row(a0, b0, w[0], ca, cb, caa, cbb, cab);
-        for j in (1..=RADIUS).rev() {
+        let (a1, b1) = row(-(RADIUS as isize));
+        let (a2, b2) = row(RADIUS as isize);
+        filter_center_and_outer_rows(
+            [a0, b0, a1, b1, a2, b2],
+            [w[0], w[RADIUS]],
+            ca,
+            cb,
+            caa,
+            cbb,
+            cab,
+        );
+        for j in (1..RADIUS).rev() {
             let (a1, b1) = row(-(j as isize));
             let (a2, b2) = row(j as isize);
             add_row_pair([a1, b1, a2, b2], w[j], ca, cb, caa, cbb, cab);
@@ -413,14 +423,12 @@ impl Filter<'_> {
 // `#[inline(always)]` are compiled inside `dispatch!` with the target
 // features of the level.
 
-/// The first step of the column filter: the products of the center row,
-/// multiplied by the weight `w`.
+/// Starts the column filter with the center row and the outermost row pair.
+/// Combining these terms in one pass saves a read and a write of each sum.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn filter_center_row(
-    a: &[f64],
-    b: &[f64],
-    w: f64,
+fn filter_center_and_outer_rows(
+    [a0, b0, a1, b1, a2, b2]: [&[f64]; 6],
+    [center, outer]: [f64; 2],
     ca: &mut [f64],
     cb: &mut [f64],
     caa: &mut [f64],
@@ -428,7 +436,8 @@ fn filter_center_row(
     cab: &mut [f64],
 ) {
     let width = ca.len();
-    let (a, b) = (&a[..width], &b[..width]);
+    let (a0, b0) = (&a0[..width], &b0[..width]);
+    let (a1, b1, a2, b2) = (&a1[..width], &b1[..width], &a2[..width], &b2[..width]);
     let (cb, caa, cbb, cab) = (
         &mut cb[..width],
         &mut caa[..width],
@@ -436,12 +445,13 @@ fn filter_center_row(
         &mut cab[..width],
     );
     for x in 0..width {
-        let (pa, pb) = (a[x], b[x]);
-        ca[x] = pa * w;
-        cb[x] = pb * w;
-        caa[x] = pa * pa * w;
-        cbb[x] = pb * pb * w;
-        cab[x] = pa * pb * w;
+        let (pa0, pb0) = (a0[x], b0[x]);
+        let (pa1, pb1, pa2, pb2) = (a1[x], b1[x], a2[x], b2[x]);
+        ca[x] = pa0 * center + (pa1 + pa2) * outer;
+        cb[x] = pb0 * center + (pb1 + pb2) * outer;
+        caa[x] = pa0 * pa0 * center + (pa1 * pa1 + pa2 * pa2) * outer;
+        cbb[x] = pb0 * pb0 * center + (pb1 * pb1 + pb2 * pb2) * outer;
+        cab[x] = pa0 * pb0 * center + (pa1 * pb1 + pa2 * pb2) * outer;
     }
 }
 
