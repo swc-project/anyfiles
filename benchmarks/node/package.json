@@ -38,7 +38,7 @@
     "pngjs": "7.0.0",
     "sharp": "0.35.6",
     "ssim.js": "5.0.1",
-    "ssim.js-3": "npm:ssim.js@3.5.0",
+    "ssim.js-3": "npm:ssim.js@5.0.1",
     "subset-font": "2.10.0",
     "tar": "8.1.5"
   }
