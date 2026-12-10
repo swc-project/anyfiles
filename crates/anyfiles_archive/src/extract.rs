@@ -115,14 +115,15 @@ fn components(name: &str) -> Result<Vec<&str>> {
     Ok(parts)
 }
 
-// Cache on-disk spellings to detect case-folded and short-name aliases.
-// File types and reparse points are checked against the filesystem each time.
+// The caller keeps destination directories in place. Regular files can
+// change while extraction runs, so only directory spellings are cached.
 #[derive(Default)]
 struct DirectoryNames(HashMap<PathBuf, HashSet<OsString>>);
 
 impl DirectoryNames {
     fn check_existing(&mut self, parent: &Path, name: &str) -> Result<Option<fs::Metadata>> {
-        let meta = match fs::symlink_metadata(parent.join(name)) {
+        let path = parent.join(name);
+        let meta = match fs::symlink_metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
@@ -137,23 +138,35 @@ impl DirectoryNames {
                 return Err(unsafe_path());
             }
         }
+        let name = OsStr::new(name);
+        if !meta.is_dir() {
+            return if live_file_name_matches(&path, name)? {
+                Ok(Some(meta))
+            } else {
+                Err(unsafe_path())
+            };
+        }
         let names = match self.0.entry(parent.to_owned()) {
             MapEntry::Occupied(entry) => entry.into_mut(),
             MapEntry::Vacant(entry) => {
-                let names = fs::read_dir(parent)?
-                    .map(|item| item.map(|item| item.file_name()))
-                    .collect::<io::Result<_>>()?;
+                let mut names = HashSet::new();
+                for item in fs::read_dir(parent)? {
+                    let item = item?;
+                    if item.file_type()?.is_dir() {
+                        names.insert(item.file_name());
+                    }
+                }
                 entry.insert(names)
             }
         };
-        if names.contains(OsStr::new(name)) {
+        if names.contains(name) {
             return Ok(Some(meta));
         }
         // A callback or another process may add an entry after the cache
         // was filled. Check its exact spelling before accepting it.
         for item in fs::read_dir(parent)? {
             let actual = item?.file_name();
-            if actual == OsStr::new(name) {
+            if actual == name {
                 names.insert(actual);
                 return Ok(Some(meta));
             }
@@ -192,6 +205,37 @@ impl DirectoryNames {
         }
         Ok(dir)
     }
+}
+
+fn live_file_name_matches(path: &Path, name: &OsStr) -> io::Result<bool> {
+    let Some(parent) = path.parent() else {
+        return Ok(false);
+    };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if ext_directory_has_exact_lookup(parent).unwrap_or(false) {
+        return Ok(true);
+    }
+    for item in fs::read_dir(parent)? {
+        if item?.file_name() == name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+// On ext2, ext3, and ext4, a directory without the case-folding flag
+// resolves the live entry only when the spelling is exact.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn ext_directory_has_exact_lookup(parent: &Path) -> Option<bool> {
+    const EXT_SUPER_MAGIC: u32 = 0xef53;
+    const FS_CASEFOLD_FL: u32 = 0x4000_0000;
+    let directory = fs::File::open(parent).ok()?;
+    let kind = rustix::fs::fstatfs(&directory).ok()?.f_type;
+    if kind != EXT_SUPER_MAGIC as rustix::fs::FsWord {
+        return None;
+    }
+    let flags = rustix::fs::ioctl_getflags(&directory).ok()?;
+    Some(flags.bits() & FS_CASEFOLD_FL == 0)
 }
 
 // Use a no-replace rename where the host has one. WASI preview 1 exposes
@@ -429,7 +473,6 @@ impl<'a> Extraction<'a> {
                 } else {
                     fs::rename(&stage, &dest)?
                 }
-                self.directory_names.record(&parent, leaf);
             }
             Kind::Symlink | Kind::Hardlink => {
                 let target = entry.link_target.clone().ok_or_else(unsafe_path)?;
@@ -534,7 +577,6 @@ impl<'a> Extraction<'a> {
                     std::os::windows::fs::symlink_file(rel, parent.join(leaf))?
                 }
             }
-            self.directory_names.record(&parent, leaf);
         }
         for (path, &(mode, mtime)) in self.directories.iter().rev() {
             let dir = self.directory_names.walk(
@@ -620,5 +662,44 @@ mod tests {
                 .is_dir()
         );
         assert!(names.0[root].contains(OsStr::new("external")));
+    }
+
+    #[test]
+    fn checks_the_live_spelling_of_renamed_files() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        fs::create_dir(root.join("directory")).unwrap();
+        let before = root.join("member");
+        let after = root.join("MEMBER");
+        let intermediate = root.join("rename-in-progress");
+        fs::write(&before, []).unwrap();
+        let mut names = DirectoryNames::default();
+        names.check_existing(root, "directory").unwrap();
+        assert!(
+            names
+                .check_existing(root, "member")
+                .unwrap()
+                .unwrap()
+                .is_file()
+        );
+        assert!(!names.0[root].contains(OsStr::new("member")));
+
+        fs::rename(&before, &intermediate).unwrap();
+        fs::rename(&intermediate, &after).unwrap();
+        assert!(
+            names
+                .check_existing(root, "MEMBER")
+                .unwrap()
+                .unwrap()
+                .is_file()
+        );
+        if fs::symlink_metadata(&before).is_ok() {
+            assert_eq!(
+                names.check_existing(root, "member").unwrap_err().code,
+                "UNSAFE_PATH"
+            );
+        } else {
+            assert!(names.check_existing(root, "member").unwrap().is_none());
+        }
     }
 }
