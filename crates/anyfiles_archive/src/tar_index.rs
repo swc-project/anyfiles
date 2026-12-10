@@ -84,14 +84,17 @@ pub(crate) fn visit(
             });
         }
         if src.len == u64::MAX {
-            let n = src.reader.read_at(&mut bytes[..1], offset)?;
+            // Ask for the whole header in one read. A scan of a sequential
+            // source sends each read to the binding.
+            let n = src.reader.read_at(&mut bytes, offset)?;
             if n == 0 && index != 0 && extensions_size == 0 {
                 break;
             }
             if n == 0 {
                 return Err(Error::new("UNSUPPORTED_FORMAT", "input is not tar"));
             }
-            src.reader.read_exact_at(&mut bytes[1..], offset + 1)?;
+            src.reader
+                .read_exact_at(&mut bytes[n..], offset + n as u64)?;
         } else {
             src.at(offset, &mut bytes)?;
         }
