@@ -18,11 +18,14 @@
 //! inputs by `255 / 2040 = 1 / 8` or do not use the white point, and a
 //! scale by a power of two is exact.
 
+use fearless_simd::{Level, Select, Simd, SimdBase, SimdFloat};
+
 use super::BuildInput;
 use super::imageq_sort::{finish, to_int32};
 use crate::error::ImageError;
 use crate::palette::color::{Color, PaletteColor};
 use crate::palette::distance::ColorDistance;
+use crate::simd::dispatch;
 
 /// The bias of the color values.
 const NETWORK_BIAS_SHIFT: u32 = 3;
@@ -79,6 +82,8 @@ pub(crate) fn build(input: &BuildInput<'_>, float: bool) -> Result<Vec<PaletteCo
 struct Network {
     /// `NeuQuantFloat` instead of `NeuQuant`.
     float: bool,
+    /// The SIMD level of the neuron scan. One detection for the whole learn.
+    level: Level,
     channels: [Vec<f64>; 4],
     /// `freq` of `NeuQuantFloat`.
     freq_float: Vec<f64>,
@@ -111,6 +116,7 @@ impl Network {
         let freq = INITIAL_BIAS / n;
         Self {
             float,
+            level: Level::new(),
             channels: [start.clone(), start.clone(), start.clone(), start],
             freq_float: if float { vec![freq; size] } else { Vec::new() },
             freq_int: if float {
@@ -156,111 +162,77 @@ impl Network {
         }
     }
 
-    /// Computes the `dist` of `_contest` for each neuron:
-    /// `calculateNormalized(neuron, point) * multiplier`, truncated by
-    /// `NeuQuant`.
-    fn fill_distances(&mut self, point: &[f64; 4]) {
+    /// The distances of the formulas that are not a weighted sum. `NeuQuant`
+    /// truncates each distance with `ToInt32`.
+    fn fill_nonlinear(&mut self, point: &[f64; 4]) {
         let p = point.map(|v| v / 8.0);
         let max = self.max_distance;
+        let float = self.float;
+        let distance = self.distance;
         let [r, g, b, a] = &self.channels;
         let dist = &mut self.dist[..];
-        let terms = self.distance.linear_weights();
-        match terms {
-            // The same formulas as `ColorDistance::raw`, in loops that the
-            // compiler can vectorize.
-            Some((k, true)) => {
-                let len = dist
-                    .len()
-                    .min(r.len())
-                    .min(g.len())
-                    .min(b.len())
-                    .min(a.len());
-                for i in 0..len {
-                    let dr = p[0] - r[i] / 8.0;
-                    let dg = p[1] - g[i] / 8.0;
-                    let db = p[2] - b[i] / 8.0;
-                    let da = p[3] - a[i] / 8.0;
-                    let raw =
-                        (k[0] * dr * dr + k[1] * dg * dg + k[2] * db * db + k[3] * da * da).sqrt();
-                    dist[i] = raw / max * MULTIPLIER;
-                }
-            }
-            Some((k, false)) => {
-                let len = dist
-                    .len()
-                    .min(r.len())
-                    .min(g.len())
-                    .min(b.len())
-                    .min(a.len());
-                for i in 0..len {
-                    let dr = (p[0] - r[i] / 8.0).abs();
-                    let dg = (p[1] - g[i] / 8.0).abs();
-                    let db = (p[2] - b[i] / 8.0).abs();
-                    let da = (p[3] - a[i] / 8.0).abs();
-                    let raw = k[0] * dr + k[1] * dg + k[2] * db + k[3] * da;
-                    dist[i] = raw / max * MULTIPLIER;
-                }
-            }
-            None => {
-                for (i, out) in dist.iter_mut().enumerate() {
-                    let n = [r[i], g[i], b[i], a[i]].map(|v| v / 8.0);
-                    *out = self.distance.raw(n, p) / max * MULTIPLIER;
-                }
+        for (i, out) in dist.iter_mut().enumerate() {
+            let n = [r[i], g[i], b[i], a[i]].map(|v| v / 8.0);
+            *out = distance.raw(n, p) / max * MULTIPLIER;
+        }
+        if !float {
+            for d in dist {
+                *d = f64::from(to_int32(*d));
             }
         }
-        if !self.float {
-            if terms.is_some() {
-                // The value is from 0 to about 8200, so `floor_small` truncates
-                // as `| 0` does.
-                for d in dist {
-                    *d = floor_small(*d);
-                }
-            } else {
-                for d in dist {
-                    *d = f64::from(to_int32(*d));
-                }
-            }
+    }
+
+    /// The weighted-distance contest: distances, `biasdist`, the `freq` and
+    /// `bias` step, and both first minima, in one pass over the neurons.
+    fn contest_linear(
+        &mut self,
+        point: &[f64; 4],
+        k: [f64; 4],
+        euclidean: bool,
+    ) -> (Option<usize>, Option<usize>) {
+        let max = self.max_distance;
+        let truncate = !self.float;
+        let level = self.level;
+        let len = {
+            let [r, g, b, a] = &self.channels;
+            self.dist
+                .len()
+                .min(r.len())
+                .min(g.len())
+                .min(b.len())
+                .min(a.len())
+        };
+        let freq_float_len = self.freq_float.len().min(len);
+        let freq_int_len = self.freq_int.len().min(len);
+        let [r, g, b, a] = &self.channels;
+        let channels = [&r[..len], &g[..len], &b[..len], &a[..len]];
+        let bias = &mut self.bias[..len];
+        let freq_float = &mut self.freq_float[..freq_float_len];
+        let freq_int = &mut self.freq_int[..freq_int_len];
+        // `dispatch!` compiles one loop for each SIMD level. The distance
+        // operations stay in the scalar order, and a strict `<` keeps the
+        // first index when two neurons tie.
+        if euclidean && !truncate {
+            dispatch!(level, simd => contest_linear_simd::<_, true, false>(simd, k, max, point, channels, bias, freq_float, freq_int))
+        } else if euclidean {
+            dispatch!(level, simd => contest_linear_simd::<_, true, true>(simd, k, max, point, channels, bias, freq_float, freq_int))
+        } else if !truncate {
+            dispatch!(level, simd => contest_linear_simd::<_, false, false>(simd, k, max, point, channels, bias, freq_float, freq_int))
+        } else {
+            dispatch!(level, simd => contest_linear_simd::<_, false, true>(simd, k, max, point, channels, bias, freq_float, freq_int))
         }
     }
 
     /// `_contest`: updates `freq` and `bias` and returns the best neuron
     /// with the bias.
     fn contest(&mut self, point: &[f64; 4]) -> Option<usize> {
-        self.fill_distances(point);
-        // `biasdist` uses `bias` before the update of the same neuron.
-        let shift = INITIAL_BIAS_SHIFT - NETWORK_BIAS_SHIFT;
-        if self.float {
-            for (((bias_dist, &dist), bias), freq) in self
-                .bias_dist
-                .iter_mut()
-                .zip(&self.dist)
-                .zip(&mut self.bias)
-                .zip(&mut self.freq_float)
-            {
-                *bias_dist = dist - f64::from(*bias >> shift);
-                // `freq` is from 0 to about 2^17 (see `floor_small`), so
-                // `(freq | 0) >> 10` is `floor(freq / 1024)`.
-                let beta_freq = floor_small(*freq / 1024.0);
-                *freq -= beta_freq;
-                *bias = bias.wrapping_add(small_to_i32(beta_freq) << GAMMA_SHIFT);
-            }
+        let (best_pos, best_bias_pos) = if let Some((k, euclidean)) = self.distance.linear_weights()
+        {
+            self.contest_linear(point, k, euclidean)
         } else {
-            for (((bias_dist, &dist), bias), freq) in self
-                .bias_dist
-                .iter_mut()
-                .zip(&self.dist)
-                .zip(&mut self.bias)
-                .zip(&mut self.freq_int)
-            {
-                *bias_dist = dist - f64::from(*bias >> shift);
-                let beta_freq = *freq >> BETA_SHIFT;
-                *freq = freq.wrapping_sub(beta_freq);
-                *bias = bias.wrapping_add(beta_freq << GAMMA_SHIFT);
-            }
-        }
-        // The first index with the smallest value below `~(1 << 31)`, as
-        // the strict `<` of image-q.
-        let (best_pos, best_bias_pos) = first_min(&self.dist, &self.bias_dist, f64::from(i32::MAX));
+            self.fill_nonlinear(point);
+            self.adjust_bias()
+        };
         if let Some(pos) = best_pos {
             if self.float {
                 self.freq_float[pos] += f64::from(BETA);
@@ -270,6 +242,30 @@ impl Network {
             self.bias[pos] = self.bias[pos].wrapping_sub(BETA_GAMMA);
         }
         best_bias_pos
+    }
+
+    /// `biasdist`, then the `freq` and `bias` step of every neuron, then the
+    /// first minima. `biasdist` reads `bias` before that step.
+    fn adjust_bias(&mut self) -> (Option<usize>, Option<usize>) {
+        let level = self.level;
+        let float = self.float;
+        let len = self.dist.len();
+        let freq_float_len = self.freq_float.len().min(len);
+        let freq_int_len = self.freq_int.len().min(len);
+        let dist = &self.dist[..len];
+        let bias_dist = &mut self.bias_dist[..len];
+        let bias = &mut self.bias[..len];
+        let freq_float = &mut self.freq_float[..freq_float_len];
+        let freq_int = &mut self.freq_int[..freq_int_len];
+        dispatch!(level, simd => adjust_bias_simd(
+            simd,
+            float,
+            dist,
+            bias_dist,
+            bias,
+            freq_float,
+            freq_int,
+        ))
     }
 
     /// `_alterNeighbour`.
@@ -305,7 +301,7 @@ impl Network {
 /// at `65536 / colors`, loses `floor(freq / 1024)` (at most `freq / 1024`)
 /// in each step, and gains 64 for the winner, so it stays below about
 /// 66560.
-#[inline]
+#[inline(always)]
 fn floor_small(value: f64) -> f64 {
     const MAGIC: f64 = 6_755_399_441_055_744.0;
     let rounded = (value + MAGIC) - MAGIC;
@@ -318,49 +314,273 @@ fn floor_small(value: f64) -> f64 {
 
 /// Returns an integer `f64` from 0 to `2^31 - 1` as `i32`, in a form that
 /// the compiler can vectorize.
-#[inline]
+#[inline(always)]
 fn small_to_i32(value: f64) -> i32 {
     const MAGIC: f64 = 6_755_399_441_055_744.0;
     (value + MAGIC).to_bits() as u32 as i32
 }
 
 /// Returns the first index of the smallest value of `a` and of `b` that is
-/// less than `limit`. NaN is never less.
+/// less than `limit`. NaN is never less. A tie keeps the earlier index, as
+/// the strict `<` of image-q.
+#[cfg(test)]
 fn first_min(a: &[f64], b: &[f64], limit: f64) -> (Option<usize>, Option<usize>) {
-    // Four running minimums of each slice let the compiler vectorize the
-    // loop.
-    let mut lanes_a = [limit; 4];
-    let mut lanes_b = [limit; 4];
-    let (chunks_a, rest_a) = a.as_chunks::<4>();
-    let (chunks_b, rest_b) = b.as_chunks::<4>();
-    for (chunk_a, chunk_b) in chunks_a.iter().zip(chunks_b) {
-        for j in 0..4 {
-            lanes_a[j] = if chunk_a[j] < lanes_a[j] {
-                chunk_a[j]
-            } else {
-                lanes_a[j]
-            };
-            lanes_b[j] = if chunk_b[j] < lanes_b[j] {
-                chunk_b[j]
-            } else {
-                lanes_b[j]
-            };
+    dispatch!(Level::new(), simd => first_min_simd(simd, a, b, limit))
+}
+
+/// The number of `f64` lanes of `S`.
+#[inline(always)]
+fn lanes<S: Simd>() -> usize {
+    <S::f64s as SimdBase<S>>::LEN
+}
+
+/// The linear contest. `dispatch!` compiles this for each SIMD level.
+/// Each lane uses the same operations as [`one_distance`]. The running
+/// minimum uses a strict `<`, so a tie keeps the earlier neuron. `biasdist`
+/// reads `bias` before [`decay_bias`] updates it.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn contest_linear_simd<S: Simd, const EUCLIDEAN: bool, const TRUNC: bool>(
+    simd: S,
+    k: [f64; 4],
+    max: f64,
+    point: &[f64; 4],
+    channels: [&[f64]; 4],
+    bias: &mut [i32],
+    freq_float: &mut [f64],
+    freq_int: &mut [i32],
+) -> (Option<usize>, Option<usize>) {
+    let p = point.map(|v| v / 8.0);
+    let [r, g, b, a] = channels;
+    let width = lanes::<S>();
+    let n = bias.len();
+    let limit = f64::from(i32::MAX);
+    let shift = INITIAL_BIAS_SHIFT - NETWORK_BIAS_SHIFT;
+    let p0 = S::f64s::splat(simd, p[0]);
+    let p1 = S::f64s::splat(simd, p[1]);
+    let p2 = S::f64s::splat(simd, p[2]);
+    let p3 = S::f64s::splat(simd, p[3]);
+    let eight = S::f64s::splat(simd, 8.0);
+    let max_v = S::f64s::splat(simd, max);
+    let multiplier = S::f64s::splat(simd, MULTIPLIER);
+    let k0 = S::f64s::splat(simd, k[0]);
+    let k1 = S::f64s::splat(simd, k[1]);
+    let k2 = S::f64s::splat(simd, k[2]);
+    let k3 = S::f64s::splat(simd, k[3]);
+    let lane_index = S::f64s::from_fn(simd, |lane| lane as f64);
+    let mut best = S::f64s::splat(simd, limit);
+    let mut best_index = S::f64s::splat(simd, f64::MAX);
+    let mut best_bias = S::f64s::splat(simd, limit);
+    let mut best_bias_index = S::f64s::splat(simd, f64::MAX);
+    let mut i = 0;
+    while i + width <= n {
+        let dr = p0 - S::f64s::from_slice(simd, &r[i..i + width]) / eight;
+        let dg = p1 - S::f64s::from_slice(simd, &g[i..i + width]) / eight;
+        let db = p2 - S::f64s::from_slice(simd, &b[i..i + width]) / eight;
+        let da = p3 - S::f64s::from_slice(simd, &a[i..i + width]) / eight;
+        let raw = if EUCLIDEAN {
+            (((k0 * dr) * dr + (k1 * dg) * dg) + (k2 * db) * db) + (k3 * da) * da
+        } else {
+            let dr = dr.abs();
+            let dg = dg.abs();
+            let db = db.abs();
+            let da = da.abs();
+            ((k0 * dr + k1 * dg) + k2 * db) + k3 * da
+        };
+        let raw = if EUCLIDEAN { raw.sqrt() } else { raw };
+        let mut value = (raw / max_v) * multiplier;
+        if TRUNC {
+            value = trunc_lanes(simd, value);
+        }
+        let shifted = S::f64s::from_fn(simd, |lane| f64::from(bias[i + lane] >> shift));
+        let bias_d = value - shifted;
+        let index = lane_index + (i as f64);
+        let closer = value.simd_lt(best);
+        best = closer.select(value, best);
+        best_index = closer.select(index, best_index);
+        let closer_bias = bias_d.simd_lt(best_bias);
+        best_bias = closer_bias.select(bias_d, best_bias);
+        best_bias_index = closer_bias.select(index, best_bias_index);
+        i += width;
+    }
+    let (mut best_d, mut pos) = winning_index(simd, best, best_index, limit);
+    let (mut best_b, mut bias_pos) = winning_index(simd, best_bias, best_bias_index, limit);
+    for offset in 0..(n - i) {
+        let at = i + offset;
+        let neuron = [r[at], g[at], b[at], a[at]];
+        let dist = one_distance::<EUCLIDEAN, TRUNC>(k, max, p, neuron);
+        let bias_d = dist - f64::from(bias[at] >> shift);
+        if dist < best_d {
+            best_d = dist;
+            pos = Some(at);
+        }
+        if bias_d < best_b {
+            best_b = bias_d;
+            bias_pos = Some(at);
         }
     }
-    let find = |values: &[f64], lanes: [f64; 4], rest: &[f64]| {
-        let mut min = limit;
-        for &value in lanes.iter().chain(rest) {
-            if value < min {
-                min = value;
-            }
+    decay_bias::<TRUNC>(bias, freq_float, freq_int);
+    (pos, bias_pos)
+}
+
+/// The first lane that holds `best`'s minimum when that minimum is below
+/// `limit`. Equal values keep the smaller index.
+#[inline(always)]
+fn winning_index<S: Simd>(
+    simd: S,
+    best: S::f64s,
+    best_index: S::f64s,
+    limit: f64,
+) -> (f64, Option<usize>) {
+    let min = best.reduce_min();
+    if min < limit {
+        let sentinel = S::f64s::splat(simd, f64::MAX);
+        let index = best
+            .simd_eq(S::f64s::splat(simd, min))
+            .select(best_index, sentinel);
+        (min, Some(index.reduce_min() as usize))
+    } else {
+        (limit, None)
+    }
+}
+
+/// The `freq` and `bias` step after `biasdist` has been read. `TRUNC` selects
+/// the integer `freq` of `NeuQuant`.
+#[inline(always)]
+fn decay_bias<const TRUNC: bool>(bias: &mut [i32], freq_float: &mut [f64], freq_int: &mut [i32]) {
+    if TRUNC {
+        for (bias, freq) in bias.iter_mut().zip(freq_int) {
+            let beta_freq = *freq >> BETA_SHIFT;
+            *freq = freq.wrapping_sub(beta_freq);
+            *bias = bias.wrapping_add(beta_freq << GAMMA_SHIFT);
         }
-        if min < limit {
-            values.iter().position(|&value| value == min)
-        } else {
-            None
+    } else {
+        for (bias, freq) in bias.iter_mut().zip(freq_float) {
+            // `freq` is from 0 to about 2^17 (see `floor_small`), so
+            // `(freq | 0) >> 10` is `floor(freq / 1024)`.
+            let beta_freq = floor_small(*freq / 1024.0);
+            *freq -= beta_freq;
+            *bias = bias.wrapping_add(small_to_i32(beta_freq) << GAMMA_SHIFT);
         }
+    }
+}
+
+/// One linear distance, with the same operations as the SIMD lanes.
+#[inline(always)]
+fn one_distance<const EUCLIDEAN: bool, const TRUNC: bool>(
+    k: [f64; 4],
+    max: f64,
+    p: [f64; 4],
+    neuron: [f64; 4],
+) -> f64 {
+    let d = [
+        p[0] - neuron[0] / 8.0,
+        p[1] - neuron[1] / 8.0,
+        p[2] - neuron[2] / 8.0,
+        p[3] - neuron[3] / 8.0,
+    ];
+    let raw = if EUCLIDEAN {
+        (k[0] * d[0] * d[0] + k[1] * d[1] * d[1] + k[2] * d[2] * d[2] + k[3] * d[3] * d[3]).sqrt()
+    } else {
+        let d = d.map(f64::abs);
+        k[0] * d[0] + k[1] * d[1] + k[2] * d[2] + k[3] * d[3]
     };
-    (find(a, lanes_a, rest_a), find(b, lanes_b, rest_b))
+    let value = raw / max * MULTIPLIER;
+    if TRUNC { floor_small(value) } else { value }
+}
+
+/// `floor_small` for every lane.
+#[inline(always)]
+fn trunc_lanes<S: Simd>(simd: S, value: S::f64s) -> S::f64s {
+    const MAGIC: f64 = 6_755_399_441_055_744.0;
+    let magic = S::f64s::splat(simd, MAGIC);
+    let rounded = (value + magic) - magic;
+    let one = S::f64s::splat(simd, 1.0);
+    rounded.simd_gt(value).select(rounded - one, rounded)
+}
+
+/// The `biasdist` and `freq`/`bias` step, then both first minima.
+#[inline(always)]
+fn adjust_bias_simd<S: Simd>(
+    simd: S,
+    float: bool,
+    dist: &[f64],
+    bias_dist: &mut [f64],
+    bias: &mut [i32],
+    freq_float: &mut [f64],
+    freq_int: &mut [i32],
+) -> (Option<usize>, Option<usize>) {
+    let shift = INITIAL_BIAS_SHIFT - NETWORK_BIAS_SHIFT;
+    for ((out, &dist), &bias) in bias_dist.iter_mut().zip(dist).zip(bias.iter()) {
+        *out = dist - f64::from(bias >> shift);
+    }
+    if float {
+        for (bias, freq) in bias.iter_mut().zip(freq_float) {
+            // `freq` is from 0 to about 2^17 (see `floor_small`), so
+            // `(freq | 0) >> 10` is `floor(freq / 1024)`.
+            let beta_freq = floor_small(*freq / 1024.0);
+            *freq -= beta_freq;
+            *bias = bias.wrapping_add(small_to_i32(beta_freq) << GAMMA_SHIFT);
+        }
+    } else {
+        for (bias, freq) in bias.iter_mut().zip(freq_int) {
+            let beta_freq = *freq >> BETA_SHIFT;
+            *freq = freq.wrapping_sub(beta_freq);
+            *bias = bias.wrapping_add(beta_freq << GAMMA_SHIFT);
+        }
+    }
+    // The first index with the smallest value below `~(1 << 31)`, as
+    // the strict `<` of image-q.
+    first_min_simd(simd, dist, bias_dist, f64::from(i32::MAX))
+}
+
+/// The first index below `limit` in each slice. A tie keeps the earlier index.
+#[inline(always)]
+fn first_min_simd<S: Simd>(
+    simd: S,
+    a: &[f64],
+    b: &[f64],
+    limit: f64,
+) -> (Option<usize>, Option<usize>) {
+    (first_below(simd, a, limit), first_below(simd, b, limit))
+}
+
+/// The first index whose value is strictly less than `limit` and is the
+/// minimum of those values. NaN never compares less, so it never wins.
+#[inline(always)]
+fn first_below<S: Simd>(simd: S, values: &[f64], limit: f64) -> Option<usize> {
+    let width = lanes::<S>();
+    let mut best = S::f64s::splat(simd, limit);
+    let mut best_index = S::f64s::splat(simd, f64::MAX);
+    let lane_index = S::f64s::from_fn(simd, |lane| lane as f64);
+    let mut i = 0;
+    let n = values.len();
+    while i + width <= n {
+        let sample = S::f64s::from_slice(simd, &values[i..i + width]);
+        let index = lane_index + (i as f64);
+        let closer = sample.simd_lt(best);
+        best = closer.select(sample, best);
+        best_index = closer.select(index, best_index);
+        i += width;
+    }
+    let min = best.reduce_min();
+    let mut found = if min < limit {
+        let sentinel = S::f64s::splat(simd, f64::MAX);
+        let index = best
+            .simd_eq(S::f64s::splat(simd, min))
+            .select(best_index, sentinel);
+        Some(index.reduce_min() as usize)
+    } else {
+        None
+    };
+    let mut min = if found.is_some() { min } else { limit };
+    for (offset, &value) in values[i..].iter().enumerate() {
+        if value < min {
+            min = value;
+            found = Some(i + offset);
+        }
+    }
+    found
 }
 
 /// The JavaScript `ToUint32` conversion, as `x >>> 0`.
