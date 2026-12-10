@@ -156,6 +156,7 @@ fn configure(font: &Font, opts: &SubsetOptions) -> Result<Options> {
         ("EBLC", "EBDT"),
         ("EBDT", "EBLC"),
         ("vhea", "vmtx"),
+        ("vmtx", "vhea"),
         ("fvar", "gvar"),
         ("fvar", "HVAR"),
         ("fvar", "VVAR"),
@@ -449,6 +450,34 @@ impl FontFile {
 mod tests {
     use super::*;
     use font_test_data::{NOTO_COLOR_EMOJI_FLAGS, NOTO_SANS_JP_CFF, VAZIRMATN_VAR};
+
+    #[test]
+    fn keeps_or_drops_vertical_metrics_as_a_pair() {
+        let font = FontFile::from_bytes(font_test_data::MPLUS1CODE_VERTICAL_SUBSET.into()).unwrap();
+        let mut options = SubsetOptions {
+            all_glyphs: true,
+            ..Default::default()
+        };
+        let bytes = font.subset(&options).unwrap();
+        let mut face = FontFile::from_bytes(bytes.into()).unwrap().load(0).unwrap();
+        let vhea = face.table_data(Tag::new(b"vhea")).unwrap();
+        let vmtx = face.table_data(Tag::new(b"vmtx")).unwrap();
+        let metric_count = usize::from(u16::from_be_bytes([vhea[34], vhea[35]]));
+        let glyph_count = face.glyph_count().unwrap();
+        assert!((1..=glyph_count).contains(&metric_count));
+        assert_eq!(
+            vmtx.len(),
+            4 * metric_count + 2 * (glyph_count - metric_count)
+        );
+
+        options.drop_tables.push("vmtx".into());
+        assert!(matches!(font.subset(&options), Err(Error::Value(_))));
+        options.drop_tables.push("vhea".into());
+        let bytes = font.subset(&options).unwrap();
+        let face = FontFile::from_bytes(bytes.into()).unwrap().load(0).unwrap();
+        assert!(!face.contains(Tag::new(b"vhea")));
+        assert!(!face.contains(Tag::new(b"vmtx")));
+    }
 
     #[test]
     fn subset_keeps_requested_mapping_and_format() {

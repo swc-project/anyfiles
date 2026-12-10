@@ -165,7 +165,7 @@ class FontInfo:
     palettes: tuple[FontPalette, ...]
     face: FontFace
     format: FontFormat
-    outline: Outline
+    outline: Outline | None
     full_name: str | None
     version: str | None
     copyright: str | None

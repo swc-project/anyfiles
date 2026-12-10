@@ -467,6 +467,22 @@ fn encode_png_color_type(bencher: Bencher, color_type: &PngEncodeColorType) {
     bencher.bench(|| encode(black_box(image), &options).unwrap());
 }
 
+/// Measures the indexed PNG writer for palettes that use packed scanlines.
+#[divan::bench(name = "image/encode_indexed_png", args = [2u8, 4, 16])]
+fn encode_indexed_png(bencher: Bencher, colors: u8) {
+    let width = SIZE + 1;
+    let palette = (0..colors).map(|i| Color::rgb(i, 255 - i, 0)).collect();
+    let data = (0..width * SIZE)
+        .map(|i| ((i + i / 7) % u32::from(colors)) as u8)
+        .collect();
+    let image = anyfiles_image::palette::IndexedImage::new(width, SIZE, palette, data).unwrap();
+    let mut png = PngEncodeOptions::default();
+    png.compression = PngCompression::None;
+    png.filter = Some(PngFilter::None);
+    let options = EncodeOptions::Png(png);
+    bencher.bench(|| anyfiles_image::encode_indexed(black_box(&image), &options).unwrap());
+}
+
 #[divan::bench(name = "image/encode_jpeg_variant", args = JpegEncodeVariant::ALL)]
 fn encode_jpeg_variant(bencher: Bencher, variant: JpegEncodeVariant) {
     let image = variant.image();
@@ -701,7 +717,7 @@ fn palette_extract_preset(bencher: Bencher, preset: &Preset) {
     bencher.bench(|| extract_palette(black_box(&images), &options).unwrap());
 }
 
-const PALETTE_ALGORITHMS: [PaletteAlgorithm; 8] = [
+const PALETTE_ALGORITHMS: [PaletteAlgorithm; 9] = [
     PaletteAlgorithm::Wu { bits: 5 },
     PaletteAlgorithm::Mmcq {
         variant: MmcqVariant::Colorthief,
@@ -713,6 +729,7 @@ const PALETTE_ALGORITHMS: [PaletteAlgorithm; 8] = [
         histogram: RgbQuantHistogram::MinPop,
     },
     PaletteAlgorithm::MaxCoverage,
+    PaletteAlgorithm::Colorgram,
     PaletteAlgorithm::Octree,
     PaletteAlgorithm::Exact,
 ];

@@ -355,6 +355,23 @@ test('detectStream keeps the bytes of a Buffer that the input reuses', async () 
   assert.deepEqual(await readAll(stream), Buffer.from('ABCD'))
 })
 
+test('detectStream snapshots reused chunks after the detection prefix', async () => {
+  const prefix = Buffer.concat([PNG, Buffer.alloc(64)])
+  async function* reused() {
+    yield prefix
+    const buffer = Buffer.alloc(2)
+    for (const text of ['AB', 'CD', 'EF']) {
+      buffer.write(text)
+      yield buffer
+    }
+  }
+  const options = { families: ['image'] }
+  const expected = Buffer.concat([prefix, Buffer.from('ABCDEF')])
+  const { result, stream } = await detectStream(reused(), options)
+  assert.deepEqual(result, detectSync(expected, options))
+  assert.deepEqual(await readAll(stream), expected)
+})
+
 test('detectStream accepts a ReadableStream and rejects bad input', async () => {
   const stream = new ReadableStream({
     start(controller) {

@@ -231,8 +231,8 @@ pub struct FontInfo {
     pub face: FontFace,
     /// Format of the source data.
     pub format: String,
-    /// Outline technology of the selected face.
-    pub outline: String,
+    /// Outline technology of the selected face, if it has outline tables.
+    pub outline: Option<String>,
     /// Localized full name from name ID 4.
     pub full_name: Option<String>,
     /// Localized version string from name ID 5.

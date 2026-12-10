@@ -449,7 +449,7 @@ same as `getGlyphOrder()`. To get only the characters, use
 | `fvar.axes`                                  | `info.axes`. `tag`, `min`, `default`, `max`, `name`, and `hidden` |
 | `fvar.instances`                             | `info.instances`. `name`, `coordinates`, and `postscript_name` |
 | `STAT`                                       | `info.stat`                                                  |
-| `font.keys()`, `font.sfntVersion`            | `info.tables`, `info.outline` (`"glyf"`, `"cff"`, or `"cff2"`) |
+| `font.keys()`, `font.sfntVersion`            | `info.tables`, `info.outline` (`"glyf"`, `"cff"`, `"cff2"`, or `None`) |
 | The feature tags of `GSUB` and `GPOS`        | `info.features`, and `info.layout` for each script and language |
 | `font.getGlyphOrder()`                       | `[g.name for g in fonts.read_font_glyphs(font)]`             |
 | `font.getBestCmap()`                         | `read_font_glyphs(font)`, or `read_font_coverage(font)` for the characters only |
