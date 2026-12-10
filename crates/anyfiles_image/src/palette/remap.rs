@@ -463,6 +463,9 @@ fn search_planes<S: Simd>(
     planes: &Planes,
     color: [f64; 4],
 ) -> (usize, Option<f64>) {
+    if let Some((weights, true)) = distance.linear_weights() {
+        return search_squares(weights, planes, color);
+    }
     let mut best = 0;
     let mut minimum = f64::MAX;
     let mut found = false;
@@ -493,6 +496,74 @@ fn search_planes<S: Simd>(
         start = end;
     }
     (best, found.then_some(minimum))
+}
+
+/// The search of the Euclidean formulas, with the same result as
+/// `min_index` of the distances. A distance is the square root of a sum of
+/// squares (see [`euclidean`]), and the square root does not decrease, so
+/// the search compares the sums and takes one square root at the end.
+///
+/// The square root can round two different sums to the same distance. Then
+/// `min_index` takes the first index of that distance, which can have the
+/// larger sum. Only a sum less than `least * (1 + 2^-49)` can have the same
+/// square root as `least`, so the search takes the square roots of these
+/// sums to find that index. `f64::MIN_POSITIVE` in the limit keeps this true
+/// for subnormal sums, where the product is not exact.
+#[inline(always)]
+fn search_squares(weights: [f64; 4], planes: &Planes, color: [f64; 4]) -> (usize, Option<f64>) {
+    // The least sum so far, and the first index of its square root.
+    let mut least = f64::INFINITY;
+    let mut best = 0;
+    let mut values = [0.0; DISTANCE_BLOCK];
+    let len = planes.r.len();
+    let mut start = 0;
+    while start < len {
+        let end = len.min(start + DISTANCE_BLOCK);
+        let values = &mut values[..end - start];
+        let others = planes.r[start..end]
+            .iter()
+            .zip(&planes.g[start..end])
+            .zip(&planes.b[start..end])
+            .zip(&planes.a[start..end]);
+        for (out, (((&r, &g), &b), &a)) in values.iter_mut().zip(others) {
+            *out = squares(weights, color, [r, g, b, a]);
+        }
+        // `f64::min` ignores NaN, as `min_index` does.
+        let block_least = values.iter().copied().fold(f64::INFINITY, f64::min);
+        if block_least < least {
+            let root = block_least.sqrt();
+            // An earlier index keeps its place when its square root is the
+            // same.
+            if least.sqrt() != root {
+                let limit = block_least * (1.0 + 2f64.powi(-49)) + f64::MIN_POSITIVE;
+                if let Some(offset) = values
+                    .iter()
+                    .position(|&value| value <= limit && value.sqrt() == root)
+                {
+                    best = start + offset;
+                }
+            }
+            least = block_least;
+        }
+        start = end;
+    }
+    // A sum less than infinity has a square root less than `f64::MAX`.
+    if least < f64::INFINITY {
+        (best, Some(least.sqrt()))
+    } else {
+        (0, None)
+    }
+}
+
+/// [`euclidean`] without the square root: the same operations in the same
+/// order.
+#[inline(always)]
+fn squares(k: [f64; 4], a: [f64; 4], b: [f64; 4]) -> f64 {
+    let d_r = b[0] - a[0];
+    let d_g = b[1] - a[1];
+    let d_b = b[2] - a[2];
+    let d_a = b[3] - a[3];
+    k[0] * d_r * d_r + k[1] * d_g * d_g + k[2] * d_b * d_b + k[3] * d_a * d_a
 }
 
 /// Writes the distance from `color` to each palette color of `channels` to
@@ -1413,6 +1484,36 @@ const EXPECTED: [u32; 442] = [
                 }
             }
         }
+    }
+
+    #[test]
+    fn square_search_keeps_the_first_index_of_a_rounded_distance() {
+        // A color at the distance `x1 = sqrt(s2)` on one axis has the sum
+        // `x1 * x1`, which can be more than `s2` but has the same square
+        // root. The first index of that distance wins, as in `min_index`,
+        // also when the colors are in different blocks.
+        let mut cases = 0;
+        for y in 1..2000 {
+            let (x2, y2) = (1.5, f64::from(y) / 7.0);
+            let s2 = x2 * x2 + y2 * y2;
+            let x1 = s2.sqrt();
+            if x1 * x1 <= s2 || (x1 * x1).sqrt() != x1 {
+                continue;
+            }
+            cases += 1;
+            for gap in [0, DISTANCE_BLOCK - 1, DISTANCE_BLOCK + 3] {
+                let mut colors = vec![[x1, 0.0, 0.0, 0.0]];
+                colors.extend(std::iter::repeat_n([500.0, 0.0, 0.0, 0.0], gap));
+                colors.push([x2, y2, 0.0, 0.0]);
+                let planes = Planes::new(&colors);
+                let distance = ColorDistance::Euclidean;
+                let (weights, _) = distance.linear_weights().unwrap();
+                let expected = min_index(colors.iter().map(|other| distance.raw([0.0; 4], *other)));
+                assert_eq!(expected, (0, Some(x1)));
+                assert_eq!(search_squares(weights, &planes, [0.0; 4]), expected);
+            }
+        }
+        assert!(cases > 10, "{cases}");
     }
 
     #[test]
