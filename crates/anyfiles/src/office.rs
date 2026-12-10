@@ -127,10 +127,18 @@ fn entry_format(name: &[u8]) -> Option<OfficeFormat> {
 /// entry near the start of the file, so the first few kilobytes are usually
 /// enough. For an archive that stores entry sizes in data descriptors,
 /// pass the whole file so that the central directory is available.
-pub fn detect(mut data: &[u8]) -> Option<OfficeFormat> {
+pub fn detect(data: &[u8]) -> Option<OfficeFormat> {
+    match detect_local(data) {
+        LocalDetection::Format(format) => Some(format),
+        LocalDetection::NeedsDirectory => detect_directory(data),
+        LocalDetection::Unknown => None,
+    }
+}
+
+#[cold]
+fn detect_directory(mut data: &[u8]) -> Option<OfficeFormat> {
     // Reading a slice cannot produce an I/O error.
-    let detection = detect_local(data);
-    resolve_local_detection(&mut data, detection).unwrap_or(None)
+    zip::directory_format(&mut data).unwrap_or(None)
 }
 
 enum LocalDetection {

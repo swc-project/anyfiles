@@ -144,6 +144,7 @@ impl<'a> Iterator for LocalEntries<'a> {
 }
 
 /// Looks for a main document entry or reads the small, stored MIME entry.
+#[cold]
 pub(crate) fn directory_format<S: ByteSource + ?Sized>(
     source: &mut S,
 ) -> io::Result<Option<OfficeFormat>> {
