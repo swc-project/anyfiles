@@ -181,12 +181,14 @@ fn detect_zip(data: &[u8]) -> LocalDetection {
 }
 
 fn mimetype_format(data: &[u8]) -> Option<OfficeFormat> {
-    Some(match data {
-        b"application/vnd.oasis.opendocument.text" => OfficeFormat::Odt,
-        b"application/vnd.oasis.opendocument.spreadsheet" => OfficeFormat::Ods,
-        b"application/vnd.oasis.opendocument.presentation" => OfficeFormat::Odp,
-        _ => return None,
-    })
+    Some(
+        match data.strip_prefix(b"application/vnd.oasis.opendocument.")? {
+            b"text" => OfficeFormat::Odt,
+            b"spreadsheet" => OfficeFormat::Ods,
+            b"presentation" => OfficeFormat::Odp,
+            _ => return None,
+        },
+    )
 }
 
 /// Returns the local file headers and the stored data of a ZIP archive with
