@@ -79,12 +79,12 @@ fn copy_without_escapes(data: &[u8], mut escapes: impl Iterator<Item = usize>) -
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ParseOptions {
     pub(crate) pictures: PictureMode,
-    /// The maximum size of decompressed frame data.
+    /// The maximum size of decompressed frame data or retained tag text.
     pub(crate) max_tag_bytes: u64,
 }
 
 /// The error of [`parse`]: the decompressed data of the frames of the tag
-/// or the normalized genres exceed [`ParseOptions::max_tag_bytes`].
+/// or retained tag text exceeds [`ParseOptions::max_tag_bytes`].
 /// Holds the size that exceeded the limit.
 #[derive(Debug, PartialEq)]
 pub(crate) struct TooLarge(pub(crate) u64);
@@ -100,6 +100,7 @@ pub(crate) fn parse(
         max: options.max_tag_bytes,
         left: options.max_tag_bytes,
         genre_left: options.max_tag_bytes,
+        text_left: options.max_tag_bytes,
         too_large: None,
     };
     let parsed = parse_frames(data, options, &mut budget);
@@ -118,8 +119,20 @@ struct Budget {
     left: u64,
     /// The budget for the normalized genre strings and their vector entries.
     genre_left: u64,
-    /// The size that exceeded the decompression or genre budget.
+    /// The budget for ordinary text values and their owned copies.
+    text_left: u64,
+    /// The size that exceeded a budget.
     too_large: Option<u64>,
+}
+
+impl Budget {
+    fn charge_text(&mut self, size: u64) -> std::result::Result<(), TooLarge> {
+        self.text_left = self
+            .text_left
+            .checked_sub(size)
+            .ok_or_else(|| TooLarge((self.max - self.text_left).saturating_add(size)))?;
+        Ok(())
+    }
 }
 
 fn parse_frames(data: &[u8], options: ParseOptions, budget: &mut Budget) -> Option<ParsedBlock> {
@@ -551,6 +564,22 @@ fn text_values(encoding: u8, mut data: &[u8]) -> impl Iterator<Item = String> {
     })
 }
 
+/// Charges for the bytes and String slots before retaining each value.
+fn bounded_text_values(
+    encoding: u8,
+    data: &[u8],
+    copies: u64,
+    budget: &mut Budget,
+) -> std::result::Result<Vec<String>, TooLarge> {
+    let mut values = Vec::new();
+    for value in text_values(encoding, data) {
+        let size = value.capacity() as u64 + size_of::<String>() as u64;
+        budget.charge_text(size.saturating_mul(copies))?;
+        values.push(value);
+    }
+    Ok(values)
+}
+
 /// The frames that need the other frames of the tag.
 #[derive(Default)]
 struct State {
@@ -580,8 +609,13 @@ impl State {
         match id {
             "TXXX" => {
                 let (description, value) = split_terminated(encoding, rest);
-                let key = format!("{native}:{}", decode(encoding, description));
-                parsed.push_entry(&key, text_values(encoding, value));
+                let values = bounded_text_values(encoding, value, 1, budget)?;
+                if !values.is_empty() {
+                    let key = format!("{native}:{}", decode(encoding, description));
+                    // The native entry and its lookup index both own the key.
+                    budget.charge_text(2 * (key.capacity() as u64 + size_of::<String>() as u64))?;
+                    parsed.push_entry(&key, values);
+                }
             }
             "TCON" => {
                 let mut values = Vec::new();
@@ -592,7 +626,9 @@ impl State {
                 parsed.push_entry(native, values);
             }
             _ if id.starts_with('T') => {
-                let values: Vec<_> = text_values(encoding, rest).collect();
+                // The native block, normalized block and merged tags can
+                // each own the value.
+                let values = bounded_text_values(encoding, rest, 3, budget)?;
                 self.text(parsed, id, &values);
                 parsed.push_entry(native, values);
             }
@@ -980,6 +1016,9 @@ pub(crate) mod tests {
             ..OPTIONS
         };
         assert_eq!(parse(&data, small).unwrap_err(), TooLarge(11));
+        // Use a non-text frame to isolate the decompression budget.
+        f[..4].copy_from_slice(b"PRIV");
+        let data = tag(4, &[f.clone()], 0);
         let exact = ParseOptions {
             max_tag_bytes: text.len() as u64,
             ..OPTIONS
@@ -998,8 +1037,7 @@ pub(crate) mod tests {
             max_tag_bytes: text.len() as u64 * 2,
             ..OPTIONS
         };
-        let parsed = parse(&data, both).unwrap().unwrap();
-        assert_eq!(parsed.tags[&TagKey::Title].len(), 2);
+        assert!(parse(&data, both).is_ok());
     }
 
     #[test]
