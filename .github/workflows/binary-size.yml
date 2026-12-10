@@ -57,15 +57,15 @@ jobs:
   binary-size:
     name: Binary size
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
+    outputs:
+      changed: ${{ steps.report.outputs.changed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           # The merge commit and its parents.
           fetch-depth: 2
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26.14.0
       - uses: ./.github/actions/install-cargo-mono
@@ -83,14 +83,14 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add wasm32-wasip1-threads
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: steps.select.outputs.crates != ''
         with:
           key: binary-size
       # The WebAssembly build uses @napi-rs/cli and emnapi from the workspace.
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         if: steps.select.outputs.crates != ''
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.select.outputs.crates != ''
         with:
           node-version: 26.14.0
@@ -136,27 +136,45 @@ jobs:
           BASE_SHA=$(git rev-parse HEAD^1) node .github/scripts/binary-size.mjs \
             report "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json" "$RUNNER_TEMP/report.md"
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: Comment on the pull request
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: binary-size-report
+          path: ${{ runner.temp }}/report.md
+          if-no-files-found: error
+          retention-days: 1
+
+  comment:
+    name: Comment on the pull request
+    needs: binary-size
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: binary-size-report
+          path: ${{ runner.temp }}/binary-size-report
+      - name: Update the size report
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          CHANGED: ${{ steps.report.outputs.changed }}
+          CHANGED: ${{ needs.binary-size.outputs.changed }}
         run: |
           # Find the earlier comment of this workflow by the first line of the
           # report.
-          marker=$(head -n 1 "$RUNNER_TEMP/report.md")
           ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- anyfiles-binary-size -->"))) | .id')
           id=${ids%%$'\n'*}
           if [ -n "$id" ]; then
             # Update the comment, also when no size changed, so that it does
             # not show an old result.
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" \
-              -F body=@"$RUNNER_TEMP/report.md" > /dev/null
+              -F body=@"$RUNNER_TEMP/binary-size-report/report.md" > /dev/null
           elif [ "$CHANGED" = true ]; then
             gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
-              -F body=@"$RUNNER_TEMP/report.md" > /dev/null
+              -F body=@"$RUNNER_TEMP/binary-size-report/report.md" > /dev/null
           else
             echo "No package changed in size. No comment is necessary."
           fi
