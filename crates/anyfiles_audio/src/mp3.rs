@@ -597,6 +597,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn limits_decoded_text_values_before_merging_tags() {
+        let mut data = id3::tag(4, &[id3::text_frame(4, "TPE1", "A\0B\0C\0D\0E\0F")], 0);
+        let max_tag_bytes = data.len() as u64;
+        data.extend(frames(2));
+        let options = ReadInfoOptions {
+            max_tag_bytes,
+            ..ReadInfoOptions::default()
+        };
+        assert!(matches!(
+            read_info(&data, &options),
+            Err(crate::AudioError::Limit { .. })
+        ));
+
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        let expected = ["A", "B", "C", "D", "E", "F"];
+        assert_eq!(info.tags[&TagKey::Artist], expected);
+        assert_eq!(info.tag_blocks[0].entries[0].key, "TPE1");
+        assert_eq!(info.tag_blocks[0].entries[0].values, expected);
+    }
+
+    #[test]
     fn reads_data_between_the_tag_and_the_first_frame() {
         let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Song")], 0);
         let tag_len = data.len();
@@ -649,6 +670,11 @@ pub(crate) mod tests {
                     b"\x03image/png\0\x03cover\0".to_vec(),
                 )
             };
+            // Leave enough room for the text budget when testing the
+            // exact limit on the encoded picture fields.
+            apic.pop();
+            apic.extend([b' '; 256]);
+            apic.push(0);
             apic.extend(&image);
             let mut data = id3::tag(
                 major,
