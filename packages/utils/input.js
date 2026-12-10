@@ -147,7 +147,13 @@ function prepend(prefix, reader, done) {
         reader.release()
         controller.close()
       } else {
-        controller.enqueue(next.value)
+        if (!isUint8Array(next.value)) {
+          const error = invalidType('chunks of the stream', 'Uint8Array objects', next.value)
+          await reader.cancel(error).catch(() => {})
+          throw error
+        }
+        // The producer can reuse this storage on the next pull.
+        controller.enqueue(new Uint8Array(next.value))
       }
     },
     cancel(reason) {
