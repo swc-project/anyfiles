@@ -2,7 +2,8 @@
 //! must prevent other processes from moving or replacing destination directories
 //! for the entire operation, including callbacks and deferred link publication.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry as MapEntry};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -114,30 +115,127 @@ fn components(name: &str) -> Result<Vec<&str>> {
     Ok(parts)
 }
 
-// Look up the on-disk spelling before using an existing object. This catches
-// case-folded names and short-name aliases on filesystems that support them.
-fn check_existing(parent: &Path, name: &str) -> Result<Option<fs::Metadata>> {
-    let meta = match fs::symlink_metadata(parent.join(name)) {
-        Ok(m) => m,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    if meta.file_type().is_symlink() {
-        return Err(unsafe_path());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
+// The caller keeps destination directories in place. Regular files can
+// change while extraction runs, so only directory spellings are cached.
+#[derive(Default)]
+struct DirectoryNames(HashMap<PathBuf, HashSet<OsString>>);
+
+impl DirectoryNames {
+    fn check_existing(&mut self, parent: &Path, name: &str) -> Result<Option<fs::Metadata>> {
+        let path = parent.join(name);
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if meta.file_type().is_symlink() {
             return Err(unsafe_path());
         }
-    }
-    for item in fs::read_dir(parent)? {
-        if item?.file_name() == std::ffi::OsStr::new(name) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(unsafe_path());
+            }
+        }
+        let name = OsStr::new(name);
+        if !meta.is_dir() {
+            return if live_file_name_matches(&path, name)? {
+                Ok(Some(meta))
+            } else {
+                Err(unsafe_path())
+            };
+        }
+        let names = match self.0.entry(parent.to_owned()) {
+            MapEntry::Occupied(entry) => entry.into_mut(),
+            MapEntry::Vacant(entry) => {
+                let mut names = HashSet::new();
+                for item in fs::read_dir(parent)? {
+                    let item = item?;
+                    if item.file_type()?.is_dir() {
+                        names.insert(item.file_name());
+                    }
+                }
+                entry.insert(names)
+            }
+        };
+        if names.contains(name) {
             return Ok(Some(meta));
         }
+        // A callback or another process may add an entry after the cache
+        // was filled. Check its exact spelling before accepting it.
+        for item in fs::read_dir(parent)? {
+            let actual = item?.file_name();
+            if actual == name {
+                names.insert(actual);
+                return Ok(Some(meta));
+            }
+        }
+        Err(unsafe_path())
     }
-    Err(unsafe_path())
+
+    fn record(&mut self, parent: &Path, name: &str) {
+        if let Some(names) = self.0.get_mut(parent) {
+            names.insert(name.into());
+        }
+    }
+
+    fn directory(&mut self, parent: &Path, name: &str, create: bool) -> Result<PathBuf> {
+        let path = parent.join(name);
+        if create {
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    self.record(parent, name);
+                    return Ok(path);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        match self.check_existing(parent, name)? {
+            Some(meta) if meta.is_dir() => Ok(path),
+            _ => Err(unsafe_path()),
+        }
+    }
+
+    fn walk(&mut self, root: &Path, parts: &[&str], create: bool) -> Result<PathBuf> {
+        let mut dir = root.to_owned();
+        for part in parts {
+            dir = self.directory(&dir, part, create)?
+        }
+        Ok(dir)
+    }
+}
+
+fn live_file_name_matches(path: &Path, name: &OsStr) -> io::Result<bool> {
+    let Some(parent) = path.parent() else {
+        return Ok(false);
+    };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if ext_directory_has_exact_lookup(parent).unwrap_or(false) {
+        return Ok(true);
+    }
+    for item in fs::read_dir(parent)? {
+        if item?.file_name() == name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+// On ext2, ext3, and ext4, a directory without the case-folding flag
+// resolves the live entry only when the spelling is exact.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn ext_directory_has_exact_lookup(parent: &Path) -> Option<bool> {
+    const EXT_SUPER_MAGIC: u32 = 0xef53;
+    const FS_CASEFOLD_FL: u32 = 0x4000_0000;
+    let directory = fs::File::open(parent).ok()?;
+    let kind = rustix::fs::fstatfs(&directory).ok()?.f_type;
+    if kind != EXT_SUPER_MAGIC as rustix::fs::FsWord {
+        return None;
+    }
+    let flags = rustix::fs::ioctl_getflags(&directory).ok()?;
+    Some(flags.bits() & FS_CASEFOLD_FL == 0)
 }
 
 // Use a no-replace rename where the host has one. WASI preview 1 exposes
@@ -155,27 +253,6 @@ fn publish_new(stage: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-fn directory(parent: &Path, name: &str, create: bool) -> Result<PathBuf> {
-    let path = parent.join(name);
-    if create {
-        match fs::create_dir(&path) {
-            Ok(()) => return Ok(path),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    match check_existing(parent, name)? {
-        Some(meta) if meta.is_dir() => Ok(path),
-        _ => Err(unsafe_path()),
-    }
-}
-fn walk(root: &Path, parts: &[&str], create: bool) -> Result<PathBuf> {
-    let mut dir = root.to_owned();
-    for part in parts {
-        dir = directory(&dir, part, create)?
-    }
-    Ok(dir)
-}
 fn system_time(ms: i64) -> Option<SystemTime> {
     let d = Duration::from_millis(ms.unsigned_abs());
     if ms < 0 {
@@ -258,6 +335,7 @@ pub(crate) struct Extraction<'a> {
     targets: HashMap<String, Option<Target>>,
     links: Vec<PendingLink>,
     directories: BTreeMap<String, (Option<u32>, Option<i64>)>,
+    directory_names: DirectoryNames,
 }
 
 impl<'a> Extraction<'a> {
@@ -297,6 +375,7 @@ impl<'a> Extraction<'a> {
             targets: HashMap::new(),
             links: Vec::new(),
             directories: BTreeMap::new(),
+            directory_names: DirectoryNames::default(),
         })
     }
     /// Extract one already-selected entry. A replacement stream can provide transformed data.
@@ -327,10 +406,10 @@ impl<'a> Extraction<'a> {
                 Links::Safe => {}
             }
         }
-        let parent = walk(&self.root, parents, true)?;
+        let parent = self.directory_names.walk(&self.root, parents, true)?;
         match entry.kind {
             Kind::Directory => {
-                directory(&parent, leaf, true)?;
+                self.directory_names.directory(&parent, leaf, true)?;
                 self.directories.insert(path.clone(), (mode, mtime));
             }
             Kind::File => 'regular: {
@@ -363,7 +442,7 @@ impl<'a> Extraction<'a> {
                 self.total += size;
                 self.attributes(&stage, mode, mtime, executable)?;
                 drop(file);
-                if let Some(existing) = check_existing(&parent, leaf)? {
+                if let Some(existing) = self.directory_names.check_existing(&parent, leaf)? {
                     if !existing.is_file() {
                         return Err(unsafe_path());
                     }
@@ -441,7 +520,7 @@ impl<'a> Extraction<'a> {
         Ok(())
     }
     /// Resolve selected link targets and apply directory metadata after writing children.
-    pub fn finish(self) -> Result<()> {
+    pub fn finish(mut self) -> Result<()> {
         for link in &self.links {
             let parent = if link.kind == Kind::Symlink {
                 link.original.rsplit_once('/').map_or("", |(p, _)| p)
@@ -462,12 +541,18 @@ impl<'a> Extraction<'a> {
             let src: Vec<_> = components(&target.path)?;
             let dst: Vec<_> = link.path.split('/').collect();
             let (leaf, parents) = dst.split_last().ok_or_else(unsafe_path)?;
-            let parent = walk(&self.root, parents, false)?;
-            check_existing(&parent, leaf)?;
+            let parent = self.directory_names.walk(&self.root, parents, false)?;
+            self.directory_names.check_existing(&parent, leaf)?;
             if link.kind == Kind::Hardlink {
                 let (target_leaf, target_parents) = src.split_last().ok_or_else(unsafe_path)?;
-                let source = walk(&self.root, target_parents, false)?;
-                if !check_existing(&source, target_leaf)?.is_some_and(|m| m.is_file()) {
+                let source = self
+                    .directory_names
+                    .walk(&self.root, target_parents, false)?;
+                if !self
+                    .directory_names
+                    .check_existing(&source, target_leaf)?
+                    .is_some_and(|m| m.is_file())
+                {
                     return Err(unsafe_path());
                 }
                 fs::hard_link(source.join(target_leaf), parent.join(leaf))?;
@@ -494,7 +579,11 @@ impl<'a> Extraction<'a> {
             }
         }
         for (path, &(mode, mtime)) in self.directories.iter().rev() {
-            let dir = walk(&self.root, &path.split('/').collect::<Vec<_>>(), false)?;
+            let dir = self.directory_names.walk(
+                &self.root,
+                &path.split('/').collect::<Vec<_>>(),
+                false,
+            )?;
             self.attributes(&dir, mode, mtime, false)?;
         }
         Ok(())
@@ -532,5 +621,85 @@ impl Member {
                 data,
             )
             .map_err(|e| e.at(self.index))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caches_directory_names_and_checks_live_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        fs::create_dir(root.join("first")).unwrap();
+        let mut names = DirectoryNames::default();
+        assert!(
+            names
+                .check_existing(root, "first")
+                .unwrap()
+                .unwrap()
+                .is_dir()
+        );
+
+        names.directory(root, "created", true).unwrap();
+        assert!(
+            names
+                .check_existing(root, "created")
+                .unwrap()
+                .unwrap()
+                .is_dir()
+        );
+        fs::remove_dir(root.join("first")).unwrap();
+        assert!(names.check_existing(root, "first").unwrap().is_none());
+
+        fs::create_dir(root.join("external")).unwrap();
+        assert!(
+            names
+                .check_existing(root, "external")
+                .unwrap()
+                .unwrap()
+                .is_dir()
+        );
+        assert!(names.0[root].contains(OsStr::new("external")));
+    }
+
+    #[test]
+    fn checks_the_live_spelling_of_renamed_files() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        fs::create_dir(root.join("directory")).unwrap();
+        let before = root.join("member");
+        let after = root.join("MEMBER");
+        let intermediate = root.join("rename-in-progress");
+        fs::write(&before, []).unwrap();
+        let mut names = DirectoryNames::default();
+        names.check_existing(root, "directory").unwrap();
+        assert!(
+            names
+                .check_existing(root, "member")
+                .unwrap()
+                .unwrap()
+                .is_file()
+        );
+        assert!(!names.0[root].contains(OsStr::new("member")));
+
+        fs::rename(&before, &intermediate).unwrap();
+        fs::rename(&intermediate, &after).unwrap();
+        assert!(
+            names
+                .check_existing(root, "MEMBER")
+                .unwrap()
+                .unwrap()
+                .is_file()
+        );
+        if fs::symlink_metadata(&before).is_ok() {
+            assert_eq!(
+                names.check_existing(root, "member").unwrap_err().code,
+                "UNSAFE_PATH"
+            );
+        } else {
+            assert!(names.check_existing(root, "member").unwrap().is_none());
+        }
     }
 }
