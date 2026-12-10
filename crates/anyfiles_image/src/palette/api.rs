@@ -1246,6 +1246,44 @@ fn nearest_indices(
     )
 }
 
+/// Selects a Pillow palette by the error of the indices Pillow returns.
+fn search_pillow_palette(
+    pixels: &Sample,
+    options: &Resolved,
+    method: pillow::Method,
+    target_mse: f64,
+) -> Result<(Vec<PaletteColor>, Vec<u32>), ImageError> {
+    let mut image = pixels.clone();
+    opaque_samples(std::slice::from_mut(&mut image), options.alpha);
+    let quantize = |colors| {
+        let (palette, indices) =
+            pillow::quantize(&image, method, colors, options.alpha, options.kmeans)?;
+        Ok::<_, ImageError>((
+            palette,
+            indices.into_iter().map(u32::from).collect::<Vec<_>>(),
+        ))
+    };
+    let mut best = quantize(options.colors)?;
+    if target_mse <= 0.0 || best.0.len() <= 1 {
+        return Ok(best);
+    }
+    let goal = target_mse * 2.0 / 3.0;
+    // Pillow can return fewer colors than requested, and its error does
+    // not necessarily decrease with each larger requested palette.
+    for count in 1..options.colors {
+        let candidate = quantize(count)?;
+        if candidate.0.len() < best.0.len()
+            && mse(&pixels.pixels, &colors_of(&candidate.0), &candidate.1) <= goal
+        {
+            best = candidate;
+            if best.0.len() == 1 {
+                break;
+            }
+        }
+    }
+    Ok(best)
+}
+
 /// Reduces the colors of an image: builds a palette and maps the pixels to
 /// it, with one decode.
 pub fn quantize(
@@ -1319,16 +1357,8 @@ pub fn quantize(
     // The palette, and the indices when the algorithm maps the pixels.
     let (mut palette, mut indices): (Vec<PaletteColor>, Option<Vec<u32>>) =
         if let (Mapping::Algorithm, Some(method)) = (mapping, pillow_method) {
-            let mut image = pixels.clone();
-            opaque_samples(std::slice::from_mut(&mut image), resolved.alpha);
-            let (palette, indices) = pillow::quantize(
-                &image,
-                method,
-                resolved.colors,
-                resolved.alpha,
-                resolved.kmeans,
-            )?;
-            (palette, Some(indices.into_iter().map(u32::from).collect()))
+            let (palette, indices) = search_pillow_palette(&pixels, &resolved, method, target_mse)?;
+            (palette, Some(indices))
         } else {
             let pass_through = if preset.is_none() && quality_options.target >= 100.0 {
                 let mut keyed = pixels.pixels.clone();
@@ -1728,6 +1758,38 @@ mod tests {
         let image = raw(&sample);
         let from_raw = extract_palette(&[input(&image)], &options).unwrap();
         assert!(from_raw.iter().all(|color| color.color.a == 255));
+    }
+
+    #[test]
+    fn pillow_algorithm_mapping_uses_the_smallest_palette_meeting_the_goal() {
+        let image = raw(&Sample::row(vec![
+            Color::rgb(110, 110, 110),
+            Color::rgb(112, 112, 112),
+        ]));
+        let mut options = QuantizeOptions {
+            palette: preset(Preset::Pillow),
+            quality: Some(QualityOptions {
+                min: 0.0,
+                target: 80.0,
+            }),
+            ..Default::default()
+        };
+        options.palette.colors = Some(2);
+        let PaletteResult::Indexed(result) = quantize(input(&image), &options).unwrap() else {
+            panic!("indexed output");
+        };
+        assert_eq!(colors(result.palette()), [[111, 111, 111, 255]]);
+        assert_eq!(result.data(), [0, 0]);
+        let quality = result.quality().unwrap();
+        assert!((80.0..100.0).contains(&quality));
+
+        options.palette.colors = Some(1);
+        options.quality = Some(QualityOptions {
+            min: 100.0,
+            target: 100.0,
+        });
+        let error = quantize(input(&image), &options).unwrap_err();
+        assert_eq!(error.code(), "ERR_IMAGE_QUALITY");
     }
 
     #[test]
