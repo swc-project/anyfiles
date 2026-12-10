@@ -337,6 +337,9 @@ pub(crate) struct Extraction<'a> {
     links: Vec<PendingLink>,
     directories: BTreeMap<String, (Option<u32>, Option<i64>)>,
     directory_names: DirectoryNames,
+    // Creation modes of the process default, for each destination directory.
+    #[cfg(unix)]
+    default_modes: HashMap<PathBuf, [Option<u32>; 2]>,
 }
 
 impl<'a> Extraction<'a> {
@@ -377,7 +380,33 @@ impl<'a> Extraction<'a> {
             links: Vec::new(),
             directories: BTreeMap::new(),
             directory_names: DirectoryNames::default(),
+            #[cfg(unix)]
+            default_modes: HashMap::new(),
         })
+    }
+    // The mode that a new file gets from the process (umask, and a default ACL of
+    // the directory). A private file cannot tell it, so create and remove a probe
+    // once for each directory and kind.
+    #[cfg(unix)]
+    fn default_mode(&mut self, parent: &Path, executable: bool) -> io::Result<u32> {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let slot = usize::from(executable);
+        if let Some(mode) = self.default_modes.get(parent).and_then(|modes| modes[slot]) {
+            return Ok(mode);
+        }
+        let probe = tempfile::Builder::new()
+            .prefix(".anyfiles-")
+            .make_in(parent, |path| {
+                let mut opts = OpenOptions::new();
+                opts.create_new(true).write(true);
+                if executable {
+                    opts.mode(0o777);
+                }
+                opts.open(path)
+            })?;
+        let mode = probe.as_file().metadata()?.permissions().mode() & 0o777;
+        self.default_modes.entry(parent.to_owned()).or_default()[slot] = Some(mode);
+        Ok(mode)
     }
     /// Extract one already-selected entry. A replacement stream can provide transformed data.
     pub fn put(
@@ -419,21 +448,19 @@ impl<'a> Extraction<'a> {
                     && self.options.permissions == Permissions::Executable
                     && entry.mode.is_some_and(|m| m & 0o111 != 0);
                 // One temporary file in the destination parent. Its name is not
-                // the final name, so a crash cannot leave a partial member.
-                let mut builder = tempfile::Builder::new();
-                builder.prefix(".anyfiles-");
-                let mut staged = builder.make_in(&parent, |path| {
-                    let mut opts = OpenOptions::new();
-                    opts.create_new(true).write(true);
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::OpenOptionsExt;
-                        if executable {
-                            opts.mode(0o777);
-                        }
-                    }
-                    opts.open(path)
-                })?;
+                // the final name, so a crash cannot leave a partial member. The
+                // file starts private (mode 0600 on POSIX), so no other user can
+                // read the bytes before the final permissions are applied.
+                let mut staged = tempfile::Builder::new()
+                    .prefix(".anyfiles-")
+                    .tempfile_in(&parent)?;
+                // A member without a mode keeps the creation mode of the
+                // process default. Apply it before publication.
+                #[cfg(unix)]
+                let mode = match mode {
+                    Some(mode) => Some(mode),
+                    None => Some(self.default_mode(&parent, executable)?),
+                };
                 let limit = self
                     .limits
                     .max_entry_bytes
@@ -882,6 +909,53 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, created(Some(0o777)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staged_bytes_stay_private_until_the_final_mode_is_applied() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct Probe<'a>(&'a Path, &'a [u8], Vec<u32>);
+        impl Read for Probe<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                for item in fs::read_dir(self.0)? {
+                    let item = item?;
+                    if item.file_name().to_string_lossy().starts_with(".anyfiles-") {
+                        let mode = item.metadata()?.permissions().mode() & 0o777;
+                        self.2.push(mode);
+                    }
+                }
+                self.1.read(buf)
+            }
+        }
+
+        let destination = tempfile::tempdir().unwrap();
+        for (name, mode, permissions) in [
+            ("archive", Some(0o644), Permissions::Archive),
+            ("default", None, Permissions::Default),
+            ("program", Some(0o755), Permissions::Executable),
+        ] {
+            let options = ExtractOptions {
+                permissions,
+                ..ExtractOptions::default()
+            };
+            let entry = file(name, mode, None);
+            let mut extraction =
+                Extraction::new(destination.path(), &options, Limits::default()).unwrap();
+            let mut data = Probe(destination.path(), b"secret", Vec::new());
+            extraction.put(&entry, name, None, &mut data).unwrap();
+            extraction.finish().unwrap();
+            assert!(!data.2.is_empty());
+            assert!(
+                data.2.iter().all(|&mode| mode == 0o600),
+                "{name}: {:?}",
+                data.2
+                    .iter()
+                    .map(|mode| format!("{mode:o}"))
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
