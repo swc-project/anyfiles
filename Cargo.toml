@@ -39,6 +39,7 @@ anyfiles_pdf = { path = "crates/anyfiles_pdf" }
 anyfiles_video = { path = "crates/anyfiles_video" }
 
 aes = "0.9.4"
+base64-simd = "0.8.0"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 encoding_rs = "0.8.44"
 rawzip = "0.5.3"
