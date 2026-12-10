@@ -50,10 +50,8 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      # Run the Publish workflow.
-      actions: write
+    outputs:
+      has_releases: ${{ steps.prepare.outputs.has_releases }}
     env:
       PUSH: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     steps:
@@ -122,8 +120,16 @@ jobs:
           # pushed by publish.yml only after publishing succeeds.
           git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
             push origin HEAD:refs/heads/main
-      - name: Run the Publish workflow
-        if: env.PUSH == 'true' && steps.prepare.outputs.has_releases == 'true'
+
+  dispatch:
+    name: Run the Publish workflow
+    needs: release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.release.outputs.has_releases == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch Publish on main
         env:
           # A workflow_dispatch event from GITHUB_TOKEN starts a workflow run.
           GH_TOKEN: ${{ github.token }}
