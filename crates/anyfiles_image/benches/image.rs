@@ -701,7 +701,7 @@ fn palette_extract_preset(bencher: Bencher, preset: &Preset) {
     bencher.bench(|| extract_palette(black_box(&images), &options).unwrap());
 }
 
-const PALETTE_ALGORITHMS: [PaletteAlgorithm; 8] = [
+const PALETTE_ALGORITHMS: [PaletteAlgorithm; 9] = [
     PaletteAlgorithm::Wu { bits: 5 },
     PaletteAlgorithm::Mmcq {
         variant: MmcqVariant::Colorthief,
@@ -713,6 +713,7 @@ const PALETTE_ALGORITHMS: [PaletteAlgorithm; 8] = [
         histogram: RgbQuantHistogram::MinPop,
     },
     PaletteAlgorithm::MaxCoverage,
+    PaletteAlgorithm::Colorgram,
     PaletteAlgorithm::Octree,
     PaletteAlgorithm::Exact,
 ];
