@@ -453,6 +453,30 @@ mod tests {
     use font_test_data::{NOTO_COLOR_EMOJI_FLAGS, NOTO_SANS_JP_CFF, VAZIRMATN_VAR};
 
     #[test]
+    fn subset_keeps_requested_mapping_and_format() {
+        let font = FontFile::from_bytes(NOTO_SANS_JP_CFF.into()).unwrap();
+        let coverage = font.coverage(None, CmapPolicy::Unicode).unwrap();
+        let cp = coverage.ranges[0].0;
+        let bytes = font
+            .subset(&SubsetOptions {
+                text: Some(char::from_u32(cp).unwrap().to_string()),
+                format: Some(OutputFormat::Woff2),
+                ..Default::default()
+            })
+            .unwrap();
+        let output = FontFile::from_bytes(bytes.into()).unwrap();
+        assert_eq!(output.format(), FontFormat::Woff2);
+        assert_eq!(
+            output.coverage(None, CmapPolicy::Unicode).unwrap().ranges,
+            vec![(cp, cp)]
+        );
+        assert!(
+            output.load(0).unwrap().glyph_count().unwrap()
+                < font.load(0).unwrap().glyph_count().unwrap()
+        );
+    }
+
+    #[test]
     fn drops_obsolete_tables_only_when_subsetting() {
         use fontoxide_ttlib::table::DefaultTable;
 
@@ -487,30 +511,6 @@ mod tests {
                 assert!(converted.contains(Tag::new(tag)));
             }
         }
-    }
-
-    #[test]
-    fn subset_keeps_requested_mapping_and_format() {
-        let font = FontFile::from_bytes(NOTO_SANS_JP_CFF.into()).unwrap();
-        let coverage = font.coverage(None, CmapPolicy::Unicode).unwrap();
-        let cp = coverage.ranges[0].0;
-        let bytes = font
-            .subset(&SubsetOptions {
-                text: Some(char::from_u32(cp).unwrap().to_string()),
-                format: Some(OutputFormat::Woff2),
-                ..Default::default()
-            })
-            .unwrap();
-        let output = FontFile::from_bytes(bytes.into()).unwrap();
-        assert_eq!(output.format(), FontFormat::Woff2);
-        assert_eq!(
-            output.coverage(None, CmapPolicy::Unicode).unwrap().ranges,
-            vec![(cp, cp)]
-        );
-        assert!(
-            output.load(0).unwrap().glyph_count().unwrap()
-                < font.load(0).unwrap().glyph_count().unwrap()
-        );
     }
 
     #[test]
