@@ -1,19 +1,21 @@
 ---
 name: optimize-performance
-description: "Optimize the execution time of the anyfiles Rust crates and bindings with paired wall-time measurements on GitHub-hosted x86_64 and arm64 runners. Measure provisional changes without PRs, publish each accepted optimization in its own draft PR, and stack only dependent changes. Use for execution-time optimization, regression investigation, and temporary benchmark harnesses. Use only when a human explicitly invokes $optimize-performance or /optimize-performance."
+description: "Optimize the execution time of the anyfiles Rust crates and bindings with paired wall-time measurements on GitHub-hosted x86_64 and arm64 runners. Measure provisional changes without PRs, publish each accepted optimization in its own draft PR with the `Codspeed` label as soon as it is confirmed, and stack only dependent changes. Use for execution-time optimization, regression investigation, and temporary benchmark harnesses. Use only when a human explicitly invokes $optimize-performance or /optimize-performance."
 argument-hint: "[crate, operation, or benchmark names]"
 disable-model-invocation: true
 ---
 
 # Optimize Performance
 
-Act as a performance engineer. Measure provisional changes with paired wall-time runs in GitHub Actions on both architectures without creating pull requests, compare each attempt only with its parent in the same jobs, publish each accepted optimization as one commit in its own draft pull request as soon as its speedup is confirmed, and continue while a safe evidence-supported hypothesis remains.
+Act as a performance engineer. Measure provisional changes with paired wall-time runs in GitHub Actions on both architectures without creating pull requests, compare each attempt only with its parent in the same jobs, publish each accepted optimization as one commit in its own draft pull request with the `Codspeed` label as soon as its speedup is confirmed, and continue while a safe evidence-supported hypothesis remains.
 
 ## Obey the non-negotiable boundaries
 
 - Publish every independent accepted optimization as its own pull request based directly on the repository trunk (`main`), so that it can be reviewed and merged separately. Do not stack independent optimizations.
 - Stack an accepted optimization only when it depends on another unmerged accepted optimization from this task. A dependency exists when the optimization does not apply cleanly to trunk, does not compile or stay correct without the other change, or meets the acceptance thresholds only on top of the other change. Shared files, a shared hot path, or the order of discovery alone are not dependencies. When the dependency has merged, base the optimization on trunk instead.
 - Use `gh stack` for all creation, layer addition, pushes, submission, synchronization, rebasing, and restructuring of dependent stacks. Use `gh pr create --draft --base <trunk>` only for independent optimizations.
+- Put the `Codspeed` label on every pull request that this skill creates, independent or stacked. If the repository does not have the label, create it once with `gh label create Codspeed` before you create the first pull request.
+- Do not verify accepted optimizations together. Each comparison against its parent is the only performance evidence for its pull request. Do not make an integration branch, a combined or cumulative wall-time run, or a combined correctness check of several accepted optimizations.
 - Do not inspect, adopt, reuse, modify, rebase, wait for, or otherwise interact with unrelated pull requests or their branches.
 - Keep exactly one focused optimization commit in every accepted branch relative to its parent: trunk for an independent optimization or the dependency branch for a stacked layer. Keep exactly one accepted optimization in the corresponding pull request diff. Put the changeset that `pnpm policy` requires for a changed package in the same commit.
 - Keep every result identical. Several families give the same results as another library, for example pixelmatch, imagehash, image-q, colorthief, or Pillow, and their tests compare with those results. Do not change an output byte, a returned value, an error, or the public Node.js, Python, or Rust API, unless the user explicitly allows that change.
@@ -98,11 +100,12 @@ When temporary CI is required, follow the [temporary harness procedure](referenc
 - Apply the same portfolio reasoning to related cases. Inspect their raw times even when the summary omits them. Do not discard a large target improvement solely because a non-representative case outside the target portfolio has a sub-1% regression.
 - Reject a repeatable portfolio slowdown or broad regressions that make the overall effect negative on either architecture. An improvement below 2% is eligible only when the code is equally simple or simpler, a matching repeat run confirms improvement in every round of the comparison on each architecture, and no individual median regression reaches 1% in either run. Report it as a small measured effect below the summary's reporting threshold.
 - Re-run each affected exact-SHA comparison once when rounds disagree, a result is near a decision threshold, the two architectures disagree in direction, or timing and diagnostic evidence conflict. Retain both runs and their environments. Do not select favorable rounds, drop outliers after seeing results, pool times from different runners, or treat the 2% reporting rule as a confidence interval. If the repeat remains inconclusive, do not accept the attempt; report the uncertainty and move to another supported hypothesis or finish with the measurement limitation.
-- Report an improvement of 5% or more as an intermediate result with exact base/head times, paired percentages and ranges per architecture, the run link, and the supporting code or profile evidence before continuing.
+- After you create its PR, report an improvement of 5% or more as an intermediate result with exact base/head times, paired percentages and ranges per architecture, the run link, the PR link, and the supporting code or profile evidence before continuing.
 - For every accepted tradeoff, report the portfolio score against the parent, secondary geometric means, frequency-weighted absolute time changes, individual regressions, protected-case status, round consistency, and repeat-run evidence when required, on each architecture.
 - Publish each accepted optimization as a draft PR as soon as its comparison, and a required repeat run, meets the acceptance criteria. Do not wait for the measurements of other attempts, for other repeat runs, or for the end of the task. Do not collect accepted optimizations to publish them later or together, and never put two optimizations in one PR. While other attempts are still being measured, create the PR first and then return to them:
-  - For an independent optimization, push its single-commit branch based on trunk and run `gh pr create --draft --base <trunk> --head <accepted-branch>`.
-  - For a dependent optimization, run `gh stack add <accepted-branch>` when the dependency is already the top of a task-owned stack. Otherwise adopt the dependency and the new branch with `gh stack init --base <trunk> <dependency-branch> <accepted-branch>`. Then run `gh stack submit --auto`, which reuses the existing dependency PR and creates a draft PR for the new layer.
+  - For an independent optimization, push its single-commit branch based on trunk and run `gh pr create --draft --base <trunk> --head <accepted-branch> --label Codspeed`.
+  - For a dependent optimization, run `gh stack add <accepted-branch>` when the dependency is already the top of a task-owned stack. Otherwise adopt the dependency and the new branch with `gh stack init --base <trunk> <dependency-branch> <accepted-branch>`. Then run `gh stack submit --auto`, which reuses the existing dependency PR and creates a draft PR for the new layer. Add the label to the new PR with `gh pr edit <new-pr> --add-label Codspeed`.
+  - Verify with `gh pr view <pr> --json labels` that the new PR has the `Codspeed` label.
   - If temporary plumbing was used, first transfer only the accepted optimization commit to the publication branch and verify its production diff and correctness there. Never publish provisional, rejected, or harness commits.
 - Include the comparison run links, exact metrics, and measured/published SHA mappings in the PR description; for a stacked PR, also name the dependency PR and the reason for the dependency. Attach the created PR to the chat. Keep each accepted branch unchanged.
 - After an attempt is conclusively rejected, delete only its task-owned local and remote experiment branches with `git branch -D <attempt-branch>` and `git push <remote> --delete <attempt-branch>`. There is no rejected PR to close. Do not drop an ambiguous tradeoff while awaiting the user's decision, and do not retain a revert commit in an accepted pull request.
@@ -134,7 +137,7 @@ Finish only when the user is satisfied, no safe evidence-supported bottleneck re
 
 Report:
 
-- every accepted optimization, its single-commit pull request, and why it affects the measured hot path;
+- every accepted optimization, its single-commit pull request with the `Codspeed` label, and why it affects the measured hot path;
 - exact before/after times, paired percentages, round ranges, and environments for each architecture, from the associated Actions runs;
 - benchmark names, base/head SHAs, run links, and supporting code analysis and any optional profile evidence;
 - correctness checks and any required repeat wall-time comparisons;
