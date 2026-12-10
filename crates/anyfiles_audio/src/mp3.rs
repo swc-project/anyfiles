@@ -1,6 +1,8 @@
 //! MPEG audio files: the frame headers, the Xing, Info, VBRI, and LAME
 //! headers, and the ID3v2, APE, and ID3v1 tags at the end.
 
+use memchr::{memchr, memchr_iter};
+
 use crate::info::{
     ChannelMode, Codec, Context, DurationMode, FormatDetails, Mp3Details, MpegVersion, Stream,
     VbrHeader, bitrate,
@@ -239,19 +241,30 @@ fn xing(frame: &[u8], offset: usize, vbr: bool) -> Option<VbrInfo> {
 /// largest bitrate of Layer III, 640 kbit/s, at 8 kHz gives 5760 bytes.
 const MAX_FREE_LEN: usize = 8 * 1024;
 
+fn first_sync_byte(data: &[u8]) -> Option<usize> {
+    // Most files start at the frame header, so bypass SIMD dispatch.
+    if data.first() == Some(&0xff) {
+        Some(0)
+    } else {
+        memchr(0xff, data)
+    }
+}
+
 /// Returns the frame size without padding of the free-bitrate frame
 /// `header` at `at`: the distance to the next header of the same stream,
 /// without the padding of the frame.
 fn free_len(data: &[u8], at: usize, header: &FrameHeader) -> Option<u32> {
-    let end = data.len().min(at + 4 + MAX_FREE_LEN);
-    let next = (at + 4..end).find(|&i| {
-        data[i] == 0xff
-            && FrameHeader::parse_any(&data[i..]).is_some_and(|next| {
+    let start = at + 4;
+    let end = data.len().min(start + MAX_FREE_LEN);
+    let next = memchr_iter(0xff, &data[start..end])
+        .map(|i| start + i)
+        .find(|&i| {
+            FrameHeader::parse_any(&data[i..]).is_some_and(|next| {
                 next.bitrate == 0
                     && header.matches(&next)
                     && next.channel_mode == header.channel_mode
             })
-    })?;
+        })?;
     u32::try_from(next - at)
         .ok()?
         .checked_sub(header.padding)
@@ -269,7 +282,7 @@ fn find_first_frame(
     guess: bool,
 ) -> Option<(usize, FrameHeader)> {
     let mut pos = 0;
-    while let Some(i) = data.get(pos..)?.iter().position(|&b| b == 0xff) {
+    while let Some(i) = first_sync_byte(data.get(pos..)?) {
         let at = pos + i;
         pos = at + 1;
         let Some(header) = FrameHeader::parse_any(&data[at..]) else {
@@ -504,7 +517,7 @@ fn next_frame(
     let mut at = from;
     while at + 4 <= end {
         let chunk = cx.input.peek(at, 4096)?;
-        let Some(i) = chunk.iter().position(|&b| b == 0xff) else {
+        let Some(i) = first_sync_byte(chunk) else {
             if chunk.is_empty() {
                 break;
             }
@@ -597,10 +610,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn limits_decoded_text_values_before_merging_tags() {
+        let mut data = id3::tag(4, &[id3::text_frame(4, "TPE1", "A\0B\0C\0D\0E\0F")], 0);
+        let max_tag_bytes = data.len() as u64;
+        data.extend(frames(2));
+        let options = ReadInfoOptions {
+            max_tag_bytes,
+            ..ReadInfoOptions::default()
+        };
+        assert!(matches!(
+            read_info(&data, &options),
+            Err(crate::AudioError::Limit { .. })
+        ));
+
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        let expected = ["A", "B", "C", "D", "E", "F"];
+        assert_eq!(info.tags[&TagKey::Artist], expected);
+        assert_eq!(info.tag_blocks[0].entries[0].key, "TPE1");
+        assert_eq!(info.tag_blocks[0].entries[0].values, expected);
+    }
+
+    #[test]
     fn reads_data_between_the_tag_and_the_first_frame() {
         let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Song")], 0);
         let tag_len = data.len();
-        data.resize(tag_len + 512, 0);
+        // The first frame starts at the last byte of the second probe.
+        let frame_start = tag_len + SYNC_SEARCH_LENS[1] as usize - 1;
+        data.resize(frame_start, 0);
         data.extend(frames(100));
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         assert_eq!(info.format, AudioFormat::Mp3);
@@ -608,7 +644,7 @@ pub(crate) mod tests {
         assert_eq!(info.tags[&TagKey::Title], ["Song"]);
         // Without a frame, the format is unknown, even when the tag is
         // larger than the limit.
-        data.truncate(tag_len + 512);
+        data.truncate(frame_start);
         let options = ReadInfoOptions {
             max_tag_bytes: 1,
             ..ReadInfoOptions::default()
@@ -649,6 +685,11 @@ pub(crate) mod tests {
                     b"\x03image/png\0\x03cover\0".to_vec(),
                 )
             };
+            // Leave enough room for the text budget when testing the
+            // exact limit on the encoded picture fields.
+            apic.pop();
+            apic.extend([b' '; 256]);
+            apic.push(0);
             apic.extend(&image);
             let mut data = id3::tag(
                 major,
@@ -731,7 +772,7 @@ pub(crate) mod tests {
         // Two files joined together: the ID3v2 tag of the second file is in
         // the middle of the audio.
         let mut data = frames(100);
-        data.extend(id3::tag(3, &[id3::text_frame(3, "TIT2", "Two")], 0));
+        data.extend(id3::tag(3, &[id3::text_frame(3, "TIT2", "Two")], 8192));
         data.extend(frames(100));
         let exact = ReadInfoOptions {
             duration: DurationMode::Exact,

@@ -253,6 +253,19 @@ static MP3: LazyLock<Vec<u8>> = LazyLock::new(|| {
     data
 });
 
+/// An MP3 file with leading data and an ID3v2 tag between frame groups.
+static MP3_GAPPED: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut data = id3v24_tag();
+    data.resize(data.len() + 64 * 1024 - 1, 0);
+    let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
+    frame.resize(417, 0);
+    let frames = frame.repeat(64);
+    data.extend_from_slice(&frames);
+    data.extend(id3v24_tag());
+    data.extend(frames);
+    data
+});
+
 /// An MP3 file with an ID3v2.4 tag and a Xing VBR header in the first frame.
 static MP3_XING: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut data = id3v24_tag();
@@ -268,6 +281,35 @@ static MP3_XING: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
     frame.resize(417, 0);
     data.extend(frame.repeat(64));
+    data
+});
+
+/// An MP3 file with a 64 KiB cover picture in an unsynchronised ID3v2.4 frame.
+static MP3_UNSYNC_PICTURE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut picture = cover();
+    for offset in (256..picture.len()).step_by(256) {
+        picture[offset] = 0xff;
+    }
+    let mut apic = vec![3];
+    apic.extend(b"image/png\0\x03Cover\0");
+    for &byte in &picture {
+        apic.push(byte);
+        if byte == 0xff {
+            apic.push(0);
+        }
+    }
+    let mut frame = id3_frame("APIC", &apic);
+    frame[9] = 0x02;
+    let mut data = b"ID3\x04\0\0".to_vec();
+    data.extend(synchsafe(frame.len()));
+    data.extend(frame);
+    let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
+    frame.resize(417, 0);
+    data.extend(frame.repeat(64));
+    let mut options = ReadInfoOptions::default();
+    options.pictures = PictureMode::Data;
+    let info = read_info(&data, &options).unwrap();
+    assert_eq!(info.pictures[0].data.as_deref(), Some(picture.as_slice()));
     data
 });
 
@@ -806,6 +848,15 @@ fn read_info_picture_data(bencher: Bencher, input: PictureInput) {
     bencher.bench(|| read_info(black_box(data), &options).unwrap());
 }
 
+/// Reads the full cover picture from an unsynchronised ID3v2.4 frame.
+#[divan::bench(name = "audio/read_info_mp3_unsync_picture")]
+fn read_info_mp3_unsync_picture(bencher: Bencher) {
+    let data = &*MP3_UNSYNC_PICTURE;
+    let mut options = ReadInfoOptions::default();
+    options.pictures = PictureMode::Data;
+    bencher.bench(|| read_info(black_box(data), &options).unwrap());
+}
+
 /// Reads the stream properties and tags while skipping pictures.
 #[divan::bench(name = "audio/read_info_picture_none", args = PictureInput::ALL)]
 fn read_info_picture_none(bencher: Bencher, input: PictureInput) {
@@ -820,6 +871,20 @@ fn read_info_picture_none(bencher: Bencher, input: PictureInput) {
 fn read_info_mp3_variant(bencher: Bencher, variant: Mp3Variant) {
     let data = variant.data();
     let options = ReadInfoOptions::default();
+    bencher.bench(|| read_info(black_box(data), &options).unwrap());
+}
+
+/// Finds MPEG audio frames across data outside the audio stream.
+#[divan::bench(name = "audio/read_info_mp3_gapped_exact_duration")]
+fn read_info_mp3_gapped_exact_duration(bencher: Bencher) {
+    let data = &*MP3_GAPPED;
+    let mut options = ReadInfoOptions::default();
+    options.tags = false;
+    options.duration = DurationMode::Exact;
+    assert_eq!(
+        read_info(data, &options).unwrap().sample_frames,
+        Some(128 * 1152)
+    );
     bencher.bench(|| read_info(black_box(data), &options).unwrap());
 }
 

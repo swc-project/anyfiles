@@ -200,8 +200,8 @@ pub struct ReadInfoOptions {
     /// How to find a duration that the file does not store.
     pub duration: DurationMode,
     /// The maximum size of a tag block or a picture that the function reads
-    /// into memory. The same limit applies to the normalized genres and
-    /// their string entries in each ID3v2 tag. Exceeding either limit
+    /// into memory. The same limit applies separately to decoded text and
+    /// normalized genre storage in each ID3v2 tag. Exceeding a limit
     /// returns [`AudioError::Limit`].
     pub max_tag_bytes: u64,
 }

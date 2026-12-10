@@ -1,6 +1,8 @@
 //! Ogg files with Vorbis, Opus, FLAC, or Speex: the header packets of the
 //! first logical stream, and the granule position of its last page.
 
+use memchr::memrchr_iter;
+
 use crate::PictureMode;
 use crate::info::{Codec, Context, Stream, bitrate};
 use crate::input::{Reader, Result};
@@ -250,9 +252,9 @@ fn last_granule(cx: &mut Context<'_, '_>, serial: u32) -> Result<(Option<u64>, O
     for tail in TAIL_LENS {
         let start = len.saturating_sub(tail);
         let data = cx.input.read(start, len - start)?;
-        let mut end = data.len();
-        while let Some(i) = data[..end].windows(4).rposition(|w| w == b"OggS") {
-            end = i;
+        // Only offsets with room for a complete page header can match.
+        let candidates = &data[..data.len().saturating_sub(PAGE_HEADER_LEN - 1)];
+        for i in memrchr_iter(b'O', candidates) {
             if let Some((_, granule, page_serial, _)) = parse_page_header(&data[i..]) {
                 last_serial.get_or_insert(page_serial);
                 if page_serial == serial && granule != u64::MAX {
@@ -699,6 +701,20 @@ mod tests {
         assert_eq!(read_info(&data, &no_tags).unwrap().bitrate, info.bitrate);
         assert_eq!(info.tags[&TagKey::Title], ["Opus song"]);
         assert_eq!(info.tags[&TagKey::Comment][0].len(), 300);
+    }
+
+    #[test]
+    fn finds_the_last_page_before_a_long_trailer() {
+        let mut data = opus_file();
+        data.extend(vec![0; TAIL_LENS[0] as usize]);
+        // A false capture pattern with an unsupported version, followed by
+        // a truncated header. Neither can replace the final Opus page.
+        data.extend(b"OggS\x01");
+        data.extend([0; PAGE_HEADER_LEN - 5]);
+        data.extend(b"OggS");
+        let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.sample_frames, Some(144_000));
+        assert_eq!(info.duration, Some(3.0));
     }
 
     #[test]
