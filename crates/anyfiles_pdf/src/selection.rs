@@ -126,8 +126,15 @@ pub fn resolve_selection(items: &[SelectionItem], page_count: usize) -> Result<V
             }
             SelectionItem::Range(range) => {
                 let span = span(range, count)?;
-                // The indices of a span are in `0..page_count`.
-                pages.extend((0..span.len).map(|i| (span.first + i * span.step) as usize));
+                // Every emitted index is in `0..page_count`. Use native-width
+                // wrapping addition so the compiler can vectorize the loop.
+                let mut page = span.first as usize;
+                let step = span.step as usize;
+                pages.extend((0..span.len as usize).map(|_| {
+                    let current = page;
+                    page = page.wrapping_add(step);
+                    current
+                }));
             }
         }
     }
@@ -319,6 +326,19 @@ mod tests {
             range(None, Some(2), Some(-1)),
         ];
         assert_eq!(pages(&items, 5), [3, 4, 0, 4, 3]);
+    }
+
+    #[test]
+    fn resolves_ranges_near_the_largest_page_count() {
+        let count = usize::MAX;
+        let items = [
+            range(Some(-3), None, Some(2)),
+            range(None, Some(-6), Some(-2)),
+        ];
+        assert_eq!(
+            pages(&items, count),
+            [count - 3, count - 1, count - 1, count - 3, count - 5],
+        );
     }
 
     #[test]
