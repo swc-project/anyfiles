@@ -79,15 +79,15 @@ function *start(source, opts, sync) {
   let count, opened
   let sequence = Promise.resolve()
 
-  function *close() {
+  function *close(...reason) {
     if (!native) return
     native.closeSync()
     native = null
-    expire()
+    expire(...reason)
     yield ref.close?.()
   }
-  function expire() {
-    controller?.error(failure('CLOSED', 'member stream is no longer current'))
+  function expire(...reason) {
+    controller?.error(reason.length ? reason[0] : failure('CLOSED', 'member stream is no longer current'))
     controller = undefined
   }
   function *event() {
@@ -127,7 +127,7 @@ function *start(source, opts, sync) {
       function *chunk() {
         check()
         try { native.requestSync(true); return payloadChunk((yield *event()).bytes) } catch (err) {
-          yield *close()
+          yield *close(err)
           throw err
         }
       }

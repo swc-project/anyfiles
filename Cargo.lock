@@ -94,6 +94,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "rawzip",
+ "rustix",
  "serde",
  "serde_json",
  "tar",
