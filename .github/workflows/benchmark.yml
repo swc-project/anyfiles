@@ -21,6 +21,7 @@ on:
     paths:
       - .cargo/**
       - .github/scripts/benchmark-changes.mjs
+      - .github/scripts/cargo-changes.mjs
       - .github/workflows/benchmark.yml
       - Cargo.lock
       - Cargo.toml
