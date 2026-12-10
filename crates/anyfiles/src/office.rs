@@ -108,16 +108,12 @@ pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<OfficeFormat>> {
 /// `mimetype` entry of OpenDocument is not handled here, because its contents
 /// identify the format.
 fn entry_format(name: &[u8]) -> Option<OfficeFormat> {
-    if name.starts_with(b"word/") {
-        return Some(OfficeFormat::Docx);
+    match name.first() {
+        Some(b'w') if name.starts_with(b"word/") => Some(OfficeFormat::Docx),
+        Some(b'x') if name.starts_with(b"xl/") => Some(OfficeFormat::Xlsx),
+        Some(b'p') if name.starts_with(b"ppt/") => Some(OfficeFormat::Pptx),
+        _ => None,
     }
-    if name.starts_with(b"xl/") {
-        return Some(OfficeFormat::Xlsx);
-    }
-    if name.starts_with(b"ppt/") {
-        return Some(OfficeFormat::Pptx);
-    }
-    None
 }
 
 /// Identifies the office document format of `data` from its leading bytes.
