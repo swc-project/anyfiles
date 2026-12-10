@@ -49,10 +49,11 @@ jobs:
     outputs:
       crates: ${{ steps.select.outputs.crates }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 2
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26.14.0
       - uses: ./.github/actions/install-cargo-mono
@@ -83,18 +84,20 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install the Rust toolchain
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: codspeed-${{ matrix.crate }}
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
         with:
           tool: cargo-codspeed
       - name: Build the benchmarks
         run: cargo codspeed build -p ${{ matrix.crate }} --locked
-      - uses: CodSpeedHQ/action@v5
+      - uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5
         with:
           mode: simulation
           run: cargo codspeed run -p ${{ matrix.crate }}

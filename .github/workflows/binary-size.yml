@@ -61,11 +61,12 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           # The merge commit and its parents.
           fetch-depth: 2
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26.14.0
       - uses: ./.github/actions/install-cargo-mono
@@ -83,14 +84,14 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add wasm32-wasip1-threads
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: steps.select.outputs.crates != ''
         with:
           key: binary-size
       # The WebAssembly build uses @napi-rs/cli and emnapi from the workspace.
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         if: steps.select.outputs.crates != ''
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.select.outputs.crates != ''
         with:
           node-version: 26.14.0
