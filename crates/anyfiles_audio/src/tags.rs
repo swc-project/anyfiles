@@ -283,7 +283,18 @@ pub(crate) fn picture_mime_type(mime_type: String, data: &[u8]) -> String {
         "png" => "image/png".to_owned(),
         _ => mime_type,
     };
-    if mime_type.contains('/') {
+    let essence = mime_type.split(';').next().unwrap_or_default().trim();
+    let token = |part: &str| {
+        !part.is_empty()
+            && part != "*"
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^`_|~".contains(&byte))
+    };
+    if essence
+        .split_once('/')
+        .is_some_and(|(kind, subtype)| token(kind) && token(subtype))
+    {
         return mime_type;
     }
     anyfiles::image::detect(data).map_or_else(String::new, |format| format.mime_type().to_owned())
@@ -614,5 +625,15 @@ mod tests {
         assert_eq!(picture.data, None);
         assert_eq!(picture_mime_type("JPG".into(), b""), "image/jpeg");
         assert_eq!(picture_mime_type("-->".into(), b""), "");
+        for malformed in ["image/", "/png", "image/p ng", "image/png/extra", "image/*"] {
+            assert_eq!(picture_mime_type(malformed.into(), png), "image/png");
+        }
+        for declared in [
+            "image/jpeg",
+            "IMAGE/SVG+XML",
+            "image/vnd.icon; charset=utf-8",
+        ] {
+            assert_eq!(picture_mime_type(declared.into(), png), declared);
+        }
     }
 }
