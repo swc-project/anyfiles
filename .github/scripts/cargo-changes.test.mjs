@@ -30,7 +30,7 @@ const packages = [
 // The names of the affected packages.
 const affected = (input) => {
   const result = changedPackages({ packages, ...input })
-  return result.all ? 'all' : [...affectedPackages(packages, result.changed).keys()].sort()
+  return result.all ? 'all' : [...affectedPackages(packages, result.changed, result.devChanged).keys()].sort()
 }
 
 const manifest = (deps, profile = 'lto = true') => `[workspace]
@@ -123,12 +123,12 @@ test('selects only the users of a changed workspace dependency', () => {
 })
 
 test('matches a renamed workspace dependency by its key', () => {
+  // divan is a dev-dependency, so the packages that use anyfiles_image do not
+  // compile it.
   const head = baseDeps.replace('version = "6.1.0"', 'version = "6.2.0"')
   assert.deepEqual(affected({ files: ['Cargo.toml'], manifest: { base: manifest(baseDeps), head: manifest(head) } }), [
     'anyfiles_archive',
-    'anyfiles_audio',
     'anyfiles_image',
-    'anyfiles_image_node',
   ])
 })
 
@@ -177,6 +177,7 @@ test('selects nothing when Cargo.lock does not change the dependencies', () => {
   assert.deepEqual(changedLockPackages(base, reordered, packages), {
     all: null,
     packages: new Set(),
+    devPackages: new Set(),
   })
 })
 
@@ -185,6 +186,7 @@ test('selects the users of an external package that changes in Cargo.lock', () =
   assert.deepEqual(changedLockPackages(lockfile(baseLock), head, packages), {
     all: null,
     packages: new Set(['anyfiles_image']),
+    devPackages: new Set(),
   })
   assert.deepEqual(affected({ files: ['Cargo.lock'], lock: { base: lockfile(baseLock), head } }), [
     'anyfiles_audio',
@@ -194,16 +196,32 @@ test('selects the users of an external package that changes in Cargo.lock', () =
 })
 
 test('selects every package that uses a changed shared external package', () => {
-  // libc is used by divan (anyfiles_archive, anyfiles_image) and mimalloc
-  // (anyfiles_malloc).
+  // libc is used by mimalloc (anyfiles_malloc, a dev-dependency of the
+  // family crates) and by divan (a dev-dependency of anyfiles_archive and
+  // anyfiles_image).
   const head = lockfile(baseLock.map((p) => p.replace('checksum = "libc-0.2.191"', 'checksum = "other"')))
+  const result = changedLockPackages(lockfile(baseLock), head, packages)
+  assert.deepEqual(result.packages, new Set(['anyfiles_malloc']))
+  assert.deepEqual(result.devPackages, new Set(['anyfiles_archive', 'anyfiles_image']))
   assert.deepEqual(affected({ files: ['Cargo.lock'], lock: { base: lockfile(baseLock), head } }), [
     'anyfiles',
     'anyfiles_archive',
     'anyfiles_audio',
     'anyfiles_image',
-    'anyfiles_image_node',
     'anyfiles_malloc',
+  ])
+})
+
+test('selects only the user of a changed external dev-dependency', () => {
+  const head = lockfile(baseLock.map((p) => p.replace('checksum = "codspeed-divan-compat-6.1.0"', 'checksum = "other"')))
+  assert.deepEqual(changedLockPackages(lockfile(baseLock), head, packages), {
+    all: null,
+    packages: new Set(),
+    devPackages: new Set(['anyfiles_archive', 'anyfiles_image']),
+  })
+  assert.deepEqual(affected({ files: ['Cargo.lock'], lock: { base: lockfile(baseLock), head } }), [
+    'anyfiles_archive',
+    'anyfiles_image',
   ])
 })
 
@@ -223,6 +241,7 @@ test('selects a package that gains an external dependency in Cargo.lock', () => 
   assert.deepEqual(changedLockPackages(lockfile(baseLock), head, packages), {
     all: null,
     packages: new Set(['anyfiles_archive']),
+    devPackages: new Set(),
   })
 })
 
@@ -235,6 +254,7 @@ test('resolves dependencies that name a version', () => {
   assert.deepEqual(changedLockPackages(lockfile(baseLock), head, packages), {
     all: null,
     packages: new Set(),
+    devPackages: new Set(),
   })
 })
 

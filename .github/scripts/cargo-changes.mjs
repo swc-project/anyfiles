@@ -9,15 +9,18 @@
 //   the package uses. A change to another part of the root `Cargo.toml`, for
 //   example `[profile.*]` or `[workspace.package]`, affects every package.
 // - `Cargo.lock` changes an external package that the package uses, directly
-//   or through other external packages. `Cargo.lock` does not tell the kinds
-//   of the dependencies of a workspace package apart, so a change to its
-//   external dev-dependencies also affects the packages that depend on it.
+//   or through other external packages.
 //
 // A package is affected when it changed, or when a workspace package that it
 // uses changed: a normal or build dependency, a dev-dependency (for example
 // `anyfiles_malloc`), and their normal and build dependencies. These are the
 // packages that `cargo build`, `cargo test`, and `cargo bench` of the package
 // compile. `cargo metadata` gives the workspace dependency graph.
+//
+// A change to an external dependency that a package uses only as a
+// dev-dependency, in `[workspace.dependencies]` or in `Cargo.lock`, affects
+// only that package. The packages that use it do not compile its
+// dev-dependencies.
 //
 // The module uses only the standard library of Node.js.
 
@@ -182,15 +185,25 @@ export function parseLockfile(text) {
   return { other, packages }
 }
 
+// The names of the external packages that a workspace package uses only as
+// dev-dependencies.
+function devOnlyDependencies(pkg) {
+  const names = (kinds) => pkg.dependencies.filter((dep) => kinds.includes(dep.kind ?? null)).map((dep) => dep.name)
+  const other = new Set(names([null, 'build']))
+  return new Set(names(['dev']).filter((name) => !other.has(name)))
+}
+
 /**
- * Gives, for each workspace package in a lockfile, a fingerprint of the
+ * Gives, for each workspace package in a lockfile, fingerprints of the
  * external packages that it uses, directly or through other external
- * packages. The traversal stops at workspace packages: the workspace
- * dependency graph handles them.
+ * packages: `normal` for its normal and build dependencies, and `dev` for
+ * the dependencies that it uses only as dev-dependencies. The traversal stops
+ * at workspace packages: the workspace dependency graph handles them.
  *
  * @param {ReturnType<typeof parseLockfile>} lock
- * @param {Set<string>} workspace The names of the workspace packages.
- * @returns {Map<string, string>}
+ * @param {Map<string, Set<string>>} workspace The dev-only dependencies of each
+ *   workspace package, by name.
+ * @returns {Map<string, { normal: string, dev: string }>}
  */
 function externalFingerprints(lock, workspace) {
   const id = (pkg) => `${pkg.name} ${pkg.version} ${pkg.source ?? '(path)'}`
@@ -223,8 +236,12 @@ function externalFingerprints(lock, workspace) {
   }
   const fingerprints = new Map()
   for (const root of lock.packages.filter(isWorkspace)) {
+    const devOnly = workspace.get(root.name)
     const deps = root.dependencies.map((spec) => resolveDependency(root, spec)).filter((dep) => !isWorkspace(dep))
-    fingerprints.set(root.name, fingerprint(deps))
+    fingerprints.set(root.name, {
+      normal: fingerprint(deps.filter((dep) => !devOnly.has(dep.name))),
+      dev: fingerprint(deps.filter((dep) => devOnly.has(dep.name))),
+    })
   }
   return fingerprints
 }
@@ -236,13 +253,15 @@ function externalFingerprints(lock, workspace) {
  * @param {string} head
  * @param {object[]} packages The workspace packages, from
  *   `workspacePackages`.
- * @returns {{ all: string | null, packages: Set<string> }} `all` is the reason
- *   why every package is affected, or null. `packages` are the workspace
- *   packages whose external dependencies changed.
+ * @returns {{ all: string | null, packages: Set<string>, devPackages:
+ *   Set<string> }} `all` is the reason why every package is affected, or
+ *   null. `packages` are the workspace packages whose normal or build
+ *   dependencies changed. `devPackages` are the other workspace packages whose
+ *   dev-only dependencies changed.
  */
 export function changedLockPackages(base, head, packages) {
-  const none = { packages: new Set() }
-  const workspace = new Set(packages.map((pkg) => pkg.name))
+  const none = { packages: new Set(), devPackages: new Set() }
+  const workspace = new Map(packages.map((pkg) => [pkg.name, devOnlyDependencies(pkg)]))
   let before
   let after
   try {
@@ -262,9 +281,15 @@ export function changedLockPackages(base, head, packages) {
   } catch (error) {
     return { all: error.message, ...none }
   }
-  const result = { all: null, packages: new Set() }
-  for (const name of workspace) {
-    if (fingerprintsBefore.get(name) !== fingerprintsAfter.get(name)) result.packages.add(name)
+  const result = { all: null, packages: new Set(), devPackages: new Set() }
+  for (const name of workspace.keys()) {
+    const a = fingerprintsBefore.get(name)
+    const b = fingerprintsAfter.get(name)
+    if (a?.normal !== b?.normal) {
+      result.packages.add(name)
+    } else if (a?.dev !== b?.dev) {
+      result.devPackages.add(name)
+    }
   }
   return result
 }
@@ -281,14 +306,21 @@ export function changedLockPackages(base, head, packages) {
  *   `Cargo.toml`, when it changed.
  * @param {{ base: string, head: string }} [input.lock] `Cargo.lock`, when it
  *   changed.
- * @returns {{ all: string | null, changed: Map<string, string> }} `all` is
- *   the reason why every package is affected, or null. `changed` gives the
- *   reason why each changed package changed, by name.
+ * @returns {{ all: string | null, changed: Map<string, string>, devChanged:
+ *   Map<string, string> }} `all` is the reason why every package is affected,
+ *   or null. `changed` gives the reason why each changed package changed, by
+ *   name. `devChanged` gives the same for the packages whose dev-only
+ *   dependencies changed: these changes do not affect the packages that use
+ *   them.
  */
 export function changedPackages({ files, packages, manifest, lock }) {
   const changed = new Map()
+  const devChanged = new Map()
   const mark = (name, reason) => {
     if (!changed.has(name)) changed.set(name, reason)
+  }
+  const markDev = (name, reason) => {
+    if (!devChanged.has(name)) devChanged.set(name, reason)
   }
   const owner = (file) => {
     let found = null
@@ -305,19 +337,25 @@ export function changedPackages({ files, packages, manifest, lock }) {
   if (files.includes('Cargo.toml')) {
     if (!manifest) throw new Error('The root Cargo.toml changed, but its versions were not given')
     const result = changedWorkspaceDependencies(manifest.base, manifest.head)
-    if (result.all) return { all: result.all, changed }
+    if (result.all) return { all: result.all, changed, devChanged }
     for (const pkg of packages) {
-      const key = pkg.dependencies.map((dep) => dep.rename ?? dep.name).find((name) => result.keys.has(name))
-      if (key) mark(pkg.name, `Cargo.toml [workspace.dependencies] ${key}`)
+      const uses = pkg.dependencies.filter((dep) => result.keys.has(dep.rename ?? dep.name))
+      const normal = uses.find((dep) => dep.kind !== 'dev')
+      if (normal) {
+        mark(pkg.name, `Cargo.toml [workspace.dependencies] ${normal.rename ?? normal.name}`)
+      } else if (uses.length) {
+        markDev(pkg.name, `Cargo.toml [workspace.dependencies] ${uses[0].rename ?? uses[0].name}`)
+      }
     }
   }
   if (files.includes('Cargo.lock')) {
     if (!lock) throw new Error('Cargo.lock changed, but its versions were not given')
     const result = changedLockPackages(lock.base, lock.head, packages)
-    if (result.all) return { all: result.all, changed }
+    if (result.all) return { all: result.all, changed, devChanged }
     for (const name of result.packages) mark(name, 'Cargo.lock')
+    for (const name of result.devPackages) markDev(name, 'Cargo.lock, dev-dependencies')
   }
-  return { all: null, changed }
+  return { all: null, changed, devChanged }
 }
 
 /**
@@ -327,10 +365,12 @@ export function changedPackages({ files, packages, manifest, lock }) {
  *   `workspacePackages`.
  * @param {Map<string, string>} changed The changed packages, from
  *   `changedPackages`.
+ * @param {Map<string, string>} [devChanged] The packages whose dev-only
+ *   dependencies changed, from `changedPackages`.
  * @returns {Map<string, string>} The cause for each affected package, by
  *   name, for example `anyfiles_image (crates/anyfiles_image/src/lib.rs)`.
  */
-export function affectedPackages(packages, changed) {
+export function affectedPackages(packages, changed, devChanged = new Map()) {
   const byName = new Map(packages.map((pkg) => [pkg.name, pkg]))
   const workspaceDeps = (pkg, kinds) =>
     pkg.dependencies
@@ -352,7 +392,11 @@ export function affectedPackages(packages, changed) {
     const cause = changed.has(pkg.name)
       ? pkg.name
       : [...closure([pkg.name, ...workspaceDeps(pkg, ['dev'])])].sort().find((name) => changed.has(name))
-    if (cause !== undefined) affected.set(pkg.name, `${cause} (${changed.get(cause)})`)
+    if (cause !== undefined) {
+      affected.set(pkg.name, `${cause} (${changed.get(cause)})`)
+    } else if (devChanged.has(pkg.name)) {
+      affected.set(pkg.name, `${pkg.name} (${devChanged.get(pkg.name)})`)
+    }
   }
   return affected
 }

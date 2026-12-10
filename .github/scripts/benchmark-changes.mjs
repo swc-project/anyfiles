@@ -84,7 +84,7 @@ export function selectBenchmarks({ files, packages, manifest, lock, all = false,
     log(`Every benchmark is affected: ${result.all}`)
     return benchPackages
   }
-  const affected = affectedPackages(packages, result.changed)
+  const affected = affectedPackages(packages, result.changed, result.devChanged)
   return benchPackages.filter((name) => {
     log(affected.has(name) ? `${name}: affected by ${affected.get(name)}` : `${name}: not affected`)
     return affected.has(name)
