@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import {
-  openFont, readFontInfo, readFontGlyphsSync, listFontFaces, readFontCoverage,
+  openFont, readFontInfo, readFontInfoSync, readFontGlyphs, readFontGlyphsSync, listFontFaces, readFontCoverage,
   convertFontSync, subsetFont, subsetFontSync,
 } from '../index.js'
 
@@ -43,4 +43,36 @@ test('read an alternate collection member from an independently encoded WOFF2', 
   assert.deepEqual(info.tables, [...info.tables].sort())
   const bytes = convertFontSync(file, { format: 'sfnt', face: 1 })
   assert.equal((await listFontFaces(bytes)).length, 1)
+})
+
+test('keep full-width font timestamps and accept paired surrogates', async () => {
+  const bytes = await readFile(fixture)
+  const tableCount = bytes.readUInt16BE(4)
+  let head
+  for (let i = 0; i < tableCount; i++) {
+    const entry = 12 + 16 * i
+    if (bytes.toString('ascii', entry, entry + 4) === 'head') {
+      head = bytes.readUInt32BE(entry + 8)
+      break
+    }
+  }
+  assert.notEqual(head, undefined)
+  const created = (1n << 63n) - 1n
+  const modified = -(1n << 63n)
+  bytes.writeBigInt64BE(created, head + 20)
+  bytes.writeBigInt64BE(modified, head + 28)
+  for (const info of [readFontInfoSync(bytes), await readFontInfo(bytes)]) {
+    assert.equal(info.created, created)
+    assert.equal(info.modified, modified)
+  }
+
+  assert.equal(readFontGlyphsSync(fixture, { text: '😀' }).length, 1)
+  assert.equal((await readFontGlyphs(fixture, { text: '😀' })).length, 1)
+  assert.ok(subsetFontSync(fixture, { text: 'A😀' }).length > 0)
+  assert.ok((await subsetFont(fixture, { text: 'A😀' })).length > 0)
+  for (const text of ['\ud800', '\udc00', 'a\ud800b', '\udc00\ud800']) {
+    const expected = { name: 'RangeError', code: 'ERR_INVALID_ARG_VALUE' }
+    assert.throws(() => subsetFontSync(fixture, { text }), expected)
+    await assert.rejects(readFontGlyphs(fixture, { text }), expected)
+  }
 })

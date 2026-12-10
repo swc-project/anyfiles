@@ -46,9 +46,6 @@ subset-font does. Keep subset-font, or add a step, for these tasks:
   subset-font was about 9 to 10 times faster in the measurement. The subsetter of
   HarfBuzz is fast. Most of the time of subset-font goes to the WOFF2
   encoder. When you write only TrueType files, measure both packages.
-- **Old Node.js versions.** The font processing functions of
-  `@swc/anyfiles-font` need Node.js 22 or later. In Node.js 18,
-  `readFontInfo` and the `text` option fail with a `TypeError`.
 
 Install the package:
 
