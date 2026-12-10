@@ -1477,6 +1477,56 @@ fn count_indices(indices: &[u32], len: usize) -> Vec<u64> {
     counts
 }
 
+/// Wu moment tables for one quality search. The samples are already opaque
+/// when the palette has no alpha.
+struct WuSearch {
+    samples: Vec<Sample>,
+    tables: algorithm::wu::MomentTables,
+}
+
+/// Returns Wu moment tables when a quality search can reuse them. Returns
+/// `Ok(None)` when each color count must call [`build_palette`].
+fn wu_moments_for_search(
+    options: &Resolved,
+    selected: &[Sample],
+) -> Result<Option<WuSearch>, ImageError> {
+    let PaletteAlgorithm::Wu { bits } = options.algorithm else {
+        return Ok(None);
+    };
+    if options.kmeans != 0 || !options.fixed_colors.is_empty() {
+        return Ok(None);
+    }
+    let mut samples = selected.to_vec();
+    opaque_samples(&mut samples, options.alpha);
+    let total: usize = samples.iter().map(|sample| sample.pixels.len()).sum();
+    // `build_palette` returns no color, and does not build tables, when
+    // there is no sample or the color count is 0.
+    if total == 0 || options.colors == 0 {
+        return Ok(None);
+    }
+    let input = BuildInput {
+        images: &samples,
+        colors: options.colors,
+        alpha: options.alpha,
+        distance: options.distance,
+    };
+    let Some(tables) = algorithm::wu::moment_tables(&input, bits)? else {
+        return Ok(None);
+    };
+    Ok(Some(WuSearch { samples, tables }))
+}
+
+/// Builds one Wu palette from tables prepared for the same samples.
+fn wu_palette(prepared: &WuSearch, options: &Resolved, colors: u32) -> Vec<PaletteColor> {
+    let input = BuildInput {
+        images: &prepared.samples,
+        colors,
+        alpha: options.alpha,
+        distance: options.distance,
+    };
+    algorithm::wu::palette_from_moments(&prepared.tables, &input)
+}
+
 /// Builds the palette of `quantize`: with `colors` colors, or the fewest
 /// colors whose MSE is at most 2/3 of the MSE of the target.
 fn search_palette(
@@ -1485,7 +1535,11 @@ fn search_palette(
     pixels: &Sample,
     target_mse: f64,
 ) -> Result<Vec<PaletteColor>, ImageError> {
-    let full = build_palette(options, selected.to_vec())?;
+    let prepared = wu_moments_for_search(options, selected)?;
+    let full = match &prepared {
+        Some(prepared) => wu_palette(prepared, options, options.colors),
+        None => build_palette(options, selected.to_vec())?,
+    };
     if target_mse <= 0.0 {
         return Ok(full);
     }
@@ -1512,13 +1566,16 @@ fn search_palette(
     let mut best = full;
     while low < high {
         let middle = low + (high - low) / 2;
-        let candidate = build_palette(
-            &Resolved {
-                colors: middle,
-                ..options.clone()
-            },
-            selected.to_vec(),
-        )?;
+        let candidate = match &prepared {
+            Some(prepared) => wu_palette(prepared, options, middle),
+            None => build_palette(
+                &Resolved {
+                    colors: middle,
+                    ..options.clone()
+                },
+                selected.to_vec(),
+            )?,
+        };
         if error_of(&candidate)? <= goal {
             best = candidate;
             high = middle;

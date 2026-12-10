@@ -345,8 +345,21 @@ impl Wu {
     }
 }
 
-/// Builds the palette.
-pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor>, ImageError> {
+/// The moment tables of one image. The tables depend on the pixels and the
+/// significant bits, not on the color count.
+pub(crate) struct MomentTables {
+    wu: Wu,
+    distinct: Vec<(Color, u64)>,
+    max_side: usize,
+    non_empty: usize,
+}
+
+/// Builds the moment tables of `input` for `bits`. Returns `Ok(None)` when
+/// `input` has no sample.
+pub(crate) fn moment_tables(
+    input: &BuildInput<'_>,
+    bits: u8,
+) -> Result<Option<MomentTables>, ImageError> {
     if !(1..=8).contains(&bits) {
         return Err(ImageError::InvalidArgument {
             message: format!("the significant bits of 'wu' must be from 1 to 8, not {bits}"),
@@ -354,7 +367,7 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
     }
     let distinct = distinct_colors(input);
     if distinct.is_empty() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let shift = 8 - u32::from(bits);
     let max_side = 1usize << bits;
@@ -394,25 +407,41 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
     }
     calculate_moments(&mut moments, alpha_max, max_side);
 
-    let wu = Wu {
-        moments,
-        alpha_max,
-        alpha_extent: if input.alpha {
-            None
-        } else {
-            Some(max_side as u64)
+    Ok(Some(MomentTables {
+        wu: Wu {
+            moments,
+            alpha_max,
+            alpha_extent: if input.alpha {
+                None
+            } else {
+                Some(max_side as u64)
+            },
         },
-    };
+        distinct,
+        max_side,
+        non_empty,
+    }))
+}
 
+/// Builds the palette for `input.colors` from `tables`.
+///
+/// `tables` must be the tables of the same samples, alpha, and significant
+/// bits. The color count can differ. The colors, their order, and their
+/// populations match [`build`] for that count.
+pub(crate) fn palette_from_moments(
+    tables: &MomentTables,
+    input: &BuildInput<'_>,
+) -> Vec<PaletteColor> {
+    let wu = &tables.wu;
     // A cut leaves two non-empty cubes, so there are never more cubes than
     // non-empty cells. image-q makes `colors` cubes; with more than that
     // number, it stops at the same cubes.
-    let mut colors = (input.colors as usize).min(non_empty.max(1));
+    let mut colors = (input.colors as usize).min(tables.non_empty.max(1));
     let mut cubes = vec![Cube::default(); colors];
     cubes[0] = Cube {
-        r1: max_side,
-        g1: max_side,
-        b1: max_side,
+        r1: tables.max_side,
+        g1: tables.max_side,
+        b1: tables.max_side,
         a1: wu.alpha_max,
         ..Cube::default()
     };
@@ -474,7 +503,7 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
     // `calculateRaw(lookup, sample)`.
     let nearest = Nearest::new(lookups, input.distance);
     let mut sums = vec![[0.0f64; 5]; colors];
-    for &(color, count) in &distinct {
+    for &(color, count) in &tables.distinct {
         let color = if input.alpha { color } else { color.opaque() };
         let c = color.to_f64();
         if let Some(sum) = sums.get_mut(nearest.find(c, true)) {
@@ -495,7 +524,15 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
             Color::new(channel(s[0]), channel(s[1]), channel(s[2]), channel(s[3]))
         })
         .collect();
-    Ok(finish(palette, input))
+    finish(palette, input)
+}
+
+/// Builds the palette.
+pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor>, ImageError> {
+    Ok(match moment_tables(input, bits)? {
+        Some(tables) => palette_from_moments(&tables, input),
+        None => Vec::new(),
+    })
 }
 
 /// image-q `_calculateMoments`: turns the histogram into cumulative moments.
@@ -560,6 +597,39 @@ mod tests {
             distance: ColorDistance::Euclidean,
         };
         assert!(build(&input, 5).unwrap().is_empty());
+        assert!(moment_tables(&input, 5).unwrap().is_none());
+    }
+
+    #[test]
+    fn reused_moment_tables_match_build() {
+        let photo = [test_image(3, 24, 16, Kind::Photo)];
+        let alpha = [test_image(4, 24, 16, Kind::Alpha)];
+        let few = [test_image(5, 16, 12, Kind::FewColors)];
+        let cases = [
+            (&photo[..], false, ColorDistance::Euclidean, 5),
+            (&photo[..], false, ColorDistance::EuclideanBt709, 1),
+            (&alpha[..], true, ColorDistance::Manhattan, 4),
+            (&alpha[..], false, ColorDistance::EuclideanBt709NoAlpha, 5),
+            (&few[..], false, ColorDistance::Euclidean, 3),
+        ];
+        for (images, with_alpha, distance, bits) in cases {
+            let base = BuildInput {
+                images,
+                colors: 2,
+                alpha: with_alpha,
+                distance,
+            };
+            let from_two = moment_tables(&base, bits).unwrap().unwrap();
+            let from_many = moment_tables(&BuildInput { colors: 64, ..base }, bits)
+                .unwrap()
+                .unwrap();
+            for colors in [1, 2, 3, 8, 16, 64] {
+                let input = BuildInput { colors, ..base };
+                let direct = build(&input, bits).unwrap();
+                assert_eq!(palette_from_moments(&from_two, &input), direct);
+                assert_eq!(palette_from_moments(&from_many, &input), direct);
+            }
+        }
     }
 
     #[test]
