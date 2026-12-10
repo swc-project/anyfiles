@@ -11,6 +11,7 @@ version = "0.2.7"
 [dependencies]
 anyfiles = { workspace = true }
 flate2 = { workspace = true }
+memchr = { workspace = true }
 
 [dev-dependencies]
 anyfiles_malloc = { workspace = true }
