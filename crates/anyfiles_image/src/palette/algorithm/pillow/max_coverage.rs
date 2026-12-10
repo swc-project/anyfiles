@@ -10,10 +10,13 @@
 //! colors are the first pixel. Each pixel then goes to the nearest color,
 //! searched from color 0.
 
+use fearless_simd::{Level, Simd};
+
 use super::hash::{length_after, pixel_hash};
 use super::kmeans::map_from_first;
 use crate::palette::algorithm::exact::{Distinct, rgb_key};
 use crate::palette::color::Color;
+use crate::simd::dispatch;
 
 /// Runs Pillow's maximum coverage on `distinct`, the distinct colors of
 /// `n_pixels` pixels whose first pixel is `first`. Returns `colors` colors
@@ -57,15 +60,11 @@ pub(super) fn max_coverage(
     let (red, green, blue) = (channel(|c| c.r), channel(|c| c.g), channel(|c| c.b));
     let mut dist = vec![u32::MAX; order.len()];
     let mut palette = Vec::with_capacity(colors as usize);
+    let level = Level::new();
     for i in 0..colors {
         // `compute_distances`: the second color replaces the distances to
         // the mean; the others keep the least distance.
-        let second = i == 1;
-        let (r, g, b) = (i32::from(new.r), i32::from(new.g), i32::from(new.b));
-        for (((old, &cr), &cg), &cb) in dist.iter_mut().zip(&red).zip(&green).zip(&blue) {
-            let d = ((cr - r) * (cr - r) + (cg - g) * (cg - g) + (cb - b) * (cb - b)) as u32;
-            *old = if second { d } else { (*old).min(d) };
-        }
+        dispatch!(level, simd => update_distances(simd, [&red, &green, &blue], new, i == 1, &mut dist));
         // The first color with the largest distance, when it is above 0;
         // otherwise the first pixel.
         let furthest_distance = dist.iter().copied().max().unwrap_or(0);
@@ -84,4 +83,21 @@ pub(super) fn max_coverage(
 
     let mapping = map_from_first(&palette, &distinct.colors);
     (palette, mapping)
+}
+
+/// Updates the distance of each color. The compiler vectorizes the loop
+/// for each SIMD level.
+#[inline(always)]
+fn update_distances<S: Simd>(
+    _simd: S,
+    [red, green, blue]: [&[i32]; 3],
+    color: Color,
+    replace: bool,
+    distances: &mut [u32],
+) {
+    let (r, g, b) = (i32::from(color.r), i32::from(color.g), i32::from(color.b));
+    for (((old, &cr), &cg), &cb) in distances.iter_mut().zip(red).zip(green).zip(blue) {
+        let d = ((cr - r) * (cr - r) + (cg - g) * (cg - g) + (cb - b) * (cb - b)) as u32;
+        *old = if replace { d } else { (*old).min(d) };
+    }
 }

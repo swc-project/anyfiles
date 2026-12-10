@@ -50,20 +50,25 @@ fn unicode_extra(buf: &mut Vec<u8>, id: u16, text: &str, encoded: &[u8]) -> Resu
 
 impl Record {
     fn header(&self, central: bool) -> Result<Vec<u8>> {
-        let mut fields = self.extra.clone();
         let large_offset = self.offset >= u64::from(u32::MAX);
-        if self.large || (central && large_offset) {
-            let mut data = Vec::new();
-            if self.large {
-                u64le(&mut data, self.size);
-                u64le(&mut data, self.compressed);
-            }
-            if central && large_offset {
-                u64le(&mut data, self.offset)
-            }
-            extra(&mut fields, 1, &data)?;
-        }
-        let mut bytes = Vec::new();
+        let zip64_offset = central && large_offset;
+        let zip64_data_len = 16 * u16::from(self.large) + 8 * u16::from(zip64_offset);
+        let zip64_extra_len = if zip64_data_len == 0 {
+            0
+        } else {
+            usize::from(zip64_data_len) + 4
+        };
+        let name_len = short(self.name.len())?;
+        let extra_len = short(self.extra.len() + zip64_extra_len)?;
+        let comment_len = if central {
+            short(self.comment.len())?
+        } else {
+            0
+        };
+        let fixed_len = if central { 46 } else { 30 };
+        let capacity =
+            fixed_len + usize::from(name_len) + usize::from(extra_len) + usize::from(comment_len);
+        let mut bytes = Vec::with_capacity(capacity);
         if central {
             u32le(&mut bytes, 0x02014b50);
             u16le(&mut bytes, 0x032d)
@@ -92,17 +97,28 @@ impl Record {
                 self.size as u32
             },
         );
-        u16le(&mut bytes, short(self.name.len())?);
-        u16le(&mut bytes, short(fields.len())?);
+        u16le(&mut bytes, name_len);
+        u16le(&mut bytes, extra_len);
         if central {
-            u16le(&mut bytes, short(self.comment.len())?);
+            u16le(&mut bytes, comment_len);
             u16le(&mut bytes, 0);
             u16le(&mut bytes, 0);
             u32le(&mut bytes, (self.mode << 16) | u32::from(self.dos));
             u32le(&mut bytes, self.offset.min(u32::MAX.into()) as u32)
         }
         bytes.extend(&self.name);
-        bytes.extend(fields);
+        bytes.extend(&self.extra);
+        if zip64_data_len != 0 {
+            u16le(&mut bytes, 1);
+            u16le(&mut bytes, zip64_data_len);
+            if self.large {
+                u64le(&mut bytes, self.size);
+                u64le(&mut bytes, self.compressed);
+            }
+            if zip64_offset {
+                u64le(&mut bytes, self.offset)
+            }
+        }
         if central {
             bytes.extend(&self.comment)
         }
