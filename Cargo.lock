@@ -132,6 +132,7 @@ dependencies = [
  "anyfiles_malloc",
  "codspeed-divan-compat",
  "flate2",
+ "memchr",
 ]
 
 [[package]]

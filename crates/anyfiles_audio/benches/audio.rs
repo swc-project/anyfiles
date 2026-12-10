@@ -253,6 +253,19 @@ static MP3: LazyLock<Vec<u8>> = LazyLock::new(|| {
     data
 });
 
+/// An MP3 file with leading data and an ID3v2 tag between frame groups.
+static MP3_GAPPED: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let mut data = id3v24_tag();
+    data.resize(data.len() + 64 * 1024 - 1, 0);
+    let mut frame = vec![0xff, 0xfb, 0x90, 0x44];
+    frame.resize(417, 0);
+    let frames = frame.repeat(64);
+    data.extend_from_slice(&frames);
+    data.extend(id3v24_tag());
+    data.extend(frames);
+    data
+});
+
 /// An MP3 file with an ID3v2.4 tag and a Xing VBR header in the first frame.
 static MP3_XING: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let mut data = id3v24_tag();
@@ -776,6 +789,20 @@ fn read_info_picture_none(bencher: Bencher, input: PictureInput) {
 fn read_info_mp3_variant(bencher: Bencher, variant: Mp3Variant) {
     let data = variant.data();
     let options = ReadInfoOptions::default();
+    bencher.bench(|| read_info(black_box(data), &options).unwrap());
+}
+
+/// Finds MPEG audio frames across data outside the audio stream.
+#[divan::bench(name = "audio/read_info_mp3_gapped_exact_duration")]
+fn read_info_mp3_gapped_exact_duration(bencher: Bencher) {
+    let data = &*MP3_GAPPED;
+    let mut options = ReadInfoOptions::default();
+    options.tags = false;
+    options.duration = DurationMode::Exact;
+    assert_eq!(
+        read_info(data, &options).unwrap().sample_frames,
+        Some(128 * 1152)
+    );
     bencher.bench(|| read_info(black_box(data), &options).unwrap());
 }
 
