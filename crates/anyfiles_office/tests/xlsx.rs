@@ -3211,3 +3211,62 @@ fn scanner_decodes_shared_formula_masters_from_excluded_rows() {
         other => panic!("expected A2*10, got {other:?}"),
     }
 }
+
+#[test]
+fn scanner_does_not_synthesize_explicitly_hidden_rows_as_gaps() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Vis", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("A2").unwrap(), num(2.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("A4").unwrap(), num(4.0), &mut styles)
+            .unwrap();
+        ws.set_axis_row(
+            1,
+            1,
+            &anyfiles_office::xlsx::XlsxAxisLayout {
+                hidden: Some(true),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set_axis_row(
+            4,
+            4,
+            &anyfiles_office::xlsx::XlsxAxisLayout {
+                hidden: Some(true),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut scanner = XlsxRowScanner::open(
+        ZipSource::from_bytes(bytes),
+        XlsxScanOptions {
+            sheet: Some(SheetSelector::Name("Vis".to_owned())),
+            projection: XlsxProjection {
+                range: Some("A1:A4".to_owned()),
+                visible_only: true,
+                empty_rows: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    let rows = scanner.next_batch(10).unwrap();
+    // Row 1 and Row 4 are hidden; Row 2 has value 2; Row 3 is a visible empty gap row.
+    let indices: Vec<u32> = rows.iter().map(|r| r.index).collect();
+    assert_eq!(indices, vec![2, 3]);
+}

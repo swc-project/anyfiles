@@ -228,6 +228,7 @@ pub struct ActiveSheetCursor {
     declared_range: Option<CellRange>,
     default_rows_hidden: bool,
     hidden_cols: BTreeSet<u32>,
+    hidden_rows: BTreeSet<u32>,
     xml: Option<XmlReader<ZipPartReader>>,
     in_sheet_data: bool,
     sheet_data_done: bool,
@@ -327,6 +328,7 @@ impl ActiveSheetCursor {
             declared_range,
             default_rows_hidden,
             hidden_cols,
+            hidden_rows: BTreeSet::new(),
             xml: Some(xml),
             in_sheet_data,
             sheet_data_done,
@@ -377,7 +379,8 @@ impl ActiveSheetCursor {
                 if proj.empty_rows && self.next_gap_row < pending.index {
                     let gap_idx = self.next_gap_row;
                     self.next_gap_row += 1;
-                    if proj.visible_only && self.default_rows_hidden {
+                    let explicitly_hidden = self.hidden_rows.remove(&gap_idx);
+                    if proj.visible_only && (self.default_rows_hidden || explicitly_hidden) {
                         continue;
                     }
                     return Ok(Some(self.make_gap_row(
@@ -403,7 +406,8 @@ impl ActiveSheetCursor {
                 {
                     let gap_idx = self.next_gap_row;
                     self.next_gap_row += 1;
-                    if proj.visible_only && self.default_rows_hidden {
+                    let explicitly_hidden = self.hidden_rows.remove(&gap_idx);
+                    if proj.visible_only && (self.default_rows_hidden || explicitly_hidden) {
                         continue;
                     }
                     return Ok(Some(self.make_gap_row(
@@ -471,6 +475,7 @@ impl ActiveSheetCursor {
                         let row_style_id = se.attr("s").and_then(|s| s.parse::<u32>().ok());
 
                         if proj.visible_only && eff_hidden {
+                            self.hidden_rows.insert(row_num);
                             scan_excluded_row_shared_masters(
                                 xml,
                                 row_num,
