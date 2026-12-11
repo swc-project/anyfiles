@@ -1197,40 +1197,57 @@ fn format_fixed_section(value: f64, clean: &str) -> String {
         value
     };
 
-    let has_grouping = num_part.contains(',');
-    let (int_tpl, frac_tpl) = match num_part.split_once('.') {
-        Some((ip, fp)) => (ip, Some(fp)),
-        None => (num_part, None),
-    };
+    let (int_tpl, frac_tpl) = split_unquoted_dot(num_part);
+    let (int_tokens, has_grouping) = parse_num_template(int_tpl);
+    let (frac_tokens, _) = frac_tpl
+        .map(parse_num_template)
+        .unwrap_or_else(|| (Vec::new(), false));
 
-    let min_int_zeros = int_tpl.bytes().filter(|&c| c == b'0').count();
-    let frac_places = frac_tpl.map_or(0, |fp| {
-        fp.bytes()
-            .filter(|c| matches!(c, b'0' | b'#' | b'?'))
-            .count()
-    });
-    let min_frac_zeros = frac_tpl.map_or(0, |fp| fp.bytes().filter(|&c| c == b'0').count());
+    let min_int_zeros = int_tokens
+        .iter()
+        .filter(|t| matches!(t, NumTemplateToken::Placeholder(b'0')))
+        .count();
+    let frac_places = frac_tokens
+        .iter()
+        .filter(|t| matches!(t, NumTemplateToken::Placeholder(_)))
+        .count();
+    let min_frac_zeros = frac_tokens
+        .iter()
+        .filter(|t| matches!(t, NumTemplateToken::Placeholder(b'0')))
+        .count();
 
     let neg = scaled < 0.0;
     let abs = scaled.abs();
     let (raw_int, raw_frac) = round_half_away_from_zero_decimal(abs, frac_places);
 
-    // Integer part with zero padding and optional thousands grouping.
-    let int_digits = if raw_int == "0" && min_int_zeros == 0 {
-        String::new()
-    } else if raw_int.len() < min_int_zeros {
-        format!("{}{raw_int}", "0".repeat(min_int_zeros - raw_int.len()))
+    let int_has_literals = int_tokens
+        .iter()
+        .any(|t| matches!(t, NumTemplateToken::Literal(_)));
+    let int_formatted = if int_has_literals {
+        let digits = if raw_int == "0" && min_int_zeros == 0 {
+            ""
+        } else {
+            raw_int.as_str()
+        };
+        render_int_template(&int_tokens, digits)
     } else {
-        raw_int
+        // Integer part with zero padding and optional thousands grouping.
+        let int_digits = if raw_int == "0" && min_int_zeros == 0 {
+            String::new()
+        } else if raw_int.len() < min_int_zeros {
+            format!("{}{raw_int}", "0".repeat(min_int_zeros - raw_int.len()))
+        } else {
+            raw_int
+        };
+
+        if has_grouping && int_digits.len() > 3 {
+            insert_thousands_commas(&int_digits)
+        } else {
+            int_digits
+        }
     };
 
-    let int_formatted = if has_grouping && int_digits.len() > 3 {
-        insert_thousands_commas(&int_digits)
-    } else {
-        int_digits
-    };
-
-    // Fractional part respecting trailing `#` vs `0` vs `?`.
+    // Fractional part respecting trailing `#` vs `0` vs `?` and any internal literals.
     let mut out = String::new();
     if neg && !prefix.starts_with('-') {
         out.push('-');
@@ -1238,18 +1255,152 @@ fn format_fixed_section(value: f64, clean: &str) -> String {
     out.push_str(&prefix);
     out.push_str(&int_formatted);
 
-    if let Some(fp) = frac_tpl {
-        let mut frac_chars: Vec<char> = raw_frac.chars().collect();
-        while frac_chars.len() > min_frac_zeros && frac_chars.last() == Some(&'0') {
-            frac_chars.pop();
-        }
-        let frac_str: String = frac_chars.into_iter().collect();
-        if !frac_str.is_empty() || fp.contains('0') {
-            out.push('.');
-            out.push_str(&frac_str);
+    if frac_tpl.is_some() {
+        let frac_has_literals = frac_tokens
+            .iter()
+            .any(|t| matches!(t, NumTemplateToken::Literal(_)));
+        if frac_has_literals {
+            let frac_str = render_frac_template(&frac_tokens, &raw_frac);
+            if !frac_str.is_empty() || min_frac_zeros > 0 {
+                out.push('.');
+                out.push_str(&frac_str);
+            }
+        } else {
+            let mut frac_chars: Vec<char> = raw_frac.chars().collect();
+            while frac_chars.len() > min_frac_zeros && frac_chars.last() == Some(&'0') {
+                frac_chars.pop();
+            }
+            let frac_str: String = frac_chars.into_iter().collect();
+            if !frac_str.is_empty() || min_frac_zeros > 0 {
+                out.push('.');
+                out.push_str(&frac_str);
+            }
         }
     }
     out.push_str(&suffix);
+    out
+}
+
+enum NumTemplateToken {
+    Placeholder(u8),
+    Literal(char),
+}
+
+fn split_unquoted_dot(s: &str) -> (&str, Option<&str>) {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let mut q = false;
+    while i < b.len() {
+        match b[i] {
+            b'"' => q = !q,
+            b'\\' if !q => i += 1,
+            b'.' if !q => return (&s[..i], Some(&s[i + 1..])),
+            _ => {}
+        }
+        i += 1;
+    }
+    (s, None)
+}
+
+fn parse_num_template(s: &str) -> (Vec<NumTemplateToken>, bool) {
+    let mut tokens = Vec::new();
+    let mut has_grouping = false;
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    let ch = s[i..].chars().next().expect("char");
+                    tokens.push(NumTemplateToken::Literal(ch));
+                    i += ch.len_utf8();
+                }
+                if i < b.len() {
+                    i += 1;
+                }
+            }
+            b'\\' => {
+                i += 1;
+                if i < b.len() {
+                    let ch = s[i..].chars().next().expect("char");
+                    tokens.push(NumTemplateToken::Literal(ch));
+                    i += ch.len_utf8();
+                }
+            }
+            b'0' | b'#' | b'?' => {
+                tokens.push(NumTemplateToken::Placeholder(b[i]));
+                i += 1;
+            }
+            b',' => {
+                has_grouping = true;
+                i += 1;
+            }
+            _ => {
+                let ch = s[i..].chars().next().expect("char");
+                tokens.push(NumTemplateToken::Literal(ch));
+                i += ch.len_utf8();
+            }
+        }
+    }
+    (tokens, has_grouping)
+}
+
+fn render_int_template(tokens: &[NumTemplateToken], digits: &str) -> String {
+    let placeholder_count = tokens
+        .iter()
+        .filter(|t| matches!(t, NumTemplateToken::Placeholder(_)))
+        .count();
+    let digit_bytes = digits.as_bytes();
+    let mut out = String::with_capacity(tokens.len() + digit_bytes.len());
+    let mut p_idx = 0usize;
+    for tok in tokens {
+        match *tok {
+            NumTemplateToken::Literal(ch) => out.push(ch),
+            NumTemplateToken::Placeholder(ph) => {
+                let pos_from_right = placeholder_count - 1 - p_idx;
+                if p_idx == 0 && digit_bytes.len() > placeholder_count {
+                    let overflow_end = digit_bytes.len() - placeholder_count + 1;
+                    for &d in &digit_bytes[..overflow_end] {
+                        out.push(d as char);
+                    }
+                } else if digit_bytes.len() > pos_from_right {
+                    out.push(digit_bytes[digit_bytes.len() - 1 - pos_from_right] as char);
+                } else {
+                    match ph {
+                        b'0' => out.push('0'),
+                        b'?' => out.push(' '),
+                        _ => {}
+                    }
+                }
+                p_idx += 1;
+            }
+        }
+    }
+    out
+}
+
+fn render_frac_template(tokens: &[NumTemplateToken], raw_frac: &str) -> String {
+    let frac_bytes = raw_frac.as_bytes();
+    // Index of last significant (non-zero) fractional digit for `#` trimming.
+    let last_nonzero = frac_bytes.iter().rposition(|&d| d != b'0');
+    let mut out = String::with_capacity(tokens.len());
+    let mut p_idx = 0usize;
+    for tok in tokens {
+        match *tok {
+            NumTemplateToken::Literal(ch) => out.push(ch),
+            NumTemplateToken::Placeholder(ph) => {
+                let digit = frac_bytes.get(p_idx).copied().unwrap_or(b'0');
+                let past_significant = last_nonzero.is_none_or(|last| p_idx > last);
+                if !past_significant || ph == b'0' {
+                    out.push(digit as char);
+                } else if ph == b'?' {
+                    out.push(' ');
+                }
+                p_idx += 1;
+            }
+        }
+    }
     out
 }
 
@@ -1417,6 +1568,30 @@ mod tests {
         assert_eq!(
             format_excel_number(0.5, "# ?/?", DateSystem::Epoch1900, None),
             "1/2"
+        );
+    }
+
+    #[test]
+    fn fixed_point_preserves_internal_literals_between_placeholders() {
+        assert_eq!(
+            format_excel_number(123456789.0, "000-00-0000", DateSystem::Epoch1900, None),
+            "123-45-6789"
+        );
+        assert_eq!(
+            format_excel_number(42.0, "000-00-0000", DateSystem::Epoch1900, None),
+            "000-00-0042"
+        );
+        assert_eq!(
+            format_excel_number(5551234567.0, "(000) 000-0000", DateSystem::Epoch1900, None),
+            "(555) 123-4567"
+        );
+        assert_eq!(
+            format_excel_number(12345.0, "00-00", DateSystem::Epoch1900, None),
+            "123-45"
+        );
+        assert_eq!(
+            format_excel_number(1234.5, "#,##0.00", DateSystem::Epoch1900, None),
+            "1,234.50"
         );
     }
 }
