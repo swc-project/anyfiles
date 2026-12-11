@@ -2432,24 +2432,50 @@ impl Worksheet {
             }
         }
 
-        // Collect all cells/links/notes on this row from start.col onward
-        let mut moved_cells = Vec::new();
-        let mut moved_links = Vec::new();
-        let mut moved_notes = Vec::new();
+        // Collect all coords (cells, links, notes) on this row from start.col onward
+        // and validate all destination bounds BEFORE mutating any storage.
+        let mut row_coord_set = std::collections::BTreeSet::new();
+        let row_range = CellCoord {
+            row: start.row,
+            col: start.col,
+        }..=CellCoord {
+            row: start.row,
+            col: MAX_COL,
+        };
+        for (&k, _) in self.cells.range(row_range.clone()) {
+            row_coord_set.insert(k);
+        }
+        for (&k, _) in self.links.range(row_range.clone()) {
+            row_coord_set.insert(k);
+        }
+        for (&k, _) in self.notes.range(row_range) {
+            row_coord_set.insert(k);
+        }
+        let row_coords: Vec<CellCoord> = row_coord_set.into_iter().collect();
 
-        let row_coords: Vec<CellCoord> = self
-            .cells
-            .range(
-                CellCoord {
-                    row: start.row,
-                    col: start.col,
-                }..=CellCoord {
-                    row: start.row,
-                    col: MAX_COL,
-                },
-            )
-            .map(|(k, _)| *k)
-            .collect();
+        if insert_count > 0
+            && i64::from(start.col) + i64::from(insert_count) - 1 > i64::from(MAX_COL)
+        {
+            return Err(XlsxError::value(
+                "spliceCells inserts cells out of Excel bounds",
+            ));
+        }
+        for &c in &row_coords {
+            if c.col >= del_end {
+                let nc = i64::from(c.col) + delta;
+                if nc < 1 || nc > i64::from(MAX_COL) {
+                    return Err(XlsxError::value(
+                        "spliceCells shifts cell out of Excel bounds",
+                    ));
+                }
+            }
+        }
+
+        // Snapshot before mutating so an error during write_rows cannot leave partial changes.
+        let backup_cells = self.cells.clone();
+        let backup_links = self.links.clone();
+        let backup_notes = self.notes.clone();
+        let backup_groups = self.formula_groups.clone();
 
         // Detach any formula groups touched by horizontal cell splicing so followers
         // never point at a moved or deleted master.
@@ -2472,20 +2498,20 @@ impl Worksheet {
             }
         }
 
+        // Collect all cells/links/notes on this row from start.col onward
+        let mut moved_cells = Vec::new();
+        let mut moved_links = Vec::new();
+        let mut moved_notes = Vec::new();
+
         for c in row_coords {
             if let Some(data) = self.cells.remove(&c)
                 && c.col >= del_end
             {
-                let nc = i64::from(c.col) + delta;
-                if nc < 1 || nc > i64::from(MAX_COL) {
-                    return Err(XlsxError::value(
-                        "spliceCells shifts cell out of Excel bounds",
-                    ));
-                }
+                let nc = (i64::from(c.col) + delta) as u32;
                 moved_cells.push((
                     CellCoord {
                         row: start.row,
-                        col: nc as u32,
+                        col: nc,
                     },
                     data,
                 ));
@@ -2524,14 +2550,21 @@ impl Worksheet {
             self.notes.insert(c, n);
         }
 
-        // Write inserted cells
+        // Write inserted cells; restore on error so splice_cells is atomic.
         if !values.is_empty() {
             let row_write = XlsxRowWrite {
                 index: Some(start.row),
                 layout: None,
                 values: values.to_vec(),
             };
-            self.write_rows(start, &[row_write], &XlsxCoercion::default(), styles)?;
+            if let Err(err) = self.write_rows(start, &[row_write], &XlsxCoercion::default(), styles)
+            {
+                self.cells = backup_cells;
+                self.links = backup_links;
+                self.notes = backup_notes;
+                self.formula_groups = backup_groups;
+                return Err(err);
+            }
         }
 
         // Update local formula references if requested

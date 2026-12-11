@@ -1029,3 +1029,51 @@ fn splice_updates_shared_formula_group_metadata_across_save() {
             .contains_key(&CellCoord::parse_a1("B2").unwrap())
     );
 }
+
+#[test]
+fn splice_cells_preserves_existing_data_on_out_of_bounds_error() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("XFD1").unwrap(), num(99.0), &mut styles)
+            .unwrap();
+        let err = ws.splice_cells(
+            CellCoord::parse_a1("A1").unwrap(),
+            0,
+            &[XlsxInputCell::Value(num(2.0))],
+            true,
+            &mut styles,
+        );
+        assert!(err.is_err());
+    }
+    wb.styles = styles;
+    let ws = wb.worksheet_at(idx).unwrap();
+    let proj = XlsxProjection::default();
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(1.0)
+    );
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("XFD1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(99.0)
+    );
+}
