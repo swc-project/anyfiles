@@ -1,20 +1,324 @@
-//! Integration tests for the clean-room XLSX core primitives (`anyfiles_office::xlsx`).
+//! Comprehensive integration tests for the clean-room XLSX engine (`anyfiles_office::xlsx`).
 
-use anyfiles_office::xlsx::address::{CellCoord, CellRange};
+use std::collections::BTreeMap;
+
+use anyfiles_office::ooxml::ZipSource;
+use anyfiles_office::xlsx::address::{CellCoord, SheetCollision};
 use anyfiles_office::xlsx::dates::{
     DateEpochMode, DateSystem, NativeDateValue, PrecisionMode, rebase_calendar_serial,
     serial_to_native_datetime,
 };
-use anyfiles_office::xlsx::error::XlsxErrorCode;
+use anyfiles_office::xlsx::error::{XlsxErrorCode, XlsxErrorReason, XlsxLimits};
 use anyfiles_office::xlsx::formula::formula_references;
+use anyfiles_office::xlsx::types::{
+    DisplayFormatMode, ExternalLinksMode, HeaderMode, NonFinitePolicy, SheetSelector,
+    WriteFormulasMode, XlsxAnchor, XlsxAnchorSpec, XlsxCellWrite, XlsxChart, XlsxChartAxis,
+    XlsxChartDataTable, XlsxCoercion, XlsxCondition, XlsxCustomPropValue, XlsxDefinedName,
+    XlsxErrorValue, XlsxFont, XlsxFormula, XlsxFormulaKind, XlsxImage, XlsxInputCell, XlsxLink,
+    XlsxMarker, XlsxNote, XlsxNoteEntry, XlsxObject, XlsxProjection, XlsxReadOptions,
+    XlsxRecordOptions, XlsxRowWrite, XlsxRule, XlsxRun, XlsxScalar, XlsxSeries, XlsxSparkline,
+    XlsxStyle, XlsxTable, XlsxTableColumn, XlsxTextBox, XlsxThreshold, XlsxValue, XlsxWriteOptions,
+    XmlCharactersPolicy,
+};
+use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
 use chrono::DateTime;
 
+fn num(v: f64) -> XlsxValue {
+    XlsxValue::Scalar(XlsxScalar::Number(v))
+}
+
+fn str_val(s: &str) -> XlsxValue {
+    XlsxValue::Scalar(XlsxScalar::String(s.to_owned()))
+}
+
+fn row_cells(cells: Vec<XlsxInputCell>) -> XlsxRowWrite {
+    XlsxRowWrite {
+        index: None,
+        layout: None,
+        values: cells,
+    }
+}
+
+fn make_series(name: &str, values: &str, categories: Option<&str>) -> XlsxSeries {
+    XlsxSeries {
+        name: Some(name.to_owned()),
+        name_ref: None,
+        values: values.to_owned(),
+        categories: categories.map(str::to_owned),
+        x_values: None,
+        bubble_sizes: None,
+        axis: None,
+        series_type: None,
+        color: None,
+        labels: None,
+        trendline: None,
+        marker: None,
+        error_bars: None,
+        points: None,
+        category_cache: None,
+        value_cache: None,
+    }
+}
+
+fn make_chart(
+    name: &str,
+    chart_type: &str,
+    anchor: XlsxAnchorSpec,
+    series: Vec<XlsxSeries>,
+) -> XlsxChart {
+    XlsxChart {
+        name: name.to_owned(),
+        chart_type: chart_type.to_owned(),
+        anchor,
+        series,
+        title: None,
+        title_ref: None,
+        legend: None,
+        grouping: None,
+        x_title: None,
+        x_title_ref: None,
+        y_title: None,
+        y_title_ref: None,
+        x_axis: None,
+        y_axis: None,
+        secondary_x_axis: None,
+        secondary_y_axis: None,
+        display_blanks: None,
+        show_hidden_data: None,
+        hole_size: None,
+        wireframe: None,
+        style_index: None,
+        data_table: None,
+    }
+}
+
 #[test]
-fn address_and_range_roundtrip() {
-    let c = CellCoord::parse_a1("XFD1048576").unwrap();
-    assert_eq!(c.to_a1(), "XFD1048576");
-    let r = CellRange::parse_a1("B2:D5").unwrap();
-    assert_eq!(r.to_a1(), "B2:D5");
+fn roundtrip_workbook_cells_formulas_styles_and_inspect() {
+    let mut wb = XlsxWorkbook::new();
+    wb.properties.title = Some("Q4 Report".to_owned());
+    wb.properties.creator = Some("Jane".to_owned());
+    wb.custom_properties
+        .insert("Revision".to_owned(), XlsxCustomPropValue::I4(3));
+    wb.add_sheet("Summary", SheetCollision::Error).unwrap();
+    let data_id = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    wb.set_active_tab("Data").unwrap();
+    wb.set_selected_tabs(&["Summary".to_owned(), "Data".to_owned()])
+        .unwrap();
+
+    let data_idx = wb.resolve_worksheet_by_id(data_id).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(data_idx).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("Item")),
+                    XlsxInputCell::Value(str_val("Price")),
+                    XlsxInputCell::Value(str_val("Qty")),
+                    XlsxInputCell::Value(str_val("Total")),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(XlsxValue::RichText(vec![
+                        XlsxRun {
+                            text: "Widget ".to_owned(),
+                            font: Some(XlsxFont {
+                                bold: Some(true),
+                                ..Default::default()
+                            }),
+                        },
+                        XlsxRun {
+                            text: "Pro".to_owned(),
+                            font: Some(XlsxFont {
+                                italic: Some(true),
+                                color: Some("#FF0000".to_owned()),
+                                ..Default::default()
+                            }),
+                        },
+                    ])),
+                    XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                        value: Some(num(19.5)),
+                        style: Some(XlsxStyle {
+                            number_format: Some("$#,##0.00".to_owned()),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    })),
+                    XlsxInputCell::Value(num(4.0)),
+                    XlsxInputCell::Value(XlsxValue::Formula(XlsxFormula {
+                        formula: "B2*C2".to_owned(),
+                        kind: XlsxFormulaKind::Normal,
+                        cached: Some(Box::new(XlsxScalar::Number(78.0))),
+                        range: None,
+                    })),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+
+        ws.links.insert(
+            CellCoord::parse_a1("A2").unwrap(),
+            XlsxLink {
+                target: Some("https://example.com".to_owned()),
+                location: None,
+                tooltip: Some("Product page".to_owned()),
+            },
+        );
+        ws.notes.insert(
+            CellCoord::parse_a1("D2").unwrap(),
+            XlsxNote {
+                author: "Jane".to_owned(),
+                text: "Verified".to_owned(),
+                visible: Some(false),
+                box_geom: None,
+                runs: None,
+                entries: Some(vec![
+                    XlsxNoteEntry {
+                        author: "Jane".to_owned(),
+                        text: "First".to_owned(),
+                        runs: None,
+                    },
+                    XlsxNoteEntry {
+                        author: "Bob".to_owned(),
+                        text: "Second".to_owned(),
+                        runs: None,
+                    },
+                ]),
+            },
+        );
+    }
+    wb.styles = styles;
+
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Inspect without inflating worksheet cells
+    let info =
+        XlsxWorkbook::inspect(ZipSource::from_bytes(bytes.clone()), XlsxLimits::default()).unwrap();
+    assert_eq!(info.tabs.len(), 2);
+    assert_eq!(info.tabs[0].name, "Summary");
+    assert_eq!(info.tabs[1].name, "Data");
+    assert_eq!(info.active_tab, "Data");
+    assert_eq!(info.date_system, DateSystem::Epoch1900);
+    assert_eq!(info.properties.title.as_deref(), Some("Q4 Report"));
+
+    // Reopen and verify all values
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(wb2.active_tab, "Data");
+    assert_eq!(
+        wb2.selected_tabs,
+        vec!["Summary".to_owned(), "Data".to_owned()]
+    );
+
+    let data_idx2 = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let data = wb2.worksheet_at(data_idx2).unwrap();
+    let v_a2 = data
+        .get(
+            CellCoord::parse_a1("A2").unwrap(),
+            &XlsxProjection::default(),
+            wb2.date_system,
+            &wb2.styles,
+            true,
+        )
+        .unwrap();
+    assert_eq!(v_a2.as_plain_text().as_deref(), Some("Widget Pro"));
+
+    let v_b2_disp = data
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &XlsxProjection {
+                display_format: Some(DisplayFormatMode::Excel),
+                ..Default::default()
+            },
+            wb2.date_system,
+            &wb2.styles,
+            true,
+        )
+        .unwrap();
+    assert_eq!(v_b2_disp, str_val("$19.50"));
+
+    let v_d2 = data
+        .get(
+            CellCoord::parse_a1("D2").unwrap(),
+            &XlsxProjection::default(),
+            wb2.date_system,
+            &wb2.styles,
+            true,
+        )
+        .unwrap();
+    match v_d2 {
+        XlsxValue::Formula(f) => {
+            assert_eq!(f.formula, "B2*C2");
+            assert_eq!(f.cached.as_deref(), Some(&XlsxScalar::Number(78.0)));
+        }
+        other => panic!("expected formula, got {other:?}"),
+    }
+
+    assert_eq!(
+        data.links
+            .get(&CellCoord::parse_a1("A2").unwrap())
+            .and_then(|l| l.target.as_deref()),
+        Some("https://example.com")
+    );
+    let note = data.notes.get(&CellCoord::parse_a1("D2").unwrap()).unwrap();
+    assert_eq!(note.entries.as_ref().map(Vec::len), Some(2));
+}
+
+#[test]
+fn error_classification_empty_legacy_invalid_zip() {
+    let err = match XlsxWorkbook::open(
+        ZipSource::from_bytes(Vec::new()),
+        &XlsxReadOptions::default(),
+    ) {
+        Ok(_) => panic!("expected error for empty input"),
+        Err(e) => e,
+    };
+    assert_eq!(err.code, XlsxErrorCode::Invalid);
+    assert_eq!(err.reason, Some(XlsxErrorReason::EmptyInput));
+
+    // Minimal OLE2 CFB with a UTF-16LE "Workbook" directory entry -> LegacyXls
+    let mut ole = vec![0u8; 1024];
+    ole[0..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    ole[30..32].copy_from_slice(&9u16.to_le_bytes()); // sector shift = 9 (512 bytes)
+    ole[48..52].copy_from_slice(&0u32.to_le_bytes()); // first directory sector = 0 (at offset 512)
+    let wb_utf16: Vec<u8> = "Workbook\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    ole[512..512 + wb_utf16.len()].copy_from_slice(&wb_utf16);
+    ole[512 + 64..512 + 66].copy_from_slice(&(wb_utf16.len() as u16).to_le_bytes());
+    let err2 = match XlsxWorkbook::open(ZipSource::from_bytes(ole), &XlsxReadOptions::default()) {
+        Ok(_) => panic!("expected error for OLE2 .xls"),
+        Err(e) => e,
+    };
+    assert_eq!(err2.code, XlsxErrorCode::Unsupported);
+    assert_eq!(err2.reason, Some(XlsxErrorReason::LegacyXls));
+
+    // Plain non-ZIP bytes -> UnsupportedFormat
+    let err3 = match XlsxWorkbook::open(
+        ZipSource::from_bytes(b"not a zip file at all".to_vec()),
+        &XlsxReadOptions::default(),
+    ) {
+        Ok(_) => panic!("expected error for non-zip"),
+        Err(e) => e,
+    };
+    assert_eq!(err3.code, XlsxErrorCode::Unsupported);
+    assert_eq!(err3.reason, Some(XlsxErrorReason::UnsupportedFormat));
+
+    // Truncated PK\x03\x04 ZIP header -> InvalidZip
+    let err4 = match XlsxWorkbook::open(
+        ZipSource::from_bytes(b"PK\x03\x04broken".to_vec()),
+        &XlsxReadOptions::default(),
+    ) {
+        Ok(_) => panic!("expected error for invalid zip"),
+        Err(e) => e,
+    };
+    assert_eq!(err4.code, XlsxErrorCode::Invalid);
+    assert_eq!(err4.reason, Some(XlsxErrorReason::InvalidZip));
 }
 
 #[test]
@@ -26,6 +330,7 @@ fn formula_references_spec_example() {
 
 #[test]
 fn date_precision_modes_and_calendar_rebasing() {
+    // 1. jsMillisecond rounding
     let NativeDateValue::UnixMillis(ms) = serial_to_native_datetime(
         45000.0000004456,
         DateSystem::Epoch1900,
@@ -42,6 +347,7 @@ fn date_precision_modes_and_calendar_rebasing() {
         "2023-03-15T00:00:00.039Z"
     );
 
+    // 2. sheetjsMillisecond (three boundary serials -> .000, .001, .002)
     for (serial, expected_ms) in [
         (45292.43471065972, "000"),
         (45292.434710662616, "001"),
@@ -65,11 +371,592 @@ fn date_precision_modes_and_calendar_rebasing() {
         );
     }
 
+    // 3. Rebase 1900 -> 1904 (45292.5 -> 43830.5)
     assert_eq!(
         rebase_calendar_serial(45292.5, DateSystem::Epoch1900, DateSystem::Epoch1904).unwrap(),
         43830.5
     );
+    // Serial 60 (1900-02-29) cannot be represented in 1904
     let leap_err =
         rebase_calendar_serial(60.0, DateSystem::Epoch1900, DateSystem::Epoch1904).unwrap_err();
     assert_eq!(leap_err.code, XlsxErrorCode::Value);
+}
+
+#[test]
+fn coercions_legacy_arrays_future_functions_and_non_finite() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S1", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+
+    let coercion = XlsxCoercion {
+        strings_to_numbers: true,
+        strings_to_formulas: true,
+        legacy_array_formulas: true,
+        expand_future_functions: true,
+        detect_dynamic_functions: true,
+        strings_to_urls: true,
+        non_finite: NonFinitePolicy::NativeError,
+        xml_characters: XmlCharactersPolicy::Strip,
+        ..Default::default()
+    };
+
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[row_cells(vec![
+                XlsxInputCell::Value(str_val("42.5")),
+                XlsxInputCell::Value(str_val("=XLOOKUP(A1,B1:B5,C1:C5)")),
+                XlsxInputCell::Value(str_val("{=SUM(A1:A5*B1:B5)}")),
+                XlsxInputCell::Value(str_val("=UNIQUE(A1:A5)")),
+                XlsxInputCell::Value(str_val("https://swc.rs")),
+                XlsxInputCell::Value(num(f64::NAN)),
+                XlsxInputCell::Value(str_val("ok\u{0000}text")),
+            ])],
+            &coercion,
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+
+    let ws = wb.worksheet_at(idx).unwrap();
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap(),
+        num(42.5)
+    );
+    match ws
+        .get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert!(f.formula.contains("_xlfn.XLOOKUP")),
+        other => panic!("expected formula, got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("C1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => {
+            assert_eq!(f.kind, XlsxFormulaKind::Array);
+            assert_eq!(f.formula, "SUM(A1:A5*B1:B5)");
+        }
+        other => panic!("expected legacy array formula, got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("D1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => {
+            assert_eq!(f.kind, XlsxFormulaKind::Dynamic);
+            assert!(f.formula.contains("_xlfn.UNIQUE"));
+        }
+        other => panic!("expected dynamic array formula, got {other:?}"),
+    }
+    assert_eq!(
+        ws.links
+            .get(&CellCoord::parse_a1("E1").unwrap())
+            .and_then(|l| l.target.as_deref()),
+        Some("https://swc.rs")
+    );
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("F1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap(),
+        XlsxValue::Scalar(XlsxScalar::Error(XlsxErrorValue {
+            error: "#VALUE!".to_owned(),
+        }))
+    );
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("G1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap(),
+        str_val("oktext")
+    );
+}
+
+#[test]
+fn objects_tables_charts_images_rules_and_xml_escape_hatch() {
+    let mut wb = XlsxWorkbook::new();
+    wb.apply_theme("office2023").unwrap();
+    let rep_id = wb.add_sheet("Report", SheetCollision::Error).unwrap();
+    let rep_idx = wb.resolve_worksheet_by_id(rep_id).unwrap();
+
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(rep_idx).unwrap();
+        ws.put_object(
+            XlsxObject::Table(XlsxTable {
+                name: "Sales".to_owned(),
+                range: "A1:B3".to_owned(),
+                columns: vec![
+                    XlsxTableColumn {
+                        name: "Region".to_owned(),
+                        formula: None,
+                        total_label: Some("Total".to_owned()),
+                        total_function: None,
+                        total_formula: None,
+                        total_cached: None,
+                        filter_button: None,
+                        body_style: None,
+                    },
+                    XlsxTableColumn {
+                        name: "Amount".to_owned(),
+                        formula: None,
+                        total_label: None,
+                        total_function: Some("sum".to_owned()),
+                        total_formula: None,
+                        total_cached: None,
+                        filter_button: None,
+                        body_style: None,
+                    },
+                ],
+                header: Some(true),
+                totals: Some(true),
+                style: Some("TableStyleMedium2".to_owned()),
+                filter: Some(true),
+                filter_settings: None,
+                stripes: Some(true),
+                row_bands: Some(true),
+                column_bands: None,
+                first_column: None,
+                last_column: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+
+        let mut ch = make_chart(
+            "SurfaceMap",
+            "contour",
+            XlsxAnchorSpec::Range("D1:J14".to_owned()),
+            vec![make_series(
+                "Z",
+                "Report!$B$2:$B$3",
+                Some("Report!$A$2:$A$3"),
+            )],
+        );
+        ch.wireframe = Some(true);
+        ch.style_index = Some(12);
+        ch.data_table = Some(XlsxChartDataTable {
+            horizontal: Some(true),
+            vertical: None,
+            outline: None,
+            legend_keys: None,
+        });
+        ch.x_axis = Some(XlsxChartAxis {
+            title: Some("X".to_owned()),
+            ..Default::default()
+        });
+        ws.put_object(XlsxObject::Chart(ch), &mut styles).unwrap();
+
+        ws.put_object(
+            XlsxObject::Image(XlsxImage {
+                name: "Logo".to_owned(),
+                anchor: XlsxAnchorSpec::Anchor(Box::new(XlsxAnchor {
+                    from: Some(XlsxMarker {
+                        cell: Some("D15".to_owned()),
+                        ..Default::default()
+                    }),
+                    width: Some(120.0),
+                    height: Some(60.0),
+                    ..Default::default()
+                })),
+                data: b"<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'/>".to_vec(),
+                media_type: "image/svg+xml".to_owned(),
+                fallback_png: None,
+                alt: Some("Company Logo".to_owned()),
+                title: None,
+                link: None,
+                placement: Some("floating".to_owned()),
+                decorative: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+
+        ws.put_object(
+            XlsxObject::TextBox(XlsxTextBox {
+                name: "Callout".to_owned(),
+                anchor: XlsxAnchorSpec::Range("H1:K5".to_owned()),
+                text: "Summary note".to_owned(),
+                text_ref: Some("Report!$A$1".to_owned()),
+                link: None,
+                runs: None,
+                style: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+
+        ws.put_object(
+            XlsxObject::Rule(XlsxRule {
+                kind: "conditionalFormat".to_owned(),
+                name: "DataBars".to_owned(),
+                range: "B2:B3".to_owned(),
+                rule_type: "dataBar".to_owned(),
+                operator: None,
+                formulas: Vec::new(),
+                style: None,
+                priority: Some(1),
+                stop_if_true: None,
+                allow_blank: None,
+                show_dropdown: None,
+                prompt_title: None,
+                prompt: None,
+                message: None,
+                error_title: None,
+                error_text: None,
+                error_style: None,
+                show_prompt: None,
+                show_error: None,
+                condition: Some(XlsxCondition {
+                    bar_color: Some("#638EC6".to_owned()),
+                    negative_color: Some("#FF0000".to_owned()),
+                    gradient: Some(false),
+                    thresholds: Some(vec![
+                        XlsxThreshold {
+                            threshold_type: "min".to_owned(),
+                            value: None,
+                            color: None,
+                        },
+                        XlsxThreshold {
+                            threshold_type: "max".to_owned(),
+                            value: None,
+                            color: None,
+                        },
+                    ]),
+                    ..Default::default()
+                }),
+            }),
+            &mut styles,
+        )
+        .unwrap();
+
+        ws.put_object(
+            XlsxObject::Sparkline(XlsxSparkline {
+                name: "Trend".to_owned(),
+                range: None,
+                targets: vec!["C2".to_owned()],
+                sources: vec!["Report!B2:B3".to_owned()],
+                sparkline_type: Some("line".to_owned()),
+                color: Some("#0070C0".to_owned()),
+                negative_color: Some("#FF0000".to_owned()),
+                highlight_negative: Some(true),
+            }),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+
+    // Test XlsxXml escape hatch on chart
+    let (chart_part, chart_base) = wb
+        .resolve_sheet_xml_target(rep_id, Some("chart"), Some("SurfaceMap"))
+        .unwrap();
+    let chart_target = XlsxXmlTarget {
+        part: chart_part,
+        base_path: chart_base,
+    };
+    assert_eq!(
+        wb.xml_read(&chart_target, "c:style/@val")
+            .unwrap()
+            .as_deref(),
+        Some("12")
+    );
+    wb.xml_set(&chart_target, "c:style/@val", Some("24"))
+        .unwrap();
+    assert_eq!(
+        wb.xml_read(&chart_target, "c:style/@val")
+            .unwrap()
+            .as_deref(),
+        Some("24")
+    );
+
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let rep_idx2 = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Report".to_owned()), false)
+        .unwrap();
+    let rep2 = wb2.worksheet_at(rep_idx2).unwrap();
+    assert!(
+        rep2.objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Table(t) if t.name == "Sales"))
+    );
+    assert!(rep2.objects.iter().any(
+        |o| matches!(o, XlsxObject::Chart(c) if c.name == "SurfaceMap" && c.style_index == Some(24))
+    ));
+    assert!(rep2.objects.iter().any(
+        |o| matches!(o, XlsxObject::Image(i) if i.name == "Logo" && i.media_type == "image/svg+xml")
+    ));
+    assert!(
+        rep2.objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::TextBox(t) if t.name == "Callout"))
+    );
+    assert!(
+        rep2.objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Rule(r) if r.kind == "conditionalFormat"))
+    );
+    assert!(rep2.objects.iter().any(|o| matches!(
+        o,
+        XlsxObject::Sparkline(s)
+            if s.targets == vec!["C2".to_owned()] && s.highlight_negative == Some(true)
+    )));
+}
+
+#[test]
+fn structural_edits_splice_and_cached_values_save() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Sheet1", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(num(10.0)),
+                    XlsxInputCell::Value(num(20.0)),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(num(30.0)),
+                    XlsxInputCell::Value(XlsxValue::Formula(XlsxFormula {
+                        formula: "A1+A2".to_owned(),
+                        kind: XlsxFormulaKind::Normal,
+                        cached: Some(Box::new(XlsxScalar::Number(40.0))),
+                        range: None,
+                    })),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+
+        // Insert 1 row at row 1 -> old A1:B2 shifts to A2:B3, formula updates to A2+A3
+        ws.splice_axis(true, 1, 0, 1, "none", true).unwrap();
+    }
+    wb.styles = styles;
+
+    let f = wb
+        .worksheet_at(idx)
+        .unwrap()
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap();
+    match f {
+        XlsxValue::Formula(fm) => assert_eq!(fm.formula, "A2+A3"),
+        other => panic!("expected rewritten formula, got {other:?}"),
+    }
+
+    // Save with formulas: cachedValues -> B3 becomes number 40.0
+    let cached_bytes = wb
+        .save_to_bytes(&XlsxWriteOptions {
+            formulas: WriteFormulasMode::CachedValues,
+            ..Default::default()
+        })
+        .unwrap();
+    let wb_cached = XlsxWorkbook::open(
+        ZipSource::from_bytes(cached_bytes),
+        &XlsxReadOptions::default(),
+    )
+    .unwrap();
+    let idx_c = wb_cached
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Sheet1".to_owned()), false)
+        .unwrap();
+    assert_eq!(
+        wb_cached
+            .worksheet_at(idx_c)
+            .unwrap()
+            .get(
+                CellCoord::parse_a1("B3").unwrap(),
+                &XlsxProjection::default(),
+                wb_cached.date_system,
+                &wb_cached.styles,
+                true,
+            )
+            .unwrap(),
+        num(40.0)
+    );
+}
+
+#[test]
+fn records_projection_headers_and_aliases() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("People", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("Name")),
+                    XlsxInputCell::Value(str_val("Name")),
+                    XlsxInputCell::Value(str_val("Age")),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("Alice")),
+                    XlsxInputCell::Value(str_val("A.")),
+                    XlsxInputCell::Value(num(30.0)),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+
+    let mut aliases = BTreeMap::new();
+    aliases.insert("Age".to_owned(), "years".to_owned());
+
+    let recs = wb
+        .worksheet_at(idx)
+        .unwrap()
+        .records(
+            &XlsxRecordOptions {
+                header_mode: HeaderMode::Disambiguate,
+                aliases,
+                ..Default::default()
+            },
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap();
+    assert_eq!(recs.len(), 1);
+    let map: BTreeMap<&str, &XlsxValue> = recs[0]
+        .values
+        .iter()
+        .map(|(k, v)| (k.as_str(), v))
+        .collect();
+    assert_eq!(map.get("Name"), Some(&&str_val("Alice")));
+    assert_eq!(map.get("Name_1"), Some(&&str_val("A.")));
+    assert_eq!(map.get("years"), Some(&&num(30.0)));
+}
+
+#[test]
+fn sheet_ranges_export_and_linked_custom_properties() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Main", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(num(1.0)),
+                    XlsxInputCell::Value(num(2.0)),
+                    XlsxInputCell::Value(num(3.0)),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(num(4.0)),
+                    XlsxInputCell::Value(num(5.0)),
+                    XlsxInputCell::Value(num(6.0)),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+
+    wb.put_name(XlsxDefinedName {
+        name: "DocCode".to_owned(),
+        formula: "Main!$A$1".to_owned(),
+        sheet: None,
+        hidden: None,
+        comment: None,
+    })
+    .unwrap();
+    wb.custom_properties.insert(
+        "Code".to_owned(),
+        XlsxCustomPropValue::Linked {
+            link_target: "DocCode".to_owned(),
+            cached: Some(Box::new(XlsxCustomPropValue::String("1".to_owned()))),
+        },
+    );
+
+    let mut sheet_ranges = BTreeMap::new();
+    sheet_ranges.insert("Main".to_owned(), "A1:B2".to_owned());
+    let bytes = wb
+        .save_to_bytes(&XlsxWriteOptions {
+            sheet_ranges: Some(sheet_ranges),
+            external_links: ExternalLinksMode::Remove,
+            ..Default::default()
+        })
+        .unwrap();
+
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let main_idx = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Main".to_owned()), false)
+        .unwrap();
+    let main = wb2.worksheet_at(main_idx).unwrap();
+    assert_eq!(
+        main.used_range().map(|r| r.to_a1()),
+        Some("A1:B2".to_owned())
+    );
+    assert_eq!(
+        main.get(
+            CellCoord::parse_a1("C1").unwrap(),
+            &XlsxProjection::default(),
+            wb2.date_system,
+            &wb2.styles,
+            true,
+        )
+        .unwrap(),
+        XlsxValue::Scalar(XlsxScalar::Null)
+    );
+    assert!(matches!(
+        wb2.custom_properties.get("Code"),
+        Some(XlsxCustomPropValue::Linked { link_target, .. }) if link_target == "DocCode"
+    ));
 }

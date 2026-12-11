@@ -14,6 +14,8 @@ pub mod projection;
 pub mod shared_strings;
 pub mod styles;
 pub mod types;
+pub mod workbook;
+pub mod worksheet;
 
 pub use address::{CellCoord, CellRange, LongTextPolicy, SheetCollision};
 pub use dates::{
@@ -23,3 +25,5 @@ pub use dates::{
 pub use error::{RequestedKey, XlsxError, XlsxErrorCode, XlsxErrorReason, XlsxLimits, XlsxResult};
 pub use styles::StyleSheet;
 pub use types::*;
+pub use workbook::{ChartSheet, WorkbookTab, XlsxWorkbook, XlsxXmlTarget};
+pub use worksheet::Worksheet;

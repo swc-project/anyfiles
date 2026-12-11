@@ -2,4 +2,4 @@
 office: minor
 ---
 
-Implement the clean-room XLSX processing engine (core primitives, styles, shared strings, charts, report objects, and projections) in `anyfiles_office`.
+Implement the clean-room XLSX editable workbook, worksheet, and XML escape-hatch engine in `anyfiles_office`.
