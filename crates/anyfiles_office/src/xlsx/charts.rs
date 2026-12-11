@@ -11,7 +11,7 @@ use crate::xlsx::address::{
     parse_internal_single_cell_ref, quote_sheet_name, split_sheet_qualified_ref,
 };
 use crate::xlsx::error::{XlsxError, XlsxErrorReason, XlsxResult};
-use crate::xlsx::styles::normalize_color_token;
+use crate::xlsx::styles::{DEFAULT_INDEXED_COLORS, normalize_color_token};
 use crate::xlsx::types::{
     XlsxAnchorSpec, XlsxCategoryCache, XlsxChart, XlsxChartAxis, XlsxChartCache,
     XlsxChartDataTable, XlsxChartMarker, XlsxErrorBars, XlsxLabel, XlsxPointLabel, XlsxScalar,
@@ -593,8 +593,12 @@ fn build_series_element(
     // Series color (`spPr`)
     if let Some(color) = &ser.color {
         let norm = normalize_color_token(color)?;
-        el.children
-            .push(XmlNode::Element(build_sp_pr(Some(&norm), None, c_ns, a_ns)));
+        el.children.push(XmlNode::Element(build_sp_pr(
+            Some(&norm),
+            None,
+            c_ns,
+            a_ns,
+        )?));
     }
 
     // Marker
@@ -617,7 +621,7 @@ fn build_series_element(
                     border_norm.as_deref(),
                     c_ns,
                     a_ns,
-                )));
+                )?));
                 el.children.push(XmlNode::Element(dpt));
             }
         }
@@ -1090,37 +1094,124 @@ fn build_marker_element(m: &XlsxChartMarker, c_ns: &str, a_ns: &str) -> XlsxResu
             b.as_deref(),
             c_ns,
             a_ns,
-        )));
+        )?));
     }
     Ok(el)
 }
 
 fn build_sp_pr(
-    fill_argb: Option<&str>,
-    border_argb: Option<&str>,
+    fill_token: Option<&str>,
+    border_token: Option<&str>,
     c_ns: &str,
     a_ns: &str,
-) -> XmlElement {
+) -> XlsxResult<XmlElement> {
     let mut sp = c_elem("spPr", c_ns);
-    if let Some(hex) = fill_argb {
-        let rgb = hex.strip_prefix("FF").unwrap_or(hex);
+    if let Some(tok) = fill_token {
         let mut sf = XmlElement::new(QName::new(Some(a_ns), Some("a"), "solidFill"));
-        let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "srgbClr"));
-        clr.set_attr(QName::local("val"), &rgb[rgb.len().saturating_sub(6)..]);
-        sf.children.push(XmlNode::Element(clr));
+        sf.children
+            .push(XmlNode::Element(build_drawingml_color(tok, a_ns)?));
         sp.children.push(XmlNode::Element(sf));
     }
-    if let Some(hex) = border_argb {
-        let rgb = hex.strip_prefix("FF").unwrap_or(hex);
+    if let Some(tok) = border_token {
         let mut ln = XmlElement::new(QName::new(Some(a_ns), Some("a"), "ln"));
         let mut sf = XmlElement::new(QName::new(Some(a_ns), Some("a"), "solidFill"));
-        let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "srgbClr"));
-        clr.set_attr(QName::local("val"), &rgb[rgb.len().saturating_sub(6)..]);
-        sf.children.push(XmlNode::Element(clr));
+        sf.children
+            .push(XmlNode::Element(build_drawingml_color(tok, a_ns)?));
         ln.children.push(XmlNode::Element(sf));
         sp.children.push(XmlNode::Element(ln));
     }
-    sp
+    Ok(sp)
+}
+
+const THEME_SCHEME_NAMES: [&str; 12] = [
+    "lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+    "hlink", "folHlink",
+];
+
+fn build_drawingml_color(token: &str, a_ns: &str) -> XlsxResult<XmlElement> {
+    if let Some(rest) = token.strip_prefix("theme:") {
+        let mut parts = rest.split(':');
+        let idx: usize = parts
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| XlsxError::value(format!("invalid chart theme color {token:?}")))?;
+        let scheme = THEME_SCHEME_NAMES.get(idx).ok_or_else(|| {
+            XlsxError::value(format!(
+                "chart theme color index {idx} is out of range 0..=11"
+            ))
+        })?;
+        let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "schemeClr"));
+        clr.set_attr(QName::local("val"), *scheme);
+        if let Some(tint_s) = parts.next()
+            && let Ok(tint) = tint_s.parse::<f64>()
+            && tint.is_finite()
+            && tint != 0.0
+        {
+            if tint > 0.0 {
+                let lum_mod = ((1.0 - tint) * 100_000.0).round() as i64;
+                let lum_off = (tint * 100_000.0).round() as i64;
+                let mut m = XmlElement::new(QName::new(Some(a_ns), Some("a"), "lumMod"));
+                m.set_attr(QName::local("val"), lum_mod.to_string());
+                clr.children.push(XmlNode::Element(m));
+                let mut o = XmlElement::new(QName::new(Some(a_ns), Some("a"), "lumOff"));
+                o.set_attr(QName::local("val"), lum_off.to_string());
+                clr.children.push(XmlNode::Element(o));
+            } else {
+                let lum_mod = ((1.0 + tint) * 100_000.0).round() as i64;
+                let mut m = XmlElement::new(QName::new(Some(a_ns), Some("a"), "lumMod"));
+                m.set_attr(QName::local("val"), lum_mod.to_string());
+                clr.children.push(XmlNode::Element(m));
+            }
+        }
+        return Ok(clr);
+    }
+
+    if let Some(rest) = token.strip_prefix("indexed:") {
+        let idx: usize = rest
+            .parse()
+            .map_err(|_| XlsxError::value(format!("invalid chart indexed color {token:?}")))?;
+        let rgb = if let Some(entry) = DEFAULT_INDEXED_COLORS.get(idx) {
+            &entry[entry.len().saturating_sub(6)..]
+        } else if idx == 64 {
+            "000000"
+        } else if idx == 65 {
+            "FFFFFF"
+        } else {
+            return Err(XlsxError::value(format!(
+                "chart indexed color {idx} is out of standard palette range 0..=65"
+            )));
+        };
+        let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "srgbClr"));
+        clr.set_attr(QName::local("val"), rgb);
+        return Ok(clr);
+    }
+
+    let hex = token.strip_prefix('#').unwrap_or(token);
+    if (hex.len() == 6 || hex.len() == 8) && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let rgb = &hex[hex.len() - 6..];
+        let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "srgbClr"));
+        clr.set_attr(QName::local("val"), rgb.to_ascii_uppercase());
+        return Ok(clr);
+    }
+
+    Err(XlsxError::value(format!(
+        "unsupported chart color token {token:?}"
+    )))
+}
+
+fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
+    if let Some(srgb) = sf.child(Some(DRAWINGML), "srgbClr")
+        && let Some(val) = srgb.attr("val")
+    {
+        return Some(val.to_owned());
+    }
+    if let Some(scheme) = sf.child(Some(DRAWINGML), "schemeClr")
+        && let Some(val) = scheme.attr("val")
+        && let Some(idx) = THEME_SCHEME_NAMES.iter().position(|&n| n == val)
+    {
+        return Some(format!("theme:{idx}"));
+    }
+    None
 }
 
 fn c_elem(local: &str, c_ns: &str) -> XmlElement {
@@ -1653,9 +1744,7 @@ fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
     let color = ser
         .child(Some(CHART), "spPr")
         .and_then(|sp| sp.child(Some(DRAWINGML), "solidFill"))
-        .and_then(|sf| sf.child(Some(DRAWINGML), "srgbClr"))
-        .and_then(|c| c.attr("val"))
-        .map(str::to_owned);
+        .and_then(parse_solid_fill_color);
 
     let marker = ser.child(Some(CHART), "marker").map(|m| XlsxChartMarker {
         symbol: m
@@ -1670,16 +1759,12 @@ fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
         fill: m
             .child(Some(CHART), "spPr")
             .and_then(|sp| sp.child(Some(DRAWINGML), "solidFill"))
-            .and_then(|sf| sf.child(Some(DRAWINGML), "srgbClr"))
-            .and_then(|c| c.attr("val"))
-            .map(str::to_owned),
+            .and_then(parse_solid_fill_color),
         border: m
             .child(Some(CHART), "spPr")
             .and_then(|sp| sp.child(Some(DRAWINGML), "ln"))
             .and_then(|ln| ln.child(Some(DRAWINGML), "solidFill"))
-            .and_then(|sf| sf.child(Some(DRAWINGML), "srgbClr"))
-            .and_then(|c| c.attr("val"))
-            .map(str::to_owned),
+            .and_then(parse_solid_fill_color),
     });
 
     let trendline = ser.child(Some(CHART), "trendline").map(|tl| XlsxTrendline {
@@ -1754,16 +1839,12 @@ fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
             let fill = dpt
                 .child(Some(CHART), "spPr")
                 .and_then(|sp| sp.child(Some(DRAWINGML), "solidFill"))
-                .and_then(|sf| sf.child(Some(DRAWINGML), "srgbClr"))
-                .and_then(|c| c.attr("val"))
-                .map(str::to_owned);
+                .and_then(parse_solid_fill_color);
             let border = dpt
                 .child(Some(CHART), "spPr")
                 .and_then(|sp| sp.child(Some(DRAWINGML), "ln"))
                 .and_then(|ln| ln.child(Some(DRAWINGML), "solidFill"))
-                .and_then(|sf| sf.child(Some(DRAWINGML), "srgbClr"))
-                .and_then(|c| c.attr("val"))
-                .map(str::to_owned);
+                .and_then(parse_solid_fill_color);
             points.push(XlsxSeriesPoint {
                 index,
                 label: None,
@@ -1995,6 +2076,35 @@ mod tests {
         assert_eq!(
             parsed2.series[0].category_cache,
             parsed.series[0].category_cache
+        );
+    }
+
+    #[test]
+    fn chart_colors_handle_theme_and_indexed_tokens() {
+        let mut ser = base_series("Sheet1!$B$2:$B$4");
+        ser.color = Some("theme:4".to_owned());
+        ser.marker = Some(XlsxChartMarker {
+            symbol: "circle".to_owned(),
+            size: Some(6),
+            fill: Some("indexed:10".to_owned()),
+            border: Some("theme:5:0.4".to_owned()),
+        });
+        let chart = base_chart("Colors", "line", vec![ser]);
+        let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+        let xml = doc.to_xml_string().unwrap();
+        assert!(xml.contains(r#"<a:schemeClr val="accent1""#));
+        assert!(xml.contains(r#"<a:srgbClr val="FF0000""#));
+        assert!(xml.contains(r#"<a:schemeClr val="accent2""#));
+        assert!(!xml.contains("heme:4"));
+        assert!(!xml.contains("xed:10"));
+        let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+        assert_eq!(parsed.series[0].color.as_deref(), Some("theme:4"));
+        assert_eq!(
+            parsed.series[0]
+                .marker
+                .as_ref()
+                .and_then(|m| m.fill.as_deref()),
+            Some("FF0000")
         );
     }
 }
