@@ -3328,3 +3328,61 @@ fn scanner_loads_hyperlink_metadata_when_requested() {
     let link_b1 = cells[1].link.as_ref().expect("B1 link");
     assert_eq!(link_b1.location.as_deref(), Some("Links!A1"));
 }
+
+#[test]
+fn bridge_sheet_scanner_collect_records_applies_range_and_projection() {
+    use anyfiles_office::xlsx::bridge::BridgeSheetScanner;
+
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Recs", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("IgnoreA")),
+                    XlsxInputCell::Value(str_val("KeepB")),
+                    XlsxInputCell::Value(str_val("IgnoreC")),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(num(1.0)),
+                    XlsxInputCell::Value(XlsxValue::Formula(XlsxFormula {
+                        formula: "A2*10".to_owned(),
+                        kind: XlsxFormulaKind::Normal,
+                        cached: Some(Box::new(XlsxScalar::Number(10.0))),
+                        range: None,
+                    })),
+                    XlsxInputCell::Value(num(99.0)),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(num(2.0)),
+                    XlsxInputCell::Value(num(20.0)),
+                    XlsxInputCell::Value(num(88.0)),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut scanner = BridgeSheetScanner::open_bytes(bytes, None, false).unwrap();
+    assert!(scanner.next_sheet().unwrap().is_some());
+    let recs_json = scanner
+        .collect_records(Some(
+            r#"{"range":"B1:B3","headerMode":"letters","projection":{"formulas":"cached"}}"#,
+        ))
+        .unwrap();
+    assert!(recs_json.contains(r#""B""#));
+    assert!(recs_json.contains("KeepB"));
+    assert!(recs_json.contains("10"));
+    assert!(recs_json.contains("20"));
+    assert!(!recs_json.contains("IgnoreA"));
+    assert!(!recs_json.contains("IgnoreC"));
+    assert!(!recs_json.contains("A2*10"));
+}

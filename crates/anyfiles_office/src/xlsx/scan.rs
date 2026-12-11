@@ -15,16 +15,18 @@ use crate::xlsx::error::{RequestedKey, XlsxError, XlsxErrorReason, XlsxLimits, X
 use crate::xlsx::formula::translate_formula;
 use crate::xlsx::numfmt::classify_temporal_format;
 use crate::xlsx::objects::parse_comments_xml;
-use crate::xlsx::projection::{ProjectCellContext, iso_string_to_temporal, project_cell_value};
+use crate::xlsx::projection::{
+    ProjectCellContext, build_records_from_rows, iso_string_to_temporal, project_cell_value,
+};
 use crate::xlsx::shared_strings::{
     SharedStringScanner, SharedStringTable, read_element_text, read_rich_run,
 };
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
     FormulaProjection, SheetSelector, WidthMode, XlsxErrorValue, XlsxFormula, XlsxFormulaGroup,
-    XlsxFormulaKind, XlsxLink, XlsxNote, XlsxProjection, XlsxRow, XlsxRun, XlsxScalar,
-    XlsxScanOptions, XlsxScannedRowLayout, XlsxSharedStringEntry, XlsxStoredCell, XlsxTab,
-    XlsxTemporal, XlsxValue,
+    XlsxFormulaKind, XlsxLink, XlsxNote, XlsxProjection, XlsxRecord, XlsxRecordOptions, XlsxRow,
+    XlsxRun, XlsxScalar, XlsxScanOptions, XlsxScannedRowLayout, XlsxSharedStringEntry,
+    XlsxStoredCell, XlsxTab, XlsxTemporal, XlsxValue,
 };
 use crate::xlsx::workbook::{
     parse_workbook_active_tab_index, parse_workbook_date_system, parse_workbook_tab_descriptors,
@@ -1503,6 +1505,43 @@ impl XlsxSheetScanner {
             }
         }
         Ok(out)
+    }
+
+    /// Drains the active scanned sheet with record selection and projection options applied,
+    /// converting the selected rows into [`XlsxRecord`] entries.
+    pub fn collect_records(
+        &mut self,
+        opts: &XlsxRecordOptions,
+        has_explicit_projection: bool,
+    ) -> XlsxResult<Vec<XlsxRecord>> {
+        let Some(cur) = self.current.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let mut proj = if has_explicit_projection || opts.projection != XlsxProjection::default() {
+            opts.projection.clone()
+        } else {
+            self.proj.clone()
+        };
+        if let Some(r) = &opts.range {
+            proj.range = Some(r.clone());
+        }
+        if opts.visible_only {
+            proj.visible_only = true;
+        }
+        let explicit_range = proj.range.as_deref().map(CellRange::parse_a1).transpose()?;
+        let col_start = explicit_range.map_or(1, |r| r.start.col);
+
+        cur.explicit_range = explicit_range;
+        if cur.last_emitted_row == 0 {
+            cur.next_gap_row = explicit_range.map_or(1, |r| r.start.row);
+        }
+
+        let mut all_rows = Vec::new();
+        while let Some(r) = cur.next_row(&self.ctx, &proj, false, self.for_js)? {
+            let formatted = vec![None; r.values.len()];
+            all_rows.push((r.index, r.values, formatted));
+        }
+        build_records_from_rows(all_rows, col_start, opts)
     }
 
     /// Drains any unread rows on the current sheet and returns its merged A1 ranges in source order.

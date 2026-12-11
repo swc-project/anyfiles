@@ -13,7 +13,6 @@ use crate::ooxml::ZipSource;
 use crate::xlsx::address::CellRange;
 use crate::xlsx::bridge_codec::*;
 use crate::xlsx::error::{XlsxError, XlsxResult};
-use crate::xlsx::projection::build_records_from_rows;
 use crate::xlsx::scan::{PackageSharedStringScanner, XlsxRowScanner, XlsxSheetScanner};
 use crate::xlsx::stream::StreamWorkbookBuilder;
 use crate::xlsx::types::{SheetVisibility, XlsxRowWrite, XlsxSheetEnd};
@@ -1408,16 +1407,11 @@ impl BridgeSheetScanner {
     /// Drains the current sheet and converts all rows to records according to `opts_json`.
     pub fn collect_records(&mut self, opts_json: Option<&str>) -> XlsxResult<String> {
         let opts = decode_record_options(opts_json)?;
-        let col_start = match &opts.range {
-            Some(r) => CellRange::parse_a1(r)?.start.col,
-            None => 1,
-        };
-        let mut all_rows = Vec::new();
-        while let Some(r) = self.inner.next_row()? {
-            let formatted = vec![None; r.values.len()];
-            all_rows.push((r.index, r.values, formatted));
-        }
-        let recs = build_records_from_rows(all_rows, col_start, &opts)?;
+        let has_explicit_projection = opts_json
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+            .and_then(|v| v.as_object().map(|m| m.contains_key("projection")))
+            .unwrap_or(false);
+        let recs = self.inner.collect_records(&opts, has_explicit_projection)?;
         Ok(json!(recs.iter().map(encode_record).collect::<Vec<_>>()).to_string())
     }
 
