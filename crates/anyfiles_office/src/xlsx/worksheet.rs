@@ -76,7 +76,7 @@ pub struct RowAxisData {
 }
 
 /// Internal column axis settings.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ColAxisData {
     /// Width in Excel character units.
     pub width: Option<f64>,
@@ -3272,19 +3272,15 @@ impl Worksheet {
                             .and_then(|s| s.parse::<u8>().ok());
                         let collapsed = parse_bool_attr(col_el.attr("collapsed"));
                         let style_id = col_el.attr("style").and_then(|s| s.parse::<u32>().ok());
-                        // Avoid expanding huge full-sheet col spans like 1..=16384 unnecessarily unless small
-                        let eff_max = if max - min > 1024 { min } else { max };
-                        for c in min..=eff_max {
-                            ws.col_axes.insert(
-                                c,
-                                ColAxisData {
-                                    width,
-                                    hidden,
-                                    outline_level,
-                                    collapsed,
-                                    style_id,
-                                },
-                            );
+                        let data = ColAxisData {
+                            width,
+                            hidden,
+                            outline_level,
+                            collapsed,
+                            style_id,
+                        };
+                        for c in min..=max {
+                            ws.col_axes.insert(c, data.clone());
                         }
                     }
                 }
@@ -3752,18 +3748,15 @@ impl Worksheet {
             root.children.push(XmlNode::Element(sfp));
         }
 
-        // 5. <cols>
+        // 5. <cols> (coalesce contiguous columns with identical settings into min..=max runs)
         if !self.col_axes.is_empty() {
             let mut cols_el = s_elem("cols", s_ns);
-            for (&col_idx, ax) in &self.col_axes {
-                if let Some(sr) = selected_range
-                    && (col_idx < sr.start.col || col_idx > sr.end.col)
-                {
-                    continue;
-                }
+            let mut current_run: Option<(u32, u32, &ColAxisData)> = None;
+            let flush_run = |cols_el: &mut XmlElement, run: (u32, u32, &ColAxisData)| {
+                let (min_c, max_c, ax) = run;
                 let mut col_el = s_elem("col", s_ns);
-                col_el.set_attr(QName::local("min"), col_idx.to_string());
-                col_el.set_attr(QName::local("max"), col_idx.to_string());
+                col_el.set_attr(QName::local("min"), min_c.to_string());
+                col_el.set_attr(QName::local("max"), max_c.to_string());
                 if let Some(w) = ax.width {
                     col_el.set_attr(QName::local("width"), w.to_string());
                     col_el.set_attr(QName::local("customWidth"), "1");
@@ -3783,6 +3776,28 @@ impl Worksheet {
                     col_el.set_attr(QName::local("style"), sid.to_string());
                 }
                 cols_el.children.push(XmlNode::Element(col_el));
+            };
+            for (&col_idx, ax) in &self.col_axes {
+                if let Some(sr) = selected_range
+                    && (col_idx < sr.start.col || col_idx > sr.end.col)
+                {
+                    continue;
+                }
+                match current_run {
+                    Some((min_c, max_c, prev_ax)) if col_idx == max_c + 1 && prev_ax == ax => {
+                        current_run = Some((min_c, col_idx, prev_ax));
+                    }
+                    Some(prev) => {
+                        flush_run(&mut cols_el, prev);
+                        current_run = Some((col_idx, col_idx, ax));
+                    }
+                    None => {
+                        current_run = Some((col_idx, col_idx, ax));
+                    }
+                }
+            }
+            if let Some(last) = current_run {
+                flush_run(&mut cols_el, last);
             }
             if !cols_el.children.is_empty() {
                 root.children.push(XmlNode::Element(cols_el));

@@ -1077,3 +1077,71 @@ fn splice_cells_preserves_existing_data_on_out_of_bounds_error() {
         num(99.0)
     );
 }
+
+#[test]
+fn wide_col_span_preserves_all_covered_columns_across_roundtrip() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Wide", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+            .unwrap();
+        for c in 1..=16_384u32 {
+            ws.col_axes.insert(
+                c,
+                anyfiles_office::xlsx::worksheet::ColAxisData {
+                    width: Some(18.0),
+                    hidden: Some(true),
+                    outline_level: None,
+                    collapsed: None,
+                    style_id: None,
+                },
+            );
+        }
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Verify coalescing emitted a single <col min="1" max="16384" .../> element.
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx2 = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Wide".to_owned()), false)
+        .unwrap();
+    let (sheet_part, sheet_base) = wb2
+        .resolve_sheet_xml_target(wb2.worksheet_at(idx2).unwrap().id, None, None)
+        .unwrap();
+    let sheet_target = XlsxXmlTarget {
+        part: sheet_part,
+        base_path: sheet_base,
+    };
+    let col_nodes = wb2.xml_nodes(&sheet_target, "cols/col").unwrap();
+    assert_eq!(col_nodes.len(), 1);
+    assert!(col_nodes[0].contains(r#"min="1""#));
+    assert!(col_nodes[0].contains(r#"max="16384""#));
+
+    {
+        let ws2 = wb2.worksheet_at(idx2).unwrap();
+        assert_eq!(ws2.col_axes.get(&1).and_then(|c| c.hidden), Some(true));
+        assert_eq!(ws2.col_axes.get(&2000).and_then(|c| c.hidden), Some(true));
+        assert_eq!(ws2.col_axes.get(&16384).and_then(|c| c.hidden), Some(true));
+    }
+    // Modify a cell so worksheet re-serializes, and verify all 16384 columns stay hidden.
+    let mut styles2 = std::mem::take(&mut wb2.styles);
+    wb2.worksheet_at_mut(idx2)
+        .unwrap()
+        .set(CellCoord::parse_a1("A1").unwrap(), num(2.0), &mut styles2)
+        .unwrap();
+    wb2.styles = styles2;
+    let bytes2 = wb2.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb3 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes2), &XlsxReadOptions::default()).unwrap();
+    let idx3 = wb3
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Wide".to_owned()), false)
+        .unwrap();
+    let ws3 = wb3.worksheet_at(idx3).unwrap();
+    assert_eq!(ws3.col_axes.get(&2000).and_then(|c| c.hidden), Some(true));
+    assert_eq!(ws3.col_axes.get(&16384).and_then(|c| c.hidden), Some(true));
+}
