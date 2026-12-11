@@ -1221,3 +1221,138 @@ fn get_resolves_inherited_row_and_column_axis_styles_for_projection() {
         XlsxValue::Scalar(XlsxScalar::String("2024-01-15".to_owned()))
     );
 }
+
+#[test]
+fn edit_table_rejects_rows_exceeding_table_width_or_explicit_index() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Tbl", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(XlsxValue::Scalar(XlsxScalar::String("Col1".to_owned()))),
+                    XlsxInputCell::Value(XlsxValue::Scalar(XlsxScalar::String("Col2".to_owned()))),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(num(1.0)),
+                    XlsxInputCell::Value(num(2.0)),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(CellCoord::parse_a1("C3").unwrap(), num(999.0), &mut styles)
+            .unwrap();
+        ws.put_object(
+            XlsxObject::Table(XlsxTable {
+                name: "T1".to_owned(),
+                range: "A1:B2".to_owned(),
+                columns: vec![
+                    XlsxTableColumn {
+                        name: "Col1".to_owned(),
+                        formula: None,
+                        total_label: None,
+                        total_function: None,
+                        total_formula: None,
+                        total_cached: None,
+                        filter_button: None,
+                        body_style: None,
+                    },
+                    XlsxTableColumn {
+                        name: "Col2".to_owned(),
+                        formula: None,
+                        total_label: None,
+                        total_function: None,
+                        total_formula: None,
+                        total_cached: None,
+                        filter_button: None,
+                        body_style: None,
+                    },
+                ],
+                header: Some(true),
+                totals: None,
+                filter: None,
+                filter_settings: None,
+                style: None,
+                stripes: None,
+                row_bands: None,
+                column_bands: None,
+                first_column: None,
+                last_column: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+
+        // 3 values on a 2-column table must fail and leave C3 untouched.
+        let wide_err = ws.edit_table(
+            "T1",
+            true,
+            &anyfiles_office::xlsx::XlsxTableEdit {
+                append: Some(true),
+                index: None,
+                delete_count: None,
+                rows: Some(vec![row_cells(vec![
+                    XlsxInputCell::Value(num(3.0)),
+                    XlsxInputCell::Value(num(4.0)),
+                    XlsxInputCell::Value(num(5.0)),
+                ])]),
+                columns: None,
+            },
+            &mut styles,
+        );
+        assert!(wide_err.is_err());
+
+        // Explicit out-of-bounds row index must fail.
+        let idx_err = ws.edit_table(
+            "T1",
+            true,
+            &anyfiles_office::xlsx::XlsxTableEdit {
+                append: Some(true),
+                index: None,
+                delete_count: None,
+                rows: Some(vec![XlsxRowWrite {
+                    index: Some(10),
+                    layout: None,
+                    values: vec![
+                        XlsxInputCell::Value(num(3.0)),
+                        XlsxInputCell::Value(num(4.0)),
+                    ],
+                }]),
+                columns: None,
+            },
+            &mut styles,
+        );
+        assert!(idx_err.is_err());
+    }
+    wb.styles = styles;
+    let ws = wb.worksheet_at(idx).unwrap();
+    let proj = XlsxProjection::default();
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("C3").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(999.0)
+    );
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A10").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        XlsxValue::Scalar(XlsxScalar::Null)
+    );
+}

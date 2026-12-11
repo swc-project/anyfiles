@@ -2252,6 +2252,42 @@ impl Worksheet {
             }
             let new_end_row = new_end_row_i64 as u32;
 
+            // Validate inserted rows fit within the table's column width and inserted row span
+            // before mutating any worksheet cells.
+            let table_width = (range.end.col - range.start.col + 1) as usize;
+            let insert_start_row = body_start + insert_idx;
+            for (row_offset, row_write) in new_rows.iter().enumerate() {
+                let expected_row = insert_start_row + row_offset as u32;
+                if let Some(explicit_idx) = row_write.index
+                    && explicit_idx != expected_row
+                {
+                    return Err(XlsxError::value(format!(
+                        "table row index {explicit_idx} falls outside inserted row {expected_row}"
+                    ))
+                    .with_sheet(&self.name));
+                }
+                if row_write.values.len() > table_width {
+                    return Err(XlsxError::value(format!(
+                        "table row has {} values, exceeding table width {table_width}",
+                        row_write.values.len()
+                    ))
+                    .with_sheet(&self.name));
+                }
+                for (col_offset, input) in row_write.values.iter().enumerate() {
+                    if let XlsxInputCell::Write(cw) = input {
+                        let c_span = cw.column_span.unwrap_or(1).max(1) as usize;
+                        let r_span = cw.row_span.unwrap_or(1).max(1) as usize;
+                        if col_offset + c_span > table_width || row_offset + r_span > new_rows.len()
+                        {
+                            return Err(XlsxError::value(
+                                "table row cell span exceeds inserted table bounds",
+                            )
+                            .with_sheet(&self.name));
+                        }
+                    }
+                }
+            }
+
             // Reject occupied target cells below table when growing
             if net_delta > 0 {
                 for r in (range.end.row + 1)..=new_end_row {
