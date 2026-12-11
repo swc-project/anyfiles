@@ -1287,16 +1287,20 @@ class XlsxSheet:
         self,
         *,
         range: str | None = None,
-        formulas: Literal["formula", "cached"] = "formula",
-        empty_rows: bool = False,
+        formulas: Literal["formula", "cached"] | None = None,
+        empty_rows: bool | None = None,
         projection: XlsxProjection | None = None,
     ) -> XlsxCursor[XlsxRow]:
-        opts: dict[str, Any] = {"formulas": formulas, "emptyRows": empty_rows}
+        opts: dict[str, Any] = {}
+        if formulas is not None:
+            opts["formulas"] = formulas
+        if empty_rows is not None:
+            opts["emptyRows"] = empty_rows
         if range is not None:
             opts["range"] = range
         if projection is not None:
             opts["projection"] = _dict_to_camel(projection)
-        raw = self._book._native.sheet_rows(self._id, json.dumps(opts))
+        raw = self._book._native.sheet_rows(self._id, json.dumps(opts) if opts else None)
         items = [_decode_row(r) for r in json.loads(raw)]
         return XlsxCursor(iter(items))
 
@@ -2169,8 +2173,8 @@ def scan_xlsx_rows(
     *,
     sheet: str | int = 0,
     range: str | None = None,
-    formulas: Literal["formula", "cached"] = "formula",
-    empty_rows: bool = False,
+    formulas: Literal["formula", "cached"] | None = None,
+    empty_rows: bool | None = None,
     limits: XlsxLimits | None = None,
     projection: XlsxProjection | None = None,
     exact_name: bool = False,
@@ -2182,12 +2186,14 @@ def scan_xlsx_rows(
     max_in = lim_dict.get("maxInputBytes") if lim_dict else None
     kind, payload = _resolve_source(source, max_input_bytes=max_in)
     opts: dict[str, Any] = {
-        "formulas": formulas,
-        "emptyRows": empty_rows,
         "exactName": exact_name,
         "metadata": metadata,
         "active": active,
     }
+    if formulas is not None:
+        opts["formulas"] = formulas
+    if empty_rows is not None:
+        opts["emptyRows"] = empty_rows
     if not active:
         opts["sheet"] = sheet
     if range is not None:

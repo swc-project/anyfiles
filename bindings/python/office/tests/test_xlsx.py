@@ -329,3 +329,26 @@ def test_structured_errors() -> None:
         assert exc.filename == "/nonexistent/path/missing.xlsx"
 
     _ = math.isfinite(1.0)
+
+
+def test_rows_and_scan_rows_preserve_projection_when_overrides_omitted() -> None:
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Proj")
+    sh.set("A1", XlsxFormula(formula="1+1", cached=2.0))
+    sh.set("A3", "after-blank")
+
+    proj = {"formulas": "cached", "empty_rows": True}
+    with sh.rows(projection=proj) as cur:
+        rows = list(cur)
+    assert [r.index for r in rows] == [1, 2, 3]
+    assert rows[0].values == [2.0]
+    assert rows[1].values == []
+    assert rows[2].values == ["after-blank"]
+
+    raw = write_xlsx(wb)
+    with scan_xlsx_rows(raw, projection=proj) as scur:
+        scanned = list(scur)
+    assert [r.index for r in scanned] == [1, 2, 3]
+    assert scanned[0].values == [2.0]
+    assert scanned[1].values == []
+    assert scanned[2].values == ["after-blank"]
