@@ -960,22 +960,70 @@ pub fn rewrite_formula_on_row_splice_cells(
                     None => (None, s, same_sheet),
                 };
 
-                if applies
-                    && let Ok((coord, col_abs, row_abs)) = parse_a1_with_abs(local_start)
-                    && coord.row == row
-                {
-                    match splice_single_coord(coord, false, first_col, delete_count, insert_count) {
-                        Some(nc) => {
-                            if let Some(p) = prefix_opt {
-                                out.push_str(p);
+                if applies {
+                    if let Some((colon_i, FormulaToken::Colon)) = next_non_ws(&tokens, i + 1)
+                        && let Some((rhs_i, FormulaToken::Ident(rhs))) =
+                            next_non_ws(&tokens, colon_i + 1)
+                        && let (Ok((c1, ca1, ra1)), Ok((c2, ca2, ra2))) =
+                            (parse_a1_with_abs(local_start), parse_a1_with_abs(rhs))
+                    {
+                        let r1 = CellRange::from_corners(c1, c2);
+                        if r1.start.row == row && r1.end.row == row {
+                            match splice_range_coords(
+                                r1,
+                                false,
+                                first_col,
+                                delete_count,
+                                insert_count,
+                            ) {
+                                Some(nr) => {
+                                    if let Some(p) = prefix_opt {
+                                        out.push_str(p);
+                                    }
+                                    out.push_str(&format_a1_with_abs(
+                                        nr.start.row,
+                                        nr.start.col,
+                                        ca1,
+                                        ra1,
+                                    ));
+                                    out.push(':');
+                                    out.push_str(&format_a1_with_abs(
+                                        nr.end.row, nr.end.col, ca2, ra2,
+                                    ));
+                                }
+                                None => out.push_str("#REF!"),
                             }
-                            out.push_str(&format_a1_with_abs(nc.row, nc.col, col_abs, row_abs));
+                        } else {
+                            for tok in &tokens[i..=rhs_i] {
+                                emit_token(&mut out, tok);
+                            }
                         }
-                        None => out.push_str("#REF!"),
+                        i = rhs_i + 1;
+                        continue;
                     }
-                    i += 1;
-                    continue;
-                } else if !applies && let Some(rhs_i) = unqualified_range_rhs_end(&tokens, i) {
+
+                    if let Ok((coord, col_abs, row_abs)) = parse_a1_with_abs(local_start)
+                        && coord.row == row
+                    {
+                        match splice_single_coord(
+                            coord,
+                            false,
+                            first_col,
+                            delete_count,
+                            insert_count,
+                        ) {
+                            Some(nc) => {
+                                if let Some(p) = prefix_opt {
+                                    out.push_str(p);
+                                }
+                                out.push_str(&format_a1_with_abs(nc.row, nc.col, col_abs, row_abs));
+                            }
+                            None => out.push_str("#REF!"),
+                        }
+                        i += 1;
+                        continue;
+                    }
+                } else if let Some(rhs_i) = unqualified_range_rhs_end(&tokens, i) {
                     for tok in &tokens[i..=rhs_i] {
                         emit_token(&mut out, tok);
                     }
@@ -1621,6 +1669,26 @@ mod tests {
         assert_eq!(
             rewrite_formula_on_splice("SUM(Other!A:C)+SUM(A:C)", Some("S"), "S", false, 2, 0, 1),
             "SUM(Other!A:C)+SUM(A:D)"
+        );
+    }
+
+    #[test]
+    fn row_splice_cells_shrinks_partially_surviving_ranges() {
+        assert_eq!(
+            rewrite_formula_on_row_splice_cells("SUM(A1:C1)", Some("S"), "S", 1, 1, 1, 0),
+            "SUM(A1:B1)"
+        );
+        assert_eq!(
+            rewrite_formula_on_row_splice_cells("SUM(A1:C1)", Some("S"), "S", 1, 3, 1, 0),
+            "SUM(A1:B1)"
+        );
+        assert_eq!(
+            rewrite_formula_on_row_splice_cells("SUM(A1:B1)", Some("S"), "S", 1, 1, 2, 0),
+            "SUM(#REF!)"
+        );
+        assert_eq!(
+            rewrite_formula_on_row_splice_cells("SUM(A1:C1)", Some("S"), "S", 1, 2, 0, 2),
+            "SUM(A1:E1)"
         );
     }
 }
