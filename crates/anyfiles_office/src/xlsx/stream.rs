@@ -327,14 +327,19 @@ impl StreamWorkbookBuilder {
             ))
             .with_sheet(&ws.name));
         }
+        let prev_row_written = ws.last_row_written;
         ws.next_row_num = row_num.saturating_add(1);
         ws.last_row_written = row_num;
 
-        // Materialize any pending `spanBorders: 'copy'` gaps on skipped rows between previous and current row!
+        // Materialize any pending `spanBorders: 'copy'` gaps strictly between the previous written row and `row_num`.
         let mut materialized_gap_rows: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
         for &(span_range, copy_bid_opt) in &ws.pending_spans {
             if let Some(bid) = copy_bid_opt {
-                for r in (span_range.start.row + 1)..=span_range.end.row.min(row_num - 1) {
+                let gap_start = prev_row_written
+                    .saturating_add(1)
+                    .max(span_range.start.row.saturating_add(1));
+                let gap_end = span_range.end.row.min(row_num.saturating_sub(1));
+                for r in gap_start..=gap_end {
                     for c in span_range.start.col..=span_range.end.col {
                         materialized_gap_rows.entry(r).or_default().push((c, bid));
                     }

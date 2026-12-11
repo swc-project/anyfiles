@@ -2973,3 +2973,100 @@ fn stream_writer_preserves_formula_groups_with_streamed_rows() {
         other => panic!("expected formula at B2, got {other:?}"),
     }
 }
+
+#[test]
+fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
+    let thin = Some(XlsxBorder {
+        style: "thin".to_owned(),
+        color: Some("#000000".to_owned()),
+    });
+    let border_style = XlsxStyle {
+        borders: Some(XlsxBorders {
+            top: thin.clone(),
+            bottom: thin.clone(),
+            left: thin.clone(),
+            right: thin,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    writer
+        .declare_sheet(XlsxStreamSheet {
+            name: "Spans".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    // Row 1: A1:A3 vertical merge with spanBorders: copy, B1 = 10
+    writer
+        .push_row(
+            "Spans",
+            row_cells(vec![
+                XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                    value: Some(str_val("Group")),
+                    style: Some(border_style),
+                    row_span: Some(3),
+                    span_borders: Some("copy".to_owned()),
+                    ..Default::default()
+                })),
+                XlsxInputCell::Value(num(10.0)),
+            ]),
+        )
+        .unwrap();
+    // Row 2: A2 covered by merge, B2 = 20
+    writer
+        .push_row(
+            "Spans",
+            row_cells(vec![XlsxInputCell::Skip, XlsxInputCell::Value(num(20.0))]),
+        )
+        .unwrap();
+    // Row 3: A3 covered by merge, B3 = 30
+    writer
+        .push_row(
+            "Spans",
+            row_cells(vec![XlsxInputCell::Skip, XlsxInputCell::Value(num(30.0))]),
+        )
+        .unwrap();
+    let bytes = writer.finish_into_writer(Vec::new()).unwrap();
+
+    let mut wb =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Spans".to_owned()), false)
+        .unwrap();
+    let (sheet_part, sheet_base) = wb
+        .resolve_sheet_xml_target(wb.worksheet_at(idx).unwrap().id, None, None)
+        .unwrap();
+    let target = XlsxXmlTarget {
+        part: sheet_part,
+        base_path: sheet_base,
+    };
+    let rows = wb.xml_nodes(&target, "sheetData/row").unwrap();
+    assert_eq!(rows.len(), 3, "expected exactly 3 rows without duplicates");
+    let ws = wb.worksheet_at(idx).unwrap();
+    let proj = XlsxProjection::default();
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(20.0)
+    );
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(30.0)
+    );
+}
