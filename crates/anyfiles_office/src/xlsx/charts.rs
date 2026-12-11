@@ -120,9 +120,9 @@ pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
                 )));
             }
         }
-        if s.category_cache.is_some() && s.categories.is_none() {
+        if s.category_cache.is_some() && s.categories.is_none() && s.x_values.is_none() {
             return Err(XlsxError::value(
-                "series categoryCache requires a matching categories reference",
+                "series categoryCache requires a matching categories or xValues reference",
             ));
         }
         if let Some(XlsxCategoryCache::Numbers(nums)) = &s.category_cache {
@@ -1617,11 +1617,17 @@ fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
         }
     }
 
-    let x_values = ser
-        .child(Some(CHART), "xVal")
-        .and_then(|x| x.child(Some(CHART), "numRef"))
-        .and_then(|nr| nr.child(Some(CHART), "f"))
-        .map(XmlElement::text_content);
+    let mut x_values = None;
+    if let Some(x) = ser.child(Some(CHART), "xVal")
+        && let Some(nr) = x.child(Some(CHART), "numRef")
+    {
+        x_values = nr.child(Some(CHART), "f").map(XmlElement::text_content);
+        if category_cache.is_none()
+            && let Some(nc) = nr.child(Some(CHART), "numCache")
+        {
+            category_cache = Some(XlsxCategoryCache::Numbers(parse_num_cache_opts(nc)));
+        }
+    }
 
     let mut values = String::new();
     let mut value_cache = None;
@@ -1898,4 +1904,97 @@ fn parse_num_cache_opts(cache_el: &XmlElement) -> Vec<Option<f64>> {
         }
     }
     vals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_anchor() -> XlsxAnchorSpec {
+        XlsxAnchorSpec::Range("D2:K16".to_owned())
+    }
+
+    fn base_series(values: &str) -> XlsxSeries {
+        XlsxSeries {
+            values: values.to_owned(),
+            name: None,
+            name_ref: None,
+            categories: None,
+            category_cache: None,
+            value_cache: None,
+            x_values: None,
+            bubble_sizes: None,
+            axis: None,
+            series_type: None,
+            color: None,
+            labels: None,
+            trendline: None,
+            marker: None,
+            error_bars: None,
+            points: None,
+        }
+    }
+
+    fn base_chart(name: &str, chart_type: &str, series: Vec<XlsxSeries>) -> XlsxChart {
+        XlsxChart {
+            name: name.to_owned(),
+            anchor: sample_anchor(),
+            chart_type: chart_type.to_owned(),
+            series,
+            title: None,
+            title_ref: None,
+            legend: None,
+            x_title: None,
+            x_title_ref: None,
+            y_title: None,
+            y_title_ref: None,
+            grouping: None,
+            style_index: None,
+            wireframe: None,
+            hole_size: None,
+            display_blanks: None,
+            show_hidden_data: None,
+            data_table: None,
+            x_axis: None,
+            y_axis: None,
+            secondary_x_axis: None,
+            secondary_y_axis: None,
+        }
+    }
+
+    #[test]
+    fn scatter_chart_roundtrips_x_value_numeric_cache() {
+        let mut ser = base_series("Sheet1!$B$2:$B$4");
+        ser.x_values = Some("Sheet1!$A$2:$A$4".to_owned());
+        ser.category_cache = Some(XlsxCategoryCache::Numbers(vec![
+            Some(1.0),
+            Some(2.5),
+            Some(4.0),
+        ]));
+        ser.value_cache = Some(vec![Some(10.0), Some(20.0), Some(30.0)]);
+        let chart = base_chart("Scatter1", "scatter", vec![ser]);
+
+        let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+        let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+        assert_eq!(parsed.series.len(), 1);
+        assert_eq!(
+            parsed.series[0].x_values.as_deref(),
+            Some("Sheet1!$A$2:$A$4")
+        );
+        assert_eq!(
+            parsed.series[0].category_cache,
+            Some(XlsxCategoryCache::Numbers(vec![
+                Some(1.0),
+                Some(2.5),
+                Some(4.0),
+            ]))
+        );
+        // Rebuilding the parsed chart must succeed and keep the xVal numCache.
+        let doc2 = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
+        let parsed2 = parse_chart_xml(&doc2, chart.name.clone(), sample_anchor()).unwrap();
+        assert_eq!(
+            parsed2.series[0].category_cache,
+            parsed.series[0].category_cache
+        );
+    }
 }
