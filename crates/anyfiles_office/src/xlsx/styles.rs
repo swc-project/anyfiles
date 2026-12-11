@@ -501,6 +501,7 @@ impl StyleSheet {
         }
         if let Some(cb) = patch.checkbox {
             xf.checkbox = cb;
+            reconcile_checkbox_raw_ext(&mut xf.raw_ext, cb, SPREADSHEETML);
         }
 
         self.dirty = true;
@@ -1656,17 +1657,79 @@ fn build_xf_element(xf: &CellXf, s_ns: &str, include_xf_id: bool) -> XmlElement 
         el.children.push(XmlNode::Element(pr));
     }
 
-    if !xf.raw_ext.is_empty() {
-        el.children.extend(xf.raw_ext.clone());
-    } else if xf.checkbox {
-        // Emit standard Excel checkbox xfComplement extension.
-        let ext_xml = r#"<extLst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><ext uri="{C7286773-470A-42A8-94C5-96B5CB345126}" xmlns:xfpb="http://schemas.microsoft.com/office/spreadsheetml/2022/featurepropertybag"><xfpb:xfComplement i="0"/></ext></extLst>"#;
-        if let Ok(ext_el) = XmlElement::parse_fragment(ext_xml, &[], 32) {
-            el.children.push(XmlNode::Element(ext_el));
-        }
+    let mut reconciled_ext = xf.raw_ext.clone();
+    reconcile_checkbox_raw_ext(&mut reconciled_ext, xf.checkbox, s_ns);
+    if !reconciled_ext.is_empty() {
+        el.children.extend(reconciled_ext);
     }
 
     el
+}
+
+fn is_checkbox_ext(ext: &XmlElement) -> bool {
+    if ext
+        .attr("uri")
+        .is_some_and(|u| u.eq_ignore_ascii_case("{C7286773-470A-42A8-94C5-96B5CB345126}"))
+    {
+        return true;
+    }
+    let xml_str = ext.to_self_contained_xml(&[]).unwrap_or_default();
+    xml_str.contains("Checkbox") || xml_str.contains("xfComplement")
+}
+
+fn build_checkbox_ext_element() -> Option<XmlElement> {
+    let ext_xml = r#"<ext xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" uri="{C7286773-470A-42A8-94C5-96B5CB345126}" xmlns:xfpb="http://schemas.microsoft.com/office/spreadsheetml/2022/featurepropertybag"><xfpb:xfComplement i="0"/></ext>"#;
+    XmlElement::parse_fragment(ext_xml, &[], 32).ok()
+}
+
+fn reconcile_checkbox_raw_ext(raw_ext: &mut Vec<XmlNode>, checkbox: bool, s_ns: &str) {
+    if !checkbox {
+        for node in raw_ext.iter_mut() {
+            if let XmlNode::Element(ext_lst) = node
+                && ext_lst.name.local == "extLst"
+            {
+                ext_lst.children.retain(|ch| {
+                    !matches!(ch, XmlNode::Element(ext) if ext.name.local == "ext" && is_checkbox_ext(ext))
+                });
+            }
+        }
+        raw_ext.retain(|node| {
+            !matches!(
+                node,
+                XmlNode::Element(ext_lst)
+                    if ext_lst.name.local == "extLst" && ext_lst.child_elements().next().is_none()
+            )
+        });
+        return;
+    }
+
+    let has_checkbox_ext = raw_ext.iter().any(|node| {
+        matches!(
+            node,
+            XmlNode::Element(ext_lst)
+                if ext_lst.name.local == "extLst"
+                    && ext_lst
+                        .child_elements()
+                        .any(|ext| ext.name.local == "ext" && is_checkbox_ext(ext))
+        )
+    });
+    if has_checkbox_ext {
+        return;
+    }
+
+    let Some(cb_ext) = build_checkbox_ext_element() else {
+        return;
+    };
+    if let Some(XmlNode::Element(ext_lst)) = raw_ext
+        .iter_mut()
+        .find(|node| matches!(node, XmlNode::Element(e) if e.name.local == "extLst"))
+    {
+        ext_lst.children.push(XmlNode::Element(cb_ext));
+    } else {
+        let mut ext_lst = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "extLst"));
+        ext_lst.children.push(XmlNode::Element(cb_ext));
+        raw_ext.push(XmlNode::Element(ext_lst));
+    }
 }
 
 fn parse_dxf_element(el: &XmlElement) -> XlsxStyle {
@@ -1866,5 +1929,51 @@ mod tests {
         assert_eq!(parsed.reading_order, Some(1));
         assert_eq!(parsed.locked, Some(false));
         assert_eq!(parsed.hidden, Some(true));
+    }
+
+    #[test]
+    fn checkbox_patch_reconciles_preserved_extensions() {
+        let xf_xml = r#"<xf xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><extLst><ext uri="{11111111-1111-1111-1111-111111111111}"><custom/></ext><ext uri="{C7286773-470A-42A8-94C5-96B5CB345126}" xmlns:xfpb="http://schemas.microsoft.com/office/spreadsheetml/2022/featurepropertybag"><xfpb:xfComplement i="0"/></ext></extLst></xf>"#;
+        let parsed = parse_xf_element(&XmlElement::parse_fragment(xf_xml, &[], 32).unwrap());
+        assert!(parsed.checkbox);
+
+        let mut sheet = StyleSheet::new_default();
+        let idx = sheet.intern_cell_xf(parsed);
+
+        // Disable checkbox: checkbox ext is removed while unrelated ext stays.
+        let disabled_idx = sheet
+            .patch_xf(
+                Some(idx),
+                &XlsxStyle {
+                    checkbox: Some(false),
+                    ..XlsxStyle::default()
+                },
+            )
+            .unwrap();
+        let disabled_el =
+            build_xf_element(&sheet.cell_xfs[disabled_idx as usize], SPREADSHEETML, true);
+        let disabled_xml = disabled_el.to_self_contained_xml(&[]).unwrap();
+        assert!(disabled_xml.contains("{11111111-1111-1111-1111-111111111111}"));
+        assert!(!disabled_xml.contains("xfComplement"));
+        let reparsed_disabled = parse_xf_element(&disabled_el);
+        assert!(!reparsed_disabled.checkbox);
+
+        // Re-enable checkbox on a style with an unrelated ext: both are present.
+        let reenabled_idx = sheet
+            .patch_xf(
+                Some(disabled_idx),
+                &XlsxStyle {
+                    checkbox: Some(true),
+                    ..XlsxStyle::default()
+                },
+            )
+            .unwrap();
+        let reenabled_el =
+            build_xf_element(&sheet.cell_xfs[reenabled_idx as usize], SPREADSHEETML, true);
+        let reenabled_xml = reenabled_el.to_self_contained_xml(&[]).unwrap();
+        assert!(reenabled_xml.contains("{11111111-1111-1111-1111-111111111111}"));
+        assert!(reenabled_xml.contains("xfComplement"));
+        let reparsed_reenabled = parse_xf_element(&reenabled_el);
+        assert!(reparsed_reenabled.checkbox);
     }
 }
