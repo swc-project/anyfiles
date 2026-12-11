@@ -592,3 +592,27 @@ def test_pandas_write_frame_keeps_float_format_cells_numeric() -> None:
     assert sh.get("A3") == 12.3
     assert isinstance(sh.get("A3"), float)
     assert sh.get("A3", projection={"display_format": "excel"}) == "12.30"
+
+
+def test_pandas_write_frame_uses_itertuples_to_preserve_scalar_types() -> None:
+    from unittest.mock import patch
+
+    class _UpcastingIterrowsFrame(_FakeDataFrame):
+        def iterrows(self):
+            raise AssertionError("write_frame must not call iterrows(), which upcasts int+float rows")
+
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Types")
+    df = _UpcastingIterrowsFrame(["BigInt", "Float"], [[9007199254740993, 1.5]])
+
+    modules, _ = _make_fake_pandas_modules()
+    try:
+        with patch.dict("sys.modules", modules):
+            sh.write_frame(df, index=False)
+        raise AssertionError("expected large integer rejection without rounding coercion")
+    except XlsxDataError as exc:
+        assert exc.code == "ERR_XLSX_VALUE"
+
+    with patch.dict("sys.modules", modules):
+        sh.write_frame(df, index=False, coercion={"large_integers": "round"})
+    assert sh.get("B2") == 1.5

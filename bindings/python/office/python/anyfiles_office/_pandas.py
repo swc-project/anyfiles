@@ -379,7 +379,7 @@ def sheet_write_frame(
         ]
         out_rows.append(hdr_row)
 
-    for row_idx, (_, series) in enumerate(df.iterrows()):
+    for row_idx, row_vals in enumerate(df.itertuples(index=False, name=None)):
         row_cells: list[Any] = []
         if index:
             iv = df.index[row_idx]
@@ -410,7 +410,7 @@ def sheet_write_frame(
                         error_strings=error_strings,
                     )
                 )
-        for val in series.tolist():
+        for val in row_vals:
             row_cells.append(
                 _convert_frame_cell(
                     val,
