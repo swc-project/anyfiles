@@ -78,14 +78,24 @@ test('XlsxWorkbook roundtrip across Buffer, ArrayBuffer, bounded view, URL, Blob
   const infoView = inspectXlsxSync(view)
   assert.equal(infoView.activeTab, 'Data')
 
-  // ArrayBuffer
-  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+  // ArrayBuffer (plus SharedArrayBuffer, matching WASI linear-memory buffers)
+  const ab = new ArrayBuffer(buf.byteLength)
+  new Uint8Array(ab).set(buf)
   const wbAb = readXlsxSync(ab)
   assert.equal(wbAb.sheet('Data').get('B2', { displayFormat: 'excel' }), '$12.50')
   assert.deepEqual(wbAb.sheet('Data').get('D2'), { formula: 'B2*C2', cached: 50 })
   assert.equal(wbAb.sheet('Data').get('D2', { formulas: 'cached' }), 50)
   assert.equal(wbAb.sheet('Data').getLink('A2')?.target, 'https://example.com')
   assert.equal(wbAb.sheet('Data').getNote('D2')?.text, 'Checked')
+
+  if (typeof SharedArrayBuffer !== 'undefined') {
+    const sab = new SharedArrayBuffer(buf.byteLength)
+    new Uint8Array(sab).set(buf)
+    const wbSab = readXlsxSync(sab)
+    assert.equal(wbSab.sheet('Summary').get('A1'), 'Hello')
+    const wbSabAsync = await readXlsx(sab)
+    assert.equal(wbSabAsync.sheet('Summary').get('A1'), 'Hello')
+  }
 
   // Blob
   const blob = new Blob([buf])

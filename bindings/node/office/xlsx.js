@@ -27,11 +27,18 @@ function resolvePath(input, argName) {
   throw typeError(argName, 'a string or file URL')
 }
 
+function isArrayBufferLike(v) {
+  return (
+    v instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== 'undefined' && v instanceof SharedArrayBuffer)
+  )
+}
+
 function toUint8ArrayFromSourceSync(source, argName) {
   if (typeof source === 'string' || source instanceof URL) {
     return { kind: 'path', path: resolvePath(source, argName) }
   }
-  if (source instanceof ArrayBuffer) {
+  if (isArrayBufferLike(source)) {
     return { kind: 'bytes', bytes: new Uint8Array(source) }
   }
   if (ArrayBuffer.isView(source)) {
@@ -70,7 +77,7 @@ async function resolveAsyncSource(source, maxInputBytes, argName) {
   if (typeof source === 'string' || source instanceof URL) {
     return { kind: 'path', path: resolvePath(source, argName) }
   }
-  if (source instanceof ArrayBuffer) {
+  if (isArrayBufferLike(source)) {
     return { kind: 'bytes', bytes: new Uint8Array(source) }
   }
   if (ArrayBuffer.isView(source)) {
@@ -132,7 +139,7 @@ async function resolveAsyncSource(source, maxInputBytes, argName) {
 
 function bytesToBase64(bytes) {
   if (bytes instanceof Buffer) return bytes.toString('base64')
-  if (bytes instanceof ArrayBuffer) return Buffer.from(bytes).toString('base64')
+  if (isArrayBufferLike(bytes)) return Buffer.from(bytes).toString('base64')
   if (ArrayBuffer.isView(bytes)) {
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
   }
@@ -459,7 +466,7 @@ function encodeObjectForBridge(obj) {
     const copy = Object.assign({}, obj)
     let binary
     if (copy.data) {
-      if (copy.data instanceof ArrayBuffer) {
+      if (isArrayBufferLike(copy.data)) {
         binary = new Uint8Array(copy.data)
       } else if (ArrayBuffer.isView(copy.data)) {
         binary = new Uint8Array(copy.data.buffer, copy.data.byteOffset, copy.data.byteLength)
