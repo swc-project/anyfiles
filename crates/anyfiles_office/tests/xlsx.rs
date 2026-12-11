@@ -1356,3 +1356,45 @@ fn edit_table_rejects_rows_exceeding_table_width_or_explicit_index() {
         XlsxValue::Scalar(XlsxScalar::Null)
     );
 }
+
+#[test]
+fn workbook_protection_preserves_password_verification_attrs_on_roundtrip() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("S1", SheetCollision::Error).unwrap();
+    wb.protection = Some(anyfiles_office::xlsx::XlsxWorkbookProtection {
+        lock_structure: Some(true),
+        lock_windows: Some(false),
+        password: Some("s3cr3t".to_owned()),
+    });
+    let bytes1 = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Open and save again without touching protection: hash attributes must survive.
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes1), &XlsxReadOptions::default()).unwrap();
+    let wb_target = XlsxXmlTarget {
+        part: wb2.workbook_part.clone(),
+        base_path: None,
+    };
+    let hash1 = wb2
+        .xml_read(&wb_target, "workbookProtection/@workbookHashValue")
+        .unwrap();
+    assert!(hash1.is_some());
+    let bytes2 = wb2.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut wb3 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes2), &XlsxReadOptions::default()).unwrap();
+    let wb_target3 = XlsxXmlTarget {
+        part: wb3.workbook_part.clone(),
+        base_path: None,
+    };
+    let hash2 = wb3
+        .xml_read(&wb_target3, "workbookProtection/@workbookHashValue")
+        .unwrap();
+    assert_eq!(hash2, hash1);
+    assert_eq!(
+        wb3.xml_read(&wb_target3, "workbookProtection/@workbookAlgorithmName")
+            .unwrap()
+            .as_deref(),
+        Some("SHA-512")
+    );
+}

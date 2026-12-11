@@ -166,6 +166,10 @@ pub struct XlsxWorkbook {
     pub calculation_chain: Vec<XlsxChainEntry>,
     /// Workbook structure/window protection.
     pub protection: Option<XlsxWorkbookProtection>,
+    /// Initial protection parsed from the source workbook (used to detect caller mutations).
+    initial_protection: Option<XlsxWorkbookProtection>,
+    /// Preserved password-verification attributes from the source `<workbookProtection>` element.
+    preserved_protection_attrs: Vec<(String, String)>,
     /// Defined names (both global and sheet-scoped, including hidden names).
     pub defined_names: Vec<XlsxDefinedName>,
     /// DrawingML theme part bytes (`xl/theme/theme1.xml`).
@@ -215,6 +219,8 @@ impl XlsxWorkbook {
             calculation: XlsxCalculation::default(),
             calculation_chain: Vec::new(),
             protection: None,
+            initial_protection: None,
+            preserved_protection_attrs: Vec::new(),
             defined_names: Vec::new(),
             theme: None,
             content_dirty: false,
@@ -283,7 +289,8 @@ impl XlsxWorkbook {
         let active_idx = parse_workbook_active_tab_index(&wb_doc);
         let view = parse_workbook_view(&wb_doc);
         let calculation = parse_workbook_calc(&wb_doc);
-        let protection = parse_workbook_protection(&wb_doc);
+        let (protection, preserved_protection_attrs) = parse_workbook_protection(&wb_doc);
+        let initial_protection = protection.clone();
         let privacy = wb_doc
             .root
             .child(Some(SPREADSHEETML), "workbookPr")
@@ -618,6 +625,8 @@ impl XlsxWorkbook {
             calculation,
             calculation_chain,
             protection,
+            initial_protection,
+            preserved_protection_attrs,
             defined_names,
             theme,
             content_dirty: false,
@@ -2032,9 +2041,19 @@ impl XlsxWorkbook {
             .unwrap_or(0);
         let eff_view = options.view.as_ref().unwrap_or(&self.view);
         let eff_calc = options.calculation.as_ref().unwrap_or(&self.calculation);
-        let eff_prot = match &options.protection {
-            Some(p) => p.as_ref(),
-            None => self.protection.as_ref(),
+        let (eff_prot, preserved_prot_attrs): (
+            Option<&XlsxWorkbookProtection>,
+            &[(String, String)],
+        ) = match &options.protection {
+            Some(p) => (p.as_ref(), &[]),
+            None => {
+                let attrs = if self.protection == self.initial_protection {
+                    self.preserved_protection_attrs.as_slice()
+                } else {
+                    &[]
+                };
+                (self.protection.as_ref(), attrs)
+            }
         };
         let eff_privacy = options.privacy.unwrap_or(self.privacy);
 
@@ -2043,6 +2062,7 @@ impl XlsxWorkbook {
             target_date_system,
             eff_privacy,
             eff_prot,
+            preserved_prot_attrs,
             eff_view,
             active_tab_idx,
             &sheet_entries,
@@ -2677,19 +2697,30 @@ fn parse_workbook_calc(wb_doc: &XmlDocument) -> XlsxCalculation {
     }
 }
 
-fn parse_workbook_protection(wb_doc: &XmlDocument) -> Option<XlsxWorkbookProtection> {
-    let wp = wb_doc
-        .root
-        .child(Some(SPREADSHEETML), "workbookProtection")?;
+fn parse_workbook_protection(
+    wb_doc: &XmlDocument,
+) -> (Option<XlsxWorkbookProtection>, Vec<(String, String)>) {
+    let Some(wp) = wb_doc.root.child(Some(SPREADSHEETML), "workbookProtection") else {
+        return (None, Vec::new());
+    };
     let flag = |n: &str| {
         wp.attr(n)
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     };
-    Some(XlsxWorkbookProtection {
-        lock_structure: flag("lockStructure"),
-        lock_windows: flag("lockWindows"),
-        password: None,
-    })
+    let preserved_attrs: Vec<(String, String)> = wp
+        .attributes
+        .iter()
+        .filter(|a| !matches!(a.name.local.as_str(), "lockStructure" | "lockWindows"))
+        .map(|a| (a.name.local.clone(), a.value.clone()))
+        .collect();
+    (
+        Some(XlsxWorkbookProtection {
+            lock_structure: flag("lockStructure"),
+            lock_windows: flag("lockWindows"),
+            password: None,
+        }),
+        preserved_attrs,
+    )
 }
 
 fn parse_calc_chain(doc: &XmlDocument) -> Vec<XlsxChainEntry> {
@@ -2905,6 +2936,7 @@ fn build_workbook_xml(
     date_system: DateSystem,
     privacy: bool,
     protection: Option<&XlsxWorkbookProtection>,
+    preserved_protection_attrs: &[(String, String)],
     view: &XlsxBookView,
     active_tab_idx: usize,
     sheets: &[(u32, String, SheetVisibility, String)],
@@ -2948,6 +2980,10 @@ fn build_workbook_xml(
             wp.set_attr(QName::local("workbookHashValue"), hash);
             wp.set_attr(QName::local("workbookSaltValue"), salt);
             wp.set_attr(QName::local("workbookSpinCount"), sc.to_string());
+        } else {
+            for (k, v) in preserved_protection_attrs {
+                wp.set_attr(QName::local(k), v);
+            }
         }
         root.children.push(XmlNode::Element(wp));
     }
