@@ -306,18 +306,24 @@ impl ActiveSheetCursor {
             }
         }
 
-        // Load notes if metadata was requested
+        // Load notes and hyperlinks if metadata was requested
         let mut notes = BTreeMap::new();
-        if load_metadata
-            && let Ok(ws_rels) = ctx.reader.read_part_rels(part)
-            && let Some(crel) = ws_rels.first_by_type(rel_type::COMMENTS)
-            && let Ok(cp) = crel.resolve_internal(Some(part))
-            && ctx.reader.has_part(&cp)
-            && let Ok(cdoc) = ctx.reader.read_xml_part(&cp)
-            && let Ok(parsed) = parse_comments_xml(&cdoc)
-        {
-            for (coord, note) in parsed {
-                notes.insert(coord, note);
+        let mut links = BTreeMap::new();
+        if load_metadata {
+            let ws_rels = ctx.reader.read_part_rels(part).ok();
+            if let Some(ref rels) = ws_rels
+                && let Some(crel) = rels.first_by_type(rel_type::COMMENTS)
+                && let Ok(cp) = crel.resolve_internal(Some(part))
+                && ctx.reader.has_part(&cp)
+                && let Ok(cdoc) = ctx.reader.read_xml_part(&cp)
+                && let Ok(parsed) = parse_comments_xml(&cdoc)
+            {
+                for (coord, note) in parsed {
+                    notes.insert(coord, note);
+                }
+            }
+            if let Ok(parsed_links) = load_worksheet_hyperlinks(ctx, part, ws_rels.as_ref()) {
+                links = parsed_links;
             }
         }
 
@@ -342,7 +348,7 @@ impl ActiveSheetCursor {
             shared_templates: BTreeMap::new(),
             visited_cells: 0,
             notes,
-            links: BTreeMap::new(),
+            links,
         })
     }
 
@@ -678,6 +684,66 @@ fn parse_cols_hidden(
         }
     }
     Ok(())
+}
+
+fn load_worksheet_hyperlinks(
+    ctx: &ScanWorkbookContext,
+    part: &PartName,
+    ws_rels: Option<&crate::ooxml::Relationships>,
+) -> XlsxResult<BTreeMap<CellCoord, XlsxLink>> {
+    let mut links = BTreeMap::new();
+    let mut xml = ctx.reader.open_xml_part(part)?;
+    let mut in_worksheet = false;
+    loop {
+        match xml.next_event()? {
+            XmlEvent::StartElement(se) => {
+                if !in_worksheet {
+                    in_worksheet = true;
+                    continue;
+                }
+                if se.name.matches(Some(SPREADSHEETML), "hyperlinks") {
+                    loop {
+                        match xml.next_event()? {
+                            XmlEvent::StartElement(hl)
+                                if hl.name.matches(Some(SPREADSHEETML), "hyperlink") =>
+                            {
+                                if let Some(ref_s) = hl.attr("ref")
+                                    && let Ok(range) = CellRange::parse_a1(ref_s)
+                                {
+                                    let rid = hl.attr_ns(OFFICE_RELS, "id");
+                                    let target = rid
+                                        .and_then(|id| ws_rels.and_then(|r| r.by_id(id)))
+                                        .map(|r| r.target.clone());
+                                    let location = hl.attr("location").map(str::to_owned);
+                                    let tooltip = hl.attr("tooltip").map(str::to_owned);
+                                    let link = XlsxLink {
+                                        target,
+                                        location,
+                                        tooltip,
+                                    };
+                                    for r in range.start.row..=range.end.row {
+                                        for c in range.start.col..=range.end.col {
+                                            links
+                                                .insert(CellCoord { row: r, col: c }, link.clone());
+                                        }
+                                    }
+                                }
+                                xml.skip_element()?;
+                            }
+                            XmlEvent::StartElement(_) => xml.skip_element()?,
+                            XmlEvent::EndElement(_) | XmlEvent::Eof => break,
+                            _ => {}
+                        }
+                    }
+                    break;
+                }
+                xml.skip_element()?;
+            }
+            XmlEvent::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(links)
 }
 
 /// Scans an excluded `<row>` solely to record any `<f t="shared" si="..." ref="...">` master

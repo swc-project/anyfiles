@@ -3270,3 +3270,61 @@ fn scanner_does_not_synthesize_explicitly_hidden_rows_as_gaps() {
     let indices: Vec<u32> = rows.iter().map(|r| r.index).collect();
     assert_eq!(indices, vec![2, 3]);
 }
+
+#[test]
+fn scanner_loads_hyperlink_metadata_when_requested() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Links", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[row_cells(vec![
+                XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                    value: Some(str_val("SWC")),
+                    link: Some(XlsxLink {
+                        target: Some("https://swc.rs".to_owned()),
+                        location: None,
+                        tooltip: Some("SWC site".to_owned()),
+                    }),
+                    ..Default::default()
+                })),
+                XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                    value: Some(str_val("Jump")),
+                    link: Some(XlsxLink {
+                        target: None,
+                        location: Some("Links!A1".to_owned()),
+                        tooltip: None,
+                    }),
+                    ..Default::default()
+                })),
+            ])],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut scanner = XlsxRowScanner::open(
+        ZipSource::from_bytes(bytes),
+        XlsxScanOptions {
+            sheet: Some(SheetSelector::Name("Links".to_owned())),
+            metadata: true,
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    let rows = scanner.next_batch(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    let cells = rows[0].cells.as_ref().expect("metadata cells");
+    let link_a1 = cells[0].link.as_ref().expect("A1 link");
+    assert_eq!(link_a1.target.as_deref(), Some("https://swc.rs"));
+    assert_eq!(link_a1.tooltip.as_deref(), Some("SWC site"));
+    let link_b1 = cells[1].link.as_ref().expect("B1 link");
+    assert_eq!(link_b1.location.as_deref(), Some("Links!A1"));
+}
