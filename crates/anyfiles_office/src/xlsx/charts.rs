@@ -270,6 +270,7 @@ pub fn build_chart_xml(
     let mut needs_primary_axes = false;
     let mut needs_series_axis = false;
     let mut primary_x_is_val = false;
+    let mut secondary_x_is_val = false;
 
     for (stype, is_sec, items) in &groups {
         let ax_ids: Vec<u32> = match stype.as_str() {
@@ -281,6 +282,7 @@ pub fn build_chart_xml(
             }
             "scatter" | "bubble" => {
                 if *is_sec {
+                    secondary_x_is_val = true;
                     vec![secondary_x_id, secondary_y_id]
                 } else {
                     needs_primary_axes = true;
@@ -360,11 +362,15 @@ pub fn build_chart_xml(
     }
 
     if has_secondary {
-        let sx_kind = chart
-            .secondary_x_axis
-            .as_ref()
-            .and_then(|a| a.axis_type.as_deref())
-            .unwrap_or("category");
+        let sx_kind = if secondary_x_is_val {
+            "value"
+        } else {
+            chart
+                .secondary_x_axis
+                .as_ref()
+                .and_then(|a| a.axis_type.as_deref())
+                .unwrap_or("category")
+        };
         plot_area.children.push(XmlNode::Element(build_axis_element(
             sx_kind,
             secondary_x_id,
@@ -2122,5 +2128,20 @@ mod tests {
 
         let doc2 = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
         assert!(!doc2.to_xml_string().unwrap().contains("<c:legend"));
+    }
+
+    #[test]
+    fn secondary_scatter_uses_value_x_axis() {
+        let mut s1 = base_series("Sheet1!$B$2:$B$4");
+        s1.x_values = Some("Sheet1!$A$2:$A$4".to_owned());
+        let mut s2 = base_series("Sheet1!$C$2:$C$4");
+        s2.x_values = Some("Sheet1!$A$2:$A$4".to_owned());
+        s2.axis = Some("secondary".to_owned());
+        let chart = base_chart("DualScatter", "scatter", vec![s1, s2]);
+
+        let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+        let xml = doc.to_xml_string().unwrap();
+        assert!(!xml.contains("<c:catAx"));
+        assert!(xml.contains(r#"<c:valAx><c:axId val="200001""#));
     }
 }
