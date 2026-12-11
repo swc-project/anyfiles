@@ -1145,3 +1145,79 @@ fn wide_col_span_preserves_all_covered_columns_across_roundtrip() {
     assert_eq!(ws3.col_axes.get(&2000).and_then(|c| c.hidden), Some(true));
     assert_eq!(ws3.col_axes.get(&16384).and_then(|c| c.hidden), Some(true));
 }
+
+#[test]
+fn get_resolves_inherited_row_and_column_axis_styles_for_projection() {
+    use anyfiles_office::xlsx::{DisplayFormatMode, XlsxAxisLayout};
+
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Fmt", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set_axis_col(
+            1,
+            1,
+            &XlsxAxisLayout {
+                style: Some(XlsxStyle {
+                    number_format: Some("0.00".to_owned()),
+                    ..XlsxStyle::default()
+                }),
+                ..XlsxAxisLayout::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set_axis_row(
+            2,
+            2,
+            &XlsxAxisLayout {
+                style: Some(XlsxStyle {
+                    number_format: Some("yyyy-mm-dd".to_owned()),
+                    ..XlsxStyle::default()
+                }),
+                ..XlsxAxisLayout::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+            .unwrap();
+        ws.set(
+            CellCoord::parse_a1("A2").unwrap(),
+            num(45306.0),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    let ws = wb.worksheet_at(idx).unwrap();
+    let fmt_proj = XlsxProjection {
+        display_format: Some(DisplayFormatMode::Excel),
+        ..XlsxProjection::default()
+    };
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &fmt_proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        XlsxValue::Scalar(XlsxScalar::String("1.00".to_owned()))
+    );
+    // Row 2 style overrides Column A style
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A2").unwrap(),
+            &fmt_proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        XlsxValue::Scalar(XlsxScalar::String("2024-01-15".to_owned()))
+    );
+}

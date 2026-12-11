@@ -269,13 +269,14 @@ impl Worksheet {
                 },
             );
         };
+        let effective_sid = self.effective_style_id(coord);
         let addr = coord.to_a1();
         project_cell_value(
             &cell.value,
             proj,
             &ProjectCellContext {
                 date_system,
-                style_id: cell.style_id,
+                style_id: effective_sid,
                 styles,
                 raw_number_text: cell.raw_number_text.as_deref(),
                 raw_iso_text: cell.raw_iso_text.as_deref(),
@@ -284,6 +285,15 @@ impl Worksheet {
                 address: Some(&addr),
             },
         )
+    }
+
+    /// Resolves the effective XF index at `coord` using cell > row > column precedence.
+    pub(crate) fn effective_style_id(&self, coord: CellCoord) -> Option<u32> {
+        self.cells
+            .get(&coord)
+            .and_then(|c| c.style_id)
+            .or_else(|| self.row_axes.get(&coord.row).and_then(|r| r.style_id))
+            .or_else(|| self.col_axes.get(&coord.col).and_then(|c| c.style_id))
     }
 
     /// Sets the value at `coord`. Rejects writes to subordinate merged cells and non-finite numbers.
@@ -929,8 +939,8 @@ impl Worksheet {
                 other if constants => {
                     let rhs = match other {
                         XlsxValue::Scalar(XlsxScalar::Number(n)) => {
-                            let (nf_id, custom) = cell
-                                .style_id
+                            let (nf_id, custom) = self
+                                .effective_style_id(coord)
                                 .map(|sid| styles.num_fmt_of_xf(sid))
                                 .unwrap_or((0, None));
                             if temporals_display
@@ -946,8 +956,8 @@ impl Worksheet {
                         }
                         XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
                             if temporals_display {
-                                let (nf_id, custom) = cell
-                                    .style_id
+                                let (nf_id, custom) = self
+                                    .effective_style_id(coord)
                                     .map(|sid| styles.num_fmt_of_xf(sid))
                                     .unwrap_or((0, None));
                                 let fmt = custom
@@ -1388,16 +1398,9 @@ impl Worksheet {
 
     /// Reads the resolved style of a single cell (`getStyle`).
     pub fn get_style(&self, coord: CellCoord, styles: &StyleSheet) -> XlsxStyle {
-        if let Some(sid) = self.cells.get(&coord).and_then(|c| c.style_id) {
-            return styles.resolve_xf(sid);
-        }
-        if let Some(sid) = self.row_axes.get(&coord.row).and_then(|r| r.style_id) {
-            return styles.resolve_xf(sid);
-        }
-        if let Some(sid) = self.col_axes.get(&coord.col).and_then(|c| c.style_id) {
-            return styles.resolve_xf(sid);
-        }
-        XlsxStyle::default()
+        self.effective_style_id(coord)
+            .map(|sid| styles.resolve_xf(sid))
+            .unwrap_or_default()
     }
 
     /// Applies a recursive style patch across every cell in `range` (`setStyle`).
