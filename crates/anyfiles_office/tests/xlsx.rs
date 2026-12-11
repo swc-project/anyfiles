@@ -1398,3 +1398,39 @@ fn workbook_protection_preserves_password_verification_attrs_on_roundtrip() {
         Some("SHA-512")
     );
 }
+
+#[test]
+fn workbook_preserves_unmodeled_xml_elements_across_xml_edits_and_save() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("S1", SheetCollision::Error).unwrap();
+    let wb_target = XlsxXmlTarget {
+        part: wb.workbook_part.clone(),
+        base_path: None,
+    };
+    wb.xml_append(
+        &wb_target,
+        ".",
+        r#"<extLst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><ext uri="{12345678-1234-1234-1234-1234567890AB}"/></extLst>"#,
+    )
+    .unwrap();
+    // Subsequent xml_read and save/open must keep the appended <extLst>.
+    assert_eq!(
+        wb.xml_read(&wb_target, "extLst/ext/@uri")
+            .unwrap()
+            .as_deref(),
+        Some("{12345678-1234-1234-1234-1234567890AB}")
+    );
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let wb_target2 = XlsxXmlTarget {
+        part: wb2.workbook_part.clone(),
+        base_path: None,
+    };
+    assert_eq!(
+        wb2.xml_read(&wb_target2, "extLst/ext/@uri")
+            .unwrap()
+            .as_deref(),
+        Some("{12345678-1234-1234-1234-1234567890AB}")
+    );
+}

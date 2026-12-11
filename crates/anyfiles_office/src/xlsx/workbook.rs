@@ -170,6 +170,8 @@ pub struct XlsxWorkbook {
     initial_protection: Option<XlsxWorkbookProtection>,
     /// Preserved password-verification attributes from the source `<workbookProtection>` element.
     preserved_protection_attrs: Vec<(String, String)>,
+    /// Original parsed `workbook.xml` document for lossless preservation of unmodeled XML.
+    original_workbook_doc: Option<XmlDocument>,
     /// Defined names (both global and sheet-scoped, including hidden names).
     pub defined_names: Vec<XlsxDefinedName>,
     /// DrawingML theme part bytes (`xl/theme/theme1.xml`).
@@ -221,6 +223,7 @@ impl XlsxWorkbook {
             protection: None,
             initial_protection: None,
             preserved_protection_attrs: Vec::new(),
+            original_workbook_doc: None,
             defined_names: Vec::new(),
             theme: None,
             content_dirty: false,
@@ -627,6 +630,7 @@ impl XlsxWorkbook {
             protection,
             initial_protection,
             preserved_protection_attrs,
+            original_workbook_doc: Some(wb_doc),
             defined_names,
             theme,
             content_dirty: false,
@@ -2071,6 +2075,8 @@ impl XlsxWorkbook {
             &self.tabs,
             eff_calc,
             self.content_dirty,
+            self.original_workbook_doc.as_ref(),
+            options.external_links == ExternalLinksMode::Remove,
         );
         snap.set_part_xml(self.workbook_part.clone(), content_type::WORKBOOK, wb_doc)?;
         *snap.part_rels_mut(&self.workbook_part)? = wb_rels;
@@ -2945,24 +2951,65 @@ fn build_workbook_xml(
     tabs: &[WorkbookTab],
     calc: &XlsxCalculation,
     content_dirty: bool,
+    original_doc: Option<&XmlDocument>,
+    remove_external_links: bool,
 ) -> XmlDocument {
     let s_ns = ns::uri_for_dialect(SPREADSHEETML, dialect);
     let r_ns = ns::uri_for_dialect(OFFICE_RELS, dialect);
 
-    let mut root = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "workbook"));
-    root.ensure_ns_decl(None, s_ns);
-    root.ensure_ns_decl(Some("r"), r_ns);
+    let mut root = if let Some(orig) = original_doc {
+        let mut r = orig.root.clone();
+        r.ensure_ns_decl(None, s_ns);
+        r.ensure_ns_decl(Some("r"), r_ns);
+        r
+    } else {
+        let mut r = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "workbook"));
+        r.ensure_ns_decl(None, s_ns);
+        r.ensure_ns_decl(Some("r"), r_ns);
+        r
+    };
+
+    // Preserve unmodeled attributes on `<workbookPr>` if one existed in the source document.
+    let existing_wpr = root.child(Some(SPREADSHEETML), "workbookPr").cloned();
+
+    // Strip modeled elements (and externalReferences when explicitly removing external links)
+    // so we can re-insert updated modeled elements in OOXML CT_Workbook schema order while
+    // keeping all unmodeled elements (such as <fileVersion>, <externalReferences>, <extLst>).
+    root.children.retain(|node| {
+        let XmlNode::Element(el) = node else {
+            return true;
+        };
+        if remove_external_links && el.name.local == "externalReferences" {
+            return false;
+        }
+        !matches!(
+            el.name.local.as_str(),
+            "workbookPr"
+                | "workbookProtection"
+                | "bookViews"
+                | "sheets"
+                | "definedNames"
+                | "calcPr"
+        )
+    });
 
     // <workbookPr>
-    if date_system == DateSystem::Epoch1904 || privacy {
-        let mut wpr = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "workbookPr"));
+    if date_system == DateSystem::Epoch1904 || privacy || existing_wpr.is_some() {
+        let mut wpr = existing_wpr
+            .unwrap_or_else(|| XmlElement::new(QName::new(Some(s_ns), None::<&str>, "workbookPr")));
         if date_system == DateSystem::Epoch1904 {
             wpr.set_attr(QName::local("date1904"), "1");
+        } else {
+            wpr.remove_attr(None, "date1904");
         }
         if privacy {
             wpr.set_attr(QName::local("filterPrivacy"), "1");
+        } else {
+            wpr.remove_attr(None, "filterPrivacy");
         }
-        root.children.push(XmlNode::Element(wpr));
+        if !wpr.attributes.is_empty() || !wpr.children.is_empty() {
+            insert_workbook_child(&mut root, wpr);
+        }
     }
 
     // <workbookProtection>
@@ -2985,7 +3032,7 @@ fn build_workbook_xml(
                 wp.set_attr(QName::local(k), v);
             }
         }
-        root.children.push(XmlNode::Element(wp));
+        insert_workbook_child(&mut root, wp);
     }
 
     // <bookViews>
@@ -3014,7 +3061,7 @@ fn build_workbook_xml(
             wv.set_attr(QName::local("activeTab"), active_tab_idx.to_string());
         }
         bvs.children.push(XmlNode::Element(wv));
-        root.children.push(XmlNode::Element(bvs));
+        insert_workbook_child(&mut root, bvs);
     }
 
     // <sheets>
@@ -3030,7 +3077,7 @@ fn build_workbook_xml(
             s.set_attr(QName::new(Some(r_ns), Some("r"), "id"), rid);
             shs.children.push(XmlNode::Element(s));
         }
-        root.children.push(XmlNode::Element(shs));
+        insert_workbook_child(&mut root, shs);
     }
 
     // <definedNames>
@@ -3060,7 +3107,7 @@ fn build_workbook_xml(
             el.set_text(pformula);
             dns.children.push(XmlNode::Element(el));
         }
-        root.children.push(XmlNode::Element(dns));
+        insert_workbook_child(&mut root, dns);
     }
 
     // <calcPr>
@@ -3086,10 +3133,45 @@ fn build_workbook_xml(
         if let Some(id) = calc.iterate_delta {
             cp.set_attr(QName::local("iterateDelta"), id.to_string());
         }
-        root.children.push(XmlNode::Element(cp));
+        insert_workbook_child(&mut root, cp);
     }
 
     XmlDocument::new(root)
+}
+
+fn workbook_child_rank(local: &str) -> u8 {
+    match local {
+        "fileVersion" => 0,
+        "fileSharing" => 1,
+        "workbookPr" => 2,
+        "workbookProtection" => 3,
+        "bookViews" => 4,
+        "sheets" => 5,
+        "functionGroups" => 6,
+        "externalReferences" => 7,
+        "definedNames" => 8,
+        "calcPr" => 9,
+        "oleSize" => 10,
+        "customWorkbookViews" => 11,
+        "pivotCaches" => 12,
+        "smartTagPr" => 13,
+        "smartTagTypes" => 14,
+        "webPublishing" => 15,
+        "fileRecoveryPr" => 16,
+        "webPublishObjects" => 17,
+        "extLst" => 18,
+        _ => 19,
+    }
+}
+
+fn insert_workbook_child(root: &mut XmlElement, el: XmlElement) {
+    let rank = workbook_child_rank(&el.name.local);
+    let pos = root
+        .children
+        .iter()
+        .position(|n| matches!(n, XmlNode::Element(c) if workbook_child_rank(&c.name.local) > rank))
+        .unwrap_or(root.children.len());
+    root.children.insert(pos, XmlNode::Element(el));
 }
 
 /// Builds minimal `xl/metadata.xml` declaring `XLDAPR` dynamic-array cell metadata.
