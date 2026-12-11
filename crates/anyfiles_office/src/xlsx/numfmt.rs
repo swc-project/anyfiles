@@ -551,55 +551,7 @@ fn format_temporal_section(
     // Detect 12-hour clock (`AM/PM` or `A/P`).
     let has_ampm = contains_ampm(section);
 
-    // Handle Excel's fictitious leap day 1900-02-29 (60 <= serial < 61) in 1900 mode.
-    let (year, month, day, weekday_num, hour, minute, second, subsec_nanos) =
-        if is_1900_leap_day(serial, date_system) {
-            let frac = serial - 60.0;
-            let ms = (frac * 86_400_000.0).round() as u64;
-            let total_secs = ms / 1000;
-            let rem_ms = (ms % 1000) as u32;
-            let h = ((total_secs / 3600) % 24) as u32;
-            let m = ((total_secs / 60) % 60) as u32;
-            let s = (total_secs % 60) as u32;
-            // 1900-02-29 is Wednesday in Excel's calendar (between Tue Feb 28 and Thu Mar 1).
-            (1900i32, 2u32, 29u32, 3u32, h, m, s, rem_ms * 1_000_000)
-        } else {
-            match serial_to_native_datetime(
-                serial,
-                date_system,
-                DateEpochMode::Excel,
-                PrecisionMode::Millisecond,
-                false,
-            ) {
-                Ok(NativeDateValue::NaiveDateTime(ndt)) => {
-                    let d = ndt.date();
-                    let t = ndt.time();
-                    (
-                        d.year(),
-                        d.month(),
-                        d.day(),
-                        d.weekday().num_days_from_sunday(),
-                        t.hour(),
-                        t.minute(),
-                        t.second(),
-                        t.nanosecond(),
-                    )
-                }
-                _ => {
-                    let _ = kind;
-                    return "###".to_owned();
-                }
-            }
-        };
-
-    // Total elapsed units for [h], [m], [s]
-    let total_seconds_f = serial * 86_400.0;
-    let total_seconds_rounded = total_seconds_f.round() as i64;
-    let elapsed_hours = total_seconds_rounded / 3600;
-    let elapsed_minutes = total_seconds_rounded / 60;
-    let elapsed_seconds = total_seconds_rounded;
-
-    // Tokenize section so we can disambiguate `m` as month vs minute.
+    // Tokenize section first so we can determine the displayed precision and disambiguate `m`.
     #[derive(Clone, Debug)]
     enum DTok {
         Lit(String),
@@ -734,6 +686,89 @@ fn format_temporal_section(
             }
         }
     }
+
+    // Round once at the format's displayed time precision so elapsed and clock fields agree.
+    let has_time_tok = toks.iter().any(|t| {
+        matches!(
+            t,
+            DTok::Hour(_)
+                | DTok::Sec(_)
+                | DTok::SubSec(_)
+                | DTok::ElapsedH(_)
+                | DTok::ElapsedM(_)
+                | DTok::ElapsedS(_)
+        )
+    });
+    let max_subsec_digits = toks
+        .iter()
+        .filter_map(|t| match t {
+            DTok::SubSec(n) => Some(*n),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+        .min(3);
+
+    let (
+        day_serial,
+        hour,
+        minute,
+        second,
+        subsec_nanos,
+        elapsed_hours,
+        elapsed_minutes,
+        elapsed_seconds,
+    ) = if has_time_tok {
+        let ticks_per_sec = 10u64.pow(max_subsec_digits as u32);
+        let total_ticks = (serial * 86_400.0 * ticks_per_sec as f64).round() as u64;
+        let total_secs = total_ticks / ticks_per_sec;
+        let rem_ticks = total_ticks % ticks_per_sec;
+        let rem_ms = (rem_ticks * (1000 / ticks_per_sec)) as u32;
+        let days = (total_secs / 86_400) as f64;
+        let h = ((total_secs / 3600) % 24) as u32;
+        let m = ((total_secs / 60) % 60) as u32;
+        let s = (total_secs % 60) as u32;
+        (
+            days,
+            h,
+            m,
+            s,
+            rem_ms * 1_000_000,
+            (total_secs / 3600) as i64,
+            (total_secs / 60) as i64,
+            total_secs as i64,
+        )
+    } else {
+        (serial.floor(), 0u32, 0u32, 0u32, 0u32, 0i64, 0i64, 0i64)
+    };
+
+    // Handle Excel's fictitious leap day 1900-02-29 (60 <= serial < 61) in 1900 mode.
+    let (year, month, day, weekday_num) = if is_1900_leap_day(day_serial, date_system) {
+        // 1900-02-29 is Wednesday in Excel's calendar (between Tue Feb 28 and Thu Mar 1).
+        (1900i32, 2u32, 29u32, 3u32)
+    } else {
+        match serial_to_native_datetime(
+            day_serial,
+            date_system,
+            DateEpochMode::Excel,
+            PrecisionMode::Millisecond,
+            false,
+        ) {
+            Ok(NativeDateValue::NaiveDateTime(ndt)) => {
+                let d = ndt.date();
+                (
+                    d.year(),
+                    d.month(),
+                    d.day(),
+                    d.weekday().num_days_from_sunday(),
+                )
+            }
+            _ => {
+                let _ = kind;
+                return "###".to_owned();
+            }
+        }
+    };
 
     const MONTHS_SHORT: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -1592,6 +1627,36 @@ mod tests {
         assert_eq!(
             format_excel_number(1234.5, "#,##0.00", DateSystem::Epoch1900, None),
             "1,234.50"
+        );
+    }
+
+    #[test]
+    fn elapsed_and_clock_fields_use_consistent_rounding() {
+        assert_eq!(
+            format_excel_number(3599.6 / 86_400.0, "[h]:mm:ss", DateSystem::Epoch1900, None),
+            "1:00:00"
+        );
+        assert_eq!(
+            format_excel_number(
+                3599.6 / 86_400.0,
+                "[h]:mm:ss.0",
+                DateSystem::Epoch1900,
+                None
+            ),
+            "0:59:59.6"
+        );
+        assert_eq!(
+            format_excel_number(
+                3599.96 / 86_400.0,
+                "[h]:mm:ss.0",
+                DateSystem::Epoch1900,
+                None
+            ),
+            "1:00:00.0"
+        );
+        assert_eq!(
+            format_excel_number(59.6 / 86_400.0, "[m]:ss", DateSystem::Epoch1900, None),
+            "1:00"
         );
     }
 }
