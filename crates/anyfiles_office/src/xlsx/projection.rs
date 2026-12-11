@@ -702,43 +702,45 @@ pub fn coerce_input_value(
         }
         XlsxValue::RichText(runs) => {
             let mut new_runs = Vec::with_capacity(runs.len());
-            let mut total_chars = 0usize;
+            let mut total_utf16 = 0usize;
             for r in runs {
                 let cleaned = filter_xml_chars(&r.text, coercion.xml_characters);
-                total_chars += cleaned.chars().count();
+                total_utf16 += cleaned.encode_utf16().count();
                 new_runs.push(XlsxRun {
                     text: cleaned,
                     font: r.font,
                 });
             }
-            if total_chars > crate::xlsx::address::MAX_CELL_TEXT {
-                // Apply policy to combined text if needed
+            if total_utf16 > crate::xlsx::address::MAX_CELL_TEXT {
+                // Apply policy to combined text if needed (handles both char and UTF-16 limits).
                 let combined: String = new_runs.iter().map(|r| r.text.as_str()).collect();
                 let trunc = apply_long_text_policy(&combined, coercion.long_text)
                     .map_err(|e| e.with_address(coord.to_a1()))?;
-                // Trim runs to match truncated length
-                let mut rem = trunc.len();
-                let mut trimmed_runs = Vec::new();
-                for r in new_runs {
-                    if rem == 0 {
-                        break;
-                    }
-                    if r.text.len() <= rem {
-                        rem -= r.text.len();
-                        trimmed_runs.push(r);
-                    } else {
-                        let mut cut = rem;
-                        while cut > 0 && !r.text.is_char_boundary(cut) {
-                            cut -= 1;
+                if trunc.len() < combined.len() {
+                    // Trim runs to match truncated length
+                    let mut rem = trunc.len();
+                    let mut trimmed_runs = Vec::new();
+                    for r in new_runs {
+                        if rem == 0 {
+                            break;
                         }
-                        trimmed_runs.push(XlsxRun {
-                            text: r.text[..cut].to_owned(),
-                            font: r.font,
-                        });
-                        rem = 0;
+                        if r.text.len() <= rem {
+                            rem -= r.text.len();
+                            trimmed_runs.push(r);
+                        } else {
+                            let mut cut = rem;
+                            while cut > 0 && !r.text.is_char_boundary(cut) {
+                                cut -= 1;
+                            }
+                            trimmed_runs.push(XlsxRun {
+                                text: r.text[..cut].to_owned(),
+                                font: r.font,
+                            });
+                            rem = 0;
+                        }
                     }
+                    new_runs = trimmed_runs;
                 }
-                new_runs = trimmed_runs;
             }
             Ok(CoercedCell {
                 value: Some(XlsxValue::RichText(new_runs)),
@@ -1006,5 +1008,37 @@ fn value_to_header_string(v: &XlsxValue) -> Option<String> {
             .and_then(|c| value_to_header_string(&XlsxValue::Scalar(c.clone())))
             .or_else(|| Some(format!("={}", f.formula))),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xlsx::address::LongTextPolicy;
+
+    #[test]
+    fn rich_text_applies_utf16_truncation_policy() {
+        // 20,000 emoji = 20,000 scalar values (< 32,767), 40,000 UTF-16 code units (> 32,767).
+        let emoji_run = "😀".repeat(20_000);
+        let coercion = XlsxCoercion {
+            long_text: LongTextPolicy::TruncateUtf16,
+            ..XlsxCoercion::default()
+        };
+        let coerced = coerce_input_value(
+            XlsxValue::RichText(vec![XlsxRun {
+                text: emoji_run,
+                font: None,
+            }]),
+            CellCoord { row: 1, col: 1 },
+            &coercion,
+            None,
+        )
+        .unwrap();
+        let Some(XlsxValue::RichText(runs)) = coerced.value else {
+            panic!("expected rich text");
+        };
+        let combined: String = runs.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(combined.encode_utf16().count(), 32_766);
+        assert_eq!(combined.chars().count(), 16_383);
     }
 }
