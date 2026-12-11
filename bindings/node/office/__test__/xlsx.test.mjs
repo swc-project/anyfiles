@@ -363,3 +363,37 @@ test('structured errors (emptyInput, unsupportedFormat, lookup, ENOENT, invalid 
     (e) => e.code === 'ERR_INVALID_ARG_TYPE',
   )
 })
+
+test('readXlsx copies streamed chunks when producer reuses a mutable buffer', async () => {
+  const wb = new XlsxWorkbook()
+  wb.addSheet('S').set('A1', 'reused-chunk-ok')
+  const bytes = await writeXlsx(wb)
+
+  async function* reusedAsyncIter() {
+    const scratch = new Uint8Array(64)
+    for (let off = 0; off < bytes.byteLength; off += scratch.byteLength) {
+      const len = Math.min(scratch.byteLength, bytes.byteLength - off)
+      scratch.set(bytes.subarray(off, off + len), 0)
+      yield scratch.subarray(0, len)
+    }
+  }
+  const fromIter = await readXlsx(reusedAsyncIter())
+  assert.equal(fromIter.sheet('S').get('A1'), 'reused-chunk-ok')
+
+  const scratch2 = new Uint8Array(64)
+  let off2 = 0
+  const reusedStream = new ReadableStream({
+    pull(controller) {
+      if (off2 >= bytes.byteLength) {
+        controller.close()
+        return
+      }
+      const len = Math.min(scratch2.byteLength, bytes.byteLength - off2)
+      scratch2.set(bytes.subarray(off2, off2 + len), 0)
+      off2 += len
+      controller.enqueue(scratch2.subarray(0, len))
+    },
+  })
+  const fromStream = await readXlsx(reusedStream)
+  assert.equal(fromStream.sheet('S').get('A1'), 'reused-chunk-ok')
+})

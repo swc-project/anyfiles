@@ -104,12 +104,11 @@ async function resolveAsyncSource(source, maxInputBytes, argName) {
         if (!ArrayBuffer.isView(value)) {
           throw typeError(argName, 'a stream of Uint8Array chunks')
         }
-        const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-        total += chunk.byteLength
+        total += value.byteLength
         if (maxInputBytes != null && total > maxInputBytes) {
           throw limitExceededError(maxInputBytes)
         }
-        chunks.push(chunk)
+        chunks.push(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice())
       }
     } finally {
       try {
@@ -125,12 +124,11 @@ async function resolveAsyncSource(source, maxInputBytes, argName) {
       if (!ArrayBuffer.isView(value)) {
         throw typeError(argName, 'an async iterable of Uint8Array chunks')
       }
-      const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-      total += chunk.byteLength
+      total += value.byteLength
       if (maxInputBytes != null && total > maxInputBytes) {
         throw limitExceededError(maxInputBytes)
       }
-      chunks.push(chunk)
+      chunks.push(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice())
     }
     return { kind: 'bytes', bytes: Buffer.concat(chunks, total) }
   }
