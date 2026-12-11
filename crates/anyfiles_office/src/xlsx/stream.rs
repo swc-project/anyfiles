@@ -2132,6 +2132,33 @@ fn build_stream_sheet_trailer(
         ps.finish_empty()?;
     }
 
+    if let Some(hf) = &ws.layout.headers {
+        let mut hf_el = w.start_element("headerFooter")?;
+        if hf.different_odd_even == Some(true) {
+            hf_el.attr("differentOddEven", "1")?;
+        }
+        if hf.different_first == Some(true) {
+            hf_el.attr("differentFirst", "1")?;
+        }
+        hf_el.finish()?;
+        for (tag, val) in [
+            ("oddHeader", &hf.odd_header),
+            ("oddFooter", &hf.odd_footer),
+            ("evenHeader", &hf.even_header),
+            ("evenFooter", &hf.even_footer),
+            ("firstHeader", &hf.first_header),
+            ("firstFooter", &hf.first_footer),
+        ] {
+            if let Some(text) = val {
+                let ch = w.start_element(tag)?;
+                ch.finish()?;
+                w.write_text(text)?;
+                w.end_element(tag)?;
+            }
+        }
+        w.end_element("headerFooter")?;
+    }
+
     if let Some(spans) = &ws.layout.row_break_spans
         && !spans.is_empty()
     {

@@ -3070,3 +3070,55 @@ fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
         num(30.0)
     );
 }
+
+#[test]
+fn stream_writer_serializes_headers_and_footers() {
+    let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    writer
+        .declare_sheet(XlsxStreamSheet {
+            name: "Print".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    writer
+        .push_row("Print", row_cells(vec![XlsxInputCell::Value(num(1.0))]))
+        .unwrap();
+    writer
+        .finish_sheet(
+            "Print",
+            XlsxSheetEnd {
+                layout: Some(XlsxLayout {
+                    headers: Some(anyfiles_office::xlsx::XlsxHeaders {
+                        odd_header: Some("&CQuarterly Report".to_owned()),
+                        odd_footer: Some("&RPage &P of &N".to_owned()),
+                        first_header: Some("&CCover".to_owned()),
+                        different_first: Some(true),
+                        different_odd_even: Some(true),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let bytes = writer.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Print".to_owned()), false)
+        .unwrap();
+    let hf = wb
+        .worksheet_at(idx)
+        .unwrap()
+        .layout
+        .headers
+        .as_ref()
+        .expect("headerFooter must survive streaming write");
+    assert_eq!(hf.odd_header.as_deref(), Some("&CQuarterly Report"));
+    assert_eq!(hf.odd_footer.as_deref(), Some("&RPage &P of &N"));
+    assert_eq!(hf.first_header.as_deref(), Some("&CCover"));
+    assert_eq!(hf.different_first, Some(true));
+    assert_eq!(hf.different_odd_even, Some(true));
+}
