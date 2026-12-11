@@ -843,6 +843,14 @@ def _encode_object(
             out["placement"] = obj.placement
         if obj.decorative is not None:
             out["decorative"] = obj.decorative
+        if obj.fallback_png is not None:
+            fb_kind, fb_payload = _resolve_source(obj.fallback_png)
+            if fb_kind == "path":
+                with open(fb_payload, "rb") as fh:
+                    fb_raw = fh.read()
+            else:
+                fb_raw = fb_payload
+            out["fallbackPngBase64"] = base64.b64encode(fb_raw).decode("ascii")
         if inline_binary:
             out["dataBase64"] = base64.b64encode(raw).decode("ascii")
             return (out, None)
@@ -893,6 +901,11 @@ def _decode_object(d: Mapping[str, Any]) -> XlsxObject:
         return _decode_chart(d)
     if kind == "image":
         raw = base64.b64decode(d["dataBase64"]) if "dataBase64" in d else b""
+        fallback_png = (
+            base64.b64decode(d["fallbackPngBase64"])
+            if d.get("fallbackPngBase64") is not None
+            else None
+        )
         anc = d.get("anchor", "A1")
         anchor = anc if isinstance(anc, str) else _dict_to_snake(anc)
         return XlsxImage(
@@ -905,6 +918,7 @@ def _decode_object(d: Mapping[str, Any]) -> XlsxObject:
             link=_decode_link(d["link"]) if "link" in d else None,
             placement=d.get("placement"),
             decorative=d.get("decorative"),
+            fallback_png=fallback_png,
         )
     if kind in ("validation", "conditionalFormat"):
         return _decode_rule(d)

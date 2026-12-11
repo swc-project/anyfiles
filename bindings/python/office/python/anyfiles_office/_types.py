@@ -434,6 +434,7 @@ class XlsxImage:
     link: XlsxLink | None = None
     placement: str | None = None
     decorative: bool | None = None
+    fallback_png: XlsxSource | None = None
 
 
 class _XlsxThresholdRequired(TypedDict):

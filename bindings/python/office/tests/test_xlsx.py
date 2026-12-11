@@ -352,3 +352,32 @@ def test_rows_and_scan_rows_preserve_projection_when_overrides_omitted() -> None
     assert scanned[0].values == [2.0]
     assert scanned[1].values == []
     assert scanned[2].values == ["after-blank"]
+
+
+def test_svg_image_preserves_fallback_png_across_roundtrip() -> None:
+    custom_png = b"\x89PNG\r\n\x1a\nCUSTOM_FALLBACK_PNG_BYTES"
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Img")
+    sh.put_object(
+        XlsxImage(
+            name="VectorLogo",
+            anchor={"from_": {"cell": "B2"}, "width": 64, "height": 32},
+            data=b"<svg xmlns='http://www.w3.org/2000/svg' width='64' height='32'/>",
+            media_type="image/svg+xml",
+            fallback_png=custom_png,
+        )
+    )
+    raw = write_xlsx(wb)
+    wb2 = read_xlsx(raw)
+    imgs = [o for o in wb2.sheet("Img").objects if isinstance(o, XlsxImage)]
+    assert len(imgs) == 1
+    assert imgs[0].fallback_png == custom_png
+
+    # Re-putting the decoded image on another sheet must preserve its fallback PNG.
+    sh2 = wb2.add_sheet("ImgCopy")
+    sh2.put_object(imgs[0])
+    raw2 = write_xlsx(wb2)
+    wb3 = read_xlsx(raw2)
+    copied = [o for o in wb3.sheet("ImgCopy").objects if isinstance(o, XlsxImage)]
+    assert len(copied) == 1
+    assert copied[0].fallback_png == custom_png
