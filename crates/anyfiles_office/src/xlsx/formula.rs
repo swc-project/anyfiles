@@ -688,6 +688,14 @@ pub fn rewrite_formula_on_splice(
                         i += 1;
                         continue;
                     }
+                } else if let Some(rhs_i) = unqualified_range_rhs_end(&tokens, i) {
+                    // Preserve the entire qualified range verbatim so the unqualified right
+                    // endpoint is not reinterpreted as a reference on `current_sheet`.
+                    for tok in &tokens[i..=rhs_i] {
+                        emit_token(&mut out, tok);
+                    }
+                    i = rhs_i + 1;
+                    continue;
                 }
             }
         }
@@ -747,6 +755,14 @@ pub fn rewrite_formula_on_row_splice_cells(
                         None => out.push_str("#REF!"),
                     }
                     i += 1;
+                    continue;
+                } else if !applies
+                    && let Some(rhs_i) = unqualified_range_rhs_end(&tokens, i)
+                {
+                    for tok in &tokens[i..=rhs_i] {
+                        emit_token(&mut out, tok);
+                    }
+                    i = rhs_i + 1;
                     continue;
                 }
             }
@@ -818,9 +834,13 @@ pub fn rewrite_formula_on_move_range(
                             out.push_str(&format_a1_with_abs(nc1.row, nc1.col, ca1, ra1));
                             out.push(':');
                             out.push_str(&format_a1_with_abs(nc2.row, nc2.col, ca2, ra2));
-                            i = rhs_i + 1;
-                            continue;
+                        } else {
+                            for tok in &tokens[i..=rhs_i] {
+                                emit_token(&mut out, tok);
+                            }
                         }
+                        i = rhs_i + 1;
+                        continue;
                     }
 
                     // Single cell inside source_range
@@ -838,6 +858,12 @@ pub fn rewrite_formula_on_move_range(
                         i += 1;
                         continue;
                     }
+                } else if let Some(rhs_i) = unqualified_range_rhs_end(&tokens, i) {
+                    for tok in &tokens[i..=rhs_i] {
+                        emit_token(&mut out, tok);
+                    }
+                    i = rhs_i + 1;
+                    continue;
                 }
             }
         }
@@ -845,6 +871,19 @@ pub fn rewrite_formula_on_move_range(
         i += 1;
     }
     out
+}
+
+fn unqualified_range_rhs_end(tokens: &[FormulaToken<'_>], lhs_idx: usize) -> Option<usize> {
+    let (colon_i, FormulaToken::Colon) = next_non_ws(tokens, lhs_idx + 1)? else {
+        return None;
+    };
+    let (rhs_i, rhs_tok) = next_non_ws(tokens, colon_i + 1)?;
+    let is_unqualified_endpoint = match rhs_tok {
+        FormulaToken::Ident(rhs) => split_sheet_and_local(rhs).is_none(),
+        FormulaToken::Number(_) => true,
+        _ => false,
+    };
+    is_unqualified_endpoint.then_some(rhs_i)
 }
 
 fn splice_single_coord(
@@ -1273,4 +1312,47 @@ pub fn parse_repeat_rows(s: &str) -> XlsxResult<(u32, u32)> {
         )));
     }
     Ok((r1.min(r2), r1.max(r2)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splice_preserves_other_sheet_qualified_range() {
+        assert_eq!(
+            rewrite_formula_on_splice(
+                "SUM(Other!A1:B2)+SUM(A1:B2)",
+                Some("Current"),
+                "Current",
+                true,
+                1,
+                0,
+                1,
+            ),
+            "SUM(Other!A1:B2)+SUM(A2:B3)"
+        );
+        assert_eq!(
+            rewrite_formula_on_row_splice_cells(
+                "SUM(Other!A1:B1)+A1",
+                Some("Current"),
+                "Current",
+                1,
+                1,
+                0,
+                1,
+            ),
+            "SUM(Other!A1:B1)+B1"
+        );
+        assert_eq!(
+            rewrite_formula_on_move_range(
+                "SUM(Other!A1:B2)+SUM(A1:B2)",
+                Some("Current"),
+                "Current",
+                CellRange::from_corners(CellCoord { row: 1, col: 1 }, CellCoord { row: 2, col: 2 }),
+                CellCoord { row: 5, col: 3 },
+            ),
+            "SUM(Other!A1:B2)+SUM(C5:D6)"
+        );
+    }
 }
