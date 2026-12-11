@@ -1743,6 +1743,41 @@ fn build_dxf_element(style: &XlsxStyle, s_ns: &str) -> XmlElement {
         el.children
             .push(XmlNode::Element(build_fill_element(&fill, s_ns)));
     }
+    if style.horizontal.is_some()
+        || style.vertical.is_some()
+        || style.wrap.is_some()
+        || style.shrink_to_fit.is_some()
+        || style.rotation.is_some()
+        || style.indent.is_some()
+        || style.reading_order.is_some()
+    {
+        let mut al = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "alignment"));
+        if let Some(h) = &style.horizontal {
+            al.set_attr(QName::local("horizontal"), h);
+        }
+        if let Some(v) = &style.vertical {
+            al.set_attr(QName::local("vertical"), v);
+        }
+        if let Some(rot) = style.rotation {
+            al.set_attr(
+                QName::local("textRotation"),
+                signed_to_ooxml_rotation(rot).to_string(),
+            );
+        }
+        if let Some(w) = style.wrap {
+            al.set_attr(QName::local("wrapText"), if w { "1" } else { "0" });
+        }
+        if let Some(ind) = style.indent {
+            al.set_attr(QName::local("indent"), ind.to_string());
+        }
+        if let Some(stf) = style.shrink_to_fit {
+            al.set_attr(QName::local("shrinkToFit"), if stf { "1" } else { "0" });
+        }
+        if let Some(ro) = style.reading_order {
+            al.set_attr(QName::local("readingOrder"), ro.to_string());
+        }
+        el.children.push(XmlNode::Element(al));
+    }
     if let Some(borders) = &style.borders {
         let rec = BorderRecord {
             borders: borders.clone(),
@@ -1751,6 +1786,16 @@ fn build_dxf_element(style: &XlsxStyle, s_ns: &str) -> XmlElement {
         };
         el.children
             .push(XmlNode::Element(build_border_element(&rec, s_ns)));
+    }
+    if style.locked.is_some() || style.hidden.is_some() {
+        let mut pr = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "protection"));
+        if let Some(l) = style.locked {
+            pr.set_attr(QName::local("locked"), if l { "1" } else { "0" });
+        }
+        if let Some(h) = style.hidden {
+            pr.set_attr(QName::local("hidden"), if h { "1" } else { "0" });
+        }
+        el.children.push(XmlNode::Element(pr));
     }
     el
 }
@@ -1789,5 +1834,37 @@ fn parse_opt_bool(s: Option<&str>) -> Option<bool> {
         "1" | "true" | "TRUE" => Some(true),
         "0" | "false" | "FALSE" => Some(false),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dxf_roundtrips_alignment_and_protection() {
+        let style = XlsxStyle {
+            horizontal: Some("center".to_owned()),
+            vertical: Some("top".to_owned()),
+            wrap: Some(true),
+            shrink_to_fit: Some(false),
+            rotation: Some(-45),
+            indent: Some(2),
+            reading_order: Some(1),
+            locked: Some(false),
+            hidden: Some(true),
+            ..XlsxStyle::default()
+        };
+        let dxf = build_dxf_element(&style, SPREADSHEETML);
+        let parsed = parse_dxf_element(&dxf);
+        assert_eq!(parsed.horizontal.as_deref(), Some("center"));
+        assert_eq!(parsed.vertical.as_deref(), Some("top"));
+        assert_eq!(parsed.wrap, Some(true));
+        assert_eq!(parsed.shrink_to_fit, Some(false));
+        assert_eq!(parsed.rotation, Some(-45));
+        assert_eq!(parsed.indent, Some(2));
+        assert_eq!(parsed.reading_order, Some(1));
+        assert_eq!(parsed.locked, Some(false));
+        assert_eq!(parsed.hidden, Some(true));
     }
 }
