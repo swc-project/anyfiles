@@ -1280,7 +1280,7 @@ fn parse_axis_flag(axis: &str) -> XlsxResult<bool> {
 
 /// Streaming shared-string table scanner bridge.
 pub struct BridgeSharedStringScanner {
-    inner: PackageSharedStringScanner,
+    inner: Option<PackageSharedStringScanner>,
 }
 
 impl BridgeSharedStringScanner {
@@ -1288,22 +1288,25 @@ impl BridgeSharedStringScanner {
     pub fn open_bytes(bytes: Vec<u8>, options_json: Option<&str>) -> XlsxResult<Self> {
         let opts = decode_read_options(options_json)?;
         let inner = PackageSharedStringScanner::open(ZipSource::from_bytes(bytes), opts.limits)?;
-        Ok(Self { inner })
+        Ok(Self { inner: Some(inner) })
     }
 
     /// Opens from file path.
     pub fn open_file(path: impl AsRef<Path>, options_json: Option<&str>) -> XlsxResult<Self> {
         let opts = decode_read_options(options_json)?;
         let inner = PackageSharedStringScanner::open(ZipSource::from_path(path)?, opts.limits)?;
-        Ok(Self { inner })
+        Ok(Self { inner: Some(inner) })
     }
 
     /// Pulls up to `max_items` shared string entries as a JSON array.
     pub fn next_batch(&mut self, max_items: usize) -> XlsxResult<String> {
+        let Some(inner) = self.inner.as_mut() else {
+            return Ok("[]".to_owned());
+        };
         let cap = max_items.max(1);
         let mut batch = Vec::with_capacity(cap.min(256));
         for _ in 0..cap {
-            match self.inner.next_entry()? {
+            match inner.next_entry()? {
                 Some(entry) => batch.push(encode_shared_string_entry(&entry)),
                 None => break,
             }
@@ -1311,8 +1314,10 @@ impl BridgeSharedStringScanner {
         Ok(json!(batch).to_string())
     }
 
-    /// Closes the scanner.
-    pub fn close(&mut self) {}
+    /// Closes the scanner and releases its underlying archive handle/buffer.
+    pub fn close(&mut self) {
+        self.inner = None;
+    }
 }
 
 /// Streaming single-worksheet row scanner bridge.

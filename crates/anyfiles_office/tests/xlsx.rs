@@ -3386,3 +3386,41 @@ fn bridge_sheet_scanner_collect_records_applies_range_and_projection() {
     assert!(!recs_json.contains("IgnoreC"));
     assert!(!recs_json.contains("A2*10"));
 }
+
+#[test]
+fn bridge_shared_string_scanner_close_releases_and_stops_iteration() {
+    use anyfiles_office::xlsx::StringStorage;
+    use anyfiles_office::xlsx::bridge::BridgeSharedStringScanner;
+
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Sst", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![XlsxInputCell::Value(str_val("alpha"))]),
+                row_cells(vec![XlsxInputCell::Value(str_val("beta"))]),
+                row_cells(vec![XlsxInputCell::Value(str_val("gamma"))]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb
+        .save_to_bytes(&XlsxWriteOptions {
+            strings: Some(StringStorage::Shared),
+            ..Default::default()
+        })
+        .unwrap();
+
+    let mut scanner = BridgeSharedStringScanner::open_bytes(bytes, None).unwrap();
+    let first = scanner.next_batch(1).unwrap();
+    assert!(first.contains("alpha"));
+    scanner.close();
+    assert_eq!(scanner.next_batch(10).unwrap(), "[]");
+}
