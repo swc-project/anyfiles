@@ -18,6 +18,8 @@
 //! inputs by `255 / 2040 = 1 / 8` or do not use the white point, and a
 //! scale by a power of two is exact.
 
+use std::borrow::Cow;
+
 use super::BuildInput;
 use super::imageq_sort::{finish, to_int32};
 use crate::error::ImageError;
@@ -54,24 +56,35 @@ pub(crate) fn build(input: &BuildInput<'_>, float: bool) -> Result<Vec<PaletteCo
     if total == 0 {
         return Ok(Vec::new());
     }
-    let mut points = Vec::with_capacity(total);
-    for image in input.images {
-        points.extend(image.pixels.iter().map(|&c| {
-            let shift = |v: u8| f64::from(i32::from(v) << NETWORK_BIAS_SHIFT);
-            [shift(c.r), shift(c.g), shift(c.b), shift(c.a)]
-        }));
-    }
+    // Keep packed pixels and expand only the point used by the current step.
+    let points = match input.images {
+        [image] => Cow::Borrowed(image.pixels.as_slice()),
+        images => {
+            let mut pixels = reserve(total)?;
+            for image in images {
+                pixels.extend_from_slice(&image.pixels);
+            }
+            Cow::Owned(pixels)
+        }
+    };
     let size = input.colors as usize;
-    let neurons = learn(&points, size, input.distance, float);
-    let palette = neurons
-        .iter()
-        .map(|n| {
-            // `toPoint`: `value >> 3`. The values stay from 0 to 2047.
-            let channel = |v: f64| (to_int32(v) >> NETWORK_BIAS_SHIFT).clamp(0, 255) as u8;
-            Color::new(channel(n[0]), channel(n[1]), channel(n[2]), channel(n[3]))
-        })
-        .collect();
-    Ok(finish(palette, input))
+    let palette = learn(&points, size, input.distance, float)?;
+    drop(points);
+    finish(palette, input)
+}
+
+fn reserve<T>(size: usize) -> Result<Vec<T>, ImageError> {
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(size)
+        .map_err(|_| ImageError::invalid_image("cannot allocate NeuQuant working memory"))?;
+    Ok(values)
+}
+
+fn filled<T: Clone>(size: usize, value: T) -> Result<Vec<T>, ImageError> {
+    let mut values = reserve(size)?;
+    values.resize(size, value);
+    Ok(values)
 }
 
 /// The network: the neurons (one array for each channel), `freq`, `bias`,
@@ -96,9 +109,9 @@ struct Network {
 
 impl Network {
     /// `_init`.
-    fn new(size: usize, distance: ColorDistance, float: bool) -> Self {
+    fn new(size: usize, distance: ColorDistance, float: bool) -> Result<Self, ImageError> {
         let n = size as f64;
-        let mut start = Vec::with_capacity(size);
+        let mut start = reserve(size)?;
         for i in 0..size {
             // `i << 11` is less than 2^27 for 65536 colors.
             let value = f64::from((i as i32) << (NETWORK_BIAS_SHIFT + 8)) / n;
@@ -109,22 +122,31 @@ impl Network {
             });
         }
         let freq = INITIAL_BIAS / n;
-        Self {
+        let copy_start = || {
+            let mut channel = reserve(size)?;
+            channel.extend_from_slice(&start);
+            Ok::<_, ImageError>(channel)
+        };
+        Ok(Self {
             float,
-            channels: [start.clone(), start.clone(), start.clone(), start],
-            freq_float: if float { vec![freq; size] } else { Vec::new() },
+            channels: [copy_start()?, copy_start()?, copy_start()?, start],
+            freq_float: if float {
+                filled(size, freq)?
+            } else {
+                Vec::new()
+            },
             freq_int: if float {
                 Vec::new()
             } else {
-                vec![to_int32(freq); size]
+                filled(size, to_int32(freq))?
             },
-            bias: vec![0; size],
-            rad_power: Vec::new(),
+            bias: filled(size, 0)?,
+            rad_power: reserve(size >> 3)?,
             distance,
             max_distance: distance.max(),
-            dist: vec![0.0; size],
-            bias_dist: vec![0.0; size],
-        }
+            dist: filled(size, 0.0)?,
+            bias_dist: filled(size, 0.0)?,
+        })
     }
 
     /// `subtract` of neuron `i`. `NeuQuant` truncates the changes.
@@ -368,9 +390,14 @@ fn to_uint32(value: f64) -> f64 {
     f64::from(to_int32(value) as u32)
 }
 
-/// `_learn`. Returns the neurons.
-fn learn(points: &[[f64; 4]], size: usize, distance: ColorDistance, float: bool) -> Vec<[f64; 4]> {
-    let mut net = Network::new(size, distance, float);
+/// `_learn`. Returns the final colors of the neurons.
+fn learn(
+    points: &[Color],
+    size: usize,
+    distance: ColorDistance,
+    float: bool,
+) -> Result<Vec<Color>, ImageError> {
+    let mut net = Network::new(size, distance, float)?;
     let points_number = points.len();
     // The sample factor is 1.
     let alpha_dec = 30.0;
@@ -400,7 +427,9 @@ fn learn(points: &[[f64; 4]], size: usize, distance: ColorDistance, float: bool)
     let mut point_index = 0usize;
     let mut i = 0usize;
     while i < points_to_sample {
-        let point = &points[point_index];
+        let point = &points[point_index]
+            .to_rgba()
+            .map(|channel| f64::from(i32::from(channel) << NETWORK_BIAS_SHIFT));
         if let Some(neuron) = net.contest(point) {
             // `_alterSingle`.
             net.subtract(neuron, alpha / INIT_ALPHA, point);
@@ -432,7 +461,13 @@ fn learn(points: &[[f64; 4]], size: usize, distance: ColorDistance, float: bool)
         }
     }
     let [r, g, b, a] = &net.channels;
-    (0..size).map(|i| [r[i], g[i], b[i], a[i]]).collect()
+    // `toPoint`: `value >> 3`. The values stay from 0 to 2047.
+    let channel = |v: f64| (to_int32(v) >> NETWORK_BIAS_SHIFT).clamp(0, 255) as u8;
+    let mut palette = reserve(size)?;
+    palette.extend(
+        (0..size).map(|i| Color::new(channel(r[i]), channel(g[i]), channel(b[i]), channel(a[i]))),
+    );
+    Ok(palette)
 }
 
 #[cfg(test)]
@@ -477,6 +512,31 @@ mod tests {
         };
         assert!(build(&input, false).unwrap().is_empty());
         assert!(build(&input, true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn keeps_sample_order_across_images() {
+        let pixels: Vec<_> = (0..600)
+            .map(|i| Color::new(i as u8, (i * 31) as u8, (i * 47) as u8, (i * 7) as u8))
+            .collect();
+        let split = [
+            Sample::row(pixels[..137].to_vec()),
+            Sample::row(pixels[137..].to_vec()),
+        ];
+        let single = [Sample::row(pixels)];
+        let input = |images| BuildInput {
+            images,
+            colors: 16,
+            alpha: true,
+            distance: ColorDistance::Euclidean,
+        };
+        for float in [false, true] {
+            assert_eq!(
+                build(&input(&split), float).unwrap(),
+                build(&input(&single), float).unwrap()
+            );
+        }
+        assert!(reserve::<Color>(usize::MAX).is_err());
     }
 
     #[test]

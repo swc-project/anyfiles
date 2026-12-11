@@ -352,7 +352,7 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
             message: format!("the significant bits of 'wu' must be from 1 to 8, not {bits}"),
         });
     }
-    let distinct = distinct_colors(input);
+    let distinct = distinct_colors(input)?;
     if distinct.is_empty() {
         return Ok(Vec::new());
     }
@@ -472,7 +472,7 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
 
     // Each sample goes to the nearest lookup color,
     // `calculateRaw(lookup, sample)`.
-    let nearest = Nearest::new(lookups, input.distance);
+    let nearest = Nearest::new(lookups, input.distance)?;
     let mut sums = vec![[0.0f64; 5]; colors];
     for &(color, count) in &distinct {
         let color = if input.alpha { color } else { color.opaque() };
@@ -495,7 +495,7 @@ pub(crate) fn build(input: &BuildInput<'_>, bits: u8) -> Result<Vec<PaletteColor
             Color::new(channel(s[0]), channel(s[1]), channel(s[2]), channel(s[3]))
         })
         .collect();
-    Ok(finish(palette, input))
+    finish(palette, input)
 }
 
 /// image-q `_calculateMoments`: turns the histogram into cumulative moments.
