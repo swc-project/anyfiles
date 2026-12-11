@@ -1265,11 +1265,13 @@ pub fn parse_chart_xml(
         .map(parse_title_element)
         .unwrap_or((None, None));
 
-    let legend = chart_el
-        .child(Some(CHART), "legend")
-        .and_then(|l| l.child(Some(CHART), "legendPos"))
-        .and_then(|p| p.attr("val"))
-        .map(str::to_owned);
+    let legend = match chart_el.child(Some(CHART), "legend") {
+        None => Some("none".to_owned()),
+        Some(l) => l
+            .child(Some(CHART), "legendPos")
+            .and_then(|p| p.attr("val"))
+            .map(str::to_owned),
+    };
 
     let show_hidden_data = chart_el
         .child(Some(CHART), "plotVisOnly")
@@ -2106,5 +2108,19 @@ mod tests {
                 .and_then(|m| m.fill.as_deref()),
             Some("FF0000")
         );
+    }
+
+    #[test]
+    fn chart_preserves_disabled_legend_across_roundtrip() {
+        let mut chart = base_chart("NoLegend", "column", vec![base_series("Sheet1!$B$2:$B$4")]);
+        chart.legend = Some("none".to_owned());
+        let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+        assert!(!doc.to_xml_string().unwrap().contains("<c:legend"));
+
+        let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+        assert_eq!(parsed.legend.as_deref(), Some("none"));
+
+        let doc2 = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
+        assert!(!doc2.to_xml_string().unwrap().contains("<c:legend"));
     }
 }
