@@ -281,6 +281,7 @@ dependencies = [
  "flate2",
  "memchr",
  "rawzip",
+ "serde_json",
  "sha2",
  "tempfile",
 ]

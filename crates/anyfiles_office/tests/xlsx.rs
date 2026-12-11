@@ -10,15 +10,18 @@ use anyfiles_office::xlsx::dates::{
 };
 use anyfiles_office::xlsx::error::{XlsxErrorCode, XlsxErrorReason, XlsxLimits};
 use anyfiles_office::xlsx::formula::formula_references;
+use anyfiles_office::xlsx::scan::{PackageSharedStringScanner, XlsxRowScanner, XlsxSheetScanner};
+use anyfiles_office::xlsx::stream::StreamWorkbookBuilder;
 use anyfiles_office::xlsx::types::{
     DisplayFormatMode, ExternalLinksMode, HeaderMode, NonFinitePolicy, SheetSelector,
-    WriteFormulasMode, XlsxAnchor, XlsxAnchorSpec, XlsxCellWrite, XlsxChart, XlsxChartAxis,
-    XlsxChartDataTable, XlsxCoercion, XlsxCondition, XlsxCustomPropValue, XlsxDefinedName,
-    XlsxErrorValue, XlsxFont, XlsxFormula, XlsxFormulaKind, XlsxImage, XlsxInputCell, XlsxLink,
-    XlsxMarker, XlsxNote, XlsxNoteEntry, XlsxObject, XlsxProjection, XlsxReadOptions,
-    XlsxRecordOptions, XlsxRowWrite, XlsxRule, XlsxRun, XlsxScalar, XlsxSeries, XlsxSparkline,
-    XlsxStyle, XlsxTable, XlsxTableColumn, XlsxTextBox, XlsxThreshold, XlsxValue, XlsxWriteOptions,
-    XmlCharactersPolicy,
+    SheetVisibility, WriteFormulasMode, XlsxAnchor, XlsxAnchorSpec, XlsxAxisLayout, XlsxBorder,
+    XlsxBorders, XlsxCellWrite, XlsxChart, XlsxChartAxis, XlsxChartDataTable, XlsxCoercion,
+    XlsxCondition, XlsxCustomPropValue, XlsxDefinedName, XlsxErrorValue, XlsxFont, XlsxFormula,
+    XlsxFormulaKind, XlsxImage, XlsxInputCell, XlsxLayout, XlsxLink, XlsxMarker, XlsxNote,
+    XlsxNoteEntry, XlsxObject, XlsxProjection, XlsxReadOptions, XlsxRecordOptions, XlsxRowWrite,
+    XlsxRule, XlsxRun, XlsxScalar, XlsxScanOptions, XlsxSeries, XlsxSheetEnd, XlsxSparkline,
+    XlsxStreamChartSheet, XlsxStreamSheet, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxTextBox,
+    XlsxThreshold, XlsxValue, XlsxWriteOptions, XmlCharactersPolicy,
 };
 use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
 use chrono::DateTime;
@@ -822,6 +825,160 @@ fn structural_edits_splice_and_cached_values_save() {
             .unwrap(),
         num(40.0)
     );
+}
+
+#[test]
+fn streaming_writer_and_streaming_scanners_roundtrip() {
+    let mut builder = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        date_system: Some(DateSystem::Epoch1900),
+        ..Default::default()
+    })
+    .unwrap();
+
+    builder
+        .declare_sheet(XlsxStreamSheet {
+            name: "Streamed".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+
+    let thin = Some(XlsxBorder {
+        style: "thin".to_owned(),
+        color: Some("#000000".to_owned()),
+    });
+    let border_style = XlsxStyle {
+        borders: Some(XlsxBorders {
+            top: thin.clone(),
+            bottom: thin.clone(),
+            left: thin.clone(),
+            right: thin,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    builder
+        .push_row(
+            "Streamed",
+            XlsxRowWrite {
+                index: None,
+                layout: Some(XlsxAxisLayout {
+                    size: Some(24.0),
+                    hidden: Some(false),
+                    ..Default::default()
+                }),
+                values: vec![XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                    value: Some(str_val("Header")),
+                    style: Some(border_style),
+                    column_span: Some(2),
+                    span_borders: Some("copy".to_owned()),
+                    ..Default::default()
+                }))],
+            },
+        )
+        .unwrap();
+
+    builder
+        .push_row(
+            "Streamed",
+            row_cells(vec![
+                XlsxInputCell::Value(str_val("Alpha")),
+                XlsxInputCell::Value(num(100.0)),
+            ]),
+        )
+        .unwrap();
+
+    builder
+        .finish_sheet(
+            "Streamed",
+            XlsxSheetEnd {
+                auto_filter: Some("A1:B2".to_owned()),
+                layout: Some(XlsxLayout {
+                    freeze_rows: Some(1),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    // Also add a chart sheet
+    builder
+        .declare_chart_sheet(XlsxStreamChartSheet {
+            name: "ChartTab".to_owned(),
+            chart: make_chart(
+                "Overview",
+                "column",
+                XlsxAnchorSpec::Range("A1:H15".to_owned()),
+                vec![make_series(
+                    "Val",
+                    "Streamed!$B$2:$B$2",
+                    Some("Streamed!$A$2:$A$2"),
+                )],
+            ),
+            visibility: SheetVisibility::Visible,
+        })
+        .unwrap();
+
+    let bytes = builder.finish_into_writer(Vec::new()).unwrap();
+
+    // 1. Scan shared strings
+    let mut sst = PackageSharedStringScanner::open(
+        ZipSource::from_bytes(bytes.clone()),
+        XlsxLimits::default(),
+    )
+    .unwrap();
+    while let Some(_e) = sst.next_entry().unwrap() {}
+
+    // 2. Scan rows with metadata: true
+    let mut row_scanner = XlsxRowScanner::open(
+        ZipSource::from_bytes(bytes.clone()),
+        XlsxScanOptions {
+            metadata: true,
+            ..Default::default()
+        },
+        true,
+    )
+    .unwrap();
+    let mut scanned_rows = Vec::new();
+    while let Some(r) = row_scanner.next_row().unwrap() {
+        scanned_rows.push(r);
+    }
+    assert_eq!(scanned_rows.len(), 2);
+    assert_eq!(
+        scanned_rows[0].layout.as_ref().and_then(|l| l.size),
+        Some(24.0)
+    );
+    assert_eq!(scanned_rows[1].values[1], num(100.0));
+
+    // 3. Scan sheets + mergeRanges()
+    let mut sheet_scanner = XlsxSheetScanner::open(
+        ZipSource::from_bytes(bytes.clone()),
+        XlsxScanOptions::default(),
+        true,
+    )
+    .unwrap();
+    let mut ws_count = 0;
+    while let Some((tab, _ds, _declared)) = sheet_scanner.next_sheet().unwrap() {
+        ws_count += 1;
+        assert_eq!(tab.name, "Streamed");
+        let merges = sheet_scanner.take_merge_ranges().unwrap();
+        assert_eq!(merges, vec!["A1:B1".to_owned()]);
+    }
+    assert_eq!(ws_count, 1);
+
+    // 4. Verify chartsheet via open
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(wb.tabs.len(), 2);
+    assert_eq!(
+        wb.chart_sheet("ChartTab").unwrap().chart.chart_type,
+        "column"
+    );
+    let s_idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Streamed".to_owned()), false)
+        .unwrap();
+    assert_eq!(wb.worksheet_at(s_idx).unwrap().merges.len(), 1);
 }
 
 #[test]

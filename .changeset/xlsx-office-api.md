@@ -2,4 +2,4 @@
 office: minor
 ---
 
-Implement the clean-room XLSX editable workbook, worksheet, and XML escape-hatch engine in `anyfiles_office`.
+Implement the clean-room XLSX streaming scanners, streaming writers, and shared bridge layer in `anyfiles_office`.
