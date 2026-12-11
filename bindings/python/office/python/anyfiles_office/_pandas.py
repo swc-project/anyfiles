@@ -372,18 +372,72 @@ def sheet_write_frame(
             idx_names = [index_label]
 
     col_list = list(df.columns)
+    index_offset = len(idx_names) if index else 0
+    merges_to_apply: list[tuple[int, int, int, int]] = []
+
+    def _fmt_header_label(val: Any) -> Any:
+        if val is None:
+            return None
+        if isinstance(val, (str, int, float, bool)):
+            return val
+        return str(val)
+
+    n_col_levels = int(getattr(df.columns, "nlevels", 1)) if header is True else 1
     if header is not False:
-        hdr_cols = col_list if header is True else list(header)
-        hdr_row = ([n if n is not None else "" for n in idx_names] if index else []) + [
-            str(c) if not isinstance(c, (str, int, float, bool)) else c for c in hdr_cols
-        ]
-        out_rows.append(hdr_row)
+        if header is True and n_col_levels > 1:
+            col_tuples: list[tuple[Any, ...]] = [
+                c if isinstance(c, tuple) else (c,) for c in col_list
+            ]
+            do_col_merge = merge_cells is True or merge_cells == "columns"
+            for lvl in range(n_col_levels):
+                if index:
+                    prefix: list[Any] = (
+                        [n if n is not None else None for n in idx_names]
+                        if lvl == n_col_levels - 1
+                        else [None] * index_offset
+                    )
+                else:
+                    prefix = []
+                level_vals: list[Any] = [
+                    _fmt_header_label(t[lvl] if lvl < len(t) else None) for t in col_tuples
+                ]
+                if do_col_merge and lvl < n_col_levels - 1 and col_tuples:
+                    run_start = 0
+                    while run_start < len(col_tuples):
+                        run_key = col_tuples[run_start][: lvl + 1]
+                        run_val = level_vals[run_start]
+                        run_end = run_start
+                        if run_val is not None and run_val != "":
+                            while (
+                                run_end + 1 < len(col_tuples)
+                                and col_tuples[run_end + 1][: lvl + 1] == run_key
+                            ):
+                                run_end += 1
+                        if run_end > run_start:
+                            for j in range(run_start + 1, run_end + 1):
+                                level_vals[j] = None
+                            r = startrow + 1 + lvl
+                            c1 = startcol + 1 + index_offset + run_start
+                            c2 = startcol + 1 + index_offset + run_end
+                            merges_to_apply.append((r, c1, r, c2))
+                        run_start = run_end + 1
+                out_rows.append(prefix + level_vals)
+        else:
+            hdr_cols = col_list if header is True else list(header)
+            hdr_row = ([n if n is not None else "" for n in idx_names] if index else []) + [
+                _fmt_header_label(c) for c in hdr_cols
+            ]
+            out_rows.append(hdr_row)
+
+    header_row_count = len(out_rows)
+    raw_index_tuples: list[tuple[Any, ...]] = []
 
     for row_idx, row_vals in enumerate(df.itertuples(index=False, name=None)):
         row_cells: list[Any] = []
         if index:
             iv = df.index[row_idx]
             if isinstance(iv, tuple) and len(idx_names) > 1:
+                raw_index_tuples.append(iv)
                 for part in iv:
                     row_cells.append(
                         _convert_frame_cell(
@@ -398,6 +452,7 @@ def sheet_write_frame(
                         )
                     )
             else:
+                raw_index_tuples.append((iv,))
                 row_cells.append(
                     _convert_frame_cell(
                         iv,
@@ -425,8 +480,37 @@ def sheet_write_frame(
             )
         out_rows.append(row_cells)
 
+    if index and merge_cells is True and len(idx_names) > 1 and raw_index_tuples:
+        n_data = len(raw_index_tuples)
+        for lvl in range(len(idx_names) - 1):
+            run_start = 0
+            while run_start < n_data:
+                run_key = raw_index_tuples[run_start][: lvl + 1]
+                run_val = out_rows[header_row_count + run_start][lvl]
+                run_end = run_start
+                if run_val is not None and run_val != "":
+                    while (
+                        run_end + 1 < n_data
+                        and raw_index_tuples[run_end + 1][: lvl + 1] == run_key
+                    ):
+                        run_end += 1
+                if run_end > run_start:
+                    for j in range(run_start + 1, run_end + 1):
+                        out_rows[header_row_count + j][lvl] = None
+                    r1 = startrow + 1 + header_row_count + run_start
+                    r2 = startrow + 1 + header_row_count + run_end
+                    c = startcol + 1 + lvl
+                    merges_to_apply.append((r1, c, r2, c))
+                run_start = run_end + 1
+
     if out_rows:
         sheet.write_rows((startrow + 1, startcol + 1), out_rows, coercion=coercion)
+
+    if merges_to_apply:
+        from ._xlsx import _col_to_letters
+
+        for r1, c1, r2, c2 in merges_to_apply:
+            sheet.merge(f"{_col_to_letters(c1)}{r1}:{_col_to_letters(c2)}{r2}")
 
     layout_patch: dict[str, Any] = {}
     if freeze_panes is not None:
@@ -445,4 +529,3 @@ def sheet_write_frame(
         layout_patch["auto_filter"] = f"{_col_to_letters(c1)}{r1}:{_col_to_letters(c2)}{r2}"
     if layout_patch:
         sheet.set_layout(layout_patch)
-    _ = merge_cells

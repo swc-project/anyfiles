@@ -616,3 +616,64 @@ def test_pandas_write_frame_uses_itertuples_to_preserve_scalar_types() -> None:
     with patch.dict("sys.modules", modules):
         sh.write_frame(df, index=False, coercion={"large_integers": "round"})
     assert sh.get("B2") == 1.5
+
+
+class _FakeMultiIndex(_FakeIndex):
+    def __init__(self, tuples, names=None):
+        nlevels = len(tuples[0]) if tuples else 1
+        super().__init__(tuples, names=names if names is not None else [None] * nlevels)
+        self.nlevels = nlevels
+
+
+def test_pandas_write_frame_preserves_multiindex_columns_and_merge_cells() -> None:
+    from unittest.mock import patch
+
+    cols = _FakeMultiIndex([("group", "a"), ("group", "b"), ("other", "c")])
+    row_idx = _FakeMultiIndex([("r1", "x"), ("r1", "y")], names=["outer", "inner"])
+    df = _FakeDataFrame(cols, [[1, 2, 3], [4, 5, 6]], index=row_idx)
+
+    modules, _ = _make_fake_pandas_modules()
+
+    # Default merge_cells=True merges both MultiIndex column headers and outer index spans.
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Merged")
+    with patch.dict("sys.modules", modules):
+        sh.write_frame(df, index=False, merge_cells=True)
+    assert sh.get("A1") == "group"
+    assert sh.get("B1") is None
+    assert sh.get("C1") == "other"
+    assert sh.get("A2") == "a"
+    assert sh.get("B2") == "b"
+    assert sh.get("C2") == "c"
+    assert sh.get("A3") == 1.0
+    assert list(sh.merges) == ["A1:B1"]
+
+    # merge_cells=False writes every level without creating merges.
+    sh_unmerged = wb.add_sheet("Unmerged")
+    with patch.dict("sys.modules", modules):
+        sh_unmerged.write_frame(df, index=False, merge_cells=False)
+    assert sh_unmerged.get("A1") == "group"
+    assert sh_unmerged.get("B1") == "group"
+    assert sh_unmerged.get("C1") == "other"
+    assert sh_unmerged.get("A2") == "a"
+    assert sh_unmerged.get("B2") == "b"
+    assert list(sh_unmerged.merges) == []
+
+    # With index=True, merge_cells=True merges outer row index and column headers;
+    # merge_cells="columns" merges only column headers.
+    sh_both = wb.add_sheet("Both")
+    with patch.dict("sys.modules", modules):
+        sh_both.write_frame(df, index=True, merge_cells=True)
+    assert sh_both.get("C1") == "group"
+    assert sh_both.get("A2") == "outer"
+    assert sh_both.get("B2") == "inner"
+    assert sh_both.get("A3") == "r1"
+    assert sh_both.get("A4") is None
+    assert set(sh_both.merges) == {"C1:D1", "A3:A4"}
+
+    sh_cols_only = wb.add_sheet("ColsOnly")
+    with patch.dict("sys.modules", modules):
+        sh_cols_only.write_frame(df, index=True, merge_cells="columns")
+    assert sh_cols_only.get("A3") == "r1"
+    assert sh_cols_only.get("A4") == "r1"
+    assert list(sh_cols_only.merges) == ["C1:D1"]
