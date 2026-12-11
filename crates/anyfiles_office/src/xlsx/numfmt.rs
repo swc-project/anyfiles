@@ -1,6 +1,6 @@
 //! Built-in Excel number formats, temporal format detection, and invariant en-US display formatting.
 
-use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
+use chrono::{Datelike, NaiveDate, NaiveDateTime};
 
 use crate::xlsx::dates::{
     DateEpochMode, DateSystem, NativeDateValue, PrecisionMode, TemporalKind, is_1900_leap_day,
@@ -407,8 +407,18 @@ pub fn format_excel_number(
     if trimmed.is_empty() {
         return String::new();
     }
-    if trimmed.eq_ignore_ascii_case("general") {
-        return format_general_number(value);
+    if strip_non_rendering_directives(trimmed).eq_ignore_ascii_case("general") {
+        let abs_val = if implicit_sign || (!has_any_cond && sections.len() >= 2 && value < 0.0) {
+            value.abs()
+        } else {
+            value
+        };
+        let rendered = format_general_number(abs_val);
+        return if implicit_sign && value < 0.0 {
+            format!("-{rendered}")
+        } else {
+            rendered
+        };
     }
 
     if let Some(kind) = classify_format_code(trimmed) {
@@ -426,6 +436,58 @@ pub fn format_excel_number(
     } else {
         rendered
     }
+}
+
+/// Strips bracketed color, locale, and condition directives that do not emit visible text.
+fn strip_non_rendering_directives(section: &str) -> String {
+    let mut out = String::with_capacity(section.len());
+    let bytes = section.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+                out.push_str(&section[start..i]);
+            }
+            b'\\' => {
+                let start = i;
+                i += 1;
+                if i < bytes.len() {
+                    i += section[i..].chars().next().map_or(1, char::len_utf8);
+                }
+                out.push_str(&section[start..i]);
+            }
+            b'[' => {
+                if let Some(end_rel) = section[i + 1..].find(']') {
+                    let inner = &section[i + 1..i + 1 + end_rel];
+                    let has_currency_symbol = inner
+                        .strip_prefix('$')
+                        .map(|rest| !rest.split('-').next().unwrap_or("").is_empty())
+                        .unwrap_or(false);
+                    if has_currency_symbol {
+                        out.push_str(&section[i..=i + 1 + end_rel]);
+                    }
+                    i = i + 1 + end_rel + 1;
+                } else {
+                    out.push('[');
+                    i += 1;
+                }
+            }
+            _ => {
+                let ch = section[i..].chars().next().expect("valid char");
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    out.trim().to_owned()
 }
 
 /// Formats a text value using an Excel number format code (applying section 4 if present).
@@ -1657,6 +1719,26 @@ mod tests {
         assert_eq!(
             format_excel_number(59.6 / 86_400.0, "[m]:ss", DateSystem::Epoch1900, None),
             "1:00"
+        );
+    }
+
+    #[test]
+    fn general_section_recognized_after_stripping_directives() {
+        assert_eq!(
+            format_excel_number(123.0, "[Red]General", DateSystem::Epoch1900, None),
+            "123"
+        );
+        assert_eq!(
+            format_excel_number(-123.0, "[Red]General", DateSystem::Epoch1900, None),
+            "-123"
+        );
+        assert_eq!(
+            format_excel_number(123.0, "[>=100]General;0", DateSystem::Epoch1900, None),
+            "123"
+        );
+        assert_eq!(
+            format_excel_number(-123.0, "0;[Red]General", DateSystem::Epoch1900, None),
+            "123"
         );
     }
 }
