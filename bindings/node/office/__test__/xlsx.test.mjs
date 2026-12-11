@@ -397,3 +397,30 @@ test('readXlsx copies streamed chunks when producer reuses a mutable buffer', as
   const fromStream = await readXlsx(reusedStream)
   assert.equal(fromStream.sheet('S').get('A1'), 'reused-chunk-ok')
 })
+
+test('readXlsx enforces default 512 MiB input limit before buffering oversized sources', async () => {
+  const oversizedBlob = {
+    size: 512 * 1024 * 1024 + 1,
+    async arrayBuffer() {
+      throw new Error('arrayBuffer() must not be called when size exceeds default limit')
+    },
+  }
+  await assert.rejects(
+    () => readXlsx(oversizedBlob),
+    (e) => e.code === 'ERR_XLSX_LIMIT',
+  )
+
+  let chunksYielded = 0
+  async function* oversizedIter() {
+    const chunk = new Uint8Array(64)
+    for (let i = 0; i < 10; i++) {
+      chunksYielded += 1
+      yield chunk
+    }
+  }
+  await assert.rejects(
+    () => readXlsx(oversizedIter(), { limits: { maxInputBytes: 128 } }),
+    (e) => e.code === 'ERR_XLSX_LIMIT',
+  )
+  assert.equal(chunksYielded, 3)
+})

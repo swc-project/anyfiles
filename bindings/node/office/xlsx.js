@@ -7,6 +7,7 @@ const binding = require('./binding.js')
 
 const STREAM_CHUNK_SIZE = 64 * 1024
 const SCAN_BATCH_SIZE = 256
+const DEFAULT_MAX_INPUT_BYTES = 512 * 1024 * 1024
 
 function typeError(name, expected) {
   const err = new TypeError(`The "${name}" argument must be ${expected}`)
@@ -74,6 +75,7 @@ function limitExceededError(limit) {
 }
 
 async function resolveAsyncSource(source, maxInputBytes, argName) {
+  const effectiveLimit = maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
   if (typeof source === 'string' || source instanceof URL) {
     return { kind: 'path', path: resolvePath(source, argName) }
   }
@@ -87,10 +89,13 @@ async function resolveAsyncSource(source, maxInputBytes, argName) {
     }
   }
   if (isBlob(source)) {
-    if (maxInputBytes != null && source.size > maxInputBytes) {
-      throw limitExceededError(maxInputBytes)
+    if (source.size > effectiveLimit) {
+      throw limitExceededError(effectiveLimit)
     }
     const ab = await source.arrayBuffer()
+    if (ab.byteLength > effectiveLimit) {
+      throw limitExceededError(effectiveLimit)
+    }
     return { kind: 'bytes', bytes: new Uint8Array(ab) }
   }
   if (isReadableStream(source)) {
@@ -105,8 +110,9 @@ async function resolveAsyncSource(source, maxInputBytes, argName) {
           throw typeError(argName, 'a stream of Uint8Array chunks')
         }
         total += value.byteLength
-        if (maxInputBytes != null && total > maxInputBytes) {
-          throw limitExceededError(maxInputBytes)
+        if (total > effectiveLimit) {
+          await reader.cancel().catch(() => {})
+          throw limitExceededError(effectiveLimit)
         }
         chunks.push(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice())
       }
@@ -125,8 +131,8 @@ async function resolveAsyncSource(source, maxInputBytes, argName) {
         throw typeError(argName, 'an async iterable of Uint8Array chunks')
       }
       total += value.byteLength
-      if (maxInputBytes != null && total > maxInputBytes) {
-        throw limitExceededError(maxInputBytes)
+      if (total > effectiveLimit) {
+        throw limitExceededError(effectiveLimit)
       }
       chunks.push(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice())
     }

@@ -82,6 +82,7 @@ from ._types import (
 _MAX_SAFE_INT = 1 << 53
 _SCAN_BATCH_SIZE = 256
 _STREAM_CHUNK_SIZE = 64 * 1024
+_DEFAULT_MAX_INPUT_BYTES = 512 << 20
 _CAMEL_RE = re.compile(r"([a-z0-9])([A-Z])")
 
 
@@ -144,11 +145,12 @@ def _resolve_source(
     *,
     max_input_bytes: int | None = None,
 ) -> tuple[str, Any]:
+    effective_limit = _DEFAULT_MAX_INPUT_BYTES if max_input_bytes is None else max_input_bytes
     if isinstance(source, (bytes, bytearray, memoryview)):
         data = bytes(source)
-        if max_input_bytes is not None and len(data) > max_input_bytes:
+        if len(data) > effective_limit:
             raise XlsxDataError(
-                f"input size {len(data)} exceeds max_input_bytes limit of {max_input_bytes}",
+                f"input size {len(data)} exceeds max_input_bytes limit of {effective_limit}",
                 code="ERR_XLSX_LIMIT",
             )
         return ("bytes", data)
@@ -165,9 +167,9 @@ def _resolve_source(
                 raise TypeError("source stream must return bytes from read()")
             b = bytes(chunk)
             total += len(b)
-            if max_input_bytes is not None and total > max_input_bytes:
+            if total > effective_limit:
                 raise XlsxDataError(
-                    f"stream size exceeds max_input_bytes limit of {max_input_bytes}",
+                    f"stream size exceeds max_input_bytes limit of {effective_limit}",
                     code="ERR_XLSX_LIMIT",
                 )
             chunks.append(b)
