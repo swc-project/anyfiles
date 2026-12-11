@@ -473,3 +473,27 @@ def test_pandas_to_frame_pads_ragged_rows() -> None:
             for scanned in sheets_cur:
                 scanned.to_frame()
     assert captured2["data"] == [["Name", None], ["Alice", 10.0]]
+
+
+def test_pandas_to_frame_disables_early_stop_with_comment_filter() -> None:
+    from unittest.mock import patch
+
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Comments")
+    sh.write_rows(
+        "A1",
+        [
+            ["Name", "Val"],
+            ["# comment row", None],
+            ["Alice", 1],
+            ["Bob", 2],
+        ],
+    )
+
+    modules, captured = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules):
+        sh.to_frame(nrows=2, comment="#")
+    assert len(captured["data"]) == 4
+    assert captured["data"][3] == ["Bob", 2.0]
+    assert captured["kwargs"]["comment"] == "#"
+    assert captured["read_nrows"] == 2

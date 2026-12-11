@@ -88,9 +88,10 @@ def _rows_to_frame(
     pd = _import_pandas()
     from pandas.io.parsers.readers import TextParser
 
-    # Determine early-stop row budget when nrows is specified and skipfooter == 0.
+    # Determine early-stop row budget when nrows is specified, skipfooter == 0,
+    # skiprows is not callable, and comment filtering is disabled.
     max_needed: int | None = None
-    if nrows is not None and skipfooter == 0 and not callable(skiprows):
+    if nrows is not None and skipfooter == 0 and not callable(skiprows) and comment is None:
         hdr_extra = 0
         if header is not None:
             hdr_extra = (max(header) + 1) if isinstance(header, Sequence) else (int(header) + 1)
