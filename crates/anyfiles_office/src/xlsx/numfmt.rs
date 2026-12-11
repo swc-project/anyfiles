@@ -1179,11 +1179,7 @@ fn format_fixed_section(value: f64, clean: &str) -> String {
 
     let neg = scaled < 0.0;
     let abs = scaled.abs();
-    let rounded_str = format!("{abs:.frac_places$}");
-    let (raw_int, raw_frac) = match rounded_str.split_once('.') {
-        Some((ri, rf)) => (ri, rf),
-        None => (rounded_str.as_str(), ""),
-    };
+    let (raw_int, raw_frac) = round_half_away_from_zero_decimal(abs, frac_places);
 
     // Integer part with zero padding and optional thousands grouping.
     let int_digits = if raw_int == "0" && min_int_zeros == 0 {
@@ -1191,7 +1187,7 @@ fn format_fixed_section(value: f64, clean: &str) -> String {
     } else if raw_int.len() < min_int_zeros {
         format!("{}{raw_int}", "0".repeat(min_int_zeros - raw_int.len()))
     } else {
-        raw_int.to_owned()
+        raw_int
     };
 
     let int_formatted = if has_grouping && int_digits.len() > 3 {
@@ -1287,6 +1283,86 @@ fn count_placeholders_after_dot(s: &str) -> usize {
     })
 }
 
+fn round_half_away_from_zero_decimal(abs: f64, frac_places: usize) -> (String, String) {
+    if !abs.is_finite() || abs == 0.0 {
+        return ("0".to_owned(), "0".repeat(frac_places));
+    }
+    // `f64::to_string()` uses shortest round-trip decimal formatting without scientific notation.
+    let s = abs.to_string();
+    let (int_part, frac_part) = match s.split_once('.') {
+        Some((ip, fp)) => (ip, fp),
+        None => (s.as_str(), ""),
+    };
+    let mut digits: Vec<u8> = Vec::with_capacity(int_part.len() + frac_places + 1);
+    digits.extend_from_slice(int_part.as_bytes());
+    let frac_bytes = frac_part.as_bytes();
+    let take = frac_bytes.len().min(frac_places);
+    digits.extend_from_slice(&frac_bytes[..take]);
+    if take < frac_places {
+        digits.resize(digits.len() + (frac_places - take), b'0');
+    }
+    let round_up = frac_bytes.get(frac_places).is_some_and(|&d| d >= b'5');
+    let mut int_len = int_part.len();
+    if round_up {
+        let mut carry = true;
+        for d in digits.iter_mut().rev() {
+            if !carry {
+                break;
+            }
+            if *d == b'9' {
+                *d = b'0';
+            } else {
+                *d += 1;
+                carry = false;
+            }
+        }
+        if carry {
+            digits.insert(0, b'1');
+            int_len += 1;
+        }
+    }
+    let raw_int = String::from_utf8(digits[..int_len].to_vec()).expect("ascii digits");
+    let raw_frac = String::from_utf8(digits[int_len..].to_vec()).expect("ascii digits");
+    (raw_int, raw_frac)
+}
+
 fn count_zero_placeholders(s: &str) -> usize {
     s.bytes().filter(|&b| b == b'0').count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_point_uses_excel_half_away_from_zero_rounding() {
+        assert_eq!(
+            format_excel_number(2.5, "0", DateSystem::Epoch1900, None),
+            "3"
+        );
+        assert_eq!(
+            format_excel_number(-2.5, "0", DateSystem::Epoch1900, None),
+            "-3"
+        );
+        assert_eq!(
+            format_excel_number(1.25, "0.0", DateSystem::Epoch1900, None),
+            "1.3"
+        );
+        assert_eq!(
+            format_excel_number(1.005, "0.00", DateSystem::Epoch1900, None),
+            "1.01"
+        );
+        assert_eq!(
+            format_excel_number(9.95, "0.0", DateSystem::Epoch1900, None),
+            "10.0"
+        );
+        assert_eq!(
+            format_excel_number(0.125, "0.0%", DateSystem::Epoch1900, None),
+            "12.5%"
+        );
+        assert_eq!(
+            format_excel_number(0.025, "0%", DateSystem::Epoch1900, None),
+            "3%"
+        );
+    }
 }
