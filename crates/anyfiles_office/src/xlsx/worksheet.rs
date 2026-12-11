@@ -2451,6 +2451,27 @@ impl Worksheet {
             .map(|(k, _)| *k)
             .collect();
 
+        // Detach any formula groups touched by horizontal cell splicing so followers
+        // never point at a moved or deleted master.
+        let mut touched_masters = std::collections::BTreeSet::new();
+        for &c in &row_coords {
+            if let Some(m) = self.cells.get(&c).and_then(|d| d.formula_group_master) {
+                touched_masters.insert(m);
+            }
+        }
+        if !touched_masters.is_empty() {
+            for m in &touched_masters {
+                self.formula_groups.remove(m);
+            }
+            for cell in self.cells.values_mut() {
+                if let Some(m) = cell.formula_group_master
+                    && touched_masters.contains(&m)
+                {
+                    cell.formula_group_master = None;
+                }
+            }
+        }
+
         for c in row_coords {
             if let Some(data) = self.cells.remove(&c)
                 && c.col >= del_end
@@ -2619,11 +2640,77 @@ impl Worksheet {
             Vec::new()
         };
 
-        // Move cells, links, notes
+        // Move cells, links, notes, and formula-group metadata
+        let mut new_formula_groups: BTreeMap<CellCoord, XlsxFormulaGroup> = BTreeMap::new();
+        let mut group_master_remap: BTreeMap<CellCoord, Option<CellCoord>> = BTreeMap::new();
+        for (&old_master, grp) in &self.formula_groups {
+            let parsed_range = CellRange::parse_a1(&grp.range).ok();
+            let Some(rng) = parsed_range else {
+                group_master_remap.insert(old_master, None);
+                continue;
+            };
+            let (s, e) = if is_row {
+                (rng.start.row, rng.end.row)
+            } else {
+                (rng.start.col, rng.end.col)
+            };
+            if e < first {
+                // Entire group precedes the splice point: preserve unchanged.
+                let mut kept = grp.clone();
+                if update_refs && let Some(f) = &mut kept.formula {
+                    *f = rewrite_formula_on_splice(
+                        f,
+                        Some(&self.name),
+                        &self.name,
+                        is_row,
+                        first,
+                        delete_count,
+                        insert_count,
+                    );
+                }
+                new_formula_groups.insert(old_master, kept);
+                group_master_remap.insert(old_master, Some(old_master));
+            } else if s >= del_end {
+                // Entire group shifts intact past the splice point.
+                let Some(new_master) = shift_coord(old_master)? else {
+                    group_master_remap.insert(old_master, None);
+                    continue;
+                };
+                let (Some(ns), Some(ne)) = (shift_coord(rng.start)?, shift_coord(rng.end)?) else {
+                    group_master_remap.insert(old_master, None);
+                    continue;
+                };
+                let mut shifted = grp.clone();
+                shifted.master = new_master.to_a1();
+                shifted.range = CellRange { start: ns, end: ne }.to_a1();
+                if update_refs && let Some(f) = &mut shifted.formula {
+                    *f = rewrite_formula_on_splice(
+                        f,
+                        Some(&self.name),
+                        &self.name,
+                        is_row,
+                        first,
+                        delete_count,
+                        insert_count,
+                    );
+                }
+                new_formula_groups.insert(new_master, shifted);
+                group_master_remap.insert(old_master, Some(new_master));
+            } else {
+                // Splice intersects this group: materialize surviving cells as independent
+                // formulas so followers never reference a moved or deleted master.
+                group_master_remap.insert(old_master, None);
+            }
+        }
+
         let mut new_cells = BTreeMap::new();
         for (&coord, data) in &self.cells {
             if let Some(nc) = shift_coord(coord)? {
                 let mut cloned = data.clone();
+                if let Some(old_master) = cloned.formula_group_master {
+                    cloned.formula_group_master =
+                        group_master_remap.get(&old_master).copied().flatten();
+                }
                 if update_refs && let XlsxValue::Formula(f) = &mut cloned.value {
                     f.formula = rewrite_formula_on_splice(
                         &f.formula,
@@ -2634,6 +2721,14 @@ impl Worksheet {
                         delete_count,
                         insert_count,
                     );
+                }
+                if let XlsxValue::Formula(f) = &mut cloned.value
+                    && let Some(ref range_str) = f.range
+                    && let Ok(fr) = CellRange::parse_a1(range_str)
+                    && let (Ok(Some(ns)), Ok(Some(ne))) =
+                        (shift_coord(fr.start), shift_coord(fr.end))
+                {
+                    f.range = Some(CellRange { start: ns, end: ne }.to_a1());
                 }
                 new_cells.insert(nc, cloned);
             }
@@ -2770,6 +2865,7 @@ impl Worksheet {
         }
 
         self.cells = new_cells;
+        self.formula_groups = new_formula_groups;
         self.links = new_links;
         self.notes = new_notes;
         self.merges = new_merges;

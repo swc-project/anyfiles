@@ -960,3 +960,72 @@ fn sheet_ranges_export_and_linked_custom_properties() {
         Some(XlsxCustomPropValue::Linked { link_target, .. }) if link_target == "DocCode"
     ));
 }
+
+#[test]
+fn splice_updates_shared_formula_group_metadata_across_save() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(10.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("A2").unwrap(), num(20.0), &mut styles)
+            .unwrap();
+        ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            kind: "shared".to_owned(),
+            range: "B1:B2".to_owned(),
+            master: "B1".to_owned(),
+            formula: Some("A1*2".to_owned()),
+            two_dimensional: None,
+            row_input: None,
+            input1: None,
+            input2: None,
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+        // Insert 1 row before the shared group: B1:B2 shifts to B2:B3 and must serialize cleanly.
+        ws.splice_axis(true, 1, 0, 1, "none", true).unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx2 = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let ws2 = wb2.worksheet_at(idx2).unwrap();
+    let proj = XlsxProjection::default();
+    match ws2
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*2"),
+        other => panic!("expected formula at B2, got {other:?}"),
+    }
+    match ws2
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A3*2"),
+        other => panic!("expected formula at B3, got {other:?}"),
+    }
+    assert!(
+        ws2.formula_groups
+            .contains_key(&CellCoord::parse_a1("B2").unwrap())
+    );
+}
