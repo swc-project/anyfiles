@@ -525,3 +525,70 @@ def test_pandas_to_frame_converts_excel_usecols_string() -> None:
         raise AssertionError("expected ValueError for reversed column range")
     except ValueError:
         pass
+
+
+class _FakeIndex:
+    def __init__(self, values, names=None, name=None):
+        self._values = list(values)
+        self.name = name
+        self.names = list(names) if names is not None else [name]
+
+    def __len__(self):
+        return len(self._values)
+
+    def __getitem__(self, idx):
+        return self._values[idx]
+
+    def __iter__(self):
+        return iter(self._values)
+
+
+class _FakeSeries:
+    def __init__(self, vals):
+        self._vals = list(vals)
+
+    def tolist(self):
+        return list(self._vals)
+
+
+class _FakeDataFrame:
+    def __init__(self, columns, rows, index=None):
+        self.columns = columns
+        self._rows = [list(r) for r in rows]
+        self.index = index if index is not None else _FakeIndex(range(len(self._rows)))
+
+    def __getitem__(self, cols):
+        col_list = list(self.columns)
+        idxs = [col_list.index(c) for c in cols]
+        return _FakeDataFrame(
+            list(cols),
+            [[r[i] for i in idxs] for r in self._rows],
+            index=self.index,
+        )
+
+    def iterrows(self):
+        for i, r in enumerate(self._rows):
+            yield self.index[i], _FakeSeries(r)
+
+    def itertuples(self, index=True, name="Pandas"):
+        for i, r in enumerate(self._rows):
+            yield ((self.index[i], *r) if index else tuple(r))
+
+
+def test_pandas_write_frame_keeps_float_format_cells_numeric() -> None:
+    from unittest.mock import patch
+
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Floats")
+    df = _FakeDataFrame(["Price"], [[12.345], [12.3]])
+
+    modules, _ = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules):
+        sh.write_frame(df, index=False, float_format="%.2f")
+
+    assert sh.get("A2") == 12.35
+    assert isinstance(sh.get("A2"), float)
+    assert sh.get("A2", projection={"display_format": "excel"}) == "12.35"
+    assert sh.get("A3") == 12.3
+    assert isinstance(sh.get("A3"), float)
+    assert sh.get("A3", projection={"display_format": "excel"}) == "12.30"

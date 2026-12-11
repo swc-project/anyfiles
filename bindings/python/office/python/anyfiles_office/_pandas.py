@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from fractions import Fraction
@@ -213,6 +214,55 @@ def scanned_sheet_to_frame(scanned: Any, **kwargs: Any) -> Any:
     return _rows_to_frame(scanned.rows, **kwargs)
 
 
+_FLOAT_FMT_RE = re.compile(
+    r"^(?P<prefix>[^%]*)%(?P<flags>[,+#0 -]*)(?:\d+)?(?:\.(?P<prec>\d+))?(?P<spec>[fFeEgG])(?P<suffix>[^%]*)$"
+)
+
+
+def _quote_excel_literal(text: str) -> str:
+    if not text:
+        return ""
+    escaped = text.replace('"', '""')
+    return f'"{escaped}"'
+
+
+def _format_float_for_frame(val: float, float_format: str) -> Any:
+    m = _FLOAT_FMT_RE.match(float_format)
+    if m is not None:
+        prefix = m.group("prefix")
+        flags = m.group("flags") or ""
+        prec_str = m.group("prec")
+        spec = m.group("spec")
+        suffix = m.group("suffix")
+        prec = int(prec_str) if prec_str is not None else 6
+
+        if spec in ("f", "F"):
+            num_val = float(f"%.{prec}f" % val)
+            base = "#,##0" if "," in flags else "0"
+            num_fmt = f"{base}.{'0' * prec}" if prec > 0 else base
+        elif spec in ("e", "E"):
+            num_val = float(f"%.{prec}e" % val)
+            exp_fmt = f"0.{'0' * prec}E+00" if prec > 0 else "0E+00"
+            num_fmt = exp_fmt
+        else:
+            num_val = float(f"%.{prec}g" % val)
+            num_fmt = "General"
+
+        if prefix or suffix or num_fmt != "General":
+            full_fmt = f"{_quote_excel_literal(prefix)}{num_fmt}{_quote_excel_literal(suffix)}"
+            return {"value": num_val, "style": {"number_format": full_fmt}}
+        return num_val
+
+    formatted = float_format % val
+    try:
+        parsed = float(formatted)
+        if math.isfinite(parsed):
+            return parsed
+    except ValueError:
+        pass
+    return val
+
+
 def _convert_frame_cell(
     val: Any,
     *,
@@ -264,7 +314,7 @@ def _convert_frame_cell(
         if math.isinf(val):
             return f"-{inf_rep}" if val < 0 else inf_rep
         if float_format is not None:
-            return float_format % val
+            return _format_float_for_frame(val, float_format)
         return val
     if isinstance(val, str):
         if error_strings == "error" and val in _EXCEL_ERRORS:
