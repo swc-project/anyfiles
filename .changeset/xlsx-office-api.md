@@ -2,4 +2,4 @@
 office: minor
 ---
 
-Implement the clean-room XLSX streaming scanners, streaming writers, and shared bridge layer in `anyfiles_office`.
+Implement the clean-room XLSX processing API across Rust (`anyfiles_office`), Node.js (`@swc/anyfiles-office`), and Python (`anyfiles-office`).

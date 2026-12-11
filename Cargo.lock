@@ -293,6 +293,7 @@ dependencies = [
  "anyfiles",
  "anyfiles_malloc",
  "anyfiles_napi",
+ "anyfiles_office",
  "napi",
  "napi-build",
  "napi-derive",
@@ -304,6 +305,7 @@ version = "0.2.6"
 dependencies = [
  "anyfiles",
  "anyfiles_malloc",
+ "anyfiles_office",
  "pyo3",
  "pyo3-build-config",
 ]

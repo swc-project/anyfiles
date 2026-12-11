@@ -13,6 +13,7 @@
   "files": [
     "index.js",
     "index.d.ts",
+    "xlsx.js",
     "binding.js",
     "binding.d.ts"
   ],

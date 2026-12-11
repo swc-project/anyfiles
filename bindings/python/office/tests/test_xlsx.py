@@ -1,0 +1,331 @@
+"""Comprehensive tests for the Python XLSX processing API."""
+
+from __future__ import annotations
+
+import io
+import math
+import tempfile
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+
+from anyfiles_office import (
+    XlsxChart,
+    XlsxDataError,
+    XlsxDataSheet,
+    XlsxDeclareSheet,
+    XlsxError,
+    XlsxFormula,
+    XlsxImage,
+    XlsxLink,
+    XlsxLookupError,
+    XlsxNote,
+    XlsxPropertyNumber,
+    XlsxRichText,
+    XlsxRowEvent,
+    XlsxRule,
+    XlsxRun,
+    XlsxSeries,
+    XlsxStreamChartSheet,
+    XlsxTable,
+    XlsxTableColumn,
+    XlsxWorkbook,
+    inspect_xlsx,
+    read_xlsx,
+    scan_xlsx_rows,
+    scan_xlsx_shared_strings,
+    scan_xlsx_sheets,
+    stream_xlsx_events,
+    stream_xlsx_rows,
+    write_xlsx,
+    write_xlsx_file,
+    write_xlsx_stream,
+)
+
+
+def test_workbook_roundtrip_sources_and_inspect() -> None:
+    wb = XlsxWorkbook()
+    wb.apply_theme("office2023")
+    wb.properties = {"title": "Py Report", "creator": "Alice"}
+    wb.custom_properties = {"Rev": XlsxPropertyNumber("i4", 5), "Env": "prod"}
+    s1 = wb.add_sheet("Summary")
+    s2 = wb.add_sheet("Data")
+    wb.active_tab = "Data"
+    wb.selected_tabs = ["Summary", "Data"]
+
+    s1.set("A1", "Hello")
+    s2.write_rows(
+        "A1",
+        [
+            ["Item", "Price", "Qty", "Total"],
+            [
+                XlsxRichText([XlsxRun("Widget ", {"bold": True}), XlsxRun("X")]),
+                {"value": Decimal("19.50"), "style": {"number_format": "$#,##0.00"}},
+                Fraction(8, 2),
+                XlsxFormula("B2*C2", cached=78.0),
+            ],
+        ],
+    )
+    s2.set_link("A2", XlsxLink(target="https://example.com", tooltip="Site"))
+    s2.set_note("D2", XlsxNote(author="Alice", text="Approved"))
+
+    raw = write_xlsx(wb, options={"strings": "shared"})
+    assert len(raw) > 0
+
+    info = inspect_xlsx(raw)
+    assert info.active_tab == "Data"
+    assert len(info.tabs) == 2
+    assert info.properties["title"] == "Py Report"
+    assert info.custom_properties["Rev"] == 5
+
+    # BinaryIO stream (must leave stream open!)
+    buf = io.BytesIO(raw)
+    wb2 = read_xlsx(buf)
+    assert not buf.closed
+    assert wb2.sheet("Data").get("B2", projection={"display_format": "excel"}) == "$19.50"
+    assert wb2.sheet("Data").get("D2") == XlsxFormula("B2*C2", cached=78.0)
+    assert wb2.sheet("Data").get("D2", projection={"formulas": "cached"}) == 78.0
+    assert wb2.sheet("Data").get_link("A2") == XlsxLink(
+        target="https://example.com", tooltip="Site"
+    )
+    note = wb2.sheet("Data").get_note("D2")
+    assert note is not None and note.text == "Approved"
+
+    # write_xlsx_stream
+    with write_xlsx_stream(wb) as chunks:
+        streamed = b"".join(chunks)
+    assert read_xlsx(streamed).sheet("Summary").get("A1") == "Hello"
+
+    # File roundtrip via Path
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "out.xlsx"
+        write_xlsx_file(p, wb)
+        wb_file = read_xlsx(p)
+        assert wb_file.sheet("Data").get("C2") == 4.0
+
+
+def test_dates_records_coercions_and_scalar_matrix() -> None:
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("People")
+    keys = sh.write_records(
+        [
+            {"name": "Alice", "age": 30, "joined": date(2024, 1, 15)},
+            {"name": "Bob", "age": 25, "joined": datetime(2024, 6, 1, 9, 30, 0)},
+        ],
+        columns=[
+            {"key": "name", "header": "Name", "width": 18},
+            {"key": "age", "header": "Age"},
+            {"key": "joined", "header": "Joined"},
+        ],
+    )
+    assert keys == ["name", "age", "joined"]
+
+    with sh.records({"aliases": {"Age": "years"}}) as cur:
+        recs = list(cur)
+    assert len(recs) == 2
+    assert recs[0].values["Name"] == "Alice"
+    assert recs[0].values["years"] == 30.0
+
+    mat = sh.scalar_matrix({"range": "A2:C3"})
+    assert mat[0][0] == "Alice"
+    assert mat[0][1] == 30.0
+    assert isinstance(mat[0][2], (date, datetime))
+
+    # Time, timedelta, aware datetime rejection vs timezone="strip", large int guard
+    sh2 = wb.add_sheet("Types")
+    sh2.set("A1", time(14, 30, 0))
+    sh2.set("B1", timedelta(hours=36))
+    aware = datetime(2024, 1, 1, 12, 0, tzinfo=timezone.utc)
+    try:
+        sh2.write_rows("C1", [[aware]])
+        raise AssertionError("expected aware datetime rejection")
+    except XlsxDataError as exc:
+        assert exc.code == "ERR_XLSX_VALUE"
+
+    sh2.write_rows(
+        "C1",
+        [[aware, 1 << 60, float("nan"), "=XLOOKUP(A1,B1:B2,C1:C2)"]],
+        coercion={
+            "timezone": "strip",
+            "large_integers": "round",
+            "non_finite": "nativeError",
+            "strings_to_formulas": True,
+            "future_functions": "expand",
+        },
+    )
+    assert sh2.get("E1") == XlsxError("#VALUE!")
+    f = sh2.get("F1")
+    assert isinstance(f, XlsxFormula) and "_xlfn.XLOOKUP" in f.formula
+
+
+def test_objects_xml_escape_hatch_and_cached_values() -> None:
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Report")
+    sh.write_rows(
+        "A1",
+        [
+            ["Region", "Sales"],
+            ["North", 100],
+            ["South", XlsxFormula("B2*2", cached=200.0)],
+        ],
+    )
+    sh.put_object(
+        XlsxTable(
+            name="SalesTbl",
+            range="A1:B3",
+            columns=[
+                XlsxTableColumn(name="Region"),
+                XlsxTableColumn(name="Sales", total_function="sum"),
+            ],
+        )
+    )
+    sh.put_object(
+        XlsxChart(
+            name="SalesChart",
+            type="column",
+            anchor="D1:J14",
+            series=[
+                XlsxSeries(
+                    name="Sales",
+                    values="Report!$B$2:$B$3",
+                    categories="Report!$A$2:$A$3",
+                )
+            ],
+            style_index=10,
+        )
+    )
+    sh.put_image(
+        XlsxImage(
+            name="Logo",
+            anchor={"from_": {"cell": "D15"}, "width": 80, "height": 40},
+            data=b"<svg xmlns='http://www.w3.org/2000/svg' width='80' height='40'/>",
+            media_type="image/svg+xml",
+        )
+    )
+    sh.put_object(
+        XlsxRule(
+            kind="validation",
+            name="Pos",
+            range="B2:B3",
+            type="whole",
+            operator="greaterThan",
+            formulas=["0"],
+        )
+    )
+
+    xml_chart = sh.xml("chart", "SalesChart")
+    assert xml_chart.read("c:style/@val") == "10"
+    xml_chart.set("c:style/@val", "22")
+    assert xml_chart.read("c:style/@val") == "22"
+
+    raw = write_xlsx(wb, options={"formulas": "cachedValues"})
+    wb2 = read_xlsx(raw)
+    assert wb2.sheet("Report").get("B3") == 200.0
+    objs = wb2.sheet("Report").objects
+    assert any(isinstance(o, XlsxChart) and o.style_index == 22 for o in objs)
+    assert any(isinstance(o, XlsxImage) and o.media_type == "image/svg+xml" for o in objs)
+    assert any(isinstance(o, XlsxTable) and o.name == "SalesTbl" for o in objs)
+
+
+def test_streaming_writers_and_scanners() -> None:
+    with stream_xlsx_rows(
+        [
+            XlsxDataSheet(
+                name="Items",
+                rows=[
+                    [{"value": "Title", "column_span": 2, "span_borders": "copy"}],
+                    ["A", 10],
+                    ["B", 20],
+                ],
+                settings={
+                    "name": "Items",
+                    "finish": lambda last_row: {
+                        "auto_filter": f"A1:B{last_row}",
+                        "layout": {"freeze_rows": 1},
+                    },
+                },
+            ),
+            XlsxStreamChartSheet(
+                name="ChartTab",
+                chart=XlsxChart(
+                    name="C1",
+                    type="bar",
+                    anchor="A1:H10",
+                    series=[
+                        XlsxSeries(
+                            values="Items!$B$2:$B$3",
+                            categories="Items!$A$2:$A$3",
+                        )
+                    ],
+                ),
+            ),
+        ],
+        options={"strings": "shared"},
+    ) as cur:
+        raw = b"".join(cur)
+
+    with scan_xlsx_shared_strings(raw) as sst:
+        entries = list(sst)
+    assert any(e.text == "Title" for e in entries)
+
+    with scan_xlsx_rows(raw, metadata=True) as rows_cur:
+        rows = list(rows_cur)
+    assert len(rows) == 3
+    assert rows[2].values[1] == 20.0
+
+    with scan_xlsx_sheets(raw) as sheets_cur:
+        scanned = []
+        for sh in sheets_cur:
+            with sh.merge_ranges() as mr:
+                merges = list(mr)
+            scanned.append((sh.tab["name"], merges))
+    assert scanned == [("Items", ["A1:B1"])]
+
+    # stream_xlsx_events with dynamic declare
+    with stream_xlsx_events(
+        [{"name": "First"}],
+        [
+            XlsxRowEvent(sheet="First", row=["x", 1]),
+            XlsxDeclareSheet(declare={"name": "Second"}),
+            XlsxRowEvent(sheet="Second", row=["y", 2]),
+        ],
+    ) as ev_cur:
+        ev_raw = b"".join(ev_cur)
+    wb_ev = read_xlsx(ev_raw)
+    assert wb_ev.sheet("First").get("B1") == 1.0
+    assert wb_ev.sheet("Second").get("B1") == 2.0
+
+
+def test_structured_errors() -> None:
+    try:
+        read_xlsx(b"")
+        raise AssertionError("expected emptyInput error")
+    except XlsxDataError as exc:
+        assert exc.code == "ERR_XLSX_INVALID"
+        assert exc.reason == "emptyInput"
+
+    try:
+        read_xlsx(b"not a zip")
+        raise AssertionError("expected unsupportedFormat error")
+    except XlsxDataError as exc:
+        assert exc.code == "ERR_XLSX_UNSUPPORTED"
+        assert exc.reason == "unsupportedFormat"
+
+    wb = XlsxWorkbook()
+    wb.add_sheet("Alpha")
+    try:
+        wb.sheet("Missing")
+        raise AssertionError("expected lookup error")
+    except XlsxLookupError as exc:
+        assert exc.code == "ERR_XLSX_LOOKUP"
+        assert exc.requested == "Missing"
+        assert "Alpha" in exc.available
+
+    try:
+        read_xlsx("/nonexistent/path/missing.xlsx")
+        raise AssertionError("expected FileNotFoundError")
+    except FileNotFoundError as exc:
+        assert exc.filename == "/nonexistent/path/missing.xlsx"
+
+    _ = math.isfinite(1.0)
