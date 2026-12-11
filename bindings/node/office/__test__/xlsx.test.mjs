@@ -450,3 +450,26 @@ test('decodeRecord preserves special header names such as __proto__', async () =
     assert.equal(scannedRecs[0].values.normal, 3)
   }
 })
+
+test('local dateFields preserve years below 100 on write and read', async () => {
+  const wb = new XlsxWorkbook()
+  const s = wb.addSheet('Historical')
+  const year50 = new Date(0)
+  year50.setFullYear(50, 0, 1)
+  year50.setHours(6, 30, 0, 0)
+  s.writeRows('A1', [[year50]], { dateFields: 'local' })
+
+  const gotLocal = s.get('A1', { dates: 'native', dateFields: 'local' })
+  assert.ok(gotLocal instanceof Date)
+  assert.equal(gotLocal.getFullYear(), 50)
+  assert.equal(gotLocal.getMonth(), 0)
+  assert.equal(gotLocal.getDate(), 1)
+  assert.equal(gotLocal.getHours(), 6)
+  assert.equal(gotLocal.getMinutes(), 30)
+
+  const gotUtc = s.get('A1', { dates: 'native', dateFields: 'utc' })
+  assert.ok(gotUtc instanceof Date)
+  assert.equal(gotUtc.getUTCFullYear(), 50)
+  assert.equal(gotUtc.getUTCMonth(), 0)
+  assert.equal(gotUtc.getUTCDate(), 1)
+})

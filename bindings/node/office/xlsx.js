@@ -155,6 +155,20 @@ function base64ToUint8Array(b64) {
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
 }
 
+function makeLocalDate(year, monthIndex, day, hours, minutes, seconds, ms) {
+  const d = new Date(0)
+  d.setFullYear(year, monthIndex, day)
+  d.setHours(hours, minutes, seconds, ms)
+  return d
+}
+
+function makeUtcMs(year, monthIndex, day, hours, minutes, seconds, ms) {
+  const d = new Date(0)
+  d.setUTCFullYear(year, monthIndex, day)
+  d.setUTCHours(hours, minutes, seconds, ms)
+  return d.getTime()
+}
+
 function encodeScalar(v, localDateFields) {
   if (v === null) return null
   const t = typeof v
@@ -170,7 +184,7 @@ function encodeScalar(v, localDateFields) {
     if (localDateFields) {
       return {
         $t: 'date',
-        ms: Date.UTC(
+        ms: makeUtcMs(
           v.getFullYear(),
           v.getMonth(),
           v.getDate(),
@@ -289,7 +303,7 @@ function decodeValue(v, localDateFields) {
     case 'date': {
       if (localDateFields) {
         const d = new Date(v.ms)
-        return new Date(
+        return makeLocalDate(
           d.getUTCFullYear(),
           d.getUTCMonth(),
           d.getUTCDate(),
@@ -303,9 +317,9 @@ function decodeValue(v, localDateFields) {
     }
     case 'dt': {
       if (localDateFields) {
-        return new Date(v.y, v.m - 1, v.d, v.H, v.M, v.S, Math.round(v.us / 1000))
+        return makeLocalDate(v.y, v.m - 1, v.d, v.H, v.M, v.S, Math.round(v.us / 1000))
       }
-      return new Date(Date.UTC(v.y, v.m - 1, v.d, v.H, v.M, v.S, Math.round(v.us / 1000)))
+      return new Date(makeUtcMs(v.y, v.m - 1, v.d, v.H, v.M, v.S, Math.round(v.us / 1000)))
     }
     case 'formula': {
       const out = { formula: v.formula }
