@@ -1075,33 +1075,41 @@ fn format_fraction_section(value: f64, clean: &str) -> String {
     let before = &clean[..slash_pos];
     let after = &clean[slash_pos + 1..];
 
-    let denom_digits = after
-        .bytes()
-        .filter(|b| matches!(b, b'?' | b'0' | b'#'))
-        .count()
-        .clamp(1, 4);
-    let max_denom: u64 = 10u64.pow(denom_digits as u32) - 1;
+    let fixed_denom = parse_literal_fraction_denominator(after);
     let has_whole = before.contains(' ');
 
     let whole = if has_whole { abs.floor() as u64 } else { 0 };
     let frac = if has_whole { abs - (whole as f64) } else { abs };
 
-    // Best rational approximation with denominator <= max_denom.
-    let mut best_num = 0u64;
-    let mut best_den = 1u64;
-    let mut best_err = frac;
-    for d in 1..=max_denom {
+    let (best_num, best_den) = if let Some(d) = fixed_denom {
         let n = (frac * (d as f64)).round() as u64;
-        let err = (frac - (n as f64) / (d as f64)).abs();
-        if err + 1e-12 < best_err {
-            best_err = err;
-            best_num = n;
-            best_den = d;
-            if err < 1e-12 {
-                break;
+        (n, d)
+    } else {
+        let denom_digits = after
+            .bytes()
+            .filter(|b| matches!(b, b'?' | b'0' | b'#'))
+            .count()
+            .clamp(1, 4);
+        let max_denom: u64 = 10u64.pow(denom_digits as u32) - 1;
+
+        // Best rational approximation with denominator <= max_denom.
+        let mut num = 0u64;
+        let mut den = 1u64;
+        let mut best_err = frac;
+        for d in 1..=max_denom {
+            let n = (frac * (d as f64)).round() as u64;
+            let err = (frac - (n as f64) / (d as f64)).abs();
+            if err + 1e-12 < best_err {
+                best_err = err;
+                num = n;
+                den = d;
+                if err < 1e-12 {
+                    break;
+                }
             }
         }
-    }
+        (num, den)
+    };
 
     let sign = if neg { "-" } else { "" };
     if has_whole {
@@ -1116,6 +1124,32 @@ fn format_fraction_section(value: f64, clean: &str) -> String {
         }
     } else {
         format!("{sign}{best_num}/{best_den}")
+    }
+}
+
+fn parse_literal_fraction_denominator(after: &str) -> Option<u64> {
+    let b = after.as_bytes();
+    let mut i = 0;
+    let mut q = false;
+    let mut digits = String::new();
+    let mut started = false;
+    while i < b.len() {
+        match b[i] {
+            b'"' => q = !q,
+            b'\\' if !q => i += 1,
+            c if !q && c.is_ascii_digit() => {
+                started = true;
+                digits.push(c as char);
+            }
+            _ if !q && started => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    if digits.bytes().any(|c| matches!(c, b'1'..=b'9')) {
+        digits.parse::<u64>().ok().filter(|&d| d > 0)
+    } else {
+        None
     }
 }
 
@@ -1363,6 +1397,26 @@ mod tests {
         assert_eq!(
             format_excel_number(0.025, "0%", DateSystem::Epoch1900, None),
             "3%"
+        );
+    }
+
+    #[test]
+    fn fraction_honors_literal_denominators() {
+        assert_eq!(
+            format_excel_number(0.5, "# ?/8", DateSystem::Epoch1900, None),
+            "4/8"
+        );
+        assert_eq!(
+            format_excel_number(0.3, "# ?/8", DateSystem::Epoch1900, None),
+            "2/8"
+        );
+        assert_eq!(
+            format_excel_number(1.5, "# ?/10", DateSystem::Epoch1900, None),
+            "1 5/10"
+        );
+        assert_eq!(
+            format_excel_number(0.5, "# ?/?", DateSystem::Epoch1900, None),
+            "1/2"
         );
     }
 }
