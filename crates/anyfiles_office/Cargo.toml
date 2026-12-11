@@ -9,12 +9,14 @@ rust-version.workspace = true
 version = "0.2.6"
 
 [dependencies]
+base64-simd = { workspace = true }
 chrono = { workspace = true }
 crc32fast = { workspace = true }
 encoding_rs = { workspace = true }
 flate2 = { workspace = true }
 memchr = { workspace = true }
 rawzip = { workspace = true }
+sha2 = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]
