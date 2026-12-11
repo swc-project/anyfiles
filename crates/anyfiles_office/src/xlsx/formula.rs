@@ -447,11 +447,81 @@ pub fn translate_formula(expr: &str, drow: i64, dcol: i64) -> String {
         return expr.to_owned();
     };
     let mut out = String::with_capacity(expr.len());
-    for (idx, tok) in tokens.iter().enumerate() {
-        match tok {
+    let mut i = 0;
+    while i < tokens.len() {
+        // Recognize whole-column (`A:C`, `$A:C`, `Sheet1!A:C`) and whole-row
+        // (`1:5`, `$1:5`, `Sheet1!1:5`) ranges before handling individual tokens.
+        if let Some((colon_i, FormulaToken::Colon)) = next_non_ws(&tokens, i + 1)
+            && let Some((rhs_i, rhs_tok)) = next_non_ws(&tokens, colon_i + 1)
+            && let Some((lhs_prefix, lhs_local)) = split_range_operand(&tokens[i])
+            && let Some((rhs_prefix, rhs_local)) = split_range_operand(rhs_tok)
+        {
+            if let (Some((c1, abs1)), Some((c2, abs2))) = (
+                parse_col_only_with_abs(lhs_local),
+                parse_col_only_with_abs(rhs_local),
+            ) {
+                let nc1 = if abs1 { i64::from(c1) } else { i64::from(c1) + dcol };
+                let nc2 = if abs2 { i64::from(c2) } else { i64::from(c2) + dcol };
+                if nc1 < 1 || nc1 > i64::from(MAX_COL) || nc2 < 1 || nc2 > i64::from(MAX_COL) {
+                    out.push_str("#REF!");
+                } else {
+                    if let Some(p) = lhs_prefix {
+                        out.push_str(p);
+                    }
+                    if abs1 {
+                        out.push('$');
+                    }
+                    out.push_str(&col_to_letters(nc1 as u32));
+                    for mid in &tokens[i + 1..rhs_i] {
+                        emit_token(&mut out, mid);
+                    }
+                    if let Some(p) = rhs_prefix {
+                        out.push_str(p);
+                    }
+                    if abs2 {
+                        out.push('$');
+                    }
+                    out.push_str(&col_to_letters(nc2 as u32));
+                }
+                i = rhs_i + 1;
+                continue;
+            }
+            if let (Some((r1, abs1)), Some((r2, abs2))) = (
+                parse_row_only_with_abs(lhs_local),
+                parse_row_only_with_abs(rhs_local),
+            ) {
+                let nr1 = if abs1 { i64::from(r1) } else { i64::from(r1) + drow };
+                let nr2 = if abs2 { i64::from(r2) } else { i64::from(r2) + drow };
+                if nr1 < 1 || nr1 > i64::from(MAX_ROW) || nr2 < 1 || nr2 > i64::from(MAX_ROW) {
+                    out.push_str("#REF!");
+                } else {
+                    if let Some(p) = lhs_prefix {
+                        out.push_str(p);
+                    }
+                    if abs1 {
+                        out.push('$');
+                    }
+                    out.push_str(&nr1.to_string());
+                    for mid in &tokens[i + 1..rhs_i] {
+                        emit_token(&mut out, mid);
+                    }
+                    if let Some(p) = rhs_prefix {
+                        out.push_str(p);
+                    }
+                    if abs2 {
+                        out.push('$');
+                    }
+                    out.push_str(&nr2.to_string());
+                }
+                i = rhs_i + 1;
+                continue;
+            }
+        }
+
+        match &tokens[i] {
             FormulaToken::Ident(s) => {
                 let is_fn = matches!(
-                    next_non_ws(&tokens, idx + 1).map(|(_, t)| t),
+                    next_non_ws(&tokens, i + 1).map(|(_, t)| t),
                     Some(FormulaToken::LParen)
                 );
                 if is_fn {
@@ -460,19 +530,49 @@ pub fn translate_formula(expr: &str, drow: i64, dcol: i64) -> String {
                     out.push_str(&translate_ident_token(s, drow, dcol));
                 }
             }
-            FormulaToken::StringLit(s)
-            | FormulaToken::ErrorLit(s)
-            | FormulaToken::Number(s)
-            | FormulaToken::Whitespace(s)
-            | FormulaToken::Punct(s) => out.push_str(s),
-            FormulaToken::LParen => out.push('('),
-            FormulaToken::RParen => out.push(')'),
-            FormulaToken::LBrace => out.push('{'),
-            FormulaToken::RBrace => out.push('}'),
-            FormulaToken::Colon => out.push(':'),
+            other => emit_token(&mut out, other),
         }
+        i += 1;
     }
     out
+}
+
+fn split_range_operand<'a>(tok: &'a FormulaToken<'a>) -> Option<(Option<&'a str>, &'a str)> {
+    match tok {
+        FormulaToken::Ident(s) => match split_formula_sheet_prefix(s) {
+            Some((prefix, local)) => Some((Some(prefix), local)),
+            None => Some((None, s)),
+        },
+        FormulaToken::Number(s) => Some((None, s)),
+        _ => None,
+    }
+}
+
+fn parse_col_only_with_abs(local: &str) -> Option<(u32, bool)> {
+    let (rest, abs) = match local.strip_prefix('$') {
+        Some(r) => (r, true),
+        None => (local, false),
+    };
+    if rest.is_empty() || rest.len() > 3 || !rest.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let col = letters_to_col(rest).ok()?;
+    Some((col, abs))
+}
+
+fn parse_row_only_with_abs(local: &str) -> Option<(u32, bool)> {
+    let (rest, abs) = match local.strip_prefix('$') {
+        Some(r) => (r, true),
+        None => (local, false),
+    };
+    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let row: u32 = rest.parse().ok()?;
+    if row == 0 || row > MAX_ROW {
+        return None;
+    }
+    Some((row, abs))
 }
 
 fn translate_ident_token(tok: &str, drow: i64, dcol: i64) -> String {
@@ -1354,5 +1454,22 @@ mod tests {
             ),
             "SUM(Other!A1:B2)+SUM(C5:D6)"
         );
+    }
+
+    #[test]
+    fn translate_formula_shifts_whole_row_and_column_ranges() {
+        assert_eq!(
+            translate_formula("SUM(A:A)+SUM(1:1)", 1, 1),
+            "SUM(B:B)+SUM(2:2)"
+        );
+        assert_eq!(
+            translate_formula("SUM($A:C)+SUM($1:3)", 2, 2),
+            "SUM($A:E)+SUM($1:5)"
+        );
+        assert_eq!(
+            translate_formula("SUM(Sheet1!A:$B)+SUM('Data Sheet'!1:$2)", 1, 3),
+            "SUM(Sheet1!D:$B)+SUM('Data Sheet'!2:$2)"
+        );
+        assert_eq!(translate_formula("SUM(A:B)+SUM(1:2)", -1, -1), "SUM(#REF!)+SUM(#REF!)");
     }
 }
