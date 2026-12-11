@@ -519,45 +519,76 @@ pub fn resolve_sheet_name(
                 .bytes()
                 .rposition(|b| !b.is_ascii_digit())
                 .map_or(0, |p| p + 1);
-            let (prefix, mut n): (&str, u64) = if digit_start < requested.len() {
-                let parsed = requested[digit_start..].parse::<u64>().unwrap_or(0);
-                (&requested[..digit_start], parsed.saturating_add(1))
+            let (prefix, mut n): (&str, u128) = if digit_start < requested.len() {
+                let parsed = requested[digit_start..].parse::<u128>().map_err(|_| {
+                    XlsxError::value(format!(
+                        "cannot increment numeric suffix for sheet name {requested:?}"
+                    ))
+                })?;
+                let next = parsed.checked_add(1).ok_or_else(|| {
+                    XlsxError::value(format!(
+                        "numeric suffix overflow while resolving sheet name {requested:?}"
+                    ))
+                })?;
+                (&requested[..digit_start], next)
             } else {
                 (requested, 1)
             };
             loop {
                 let suffix = n.to_string();
+                if suffix.len() > MAX_SHEET_NAME_LEN {
+                    return Err(XlsxError::value(format!(
+                        "unable to resolve unique sheet name for {requested:?} within {MAX_SHEET_NAME_LEN} characters"
+                    )));
+                }
                 let cand = truncate_with_suffix(prefix, &suffix);
                 if !exists(&cand) {
                     validate_sheet_name(&cand)?;
                     return Ok(cand);
                 }
-                n = n.saturating_add(1);
+                n = n.checked_add(1).ok_or_else(|| {
+                    XlsxError::value(format!(
+                        "numeric suffix overflow while resolving sheet name {requested:?}"
+                    ))
+                })?;
             }
         }
         SheetCollision::AppendNumber => {
             // Choose 1 + maximum numeric suffix appended to the whole requested name (case-insensitively).
             let req_lower = requested.to_lowercase();
-            let mut max_suffix: u64 = 0;
+            let mut max_suffix: u128 = 0;
             for name in existing {
                 let lower = name.to_lowercase();
                 if let Some(rest) = lower.strip_prefix(&req_lower)
                     && !rest.is_empty()
                     && rest.bytes().all(|b| b.is_ascii_digit())
-                    && let Ok(v) = rest.parse::<u64>()
+                    && let Ok(v) = rest.parse::<u128>()
                 {
                     max_suffix = max_suffix.max(v);
                 }
             }
-            let mut n = max_suffix.saturating_add(1);
+            let mut n = max_suffix.checked_add(1).ok_or_else(|| {
+                XlsxError::value(format!(
+                    "numeric suffix overflow while resolving sheet name {requested:?}"
+                ))
+            })?;
             loop {
                 let suffix = n.to_string();
+                if suffix.len() > MAX_SHEET_NAME_LEN {
+                    return Err(XlsxError::value(format!(
+                        "unable to resolve unique sheet name for {requested:?} within {MAX_SHEET_NAME_LEN} characters"
+                    )));
+                }
                 let cand = truncate_with_suffix(requested, &suffix);
                 if !exists(&cand) {
                     validate_sheet_name(&cand)?;
                     return Ok(cand);
                 }
-                n = n.saturating_add(1);
+                n = n.checked_add(1).ok_or_else(|| {
+                    XlsxError::value(format!(
+                        "numeric suffix overflow while resolving sheet name {requested:?}"
+                    ))
+                })?;
             }
         }
     }
@@ -622,5 +653,38 @@ pub fn apply_long_text_policy(s: &str, policy: LongTextPolicy) -> XlsxResult<Str
             }
             Ok(out)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_sheet_name_handles_u64_max_and_31_digit_overflow() {
+        let u64_max_name = format!("Data{}", u64::MAX);
+        let resolved_num = resolve_sheet_name(
+            &u64_max_name,
+            std::slice::from_ref(&u64_max_name),
+            SheetCollision::Number,
+        )
+        .unwrap();
+        assert_eq!(resolved_num, format!("Data{}", u128::from(u64::MAX) + 1));
+
+        let resolved_append = resolve_sheet_name(
+            "Data",
+            &["Data".to_owned(), u64_max_name],
+            SheetCollision::AppendNumber,
+        )
+        .unwrap();
+        assert_eq!(resolved_append, format!("Data{}", u128::from(u64::MAX) + 1));
+
+        let max_nines = "9".repeat(MAX_SHEET_NAME_LEN);
+        let err = resolve_sheet_name(
+            &max_nines,
+            std::slice::from_ref(&max_nines),
+            SheetCollision::Number,
+        );
+        assert!(err.is_err());
     }
 }
