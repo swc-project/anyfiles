@@ -392,3 +392,63 @@ def test_write_records_retains_non_string_mapping_keys() -> None:
     assert sh.get("B1") == "name"
     assert sh.get("A2") == "value"
     assert sh.get("B2") == "Alice"
+
+
+def _make_fake_pandas_modules():
+    """Create a minimal fake pandas module tree capturing TextParser calls."""
+    import types
+
+    captured: dict[str, object] = {}
+
+    class FakeTextParser:
+        def __init__(self, data, **kwargs):
+            captured["data"] = data
+            captured["kwargs"] = kwargs
+
+        def read(self, nrows=None):
+            captured["read_nrows"] = nrows
+            return {"data": captured["data"], "kwargs": captured["kwargs"]}
+
+    pd_mod = types.ModuleType("pandas")
+    pd_mod.isna = lambda v: v is None or (isinstance(v, float) and math.isnan(v))
+    io_mod = types.ModuleType("pandas.io")
+    parsers_mod = types.ModuleType("pandas.io.parsers")
+    readers_mod = types.ModuleType("pandas.io.parsers.readers")
+    readers_mod.TextParser = FakeTextParser
+    pd_mod.io = io_mod
+    io_mod.parsers = parsers_mod
+    parsers_mod.readers = readers_mod
+    modules = {
+        "pandas": pd_mod,
+        "pandas.io": io_mod,
+        "pandas.io.parsers": parsers_mod,
+        "pandas.io.parsers.readers": readers_mod,
+    }
+    return modules, captured
+
+
+def test_pandas_to_frame_preserves_blank_row_positions() -> None:
+    from unittest.mock import patch
+
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Gap")
+    sh.write_rows("A1", [["Name", "Val"]])
+    # Leave row 2 blank; write data in row 3.
+    sh.write_rows("A3", [["Alice", 10]])
+
+    modules, captured = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules):
+        sh.to_frame(skiprows=[1])
+    assert captured["data"][0] == ["Name", "Val"]
+    assert captured["data"][1] in ([], [None, None])
+    assert captured["data"][2] == ["Alice", 10.0]
+
+    raw = write_xlsx(wb)
+    modules2, captured2 = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules2):
+        with scan_xlsx_sheets(raw) as sheets_cur:
+            for scanned in sheets_cur:
+                scanned.to_frame(skiprows=[1])
+    assert captured2["data"][0] == ["Name", "Val"]
+    assert captured2["data"][1] in ([], [None, None])
+    assert captured2["data"][2] == ["Alice", 10.0]

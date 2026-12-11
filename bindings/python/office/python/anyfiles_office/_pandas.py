@@ -102,9 +102,23 @@ def _rows_to_frame(
         max_needed = hdr_extra + skip_extra + nrows
 
     data: list[list[Any]] = []
+    expected_row = 1
     for row in row_iter:
+        row_idx = getattr(row, "index", None)
+        if isinstance(row_idx, int) and row_idx > expected_row:
+            gap = row_idx - expected_row
+            if max_needed is not None:
+                remaining = max_needed - len(data)
+                if remaining <= 0:
+                    break
+                gap = min(gap, remaining)
+            data.extend([] for _ in range(gap))
+            expected_row += gap
+            if max_needed is not None and len(data) >= max_needed:
+                break
         flat = [_flatten_cell_for_frame(v, formulas) for v in row.values]
         data.append(flat)
+        expected_row = (row_idx + 1) if isinstance(row_idx, int) else (expected_row + 1)
         if max_needed is not None and len(data) >= max_needed:
             break
 
