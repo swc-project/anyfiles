@@ -308,6 +308,11 @@ fn finish_row_u32(
 }
 
 fn resize_box(image: RawImageRef<'_>, target: Dimensions, out: &mut Vec<u8>) {
+    if image.width() == 2 * target.width && image.height() == 2 * target.height {
+        resize_box_half(image, out);
+        return;
+    }
+
     let x_spans = box_spans(image.width(), target.width);
     let y_spans = box_spans(image.height(), target.height);
     let max_rows = y_spans
@@ -325,6 +330,27 @@ fn resize_box(image: RawImageRef<'_>, target: Dimensions, out: &mut Vec<u8>) {
         box_sums_u32(image, &x_spans, &y_spans, out);
     } else {
         box_sums_u64(image, &x_spans, &y_spans, out);
+    }
+}
+
+/// Averages each 2x2 block directly when both sides shrink by exactly half.
+fn resize_box_half(image: RawImageRef<'_>, out: &mut Vec<u8>) {
+    let width = image.width() as usize;
+    let pixels = image.data().as_chunks::<4>().0;
+    for rows in pixels.chunks_exact(2 * width) {
+        let (top, bottom) = rows.split_at(width);
+        for ([top_left, top_right], [bottom_left, bottom_right]) in
+            top.as_chunks::<2>().0.iter().zip(bottom.as_chunks::<2>().0)
+        {
+            let pixel: [u8; 4] = std::array::from_fn(|channel| {
+                let sum = u16::from(top_left[channel])
+                    + u16::from(top_right[channel])
+                    + u16::from(bottom_left[channel])
+                    + u16::from(bottom_right[channel]);
+                ((sum + 2) / 4) as u8
+            });
+            out.extend_from_slice(&pixel);
+        }
     }
 }
 
@@ -681,6 +707,10 @@ mod tests {
             // Integer ratios, non-integer ratios, a ratio of 1, upscaling,
             // and one side up while the other side goes down.
             ((8, 6), (4, 3)),
+            ((8, 7), (4, 3)),
+            ((9, 6), (4, 3)),
+            ((131_074, 2), (65_537, 1)),
+            ((2, 131_074), (1, 65_537)),
             ((12, 9), (3, 3)),
             ((17, 13), (5, 4)),
             ((10, 7), (3, 6)),
@@ -745,6 +775,17 @@ mod tests {
         let image = RawImage::new(2, 1, PixelFormat::Rgba8, vec![0, 0, 0, 0, 1, 1, 1, 1]).unwrap();
         let resized = resize(image.as_ref(), &sized(1, 1)).unwrap();
         assert_eq!(resized.data(), [1, 1, 1, 1]);
+
+        // The four-pixel average rounds each channel independently, including alpha.
+        let image = RawImage::new(
+            2,
+            2,
+            PixelFormat::Rgba8,
+            vec![0, 0, 255, 0, 1, 1, 255, 0, 0, 1, 255, 0, 0, 0, 254, 2],
+        )
+        .unwrap();
+        let resized = resize(image.as_ref(), &sized(1, 1)).unwrap();
+        assert_eq!(resized.data(), [0, 1, 255, 1]);
 
         // Check the 40-bit reciprocal formula at boundary counts and remainders.
         for count in [1u32, 2, 3, 4, 7, 255, 256, 1023, 65534, 65535] {
