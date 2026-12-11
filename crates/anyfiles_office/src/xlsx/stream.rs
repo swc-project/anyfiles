@@ -21,7 +21,6 @@ use crate::xlsx::address::{
 use crate::xlsx::charts::{build_chart_xml, validate_chart};
 use crate::xlsx::dates::{DateSystem, format_serial_as_iso};
 use crate::xlsx::error::{RequestedKey, XlsxError, XlsxResult};
-use crate::xlsx::formula::translate_formula;
 use crate::xlsx::numfmt::classify_temporal_format;
 use crate::xlsx::objects::{
     PLACEHOLDER_PNG_1X1, build_autofilter_element, build_chart_frame_element, build_comments_vml,
@@ -1019,7 +1018,7 @@ impl StreamWorkbookBuilder {
         let tabs = std::mem::take(&mut self.tabs);
         for (tab_idx, tab) in tabs.into_iter().enumerate() {
             match tab {
-                StreamTabEntry::Worksheet(ws) => {
+                StreamTabEntry::Worksheet(mut ws) => {
                     if ws.has_dynamic_array
                         && self.options.formulas != WriteFormulasMode::CachedValues
                     {
@@ -1271,6 +1270,35 @@ impl StreamWorkbookBuilder {
                         print_defined_names.push((tab_idx, "_xlnm.Print_Titles".to_owned(), pt_f));
                     }
 
+                    // Expand used_range & dynamic-array flag for declared or finalizer formulaGroups
+                    if !ws.formula_groups.is_empty()
+                        && self.options.formulas != WriteFormulasMode::CachedValues
+                    {
+                        for fg in &ws.formula_groups {
+                            if fg.kind == "dynamic" {
+                                ws.has_dynamic_array = true;
+                            }
+                            if let Ok(fr) = CellRange::parse_a1(&fg.range) {
+                                ws.used_range = Some(match ws.used_range {
+                                    Some(u) => CellRange {
+                                        start: CellCoord {
+                                            row: u.start.row.min(fr.start.row),
+                                            col: u.start.col.min(fr.start.col),
+                                        },
+                                        end: CellCoord {
+                                            row: u.end.row.max(fr.end.row),
+                                            col: u.end.col.max(fr.end.col),
+                                        },
+                                    },
+                                    None => fr,
+                                });
+                            }
+                        }
+                    }
+                    if ws.has_dynamic_array {
+                        any_dynamic_array = true;
+                    }
+
                     // Build worksheet header (before `<sheetData>`) and trailer (after `</sheetData>`),
                     // then stream `<sheetData>` directly from `ws.rows_spool` into the ZIP entry!
                     let header_bytes = build_stream_sheet_header(&ws, s_ns, r_ns)?;
@@ -1290,13 +1318,18 @@ impl StreamWorkbookBuilder {
                     let mut entry = pkg.begin_part(&ws.part_name, content_type::WORKSHEET)?;
                     entry.write_all(&header_bytes)?;
                     entry.write_all(b"<sheetData>")?;
-                    std::io::copy(&mut spool_reader, &mut entry)?;
-                    // Emit late formulaGroup definitions if any were not already in rows
-                    if !ws.formula_groups.is_empty()
-                        && ws.last_row_written == 0
-                        && self.options.formulas != WriteFormulasMode::CachedValues
+                    if ws.formula_groups.is_empty()
+                        || self.options.formulas == WriteFormulasMode::CachedValues
                     {
+                        std::io::copy(&mut spool_reader, &mut entry)?;
+                    } else if ws.last_row_written == 0 {
                         write_standalone_formula_groups(&mut entry, &ws.formula_groups)?;
+                    } else {
+                        merge_spool_with_formula_groups(
+                            spool_reader,
+                            &mut entry,
+                            &ws.formula_groups,
+                        )?;
                     }
                     entry.write_all(b"</sheetData>")?;
                     entry.write_all(&trailer_bytes)?;
@@ -2202,65 +2235,362 @@ fn write_stream_page_breaks<W: Write>(
     Ok(())
 }
 
+struct FormulaGroupCellSpec {
+    kind: String,
+    expr: Option<String>,
+    si: Option<u32>,
+    ref_range: Option<String>,
+    is_dynamic: bool,
+    two_dimensional: Option<bool>,
+    row_input: Option<bool>,
+    input1: Option<String>,
+    input2: Option<String>,
+    deleted1: Option<bool>,
+    deleted2: Option<bool>,
+}
+
+fn collect_formula_group_cells(
+    groups: &[XlsxFormulaGroup],
+) -> XlsxResult<BTreeMap<u32, BTreeMap<u32, FormulaGroupCellSpec>>> {
+    let mut by_row: BTreeMap<u32, BTreeMap<u32, FormulaGroupCellSpec>> = BTreeMap::new();
+    let mut next_si = 0u32;
+    for g in groups {
+        let master = CellCoord::parse_a1(&g.master)?;
+        let range = CellRange::parse_a1(&g.range)?;
+        match g.kind.as_str() {
+            "shared" => {
+                if let Some(expr) = &g.formula {
+                    let expr_clean = expr.strip_prefix('=').unwrap_or(expr);
+                    let si = next_si;
+                    next_si += 1;
+                    for r in range.start.row..=range.end.row {
+                        for c in range.start.col..=range.end.col {
+                            let coord = CellCoord { row: r, col: c };
+                            let is_master = coord == master;
+                            by_row.entry(r).or_default().insert(
+                                c,
+                                FormulaGroupCellSpec {
+                                    kind: "shared".to_owned(),
+                                    expr: is_master.then(|| expr_clean.to_owned()),
+                                    si: Some(si),
+                                    ref_range: is_master.then(|| range.to_a1()),
+                                    is_dynamic: false,
+                                    two_dimensional: None,
+                                    row_input: None,
+                                    input1: None,
+                                    input2: None,
+                                    deleted1: None,
+                                    deleted2: None,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            "array" | "dynamic" => {
+                if let Some(expr) = &g.formula {
+                    let expr_clean = expr.strip_prefix('=').unwrap_or(expr);
+                    by_row.entry(master.row).or_default().insert(
+                        master.col,
+                        FormulaGroupCellSpec {
+                            kind: "array".to_owned(),
+                            expr: Some(expr_clean.to_owned()),
+                            si: None,
+                            ref_range: Some(range.to_a1()),
+                            is_dynamic: g.kind == "dynamic",
+                            two_dimensional: None,
+                            row_input: None,
+                            input1: None,
+                            input2: None,
+                            deleted1: None,
+                            deleted2: None,
+                        },
+                    );
+                }
+            }
+            "whatIf" => {
+                by_row.entry(master.row).or_default().insert(
+                    master.col,
+                    FormulaGroupCellSpec {
+                        kind: "dataTable".to_owned(),
+                        expr: None,
+                        si: None,
+                        ref_range: Some(range.to_a1()),
+                        is_dynamic: false,
+                        two_dimensional: g.two_dimensional,
+                        row_input: g.row_input,
+                        input1: g.input1.clone(),
+                        input2: g.input2.clone(),
+                        deleted1: g.deleted1,
+                        deleted2: g.deleted2,
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(by_row)
+}
+
+fn write_formula_group_f_element<W: Write>(
+    w: &mut XmlWriter<W>,
+    spec: &FormulaGroupCellSpec,
+) -> XlsxResult<()> {
+    let mut f_el = w.start_element("f")?;
+    f_el.attr("t", &spec.kind)?;
+    if let Some(si_n) = spec.si {
+        f_el.attr("si", &si_n.to_string())?;
+    }
+    if let Some(ref_s) = &spec.ref_range {
+        f_el.attr("ref", ref_s)?;
+    }
+    if spec.two_dimensional == Some(true) {
+        f_el.attr("dt2D", "1")?;
+    }
+    if spec.row_input == Some(true) {
+        f_el.attr("dtr", "1")?;
+    }
+    if let Some(r1) = &spec.input1 {
+        f_el.attr("r1", r1)?;
+    }
+    if let Some(r2) = &spec.input2 {
+        f_el.attr("r2", r2)?;
+    }
+    if spec.deleted1 == Some(true) {
+        f_el.attr("del1", "1")?;
+    }
+    if spec.deleted2 == Some(true) {
+        f_el.attr("del2", "1")?;
+    }
+    if let Some(expr) = &spec.expr {
+        f_el.finish()?;
+        w.write_text(expr)?;
+        w.end_element("f")?;
+    } else {
+        f_el.finish_empty()?;
+    }
+    Ok(())
+}
+
+fn write_formula_group_cell<W: Write>(
+    w: &mut XmlWriter<W>,
+    row: u32,
+    col: u32,
+    spec: &FormulaGroupCellSpec,
+) -> XlsxResult<()> {
+    let coord = CellCoord { row, col };
+    let mut c_el = w.start_element("c")?;
+    c_el.attr("r", &coord.to_a1())?;
+    if spec.is_dynamic {
+        c_el.attr("cm", "1")?;
+    }
+    c_el.finish()?;
+    write_formula_group_f_element(w, spec)?;
+    w.end_element("c")?;
+    Ok(())
+}
+
+fn write_formula_group_row<W: Write>(
+    w: &mut XmlWriter<W>,
+    row: u32,
+    cells: &BTreeMap<u32, FormulaGroupCellSpec>,
+) -> XlsxResult<()> {
+    let mut r_el = w.start_element("row")?;
+    r_el.attr("r", &row.to_string())?;
+    r_el.finish()?;
+    for (&col, spec) in cells {
+        write_formula_group_cell(w, row, col, spec)?;
+    }
+    w.end_element("row")?;
+    Ok(())
+}
+
 fn write_standalone_formula_groups<W: Write>(
     writer: &mut W,
     groups: &[XlsxFormulaGroup],
 ) -> XlsxResult<()> {
-    type FormulaGroupCell = (u32, String, Option<u32>, Option<String>);
-    let mut by_row: BTreeMap<u32, Vec<FormulaGroupCell>> = BTreeMap::new();
-    for (si, g) in groups.iter().enumerate() {
-        let master = CellCoord::parse_a1(&g.master)?;
-        let range = CellRange::parse_a1(&g.range)?;
-        if g.kind == "shared"
-            && let Some(expr) = &g.formula
-        {
-            for r in range.start.row..=range.end.row {
-                for c in range.start.col..=range.end.col {
-                    let coord = CellCoord { row: r, col: c };
-                    let f_expr = if coord == master {
-                        expr.clone()
-                    } else {
-                        translate_formula(
-                            expr,
-                            i64::from(r) - i64::from(master.row),
-                            i64::from(c) - i64::from(master.col),
-                        )
-                    };
-                    let ref_opt = (coord == master).then(|| range.to_a1());
-                    by_row
-                        .entry(r)
-                        .or_default()
-                        .push((c, f_expr, Some(si as u32), ref_opt));
-                }
-            }
+    let by_row = collect_formula_group_cells(groups)?;
+    let mut w = XmlWriter::new(writer);
+    for (r, cells) in &by_row {
+        write_formula_group_row(&mut w, *r, cells)?;
+    }
+    Ok(())
+}
+
+fn merge_spool_with_formula_groups<R: std::io::Read, W: Write>(
+    spool_reader: R,
+    writer: &mut W,
+    groups: &[XlsxFormulaGroup],
+) -> XlsxResult<()> {
+    use std::io::Read as _;
+
+    use crate::ooxml::xml::{XmlEvent, XmlReader, XmlReaderOptions};
+
+    let mut by_row = collect_formula_group_cells(groups)?;
+    let chained = std::io::Cursor::new(&b"<sheetData>"[..])
+        .chain(spool_reader)
+        .chain(std::io::Cursor::new(&b"</sheetData>"[..]));
+    let mut xml = XmlReader::new(chained, XmlReaderOptions::default())?;
+    let mut w = XmlWriter::new(writer);
+
+    // Consume opening <sheetData>
+    loop {
+        match xml.next_event()? {
+            XmlEvent::StartElement(se) if se.name.local == "sheetData" => break,
+            XmlEvent::Eof => return Ok(()),
+            _ => {}
         }
     }
-    let mut w = XmlWriter::new(writer);
-    for (r, cells) in by_row {
-        let mut r_el = w.start_element("row")?;
-        r_el.attr("r", &r.to_string())?;
-        r_el.finish()?;
-        for (c, expr, si, ref_opt) in cells {
-            let coord = CellCoord { row: r, col: c };
-            let mut c_el = w.start_element("c")?;
-            c_el.attr("r", &coord.to_a1())?;
-            c_el.finish()?;
-            let mut f_el = w.start_element("f")?;
-            f_el.attr("t", "shared")?;
-            if let Some(si_n) = si {
-                f_el.attr("si", &si_n.to_string())?;
+
+    let mut next_row_idx = 0u32;
+    loop {
+        match xml.next_event()? {
+            XmlEvent::StartElement(se) if se.name.local == "row" => {
+                let row_num = se
+                    .attr("r")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(next_row_idx + 1);
+                next_row_idx = row_num;
+
+                // Flush any formula-group rows that strictly precede this spooled row.
+                let earlier_rows: Vec<u32> = by_row.range(..row_num).map(|(&r, _)| r).collect();
+                for er in earlier_rows {
+                    if let Some(cells) = by_row.remove(&er) {
+                        write_formula_group_row(&mut w, er, &cells)?;
+                    }
+                }
+
+                let mut fg_cells = by_row.remove(&row_num).unwrap_or_default();
+                let mut r_el = w.start_element("row")?;
+                for attr in &se.attributes {
+                    r_el.attr(&attr.name.local, &attr.value)?;
+                }
+                r_el.finish()?;
+
+                // Stream cells within this `<row>`
+                loop {
+                    match xml.next_event()? {
+                        XmlEvent::StartElement(ce) if ce.name.local == "c" => {
+                            let col = ce
+                                .attr("r")
+                                .and_then(|a| CellCoord::parse_a1(a).ok())
+                                .map_or(0, |cc| cc.col);
+
+                            // Emit any formula-group cells strictly before `col`.
+                            let earlier_cols: Vec<u32> =
+                                fg_cells.range(..col).map(|(&c, _)| c).collect();
+                            for ec in earlier_cols {
+                                if let Some(spec) = fg_cells.remove(&ec) {
+                                    write_formula_group_cell(&mut w, row_num, ec, &spec)?;
+                                }
+                            }
+
+                            if let Some(spec) = fg_cells.remove(&col) {
+                                // Merge formula group into this existing spooled cell:
+                                // keep `r`, `s`, and any cached `<v>`, replacing `<f>`.
+                                let mut c_el = w.start_element("c")?;
+                                for attr in &ce.attributes {
+                                    if matches!(attr.name.local.as_str(), "r" | "s" | "t") {
+                                        if attr.name.local == "t"
+                                            && matches!(attr.value.as_str(), "s" | "inlineStr")
+                                        {
+                                            continue;
+                                        }
+                                        c_el.attr(&attr.name.local, &attr.value)?;
+                                    }
+                                }
+                                if spec.is_dynamic {
+                                    c_el.attr("cm", "1")?;
+                                }
+                                c_el.finish()?;
+                                write_formula_group_f_element(&mut w, &spec)?;
+                                // Copy any `<v>` cached value from the spooled cell, skip old `<f>`/`<is>`.
+                                let mut depth = 1usize;
+                                let mut in_v = false;
+                                while depth > 0 {
+                                    match xml.next_event()? {
+                                        XmlEvent::StartElement(child) => {
+                                            depth += 1;
+                                            if depth == 2 && child.name.local == "v" {
+                                                in_v = true;
+                                                let v_el = w.start_element("v")?;
+                                                v_el.finish()?;
+                                            }
+                                        }
+                                        XmlEvent::Text(t) if in_v => {
+                                            w.write_text(&t)?;
+                                        }
+                                        XmlEvent::EndElement(_) => {
+                                            if depth == 2 && in_v {
+                                                w.end_element("v")?;
+                                                in_v = false;
+                                            }
+                                            depth -= 1;
+                                        }
+                                        XmlEvent::Eof => break,
+                                        _ => {}
+                                    }
+                                }
+                                w.end_element("c")?;
+                            } else {
+                                // Replay spooled `<c>` element verbatim
+                                let mut c_el = w.start_element("c")?;
+                                for attr in &ce.attributes {
+                                    c_el.attr(&attr.name.local, &attr.value)?;
+                                }
+                                c_el.finish()?;
+                                let mut depth = 1usize;
+                                let mut tag_stack: Vec<String> = Vec::new();
+                                while depth > 0 {
+                                    match xml.next_event()? {
+                                        XmlEvent::StartElement(child) => {
+                                            depth += 1;
+                                            let lname = child.name.lexical_name();
+                                            let mut ch_el = w.start_element(&lname)?;
+                                            for attr in &child.attributes {
+                                                ch_el
+                                                    .attr(&attr.name.lexical_name(), &attr.value)?;
+                                            }
+                                            ch_el.finish()?;
+                                            tag_stack.push(lname);
+                                        }
+                                        XmlEvent::Text(t) => {
+                                            w.write_text(&t)?;
+                                        }
+                                        XmlEvent::EndElement(_) => {
+                                            depth -= 1;
+                                            if let Some(tag) = tag_stack.pop() {
+                                                w.end_element(&tag)?;
+                                            }
+                                        }
+                                        XmlEvent::Eof => break,
+                                        _ => {}
+                                    }
+                                }
+                                w.end_element("c")?;
+                            }
+                        }
+                        XmlEvent::EndElement(_) => {
+                            // Emit any remaining formula-group cells after the last spooled cell.
+                            for (rc, spec) in fg_cells {
+                                write_formula_group_cell(&mut w, row_num, rc, &spec)?;
+                            }
+                            w.end_element("row")?;
+                            break;
+                        }
+                        XmlEvent::Eof => break,
+                        _ => {}
+                    }
+                }
             }
-            if let Some(ref_s) = &ref_opt {
-                f_el.attr("ref", ref_s)?;
-                f_el.finish()?;
-                w.write_text(&expr)?;
-                w.end_element("f")?;
-            } else {
-                f_el.finish_empty()?;
-            }
-            w.end_element("c")?;
+            XmlEvent::EndElement(_) | XmlEvent::Eof => break,
+            _ => {}
         }
-        w.end_element("row")?;
+    }
+
+    // Flush any remaining formula-group rows after the last spooled row.
+    for (r, cells) in &by_row {
+        write_formula_group_row(&mut w, *r, cells)?;
     }
     Ok(())
 }

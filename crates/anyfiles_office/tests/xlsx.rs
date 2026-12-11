@@ -2879,3 +2879,97 @@ fn native_temporal_scalars_serialize_and_roundtrip_without_blanking() {
         other => panic!("expected Temporal(Duration) in B3, got {other:?}"),
     }
 }
+
+#[test]
+fn stream_writer_preserves_formula_groups_with_streamed_rows() {
+    let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    writer
+        .declare_sheet(XlsxStreamSheet {
+            name: "Report".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    writer
+        .push_row("Report", row_cells(vec![XlsxInputCell::Value(num(10.0))]))
+        .unwrap();
+    writer
+        .push_row("Report", row_cells(vec![XlsxInputCell::Value(num(20.0))]))
+        .unwrap();
+    writer
+        .finish_sheet(
+            "Report",
+            XlsxSheetEnd {
+                formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                    kind: "shared".to_owned(),
+                    range: "B1:B2".to_owned(),
+                    master: "B1".to_owned(),
+                    formula: Some("A1*2".to_owned()),
+                    two_dimensional: None,
+                    row_input: None,
+                    input1: None,
+                    input2: None,
+                    deleted1: None,
+                    deleted2: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let bytes = writer.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Report".to_owned()), false)
+        .unwrap();
+    let ws = wb.worksheet_at(idx).unwrap();
+    let proj = XlsxProjection::default();
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(10.0)
+    );
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A2").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(20.0)
+    );
+    match ws
+        .get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A1*2"),
+        other => panic!("expected formula at B1, got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*2"),
+        other => panic!("expected formula at B2, got {other:?}"),
+    }
+}
