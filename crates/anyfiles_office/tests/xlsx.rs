@@ -3122,3 +3122,92 @@ fn stream_writer_serializes_headers_and_footers() {
     assert_eq!(hf.different_first, Some(true));
     assert_eq!(hf.different_odd_even, Some(true));
 }
+
+#[test]
+fn scanner_decodes_shared_formula_masters_from_excluded_rows() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S1", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("A2").unwrap(), num(2.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("A3").unwrap(), num(3.0), &mut styles)
+            .unwrap();
+        ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            kind: "shared".to_owned(),
+            range: "B1:B3".to_owned(),
+            master: "B1".to_owned(),
+            formula: Some("A1*10".to_owned()),
+            two_dimensional: None,
+            row_input: None,
+            input1: None,
+            input2: None,
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+        // Also hide row 1 to test visible_only skipping a hidden master row.
+        ws.set_axis_row(
+            1,
+            1,
+            &anyfiles_office::xlsx::XlsxAxisLayout {
+                hidden: Some(true),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Case 1: range starts below master row 1
+    let mut scanner1 = XlsxRowScanner::open(
+        ZipSource::from_bytes(bytes.clone()),
+        XlsxScanOptions {
+            sheet: Some(SheetSelector::Name("S1".to_owned())),
+            projection: XlsxProjection {
+                range: Some("A2:B3".to_owned()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    let rows1 = scanner1.next_batch(10).unwrap();
+    assert_eq!(rows1.len(), 2);
+    match &rows1[0].values[1] {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*10"),
+        other => panic!("expected A2*10, got {other:?}"),
+    }
+    match &rows1[1].values[1] {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A3*10"),
+        other => panic!("expected A3*10, got {other:?}"),
+    }
+
+    // Case 2: visible_only skips hidden master row 1
+    let mut scanner2 = XlsxRowScanner::open(
+        ZipSource::from_bytes(bytes),
+        XlsxScanOptions {
+            sheet: Some(SheetSelector::Name("S1".to_owned())),
+            projection: XlsxProjection {
+                visible_only: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    let rows2 = scanner2.next_batch(10).unwrap();
+    assert_eq!(rows2.len(), 2);
+    match &rows2[0].values[1] {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*10"),
+        other => panic!("expected A2*10, got {other:?}"),
+    }
+}

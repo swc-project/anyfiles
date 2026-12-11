@@ -444,7 +444,11 @@ impl ActiveSheetCursor {
                         // Check bounds against explicit_range
                         if let Some(er) = self.explicit_range {
                             if row_num < er.start.row {
-                                xml.skip_element()?;
+                                scan_excluded_row_shared_masters(
+                                    xml,
+                                    row_num,
+                                    &mut self.shared_templates,
+                                )?;
                                 continue;
                             }
                             if row_num > er.end.row {
@@ -467,7 +471,11 @@ impl ActiveSheetCursor {
                         let row_style_id = se.attr("s").and_then(|s| s.parse::<u32>().ok());
 
                         if proj.visible_only && eff_hidden {
-                            xml.skip_element()?;
+                            scan_excluded_row_shared_masters(
+                                xml,
+                                row_num,
+                                &mut self.shared_templates,
+                            )?;
                             continue;
                         }
 
@@ -661,6 +669,73 @@ fn parse_cols_hidden(
             }
             XmlEvent::EndElement(_) => depth -= 1,
             XmlEvent::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Scans an excluded `<row>` solely to record any `<f t="shared" si="..." ref="...">` master
+/// definitions so follower cells in subsequent included rows can expand their formulas.
+fn scan_excluded_row_shared_masters(
+    xml: &mut XmlReader<ZipPartReader>,
+    row_num: u32,
+    shared_templates: &mut BTreeMap<u32, (CellCoord, CellRange, String)>,
+) -> XlsxResult<()> {
+    let mut implicit_col = 0u32;
+    loop {
+        match xml.next_event()? {
+            XmlEvent::StartElement(se) if se.name.matches(Some(SPREADSHEETML), "c") => {
+                let coord = if let Some(r_attr) = se.attr("r") {
+                    CellCoord::parse_a1(r_attr).unwrap_or(CellCoord {
+                        row: row_num,
+                        col: implicit_col.saturating_add(1),
+                    })
+                } else {
+                    CellCoord {
+                        row: row_num,
+                        col: implicit_col.saturating_add(1),
+                    }
+                };
+                implicit_col = coord.col;
+
+                let mut depth = 1usize;
+                while depth > 0 {
+                    match xml.next_event()? {
+                        XmlEvent::StartElement(fe)
+                            if depth == 1 && fe.name.matches(Some(SPREADSHEETML), "f") =>
+                        {
+                            let is_shared = fe.attr("t") == Some("shared");
+                            let fsi = fe.attr("si").and_then(|s| s.parse::<u32>().ok());
+                            let fref = fe.attr("ref").map(str::to_owned);
+                            let raw_expr = xml.read_text_element()?;
+                            let trimmed = raw_expr.strip_prefix('=').unwrap_or(&raw_expr);
+                            if is_shared
+                                && let Some(si) = fsi
+                                && !trimmed.is_empty()
+                            {
+                                let gr = fref
+                                    .as_deref()
+                                    .and_then(|r| CellRange::parse_a1(r).ok())
+                                    .unwrap_or_else(|| CellRange::single(coord));
+                                shared_templates.insert(si, (coord, gr, trimmed.to_owned()));
+                            }
+                        }
+                        XmlEvent::StartElement(_) => {
+                            depth += 1;
+                        }
+                        XmlEvent::EndElement(_) => {
+                            depth -= 1;
+                        }
+                        XmlEvent::Eof => break,
+                        _ => {}
+                    }
+                }
+            }
+            XmlEvent::StartElement(_) => {
+                xml.skip_element()?;
+            }
+            XmlEvent::EndElement(_) | XmlEvent::Eof => break,
             _ => {}
         }
     }
