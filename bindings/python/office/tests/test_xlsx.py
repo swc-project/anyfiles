@@ -497,3 +497,31 @@ def test_pandas_to_frame_disables_early_stop_with_comment_filter() -> None:
     assert captured["data"][3] == ["Bob", 2.0]
     assert captured["kwargs"]["comment"] == "#"
     assert captured["read_nrows"] == 2
+
+
+def test_pandas_to_frame_converts_excel_usecols_string() -> None:
+    from unittest.mock import patch
+
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Cols")
+    sh.write_rows("A1", [["A", "B", "C", "D"], [1, 2, 3, 4]])
+
+    modules, captured = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules):
+        sh.to_frame(usecols="A,C:D")
+    assert captured["kwargs"]["usecols"] == [0, 2, 3]
+
+    raw = write_xlsx(wb)
+    modules2, captured2 = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules2):
+        with scan_xlsx_sheets(raw) as sheets_cur:
+            for scanned in sheets_cur:
+                scanned.to_frame(usecols="b:c,AA")
+    assert captured2["kwargs"]["usecols"] == [1, 2, 26]
+
+    try:
+        with patch.dict("sys.modules", modules):
+            sh.to_frame(usecols="C:A")
+        raise AssertionError("expected ValueError for reversed column range")
+    except ValueError:
+        pass

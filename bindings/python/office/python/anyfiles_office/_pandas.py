@@ -46,6 +46,43 @@ def _import_pandas() -> Any:
     return pd
 
 
+def _excel_col_to_index(col: str) -> int:
+    cleaned = col.strip().upper()
+    if not cleaned or not cleaned.isalpha() or not cleaned.isascii():
+        raise ValueError(f"invalid Excel column specification: {col!r}")
+    idx = 0
+    for ch in cleaned:
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
+
+
+def _parse_excel_usecols(spec: str) -> list[int]:
+    cols: list[int] = []
+    seen: set[int] = set()
+    for part in spec.split(","):
+        token = part.strip()
+        if not token:
+            raise ValueError(f"invalid Excel usecols specification: {spec!r}")
+        if ":" in token:
+            bounds = token.split(":")
+            if len(bounds) != 2:
+                raise ValueError(f"invalid Excel column range: {token!r}")
+            start = _excel_col_to_index(bounds[0])
+            end = _excel_col_to_index(bounds[1])
+            if start > end:
+                raise ValueError(f"invalid Excel column range {token!r}: start > end")
+            for c in range(start, end + 1):
+                if c not in seen:
+                    seen.add(c)
+                    cols.append(c)
+        else:
+            c = _excel_col_to_index(token)
+            if c not in seen:
+                seen.add(c)
+                cols.append(c)
+    return cols
+
+
 def _flatten_cell_for_frame(val: Any, formulas: Literal["cached", "text"]) -> Any:
     if isinstance(val, XlsxFormula):
         if formulas == "text":
@@ -130,11 +167,13 @@ def _rows_to_frame(
                 if len(row_vals) < max_width:
                     row_vals.extend([None] * (max_width - len(row_vals)))
 
+    resolved_usecols = _parse_excel_usecols(usecols) if isinstance(usecols, str) else usecols
+
     parser_kwargs: dict[str, Any] = {
         "header": header,
         "names": names,
         "index_col": index_col,
-        "usecols": usecols,
+        "usecols": resolved_usecols,
         "skiprows": skiprows,
         "nrows": nrows,
         "skipfooter": skipfooter,
