@@ -381,3 +381,14 @@ def test_svg_image_preserves_fallback_png_across_roundtrip() -> None:
     copied = [o for o in wb3.sheet("ImgCopy").objects if isinstance(o, XlsxImage)]
     assert len(copied) == 1
     assert copied[0].fallback_png == custom_png
+
+
+def test_write_records_retains_non_string_mapping_keys() -> None:
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Recs")
+    written_keys = sh.write_records([{1: "value", "name": "Alice"}])
+    assert written_keys == ["1", "name"]
+    assert sh.get("A1") == "1"
+    assert sh.get("B1") == "name"
+    assert sh.get("A2") == "value"
+    assert sh.get("B2") == "Alice"

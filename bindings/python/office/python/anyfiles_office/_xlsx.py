@@ -1448,25 +1448,27 @@ class XlsxSheet:
                         row_vals.append(getattr(rec, c["key"], None))
                 out_rows.append(row_vals)
         else:
-            seen: set[str] = set()
+            raw_keys: list[Any] = []
+            seen: set[Any] = set()
             if keys is not None:
                 for k in keys:
                     if k not in seen:
                         seen.add(k)
-                        out_keys.append(k)
+                        raw_keys.append(k)
+                        out_keys.append(str(k))
             else:
                 for rec in rec_list:
                     if isinstance(rec, Mapping):
                         for k in rec.keys():
-                            ks = str(k)
-                            if ks not in seen:
-                                seen.add(ks)
-                                out_keys.append(ks)
+                            if k not in seen:
+                                seen.add(k)
+                                raw_keys.append(k)
+                                out_keys.append(str(k))
             if header and out_keys:
                 out_rows.append(list(out_keys))
             for rec in rec_list:
                 row_vals = []
-                for k in out_keys:
+                for k in raw_keys:
                     if isinstance(rec, Mapping) and k in rec:
                         row_vals.append(rec[k])
                     else:
