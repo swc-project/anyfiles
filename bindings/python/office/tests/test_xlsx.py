@@ -452,3 +452,24 @@ def test_pandas_to_frame_preserves_blank_row_positions() -> None:
     assert captured2["data"][0] == ["Name", "Val"]
     assert captured2["data"][1] in ([], [None, None])
     assert captured2["data"][2] == ["Alice", 10.0]
+
+
+def test_pandas_to_frame_pads_ragged_rows() -> None:
+    from unittest.mock import patch
+
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Ragged")
+    sh.write_rows("A1", [["Name"], ["Alice", 10]])
+
+    modules, captured = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules):
+        sh.to_frame()
+    assert captured["data"] == [["Name", None], ["Alice", 10.0]]
+
+    raw = write_xlsx(wb)
+    modules2, captured2 = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules2):
+        with scan_xlsx_sheets(raw) as sheets_cur:
+            for scanned in sheets_cur:
+                scanned.to_frame()
+    assert captured2["data"] == [["Name", None], ["Alice", 10.0]]

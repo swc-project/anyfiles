@@ -122,6 +122,13 @@ def _rows_to_frame(
         if max_needed is not None and len(data) >= max_needed:
             break
 
+    if data:
+        max_width = max(len(r) for r in data)
+        if max_width > 0:
+            for row_vals in data:
+                if len(row_vals) < max_width:
+                    row_vals.extend([None] * (max_width - len(row_vals)))
+
     parser_kwargs: dict[str, Any] = {
         "header": header,
         "names": names,
