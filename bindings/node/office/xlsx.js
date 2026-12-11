@@ -358,7 +358,12 @@ function decodeSparseRow(sr, localDateFields) {
 function decodeRecord(rec, localDateFields) {
   const values = {}
   for (const [k, v] of Object.entries(rec.values)) {
-    values[k] = decodeValue(v, localDateFields)
+    Object.defineProperty(values, k, {
+      value: decodeValue(v, localDateFields),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
   return { index: rec.index, values }
 }

@@ -424,3 +424,29 @@ test('readXlsx enforces default 512 MiB input limit before buffering oversized s
   )
   assert.equal(chunksYielded, 3)
 })
+
+test('decodeRecord preserves special header names such as __proto__', async () => {
+  const wb = new XlsxWorkbook()
+  const s = wb.addSheet('Headers')
+  s.writeRows('A1', [
+    ['__proto__', 'normal'],
+    [42, 3],
+  ])
+
+  const wsRecs = Array.from(s.records())
+  assert.equal(wsRecs.length, 1)
+  assert.equal(Object.prototype.hasOwnProperty.call(wsRecs[0].values, '__proto__'), true)
+  assert.equal(wsRecs[0].values['__proto__'], 42)
+  assert.equal(wsRecs[0].values.normal, 3)
+  assert.equal(Object.getPrototypeOf(wsRecs[0].values), Object.prototype)
+
+  const bytes = await writeXlsx(wb)
+  for await (const sheet of await scanXlsxSheets(bytes)) {
+    const scannedRecs = []
+    for await (const rec of sheet.records()) scannedRecs.push(rec)
+    assert.equal(scannedRecs.length, 1)
+    assert.equal(Object.prototype.hasOwnProperty.call(scannedRecs[0].values, '__proto__'), true)
+    assert.equal(scannedRecs[0].values['__proto__'], 42)
+    assert.equal(scannedRecs[0].values.normal, 3)
+  }
+})
