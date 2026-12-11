@@ -272,17 +272,17 @@ pub fn serial_to_native_datetime(
                 ))
             })?;
 
-            let (carry_days, sub_micros): (i64, u32) = match precision {
+            let (carry_days, sub_micros): (i64, u64) = match precision {
                 PrecisionMode::Millisecond => {
                     let ms = round_ties_to_even(frac * 86_400_000.0) as i64;
                     let extra_days = ms.div_euclid(86_400_000);
-                    let rem_ms = ms.rem_euclid(86_400_000) as u32;
+                    let rem_ms = ms.rem_euclid(86_400_000) as u64;
                     (extra_days, rem_ms * 1000)
                 }
                 PrecisionMode::Microsecond => {
                     let us = round_ties_to_even(frac * 86_400_000_000.0) as i64;
                     let extra_days = us.div_euclid(86_400_000_000);
-                    let rem_us = us.rem_euclid(86_400_000_000) as u32;
+                    let rem_us = us.rem_euclid(86_400_000_000) as u64;
                     (extra_days, rem_us)
                 }
                 _ => unreachable!(),
@@ -314,7 +314,7 @@ pub fn serial_to_native_datetime(
                     XlsxError::value(format!("Excel serial {serial} overflows JS Date"))
                 })?;
                 let total_ms = day_ms
-                    .checked_add(i64::from(sub_micros / 1000))
+                    .checked_add((sub_micros / 1000) as i64)
                     .ok_or_else(|| {
                         XlsxError::value(format!("Excel serial {serial} overflows JS Date"))
                     })?;
@@ -336,8 +336,8 @@ pub fn serial_to_native_datetime(
                     ))
                 })?;
                 check_python_year(date.year(), serial)?;
-                let secs = sub_micros / 1_000_000;
-                let micros = sub_micros % 1_000_000;
+                let secs = (sub_micros / 1_000_000) as u32;
+                let micros = (sub_micros % 1_000_000) as u32;
                 let time = NaiveTime::from_num_seconds_from_midnight_opt(secs, micros * 1000)
                     .ok_or_else(|| XlsxError::value("invalid time component"))?;
                 Ok(NativeDateValue::NaiveDateTime(NaiveDateTime::new(
@@ -622,4 +622,61 @@ pub fn iso_time_anchor_date(date_system: DateSystem, anchor: IsoTimeAnchor) -> N
 #[inline]
 pub fn is_1900_leap_day(serial: f64, date_system: DateSystem) -> bool {
     date_system == DateSystem::Epoch1900 && (60.0..61.0).contains(&serial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fractional_day_microseconds_do_not_overflow_u32() {
+        // 2024-01-15 12:00:00 (serial 45306.5) has 43,200,000,000 us (> u32::MAX).
+        let serial = 45306.5;
+        let expected = NaiveDate::from_ymd_opt(2024, 1, 15)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        for precision in [PrecisionMode::Millisecond, PrecisionMode::Microsecond] {
+            let native = serial_to_native_datetime(
+                serial,
+                DateSystem::Epoch1900,
+                DateEpochMode::Excel,
+                precision,
+                false,
+            )
+            .unwrap();
+            assert_eq!(native, NativeDateValue::NaiveDateTime(expected));
+
+            let js = serial_to_native_datetime(
+                serial,
+                DateSystem::Epoch1900,
+                DateEpochMode::Excel,
+                precision,
+                true,
+            )
+            .unwrap();
+            assert_eq!(
+                js,
+                NativeDateValue::UnixMillis(expected.and_utc().timestamp_millis())
+            );
+        }
+
+        // Near end-of-day: 2024-01-15 23:59:59.500
+        let late_serial = 45306.0 + (86_399.5 / 86_400.0);
+        let late_expected = NaiveDate::from_ymd_opt(2024, 1, 15)
+            .unwrap()
+            .and_hms_milli_opt(23, 59, 59, 500)
+            .unwrap();
+        for precision in [PrecisionMode::Millisecond, PrecisionMode::Microsecond] {
+            let native = serial_to_native_datetime(
+                late_serial,
+                DateSystem::Epoch1900,
+                DateEpochMode::Excel,
+                precision,
+                false,
+            )
+            .unwrap();
+            assert_eq!(native, NativeDateValue::NaiveDateTime(late_expected));
+        }
+    }
 }
