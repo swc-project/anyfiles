@@ -460,8 +460,16 @@ pub fn translate_formula(expr: &str, drow: i64, dcol: i64) -> String {
                 parse_col_only_with_abs(lhs_local),
                 parse_col_only_with_abs(rhs_local),
             ) {
-                let nc1 = if abs1 { i64::from(c1) } else { i64::from(c1) + dcol };
-                let nc2 = if abs2 { i64::from(c2) } else { i64::from(c2) + dcol };
+                let nc1 = if abs1 {
+                    i64::from(c1)
+                } else {
+                    i64::from(c1) + dcol
+                };
+                let nc2 = if abs2 {
+                    i64::from(c2)
+                } else {
+                    i64::from(c2) + dcol
+                };
                 if nc1 < 1 || nc1 > i64::from(MAX_COL) || nc2 < 1 || nc2 > i64::from(MAX_COL) {
                     out.push_str("#REF!");
                 } else {
@@ -490,8 +498,16 @@ pub fn translate_formula(expr: &str, drow: i64, dcol: i64) -> String {
                 parse_row_only_with_abs(lhs_local),
                 parse_row_only_with_abs(rhs_local),
             ) {
-                let nr1 = if abs1 { i64::from(r1) } else { i64::from(r1) + drow };
-                let nr2 = if abs2 { i64::from(r2) } else { i64::from(r2) + drow };
+                let nr1 = if abs1 {
+                    i64::from(r1)
+                } else {
+                    i64::from(r1) + drow
+                };
+                let nr2 = if abs2 {
+                    i64::from(r2)
+                } else {
+                    i64::from(r2) + drow
+                };
                 if nr1 < 1 || nr1 > i64::from(MAX_ROW) || nr2 < 1 || nr2 > i64::from(MAX_ROW) {
                     out.push_str("#REF!");
                 } else {
@@ -856,9 +872,7 @@ pub fn rewrite_formula_on_row_splice_cells(
                     }
                     i += 1;
                     continue;
-                } else if !applies
-                    && let Some(rhs_i) = unqualified_range_rhs_end(&tokens, i)
-                {
+                } else if !applies && let Some(rhs_i) = unqualified_range_rhs_end(&tokens, i) {
                     for tok in &tokens[i..=rhs_i] {
                         emit_token(&mut out, tok);
                     }
@@ -1470,6 +1484,9 @@ mod tests {
             translate_formula("SUM(Sheet1!A:$B)+SUM('Data Sheet'!1:$2)", 1, 3),
             "SUM(Sheet1!D:$B)+SUM('Data Sheet'!2:$2)"
         );
-        assert_eq!(translate_formula("SUM(A:B)+SUM(1:2)", -1, -1), "SUM(#REF!)+SUM(#REF!)");
+        assert_eq!(
+            translate_formula("SUM(A:B)+SUM(1:2)", -1, -1),
+            "SUM(#REF!)+SUM(#REF!)"
+        );
     }
 }
