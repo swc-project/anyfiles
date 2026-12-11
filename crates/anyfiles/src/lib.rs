@@ -326,7 +326,13 @@ pub fn detect_in(data: &[u8], families: &[Family]) -> Option<Format> {
 /// functions of the families. The value can grow when more bytes are
 /// available. The maximum value is 16 MiB ([`source::MAX_PREFIX_LEN`]).
 pub fn detect_prefix_len(data: &[u8]) -> usize {
-    detect_prefix_len_in(data, Family::ALL)
+    // Archive already includes the Office prefix requirement.
+    Family::ALL
+        .iter()
+        .filter(|&&family| family != Family::Office)
+        .map(|family| family.detect_prefix_len(data))
+        .max()
+        .unwrap_or(0)
 }
 
 /// The number of leading bytes that [`detect_in`] needs to give its final
@@ -503,7 +509,13 @@ mod tests {
             );
             // The prefix that every family asks for gives the same result,
             // and the source functions read no more than that prefix.
-            let len = detect_prefix_len(data).min(data.len());
+            let len = detect_prefix_len(data);
+            assert_eq!(
+                len,
+                detect_prefix_len_in(data, Family::ALL),
+                "{family}/{expected}"
+            );
+            let len = len.min(data.len());
             assert_eq!(detect(&data[..len]), Some(*expected), "{family}/{expected}");
             let mut source = CountingSource::new(data.as_slice());
             assert_eq!(

@@ -1,8 +1,9 @@
 //! A minimal reader for the local file headers at the start of a ZIP archive.
 
 use std::cell::RefCell;
-use std::io;
+use std::io::{self, Read};
 
+use super::{OfficeFormat, mimetype_format};
 use crate::source::ByteSource;
 use crate::{read_u16_le, read_u32_le};
 
@@ -142,8 +143,11 @@ impl<'a> Iterator for LocalEntries<'a> {
     }
 }
 
-/// Looks for the workbook entry without reading or decompressing ZIP data.
-pub(crate) fn directory_has_workbook<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<bool> {
+/// Looks for a main document entry or reads the small, stored MIME entry.
+#[cold]
+pub(crate) fn directory_format<S: ByteSource + ?Sized>(
+    source: &mut S,
+) -> io::Result<Option<OfficeFormat>> {
     struct Reader<'a, S: ?Sized>(RefCell<&'a mut S>);
 
     impl<S: ByteSource + ?Sized> rawzip::ReaderAt for Reader<'_, S> {
@@ -164,21 +168,53 @@ pub(crate) fn directory_has_workbook<S: ByteSource + ?Sized>(source: &mut S) -> 
     };
     let mut entries = archive.entries(&mut buffer);
     for _ in 0..MAX_ENTRIES {
-        match entries.next_entry() {
-            Ok(Some(entry)) if entry.file_path().as_bytes() == b"xl/workbook.xml" => {
-                return Ok(true);
-            }
-            Ok(Some(_)) => {}
+        let entry = match entries.next_entry() {
+            Ok(Some(entry)) => entry,
             Ok(None) => break,
             Err(error) => return directory_error(error),
-        }
+        };
+        let format = match entry.file_path().as_bytes() {
+            b"word/document.xml" => OfficeFormat::Docx,
+            b"xl/workbook.xml" => OfficeFormat::Xlsx,
+            b"ppt/presentation.xml" => OfficeFormat::Pptx,
+            MIMETYPE
+                if entry.local_header_offset() == 0
+                    && entry.compression_method() == rawzip::CompressionMethod::STORE =>
+            {
+                let mut mime = [0; 64];
+                let size = entry.uncompressed_size_hint();
+                if size != entry.compressed_size_hint() {
+                    continue;
+                }
+                let Some(mime) = usize::try_from(size)
+                    .ok()
+                    .and_then(|size| mime.get_mut(..size))
+                else {
+                    continue;
+                };
+                let file = match archive.get_entry(entry.wayfinder()) {
+                    Ok(file) => file,
+                    Err(error) => return directory_error(error),
+                };
+                if let Err(error) = file.reader().read_exact(mime) {
+                    return if error.kind() == io::ErrorKind::UnexpectedEof {
+                        Ok(None)
+                    } else {
+                        Err(error)
+                    };
+                }
+                return Ok(mimetype_format(mime));
+            }
+            _ => continue,
+        };
+        return Ok(Some(format));
     }
-    Ok(false)
+    Ok(None)
 }
 
-fn directory_error(error: rawzip::Error) -> io::Result<bool> {
+fn directory_error(error: rawzip::Error) -> io::Result<Option<OfficeFormat>> {
     match error.into_kind() {
         rawzip::ErrorKind::IO(error) if error.kind() != io::ErrorKind::UnexpectedEof => Err(error),
-        _ => Ok(false),
+        _ => Ok(None),
     }
 }
