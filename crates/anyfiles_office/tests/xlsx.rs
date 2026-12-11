@@ -1434,3 +1434,63 @@ fn workbook_preserves_unmodeled_xml_elements_across_xml_edits_and_save() {
         Some("{12345678-1234-1234-1234-1234567890AB}")
     );
 }
+
+#[test]
+fn worksheet_edit_invalidates_calc_chain_and_requests_full_calc() {
+    use anyfiles_office::ooxml::{PartName, TargetMode};
+
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Calc", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+        .unwrap();
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Open and inject a synthetic calcChain part + relationship to simulate an Excel-saved book.
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let calc_part = PartName::parse("/xl/calcChain.xml").unwrap();
+    wb2.package
+        .set_part_bytes(
+            calc_part.clone(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml",
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><c r="A1" i="1"/></calcChain>"#.to_vec(),
+        )
+        .unwrap();
+    wb2.package.part_rels_mut(&wb2.workbook_part).unwrap().add(
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain",
+        "calcChain.xml",
+        TargetMode::Internal,
+    );
+    assert!(!wb2.content_dirty);
+
+    // Mutate only the worksheet (not wb2.content_dirty directly).
+    let idx2 = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Calc".to_owned()), false)
+        .unwrap();
+    let mut styles2 = std::mem::take(&mut wb2.styles);
+    wb2.worksheet_at_mut(idx2)
+        .unwrap()
+        .set(CellCoord::parse_a1("A1").unwrap(), num(42.0), &mut styles2)
+        .unwrap();
+    wb2.styles = styles2;
+
+    let saved = wb2.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let mut wb3 =
+        XlsxWorkbook::open(ZipSource::from_bytes(saved), &XlsxReadOptions::default()).unwrap();
+    assert!(!wb3.package.has_part(&calc_part));
+    let wb_target = XlsxXmlTarget {
+        part: wb3.workbook_part.clone(),
+        base_path: None,
+    };
+    assert_eq!(
+        wb3.xml_read(&wb_target, "calcPr/@fullCalcOnLoad")
+            .unwrap()
+            .as_deref(),
+        Some("1")
+    );
+}

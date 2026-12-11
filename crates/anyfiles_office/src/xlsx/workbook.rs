@@ -1295,6 +1295,15 @@ impl XlsxWorkbook {
         self.calculation_chain.clear();
     }
 
+    /// Returns `true` if either workbook-level metadata or any worksheet has content edits.
+    pub fn has_content_edits(&self) -> bool {
+        self.content_dirty
+            || self
+                .tabs
+                .iter()
+                .any(|t| matches!(t, WorkbookTab::Worksheet(w) if w.dirty))
+    }
+
     /// Checks table name uniqueness across the workbook before inserting/updating `table_name` on `sheet_id`.
     pub fn check_table_name_unique(&self, sheet_id: u32, table_name: &str) -> XlsxResult<()> {
         for tab in &self.tabs {
@@ -1471,8 +1480,9 @@ impl XlsxWorkbook {
         wb_rels.remove_by_type(rel_type::THEME);
         wb_rels.remove_by_type(rel_type::METADATA);
 
-        // Remove stale calcChain on content edits or cachedValues mode
-        if self.content_dirty || options.formulas == WriteFormulasMode::CachedValues {
+        // Remove stale calcChain on content edits (including worksheet mutations) or cachedValues mode
+        let content_dirty = self.has_content_edits();
+        if content_dirty || options.formulas == WriteFormulasMode::CachedValues {
             for rel in wb_rels.remove_by_type(rel_type::CALC_CHAIN) {
                 if let Ok(p) = rel.resolve_internal(Some(&self.workbook_part)) {
                     snap.remove_part(&p)?;
@@ -2074,7 +2084,7 @@ impl XlsxWorkbook {
             &print_defined_names,
             &self.tabs,
             eff_calc,
-            self.content_dirty,
+            content_dirty,
             self.original_workbook_doc.as_ref(),
             options.external_links == ExternalLinksMode::Remove,
         );
