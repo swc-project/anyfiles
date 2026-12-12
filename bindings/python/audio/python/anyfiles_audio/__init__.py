@@ -29,7 +29,14 @@ from ._native import (
     supported_formats,
 )
 
+from ._types import AudioCodec, AudioFormat, PictureType, TagBlockKind, TagKey
+
 __all__ = [
+    "AudioCodec",
+    "AudioFormat",
+    "PictureType",
+    "TagBlockKind",
+    "TagKey",
     "DEFAULT_MAX_TAG_BYTES",
     "FORMAT_SUPPORT",
     "AudioDecodeError",
