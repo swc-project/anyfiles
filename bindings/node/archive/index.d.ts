@@ -102,7 +102,16 @@ export type ArchiveSource = LocalSource | ArchiveChunks | RangeSource
 export function openArchive(source: LocalSource | ArchiveChunks, options?: OpenOptions): Promise<ArchiveReader>
 export function openArchive(source: ArchiveSource, options?: OpenOptions): Promise<AsyncArchiveReader>
 export function openArchiveSync(source: LocalSource, options?: OpenOptions): ArchiveReader
+/** Per-entry indexes and transformed file bytes. Use one report per extraction. */
+export class ExtractionReport {
+  readonly written: readonly number[]
+  readonly skipped: readonly number[]
+  readonly failed: readonly number[]
+  readonly deferred: readonly number[]
+  readonly bytesWritten: bigint
+}
 export interface ExtractOptions {
+  report?: ExtractionReport
   transform?: (entry: ArchiveEntry, input: ReadableStream<Uint8Array>) => ArchiveChunks | Promise<ArchiveChunks>
   entries?: readonly EntryKey[]
   stripComponents?: number

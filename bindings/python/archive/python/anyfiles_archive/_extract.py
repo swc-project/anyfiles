@@ -8,7 +8,7 @@ import os
 from typing import Literal
 
 from . import _native
-from ._reader import ArchiveError, ArchiveFormat, ArchiveLimits, ArchivePath, ArchiveSource, MapEntry, Transform
+from ._reader import ArchiveError, ArchiveFormat, ArchiveLimits, ArchivePath, ArchiveSource, ExtractionReport, MapEntry, Transform
 from ._scan import scan_archive
 
 
@@ -49,23 +49,27 @@ def _output(entry, source, transform):
 
 
 def _transfer(session, event, entry, source, transform):
+    size = 0
     with source:
         data = _output(entry, source, transform)
         try:
             for chunk in data:
                 if not isinstance(chunk, bytes):
                     raise TypeError("an extraction transform must return byte chunks")
+                size += len(chunk)
                 for i in range(0, len(chunk), 65536):
                     session.data(chunk[i:i + 65536])
                     event()
         finally:
             data.close()
     session.data(None)
-    event()
+    return event(), size
 
 
 def _extract(members, open_member, destination, limits, *, strip_components=0, if_exists="error",
-             links="reject", permissions="archive", preserve_mtime=True, map_entry=None, transform=None):
+             links="reject", permissions="archive", preserve_mtime=True, map_entry=None, transform=None, report=None):
+    if report is not None and not isinstance(report, ExtractionReport):
+        raise TypeError("expected an ExtractionReport")
     if type(strip_components) is not int or strip_components < 0:
         raise ValueError("strip_components must be a nonnegative integer")
     opts = dict(strip=strip_components, collision=if_exists, links=links,
@@ -86,9 +90,13 @@ def _extract(members, open_member, destination, limits, *, strip_components=0, i
     entry = None
     try:
         event()
-        for entry in members:
+        for item in members:
+            entry = item
             mapped = map_entry(entry) if map_entry else {}
             if mapped is False:
+                if report is not None:
+                    report.skipped.append(entry.index)
+                entry = None
                 continue
             if not isinstance(mapped, dict) or mapped.keys() - {"name", "mode"}:
                 raise TypeError("map_entry must return False or a name/mode mapping")
@@ -97,10 +105,20 @@ def _extract(members, open_member, destination, limits, *, strip_components=0, i
                         link_target=entry.link_target,
                         mtime=None if entry.mtime is None else round(entry.mtime.timestamp() * 1000))
             session.extract_entry(json.dumps(meta))
-            if event() == "data":
-                _transfer(session, event, entry, open_member(entry), transform)
+            status, size = event(), 0
+            if status == "data":
+                status, size = _transfer(session, event, entry, open_member(entry), transform)
+            if report is not None:
+                getattr(report, status).append(entry.index)
+                if status == "written":
+                    report.bytes_written += size
+            entry = None
         session.extract_entry(None)
         event()
+    except Exception:
+        if report is not None and entry is not None:
+            report.failed.append(entry.index)
+        raise
     finally:
         session.close()
 
@@ -113,7 +131,7 @@ def extract_archive(source: ArchiveSource, destination: ArchivePath, *, format: 
                     map_entry: MapEntry | None = None, transform: Transform | None = None,
                     links: Literal["reject", "skip", "safe"] = "reject",
                     permissions: Literal["archive", "default", "executable"] = "archive",
-                    preserve_mtime: bool = True) -> None:
+                    preserve_mtime: bool = True, report: ExtractionReport | None = None) -> None:
     """Extract in archive order. Keep destination directories in place until this call returns."""
     limits = limits or ArchiveLimits()
     with scan_archive(source, format=format, limits=limits, tar_encoding=tar_encoding,
@@ -121,4 +139,4 @@ def extract_archive(source: ArchiveSource, destination: ArchivePath, *, format: 
                       zip_timestamp=zip_timestamp, dos_timezone=dos_timezone, zip_separators=zip_separators) as cursor:
         _extract(cursor, lambda entry: entry.stream(), destination, limits, strip_components=strip_components,
                  if_exists=if_exists, links=links, permissions=permissions, preserve_mtime=preserve_mtime,
-                 map_entry=map_entry, transform=transform)
+                 map_entry=map_entry, transform=transform, report=report)

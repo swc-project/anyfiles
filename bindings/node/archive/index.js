@@ -39,5 +39,6 @@ module.exports.scanArchive = scan.scanArchive
 module.exports.scanArchiveSync = scan.scanArchiveSync
 
 const extract = require('./extract.js')
+module.exports.ExtractionReport = extract.ExtractionReport
 module.exports.extractArchive = extract.extractArchive
 module.exports.extractArchiveSync = extract.extractArchiveSync

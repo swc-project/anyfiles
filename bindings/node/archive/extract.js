@@ -7,13 +7,24 @@ const binding = require('./binding.js')
 const { bytes, failure, indexedChunks, normalize, options } = require('./reader.js')
 const { scanArchive, scanArchiveSync } = require('./scan.js')
 
+class ExtractionReport {
+  constructor() {
+    this.written = []
+    this.skipped = []
+    this.failed = []
+    this.deferred = []
+    this.bytesWritten = 0n
+  }
+}
+
 function split(opts) {
   const { entries, stripComponents = 0, ifExists = 'error', links = 'reject', permissions = 'archive',
-    preserveMtime = true, mapEntry, transform, ...open } = opts
+    preserveMtime = true, mapEntry, transform, report, ...open } = opts
+  if (report !== undefined && !(report instanceof ExtractionReport)) throw new TypeError('expected an ExtractionReport')
   if (!Number.isSafeInteger(stripComponents) || stripComponents < 0) {
     throw failure('ERR_OUT_OF_RANGE', 'stripComponents must be a nonnegative safe integer', RangeError)
   }
-  return { open, entries, mapEntry, transform, native: JSON.stringify({
+  return { open, entries, mapEntry, transform, report, native: JSON.stringify({
     strip: stripComponents, collision: ifExists, links, permissions, preserve_mtime: preserveMtime,
   }) }
 }
@@ -83,6 +94,7 @@ function *nextEvent(session, path, entry, sync) {
 }
 
 function *transfer(session, event, source, entry, transform, sync) {
+  let size = 0n
   const original = iterator(source, sync)
   let output = original
   const view = transform && borrowed(original, sync)
@@ -92,6 +104,7 @@ function *transfer(session, event, source, entry, transform, sync) {
       const step = yield output.next()
       if (step.done) break
       const chunk = bytes(step.value)
+      size += BigInt(chunk.length)
       for (let i = 0; i < chunk.length; i += 65536) {
         session.dataSync(chunk.subarray(i, i + 65536))
         yield *event()
@@ -102,7 +115,7 @@ function *transfer(session, event, source, entry, transform, sync) {
     try { if (output !== original) yield output.return?.() } finally { yield original.return?.() }
   }
   session.dataSync(null)
-  yield *event()
+  return { status: (yield *event()).kind, size }
 }
 
 function *extract(members, open, destination, opts, limits, sync) {
@@ -117,11 +130,15 @@ function *extract(members, open, destination, opts, limits, sync) {
     const event = () => nextEvent(session, path, current, sync)
     yield *event()
     for (;;) {
+      current = undefined
       const step = yield members.next()
       if (step.done) break
       current = step.value
       const mapped = opts.mapEntry ? opts.mapEntry(current) : {}
-      if (mapped === false) continue
+      if (mapped === false) {
+        opts.report?.skipped.push(current.index)
+        continue
+      }
       if (!mapped || typeof mapped !== 'object' || Array.isArray(mapped) ||
           Object.keys(mapped).some(key => key !== 'name' && key !== 'mode')) {
         throw new TypeError('mapEntry must return false or a name/mode object')
@@ -129,10 +146,20 @@ function *extract(members, open, destination, opts, limits, sync) {
       session.extractEntrySync(JSON.stringify({ index: current.index, name: current.name, kind: current.kind,
         mapped_name: mapped.name, mapped_mode: mapped.mode, mode: current.mode, mtime: current.mtime?.getTime(),
         link_target: current.linkTarget }))
-      if ((yield *event()).kind === 'data') yield *transfer(session, event, yield open(current), current, opts.transform, sync)
+      const { kind } = yield *event()
+      const result = kind === 'data'
+        ? yield *transfer(session, event, yield open(current), current, opts.transform, sync)
+        : { status: kind, size: 0n }
+      if (opts.report) {
+        opts.report[result.status].push(current.index)
+        if (result.status === 'written') opts.report.bytesWritten += result.size
+      }
     }
     session.extractEntrySync(null)
     yield *event()
+  } catch (error) {
+    if (current) opts.report?.failed.push(current.index)
+    throw error
   } finally {
     try { session?.endExtractionSync() } finally { yield members.return?.() }
   }
@@ -159,6 +186,7 @@ function *direct(source, path, input, sync) {
 }
 
 module.exports = {
+  ExtractionReport,
   extractArchive(source, path, opts = {}) { return run(direct(source, path, opts, false)) },
   extractArchiveSync(source, path, opts = {}) { runSync(direct(source, path, opts, true)) },
   extractIndexed(reader, index, path, opts, limits) { return run(indexed(reader, index, path, opts, limits, false)) },

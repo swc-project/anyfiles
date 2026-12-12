@@ -16,6 +16,7 @@ from ._native import (
 
 from ._reader import (
     ArchiveEntry,
+    ExtractionReport,
     ArchiveError,
     ArchiveFormat,
     ArchiveLimits,
@@ -55,6 +56,7 @@ __all__ = [
     "create_archive_stream",
     "prepare_archive",
     "ArchiveEntry",
+    "ExtractionReport",
     "ArchiveError",
     "ArchiveFormat",
     "ArchiveLimits",

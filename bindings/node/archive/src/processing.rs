@@ -242,6 +242,7 @@ fn event(writer: &Mutex<WriterSession>) -> core::Result<NativeEvent> {
     let mut bytes = None;
     let mut metadata = None;
     let kind = match lock(writer)?.event()? {
+        WriterEvent::Extracted(status) => status,
         WriterEvent::Entry => "entry",
         WriterEvent::Data => "data",
         WriterEvent::Output(data) => {

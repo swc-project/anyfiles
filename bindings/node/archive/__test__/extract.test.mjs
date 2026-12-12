@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createArchiveSync, extractArchive, extractArchiveSync, openArchive, openArchiveSync, scanArchive } from '../index.js'
+import { ExtractionReport, createArchiveSync, extractArchive, extractArchiveSync, openArchive, openArchiveSync, scanArchive } from '../index.js'
 
 function directory(t) {
   const dir = mkdtempSync(join(tmpdir(), 'archive-extract-'))
@@ -137,4 +137,28 @@ test('rejects mapped traversal and existing directory links', t => {
   assert.throws(() => extractArchiveSync(tar, dir), { code: 'UNSAFE_PATH' })
   assert.throws(() => extractArchiveSync(tar, join(dir, 'd')), { code: 'UNSAFE_PATH' })
   assert.deepEqual(readdirSync(outside), [])
+})
+
+test('reports publication, filters, collisions, and partial failure by index', async t => {
+  const dir = directory(t)
+  const input = createArchiveSync(['a', 'b', 'c', 'd'].map(name => ({ name, data: Buffer.from(name) })), { format: 'zip' })
+  writeFileSync(join(dir, 'b'), 'prior')
+  const report = new ExtractionReport()
+  await assert.rejects(extractArchive(input, dir, {
+    report, ifExists: 'skip',
+    mapEntry(entry) {
+      if (entry.name === 'd') throw new Error('stop')
+      return entry.name === 'c' ? false : {}
+    },
+    transform() { return [Buffer.from('changed')] },
+  }), /stop/)
+  assert.deepEqual(report.written, [0])
+  assert.equal(report.bytesWritten, 7n)
+  assert.deepEqual(report.skipped, [1, 2])
+  assert.deepEqual(report.failed, [3])
+  const reader = openArchiveSync(input)
+  const selected = new ExtractionReport()
+  try { reader.extractSync(dir, { report: selected, entries: [3] }) } finally { reader.closeSync() }
+  assert.deepEqual(selected.written, [3])
+  assert.equal(selected.bytesWritten, 1n)
 })
