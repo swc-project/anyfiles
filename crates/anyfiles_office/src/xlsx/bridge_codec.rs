@@ -292,12 +292,13 @@ fn json_number_to_f64(n: &serde_json::Number, round_large_integers: bool) -> Xls
                     "integer {i} cannot be represented exactly as an IEEE 754 double (set largeIntegers: \"round\" to allow rounding)"
                 )));
             }
-        } else if let Some(u) = n.as_u64() {
-            if u != 0 && (u >> u.trailing_zeros()) >= (1u64 << 53) {
-                return Err(XlsxError::value(format!(
-                    "integer {u} cannot be represented exactly as an IEEE 754 double (set largeIntegers: \"round\" to allow rounding)"
-                )));
-            }
+        } else if let Some(u) = n.as_u64()
+            && u != 0
+            && (u >> u.trailing_zeros()) >= (1u64 << 53)
+        {
+            return Err(XlsxError::value(format!(
+                "integer {u} cannot be represented exactly as an IEEE 754 double (set largeIntegers: \"round\" to allow rounding)"
+            )));
         }
     }
     n.as_f64()
