@@ -36,7 +36,7 @@ from ._xlsx_codec import (
     _encode_input_row,
     _encode_limits,
     _encode_scalar,
-    _resolve_source,
+    _workbook_source,
     _snake_to_camel_key,
 )
 from ._xlsx_objects import (
@@ -174,18 +174,19 @@ class XlsxScannedSheet:
 def scan_xlsx_shared_strings(
     source: XlsxSource,
     *,
+    spool: Literal["auto", "disk", "memory"] = "auto",
     limits: XlsxLimits | None = None,
 ) -> XlsxCursor[XlsxSharedStringEntry]:
     """Yield original shared-string entries in file order."""
     lim_dict = _encode_limits(limits)
     max_in = lim_dict.get("maxInputBytes") if lim_dict else None
-    kind, payload = _resolve_source(source, max_input_bytes=max_in)
     opts_json = json.dumps({"limits": lim_dict}) if lim_dict is not None else None
-    scanner = (
-        _native._xlsx_scan_sst_file(payload, opts_json)
-        if kind == "path"
-        else _native._xlsx_scan_sst_bytes(payload, opts_json)
-    )
+    with _workbook_source(source, max_in, spool) as (kind, payload):
+        scanner = (
+            _native._xlsx_scan_sst_file(payload, opts_json)
+            if kind == "path"
+            else _native._xlsx_scan_sst_bytes(payload, opts_json)
+        )
 
     def _gen() -> Iterator[XlsxSharedStringEntry]:
         while True:
@@ -207,6 +208,7 @@ def scan_xlsx_shared_strings(
 def scan_xlsx_rows(
     source: XlsxSource,
     *,
+    spool: Literal["auto", "disk", "memory"] = "auto",
     sheet: str | int = 0,
     range: str | None = None,
     formulas: Literal["formula", "cached"] | None = None,
@@ -220,7 +222,6 @@ def scan_xlsx_rows(
     """Read one worksheet incrementally."""
     lim_dict = _encode_limits(limits)
     max_in = lim_dict.get("maxInputBytes") if lim_dict else None
-    kind, payload = _resolve_source(source, max_input_bytes=max_in)
     opts: dict[str, Any] = {
         "exactName": exact_name,
         "metadata": metadata,
@@ -239,11 +240,12 @@ def scan_xlsx_rows(
     if projection is not None:
         opts["projection"] = _dict_to_camel(projection)
     opts_json = json.dumps(opts)
-    scanner = (
-        _native._xlsx_scan_rows_file(payload, opts_json)
-        if kind == "path"
-        else _native._xlsx_scan_rows_bytes(payload, opts_json)
-    )
+    with _workbook_source(source, max_in, spool) as (kind, payload):
+        scanner = (
+            _native._xlsx_scan_rows_file(payload, opts_json)
+            if kind == "path"
+            else _native._xlsx_scan_rows_bytes(payload, opts_json)
+        )
 
     def _gen() -> Iterator[XlsxRow]:
         while True:
@@ -274,13 +276,14 @@ def scan_xlsx_sheets(
                     max_in = lim_dict.get("maxInputBytes")
             elif v is not None:
                 opts[_snake_to_camel_key(k)] = _dict_to_camel(v)
-    kind, payload = _resolve_source(source, max_input_bytes=max_in)
+    spool = opts.pop("spool", "auto")
     opts_json = json.dumps(opts) if opts else None
-    scanner = (
-        _native._xlsx_scan_sheets_file(payload, opts_json)
-        if kind == "path"
-        else _native._xlsx_scan_sheets_bytes(payload, opts_json)
-    )
+    with _workbook_source(source, max_in, spool) as (kind, payload):
+        scanner = (
+            _native._xlsx_scan_sheets_file(payload, opts_json)
+            if kind == "path"
+            else _native._xlsx_scan_sheets_bytes(payload, opts_json)
+        )
 
     def _gen() -> Generator[XlsxScannedSheet, None, None]:
         while True:

@@ -238,6 +238,7 @@ class XlsxTab(TypedDict):
 
 
 class XlsxScanOptions(TypedDict, total=False):
+    spool: Literal["auto", "disk", "memory"]
     sheet: str | int
     exact_name: bool
     range: str

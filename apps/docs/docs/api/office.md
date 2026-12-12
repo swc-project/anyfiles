@@ -299,6 +299,13 @@ does not undo work already done. This also applies to synchronous iterators.
 Opens an editable [`XlsxWorkbook`](#xlsxworkbook) from a file path, `URL`,
 byte buffer, `Blob`, or stream.
 
+For stream inputs to workbook reads, inspection, and scans, `spool` defaults
+to `auto`: the binding keeps up to 4 MiB in memory, then switches to a private
+temporary file. Choose `disk` to write from the first chunk, or `memory` to
+avoid temporary files. Set `limits.maxInputBytes` (`max_input_bytes` in Python)
+to bound the total. Input must finish before the ZIP reader can start. These
+settings do not limit the size of the parsed workbook.
+
 #### Node.js
 
 ```ts

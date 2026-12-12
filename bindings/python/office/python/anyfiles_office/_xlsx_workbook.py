@@ -33,7 +33,7 @@ from ._xlsx_codec import (
     _dict_to_camel,
     _dict_to_snake,
     _encode_limits,
-    _resolve_source,
+    _workbook_source,
 )
 from ._xlsx_objects import (
     _decode_core_props,
@@ -287,18 +287,18 @@ def read_xlsx(
     """Read an editable workbook."""
     lim_dict = _encode_limits(limits)
     max_in = lim_dict.get("maxInputBytes") if lim_dict else None
-    kind, payload = _resolve_source(source, max_input_bytes=max_in)
     opts: dict[str, Any] = {"spool": spool}
     if lim_dict is not None:
         opts["limits"] = lim_dict
     if opaque:
         opts["opaque"] = list(opaque)
     opts_json = json.dumps(opts)
-    handle = (
-        _native._xlsx_open_file(payload, opts_json)
-        if kind == "path"
-        else _native._xlsx_open_bytes(payload, opts_json)
-    )
+    with _workbook_source(source, max_in, spool) as (kind, payload):
+        handle = (
+            _native._xlsx_open_file(payload, opts_json)
+            if kind == "path"
+            else _native._xlsx_open_bytes(payload, opts_json)
+        )
     return XlsxWorkbook(handle)
 
 
@@ -340,16 +340,17 @@ def write_xlsx_stream(
 def inspect_xlsx(
     source: XlsxSource,
     *,
+    spool: Literal["auto", "disk", "memory"] = "auto",
     limits: XlsxLimits | None = None,
 ) -> XlsxInfo:
     """Read tab descriptors without parsing worksheet data."""
     lim_dict = _encode_limits(limits)
     max_in = lim_dict.get("maxInputBytes") if lim_dict else None
-    kind, payload = _resolve_source(source, max_input_bytes=max_in)
     opts_json = json.dumps({"limits": lim_dict}) if lim_dict is not None else None
-    raw = (
-        _native._xlsx_inspect_file(payload, opts_json)
-        if kind == "path"
-        else _native._xlsx_inspect_bytes(payload, opts_json)
-    )
+    with _workbook_source(source, max_in, spool) as (kind, payload):
+        raw = (
+            _native._xlsx_inspect_file(payload, opts_json)
+            if kind == "path"
+            else _native._xlsx_inspect_bytes(payload, opts_json)
+        )
     return _decode_info(raw)

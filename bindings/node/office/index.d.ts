@@ -83,7 +83,7 @@ export interface XlsxTemporal { serial: number; kind: 'date' | 'datetime' | 'tim
 export interface XlsxError { error: string }
 export interface XlsxFormula { formula: string; cached?: XlsxScalar; range?: string; kind?: 'normal' | 'array' | 'dynamic' }
 export interface XlsxSharedStringEntry { index: number; text: string; runs?: readonly XlsxRun[] }
-export declare function scanXlsxSharedStrings(source: XlsxSource | Blob | XlsxStream, options?: {limits?: XlsxLimits}): Promise<AsyncIterableIterator<XlsxSharedStringEntry>>
+export declare function scanXlsxSharedStrings(source: XlsxSource | Blob | XlsxStream, options?: {limits?: XlsxLimits; spool?: 'auto'|'memory'|'disk'}): Promise<AsyncIterableIterator<XlsxSharedStringEntry>>
 export declare function scanXlsxSharedStringsSync(source: XlsxSource, options?: {limits?: XlsxLimits}): IterableIterator<XlsxSharedStringEntry>
 export interface XlsxRun { text: string; font?: XlsxFont }
 export type XlsxValue = XlsxScalar | XlsxFormula | { richText: XlsxRun[] }
@@ -769,6 +769,7 @@ export interface XlsxColumnSpan {
   layout: XlsxAxisLayout
 }
 export interface XlsxScanOptions {
+  spool?: 'auto'|'memory'|'disk'
   active?: boolean
 
   sheet?: string | number

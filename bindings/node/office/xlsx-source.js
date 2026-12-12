@@ -1,6 +1,9 @@
 'use strict'
 
 const { Buffer } = require('node:buffer')
+const { mkdtemp, open, rm } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
 const { ReadableStream } = require('node:stream/web')
 const { fileURLToPath } = require('node:url')
 
@@ -80,59 +83,69 @@ function immediateSource(source, argName) {
   return toUint8ArrayFromSourceSync(source, argName)
 }
 
-async function resolveAsyncSource(source, maxInputBytes, argName) {
-  const effectiveLimit = maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
+// Open the native reader before unlinking its temporary input. Scanners keep
+// the opened file handle, not a path that needs to be reopened on each batch.
+async function openSource(source, options, optsJson, fromFile, fromBytes, argName = 'source') {
+  const direct = immediateSource(source, argName)
+  if (direct) return direct.kind === 'path' ? fromFile(direct.path, optsJson) : fromBytes(direct.bytes, optsJson)
+  const limit = options?.limits?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
+  const mode = options?.spool ?? 'auto'
   if (isBlob(source)) {
-    if (source.size > effectiveLimit) {
-      throw limitExceededError(effectiveLimit)
+    if (source.size > limit) throw limitExceededError(limit)
+    if (typeof source.stream !== 'function') {
+      const data = await source.arrayBuffer()
+      if (data.byteLength > limit) throw limitExceededError(limit)
+      return fromBytes(new Uint8Array(data), optsJson)
     }
-    const ab = await source.arrayBuffer()
-    if (ab.byteLength > effectiveLimit) {
-      throw limitExceededError(effectiveLimit)
-    }
-    return { kind: 'bytes', bytes: new Uint8Array(ab) }
+    source = source.stream()
   }
-  if (isReadableStream(source)) {
-    const reader = source.getReader()
-    const chunks = []
-    let total = 0
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (!ArrayBuffer.isView(value)) {
-          throw typeError(argName, 'a stream of Uint8Array chunks')
-        }
-        total += value.byteLength
-        if (total > effectiveLimit) {
-          await reader.cancel().catch(() => {})
-          throw limitExceededError(effectiveLimit)
-        }
-        chunks.push(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice())
+  const reader = isReadableStream(source) ? source.getReader() : null
+  // Forward the read promise directly. Yielding through an async generator
+  // lets a producer overwrite a reused view before we can copy it.
+  const input = reader ? {
+    [Symbol.asyncIterator]() {
+      return {
+        next: () => reader.read(),
+        async return() { await reader.cancel().catch(() => {}); return { done: true } },
       }
-    } finally {
-      try {
-        reader.releaseLock()
-      } catch {}
-    }
-    return { kind: 'bytes', bytes: Buffer.concat(chunks, total) }
-  }
-  if (isAsyncIterable(source)) {
-    const chunks = []
-    let total = 0
-    for await (const value of source) {
-      if (!ArrayBuffer.isView(value)) {
-        throw typeError(argName, 'an async iterable of Uint8Array chunks')
-      }
+    },
+  } : source
+  const chunks = []
+  let total = 0
+  let directory, path, file
+  try {
+    for await (const value of input) {
+      if (!ArrayBuffer.isView(value)) throw typeError(argName, 'a stream of Uint8Array chunks')
       total += value.byteLength
-      if (total > effectiveLimit) {
-        throw limitExceededError(effectiveLimit)
+      if (total > limit) throw limitExceededError(limit)
+      if (!value.byteLength) continue
+      const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice()
+      if (!file && (mode === 'disk' || (mode === 'auto' && total > 4 * 1024 * 1024))) {
+        directory = await mkdtemp(join(tmpdir(), 'anyfiles-xlsx-'))
+        path = join(directory, 'input')
+        file = await open(path, 'wx', 0o600)
+        for (const prefix of chunks) await file.writeFile(prefix)
+        chunks.length = 0
       }
-      chunks.push(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice())
+      if (file) await file.writeFile(chunk)
+      else chunks.push(chunk)
     }
-    return { kind: 'bytes', bytes: Buffer.concat(chunks, total) }
+    if (!file) return fromBytes(Buffer.concat(chunks, total), optsJson)
+    await file.close()
+    file = undefined
+    return await fromFile(path, optsJson)
+  } finally {
+    reader?.releaseLock()
+    try { await file?.close() } finally {
+      if (directory) await rm(directory, { recursive: true, force: true })
+    }
   }
-  throw typeError(argName, 'a path, URL, ArrayBuffer, ArrayBufferView, Blob, or stream')
+}
+
+// Embedded images need bytes, not a seekable workbook reader.
+function resolveAsyncSource(source, maxInputBytes, argName) {
+  return openSource(source, { spool: 'memory', limits: { maxInputBytes } }, null,
+    path => ({ kind: 'path', path }), bytes => ({ kind: 'bytes', bytes }), argName)
 }
 
 function bytesToBase64(bytes) {
@@ -187,6 +200,7 @@ module.exports = {
   toUint8ArrayFromSourceSync,
   immediateSource,
   resolveAsyncSource,
+  openSource,
   bytesToBase64,
   base64ToUint8Array,
   bytesToReadableStream,
