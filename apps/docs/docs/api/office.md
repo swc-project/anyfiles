@@ -304,7 +304,9 @@ to `auto`: the binding keeps up to 4 MiB in memory, then switches to a private
 temporary file. Choose `disk` to write from the first chunk, or `memory` to
 avoid temporary files. Set `limits.maxInputBytes` (`max_input_bytes` in Python)
 to bound the total. Input must finish before the ZIP reader can start. These
-settings do not limit the size of the parsed workbook.
+settings do not limit the size of the parsed workbook. Python scanners keep
+any temporary file until the cursor closes. Use `with` to release it when
+stopping a scan early.
 
 #### Node.js
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack
 from typing import Any, Callable, Generator, Iterable, Iterator, Literal, Mapping, Sequence
 
 from . import _native
@@ -181,12 +182,16 @@ def scan_xlsx_shared_strings(
     lim_dict = _encode_limits(limits)
     max_in = lim_dict.get("maxInputBytes") if lim_dict else None
     opts_json = json.dumps({"limits": lim_dict}) if lim_dict is not None else None
-    with _workbook_source(source, max_in, spool) as (kind, payload):
+    with ExitStack() as cleanup, _workbook_source(
+        source, max_in, spool, cursor=cleanup
+    ) as (kind, payload):
         scanner = (
             _native._xlsx_scan_sst_file(payload, opts_json)
             if kind == "path"
             else _native._xlsx_scan_sst_bytes(payload, opts_json)
         )
+        cleanup.callback(scanner.close)
+        close_scanner = cleanup.pop_all().close
 
     def _gen() -> Iterator[XlsxSharedStringEntry]:
         while True:
@@ -202,7 +207,7 @@ def scan_xlsx_shared_strings(
                     runs=runs,
                 )
 
-    return XlsxCursor(_gen(), on_close=scanner.close)
+    return XlsxCursor(_gen(), on_close=close_scanner)
 
 
 def scan_xlsx_rows(
@@ -240,12 +245,16 @@ def scan_xlsx_rows(
     if projection is not None:
         opts["projection"] = _dict_to_camel(projection)
     opts_json = json.dumps(opts)
-    with _workbook_source(source, max_in, spool) as (kind, payload):
+    with ExitStack() as cleanup, _workbook_source(
+        source, max_in, spool, cursor=cleanup
+    ) as (kind, payload):
         scanner = (
             _native._xlsx_scan_rows_file(payload, opts_json)
             if kind == "path"
             else _native._xlsx_scan_rows_bytes(payload, opts_json)
         )
+        cleanup.callback(scanner.close)
+        close_scanner = cleanup.pop_all().close
 
     def _gen() -> Iterator[XlsxRow]:
         while True:
@@ -256,7 +265,7 @@ def scan_xlsx_rows(
             for item in batch:
                 yield _decode_row(item)
 
-    return XlsxCursor(_gen(), on_close=scanner.close)
+    return XlsxCursor(_gen(), on_close=close_scanner)
 
 
 def scan_xlsx_sheets(
@@ -278,12 +287,16 @@ def scan_xlsx_sheets(
                 opts[_snake_to_camel_key(k)] = _dict_to_camel(v)
     spool = opts.pop("spool", "auto")
     opts_json = json.dumps(opts) if opts else None
-    with _workbook_source(source, max_in, spool) as (kind, payload):
+    with ExitStack() as cleanup, _workbook_source(
+        source, max_in, spool, cursor=cleanup
+    ) as (kind, payload):
         scanner = (
             _native._xlsx_scan_sheets_file(payload, opts_json)
             if kind == "path"
             else _native._xlsx_scan_sheets_bytes(payload, opts_json)
         )
+        cleanup.callback(scanner.close)
+        close_scanner = cleanup.pop_all().close
 
     def _gen() -> Generator[XlsxScannedSheet, None, None]:
         while True:
@@ -305,8 +318,10 @@ def scan_xlsx_sheets(
     sheets = _gen()
 
     def close() -> None:
-        sheets.close()
-        scanner.close()
+        try:
+            sheets.close()
+        finally:
+            close_scanner()
 
     return XlsxCursor(sheets, on_close=close)
 

@@ -24,8 +24,15 @@ def test_disk_spool_cleanup_and_cursor_lifetime(tmp_path, monkeypatch):
         options = {"spool": "disk"}
         cursor = scan(Parts(data), options=options) if scan is office.scan_xlsx_sheets else scan(Parts(data), spool="disk")
         with cursor:
-            assert not list(tmp_path.iterdir())
+            [directory] = tmp_path.iterdir()
+            assert (directory / "input").is_file()
             assert next(cursor) is not None
+        assert not list(tmp_path.iterdir())
+    assert list(office.scan_xlsx_rows(Parts(data), spool="disk"))
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(office.XlsxDataError):
+        office.scan_xlsx_rows(io.BytesIO(b"invalid"), spool="disk")
+    assert not list(tmp_path.iterdir())
     with pytest.raises(office.XlsxDataError):
         office.read_xlsx(Parts(data), spool="disk", limits=office.XlsxLimits(max_input_bytes=600))
     assert not list(tmp_path.iterdir())

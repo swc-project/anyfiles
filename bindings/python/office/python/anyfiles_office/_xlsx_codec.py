@@ -131,7 +131,9 @@ def _input_chunks(source: Any, limit: int) -> Iterator[bytes]:
 
 
 @contextmanager
-def _workbook_source(source: XlsxSource, limit: int | None, spool: str = "auto") -> Iterator[tuple[str, Any]]:
+def _workbook_source(
+    source: XlsxSource, limit: int | None, spool: str = "auto", *, cursor: ExitStack | None = None
+) -> Iterator[tuple[str, Any]]:
     if spool not in ("auto", "disk", "memory"):
         raise ValueError("spool must be auto, disk, or memory")
     if spool == "memory" or isinstance(source, (str, PathLike, bytes, bytearray, memoryview)):
@@ -144,7 +146,9 @@ def _workbook_source(source: XlsxSource, limit: int | None, spool: str = "auto")
         file = None
         for chunk in _input_chunks(source, _DEFAULT_MAX_INPUT_BYTES if limit is None else limit):
             if file is None and (spool == "disk" or len(prefix) + len(chunk) > 4 << 20):
-                directory = cleanup.enter_context(TemporaryDirectory(prefix="anyfiles-xlsx-"))
+                # On Windows, remove the directory only after the scanner releases its ZIP.
+                owner = cursor if cursor is not None else cleanup
+                directory = owner.enter_context(TemporaryDirectory(prefix="anyfiles-xlsx-"))
                 path = os.path.join(directory, "input")
                 file = cleanup.enter_context(open(path, "xb"))
                 file.write(prefix)
