@@ -14,6 +14,11 @@
     "index.js",
     "index.d.ts",
     "xlsx.js",
+    "xlsx-source.js",
+    "xlsx-codec.js",
+    "xlsx-worksheet.js",
+    "xlsx-workbook.js",
+    "xlsx-stream.js",
     "binding.js",
     "binding.d.ts"
   ],
