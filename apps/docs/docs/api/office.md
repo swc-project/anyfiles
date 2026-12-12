@@ -501,7 +501,28 @@ def scan_xlsx_sheets(
     source: XlsxSource,
     *,
     options: XlsxScanOptions | None = None,
+    sheet: str | int | None = None,
+    exact_name: bool | None = None,
+    active: bool | None = None,
+    range: str | None = None,
+    formulas: Literal["formula", "cached"] | None = None,
+    empty_rows: bool | None = None,
+    projection: XlsxProjection | None = None,
+    metadata: bool | None = None,
+    limits: XlsxLimits | None = None,
+    spool: Literal["auto", "disk", "memory"] | None = None,
 ) -> XlsxCursor[XlsxScannedSheet]
+```
+
+Use the same keywords as `scan_xlsx_rows`. Without `sheet` or `active=True`,
+this function visits all worksheets. You can still pass an `options` mapping.
+Set each option only once. `None` leaves an option unset.
+
+```python
+with scan_xlsx_sheets(source, sheet="Sales", formulas="cached", spool="disk") as sheets:
+    for sheet in sheets:
+        for row in sheet.rows:
+            print(row.values)
 ```
 
 ### `streamXlsxRows` / `streamXlsxRowsSync` / `stream_xlsx_rows`
