@@ -1619,3 +1619,61 @@ fn remove_sheet_rejects_retained_chart_and_chartsheet_references() {
     assert!(wb2.remove_sheet("Data").is_err());
     assert!(wb2.tabs.iter().any(|t| t.name() == "Data"));
 }
+
+#[test]
+fn remove_sheet_prunes_deleted_worksheet_and_owned_parts_from_saved_package() {
+    let mut wb = XlsxWorkbook::new();
+    let keep_id = wb.add_sheet("Keep", SheetCollision::Error).unwrap();
+    let drop_id = wb.add_sheet("Secret", SheetCollision::Error).unwrap();
+    let keep_idx = wb.resolve_worksheet_by_id(keep_id).unwrap();
+    let drop_idx = wb.resolve_worksheet_by_id(drop_id).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(keep_idx)
+        .unwrap()
+        .set(
+            CellCoord::parse_a1("A1").unwrap(),
+            str_val("public"),
+            &mut styles,
+        )
+        .unwrap();
+    {
+        let ws = wb.worksheet_at_mut(drop_idx).unwrap();
+        ws.set(
+            CellCoord::parse_a1("A1").unwrap(),
+            str_val("top-secret-data"),
+            &mut styles,
+        )
+        .unwrap();
+        ws.notes.insert(
+            CellCoord::parse_a1("A1").unwrap(),
+            XlsxNote {
+                author: "A".to_owned(),
+                text: "secret note".to_owned(),
+                runs: None,
+                visible: None,
+                box_geom: None,
+                entries: None,
+            },
+        );
+    }
+    wb.styles = styles;
+
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let secret_idx = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Secret".to_owned()), false)
+        .unwrap();
+    let secret_part = wb2.worksheet_at(secret_idx).unwrap().part_name.clone();
+    assert!(wb2.package.has_part(&secret_part));
+
+    wb2.remove_sheet("Secret").unwrap();
+    let saved = wb2.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb3 =
+        XlsxWorkbook::open(ZipSource::from_bytes(saved), &XlsxReadOptions::default()).unwrap();
+    assert!(!wb3.package.has_part(&secret_part));
+    assert!(
+        !wb3.package
+            .has_part(&anyfiles_office::ooxml::PartName::parse("/xl/comments1.xml").unwrap())
+    );
+}

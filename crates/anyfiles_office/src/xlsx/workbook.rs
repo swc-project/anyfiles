@@ -184,6 +184,8 @@ pub struct XlsxWorkbook {
     pub opaque_kinds: BTreeSet<String>,
     /// Whether the source workbook used shared strings (for preserving storage on edit).
     pub source_used_shared_strings: bool,
+    /// Original worksheet parts removed via `remove_sheet` (pruned from saved snapshots).
+    removed_sheet_parts: Vec<PartName>,
 }
 
 impl Default for XlsxWorkbook {
@@ -230,6 +232,7 @@ impl XlsxWorkbook {
             is_new: true,
             opaque_kinds: BTreeSet::new(),
             source_used_shared_strings: false,
+            removed_sheet_parts: Vec::new(),
         }
     }
 
@@ -637,6 +640,7 @@ impl XlsxWorkbook {
             is_new: false,
             opaque_kinds,
             source_used_shared_strings,
+            removed_sheet_parts: Vec::new(),
         })
     }
 
@@ -949,7 +953,10 @@ impl XlsxWorkbook {
                 .is_none_or(|s| !sheet_names_eq(s, &exact_name))
         });
 
-        self.tabs.remove(tab_idx);
+        let removed_tab = self.tabs.remove(tab_idx);
+        if let WorkbookTab::Worksheet(ws) = removed_tab {
+            self.removed_sheet_parts.push(ws.part_name);
+        }
         self.selected_tabs
             .retain(|s| !sheet_names_eq(s, &exact_name));
         if sheet_names_eq(&self.active_tab, &exact_name) {
@@ -2128,6 +2135,52 @@ impl XlsxWorkbook {
         );
         snap.set_part_xml(self.workbook_part.clone(), content_type::WORKBOOK, wb_doc)?;
         *snap.part_rels_mut(&self.workbook_part)? = wb_rels;
+
+        // Prune removed worksheet parts and any exclusively owned related parts from `snap`.
+        if !self.removed_sheet_parts.is_empty() {
+            let mut live_parts: BTreeSet<PartName> = BTreeSet::new();
+            let mut queue: Vec<PartName> = vec![self.workbook_part.clone()];
+            while let Some(part) = queue.pop() {
+                if !live_parts.insert(part.clone()) {
+                    continue;
+                }
+                if let Ok(rels) = snap.part_rels(&part) {
+                    for rel in rels.all() {
+                        if rel.target_mode == TargetMode::Internal
+                            && let Ok(target) = rel.resolve_internal(Some(&part))
+                            && !live_parts.contains(&target)
+                        {
+                            queue.push(target);
+                        }
+                    }
+                }
+            }
+
+            let mut to_remove: BTreeSet<PartName> = BTreeSet::new();
+            let mut rm_queue: Vec<PartName> = self.removed_sheet_parts.clone();
+            while let Some(part) = rm_queue.pop() {
+                if live_parts.contains(&part) || !to_remove.insert(part.clone()) {
+                    continue;
+                }
+                if let Ok(rels) = snap.part_rels(&part) {
+                    for rel in rels.all() {
+                        if rel.target_mode == TargetMode::Internal
+                            && let Ok(target) = rel.resolve_internal(Some(&part))
+                            && !live_parts.contains(&target)
+                            && !to_remove.contains(&target)
+                        {
+                            rm_queue.push(target);
+                        }
+                    }
+                }
+            }
+
+            for part in to_remove {
+                if snap.has_part(&part) {
+                    let _ = snap.remove_part(&part);
+                }
+            }
+        }
 
         // Write document properties (`core.xml`, `app.xml`, `custom.xml`)
         let eff_core_props = merge_core_props(&self.properties, options.properties.as_ref());
