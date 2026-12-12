@@ -348,6 +348,11 @@ export declare function selectPages(data: PdfSource, pages: PageSelection, optio
 /** The synchronous form of `selectPages`. */
 export declare function selectPagesSync(data: PdfSource, pages: PageSelection, options?: SelectPagesOptions | null): OwnedBuffer
 
+/** Select pages from one-based range text, resolving the page count in the same read. */
+export declare function selectPageRanges(data: PdfSource, text: string, options?: SelectPagesOptions | null): Promise<OwnedBuffer>
+/** The synchronous form of `selectPageRanges`. */
+export declare function selectPageRangesSync(data: PdfSource, text: string, options?: SelectPagesOptions | null): OwnedBuffer
+
 export interface RemovePagesOptions extends PdfWriteOptions {
   /** The password of `data`. Default: the empty password. */
   password?: PdfPassword | null | undefined

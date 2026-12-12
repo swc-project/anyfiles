@@ -42,6 +42,7 @@ fn anyfiles_pdf_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(info::read_pdf_info, m)?)?;
     m.add_function(wrap_pyfunction!(pages::merge_pdfs, m)?)?;
     m.add_function(wrap_pyfunction!(pages::select_pages, m)?)?;
+    m.add_function(wrap_pyfunction!(pages::select_page_ranges, m)?)?;
     m.add_function(wrap_pyfunction!(pages::remove_pages, m)?)?;
     m.add_function(wrap_pyfunction!(pages::split_pdf, m)?)?;
     m.add_function(wrap_pyfunction!(pages::rotate_pages, m)?)?;

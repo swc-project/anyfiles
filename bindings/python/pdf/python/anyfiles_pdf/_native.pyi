@@ -261,7 +261,20 @@ def select_pages(
     version: str | None = None,
 ) -> bytes:
     """Makes a copy of the document with only the selected pages, in the order
-    of the selection. The output keeps all document-level data."""
+    of the zero-based selection. Use a list or generator, not a tuple. The output keeps all document-level data."""
+
+def select_page_ranges(
+    data: PdfSource,
+    text: str,
+    *,
+    password: PdfPassword | None = None,
+    outlines: bool | None = True,
+    page_labels: bool | None = True,
+    form_fields: Literal["rename", "join"] | None = "rename",
+    object_streams: bool | None = None,
+    version: str | None = None,
+) -> bytes:
+    """Select pages from one-based range text, for example "1,3-z"."""
 
 def remove_pages(
     data: PdfSource,

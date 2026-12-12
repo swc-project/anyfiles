@@ -234,12 +234,40 @@ pub fn select_pages(
     password: Option<&Password>,
     options: &CopyOptions,
 ) -> Result<Vec<u8>> {
+    select_with(data, password, options, |count| {
+        resolve_selection(pages, count)
+    })
+}
+
+/// Select pages with the one-based syntax of [`crate::parse_page_ranges`].
+/// Resolve references to the last page against the same document that is copied.
+///
+/// # Errors
+/// Returns the errors of [`crate::parse_page_ranges`] or [`select_pages`].
+pub fn select_page_ranges(
+    data: &[u8],
+    text: &str,
+    password: Option<&Password>,
+    options: &CopyOptions,
+) -> Result<Vec<u8>> {
+    select_with(data, password, options, |count| {
+        let pages = crate::parse_page_ranges(text, Some(count))?;
+        resolve_selection(&pages, count)
+    })
+}
+
+fn select_with(
+    data: &[u8],
+    password: Option<&Password>,
+    options: &CopyOptions,
+    select: impl FnOnce(usize) -> Result<Vec<usize>>,
+) -> Result<Vec<u8>> {
     resolve_write_params(&options.write, None, &[], None)?;
     let loaded = load(data, password)?;
     guard(|| {
         let source = Source::new(&loaded);
         let page_count = source.pages.len();
-        let pages = resolve_selection(pages, page_count)?;
+        let pages = select(page_count)?;
         if pages.is_empty() && page_count > 0 {
             return Err(Error::invalid_argument("the selection selects no pages"));
         }

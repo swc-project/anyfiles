@@ -31,6 +31,7 @@ from ._native import (
     read_pdf_info,
     remove_pages,
     rotate_pages,
+    select_page_ranges,
     select_pages,
     split_pdf,
 )
@@ -127,6 +128,7 @@ __all__ = [
     "read_pdf_info",
     "remove_pages",
     "rotate_pages",
+    "select_page_ranges",
     "select_pages",
     "split_pdf",
 ]

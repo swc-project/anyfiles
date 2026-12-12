@@ -344,7 +344,8 @@ pub(crate) fn merge_pdfs<'py>(
 }
 
 /// Makes a copy of the document with only the selected pages, in the order
-/// of the selection. The output keeps all document-level data.
+/// of the selection. Use a list such as [1, 2] or a generator, not a tuple.
+/// Indices start at zero. The output keeps all document-level data.
 #[pyfunction]
 #[pyo3(
     signature = (data, pages, *, password = None, outlines = None, page_labels = None, form_fields = None, object_streams = None, version = None),
@@ -367,6 +368,32 @@ pub(crate) fn select_pages<'py>(
     let options = copy_options(outlines, page_labels, form_fields, object_streams, version)?;
     let output = with_source(data, |bytes| {
         anyfiles_pdf::select_pages(bytes, &pages, password.as_ref(), &options)
+    })?;
+    Ok(PyBytes::new(py, &output))
+}
+
+/// Select pages from one-based range text, for example "1,3-z".
+#[pyfunction]
+#[pyo3(
+    signature = (data, text, *, password = None, outlines = None, page_labels = None, form_fields = None, object_streams = None, version = None),
+    text_signature = "(data, text, *, password=None, outlines=True, page_labels=True, form_fields='rename', object_streams=None, version=None)"
+)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn select_page_ranges<'py>(
+    py: Python<'py>,
+    data: &Bound<'py, PyAny>,
+    text: &str,
+    password: Option<&Bound<'py, PyAny>>,
+    outlines: Option<&Bound<'py, PyAny>>,
+    page_labels: Option<&Bound<'py, PyAny>>,
+    form_fields: Option<&Bound<'py, PyAny>>,
+    object_streams: Option<&Bound<'py, PyAny>>,
+    version: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let password = password_option(password)?;
+    let options = copy_options(outlines, page_labels, form_fields, object_streams, version)?;
+    let output = with_source(data, |bytes| {
+        anyfiles_pdf::select_page_ranges(bytes, text, password.as_ref(), &options)
     })?;
     Ok(PyBytes::new(py, &output))
 }

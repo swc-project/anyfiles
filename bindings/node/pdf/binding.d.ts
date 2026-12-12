@@ -212,6 +212,18 @@ export declare function rotatePages(data: Uint8Array | string, angles: AnglesInp
 export declare function rotatePagesSync(data: Uint8Array | string, angles: AnglesInput, options?: PageOptions | undefined | null): Buffer
 
 /**
+ * Makes a copy of the document with pages selected by one-based text, on the
+ * thread pool.
+ */
+export declare function selectPageRanges(data: Uint8Array | string, text: string, options?: PageOptions | undefined | null): Promise<Buffer>
+
+/**
+ * Makes a copy of the document with pages selected by one-based text, in the order
+ * of the selection.
+ */
+export declare function selectPageRangesSync(data: Uint8Array | string, text: string, options?: PageOptions | undefined | null): Buffer
+
+/**
  * Makes a copy of the document with only the selected pages, on the
  * thread pool.
  */
