@@ -3,6 +3,7 @@
 const {
   typeError,
   toUint8ArrayFromSourceSync,
+  immediateSource,
   resolveAsyncSource,
 } = require('./xlsx-source.js')
 const {
@@ -528,7 +529,8 @@ class XlsxSheet {
   }
 
   async putImage(image) {
-    const src = await resolveAsyncSource(image.data, undefined, 'image.data')
+    const src = immediateSource(image.data, 'image.data') ??
+      await resolveAsyncSource(image.data, undefined, 'image.data')
     let bytes
     if (src.kind === 'path') {
       const fs = require('node:fs/promises')

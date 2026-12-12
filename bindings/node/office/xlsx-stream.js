@@ -5,6 +5,7 @@ const {
   SCAN_BATCH_SIZE,
   typeError,
   toUint8ArrayFromSourceSync,
+  immediateSource,
   resolveAsyncSource,
   bytesToReadableStream,
   bytesToChunkIterator,
@@ -22,7 +23,8 @@ const {
 } = require('./xlsx-codec.js')
 
 async function scanXlsxSharedStrings(source, options) {
-  const resolved = await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
+  const resolved = immediateSource(source, 'source') ??
+    await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
   const optsJson = encodeReadOptions(options) || null
   const scanner =
     resolved.kind === 'path'
@@ -64,7 +66,8 @@ function scanXlsxSharedStringsSync(source, options) {
 }
 
 async function scanXlsxRows(source, options) {
-  const resolved = await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
+  const resolved = immediateSource(source, 'source') ??
+    await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
   const optsJson = encodeScanOptions(options) || null
   const local = options?.projection?.dateFields === 'local'
   const scanner =
@@ -108,7 +111,8 @@ function scanXlsxRowsSync(source, options) {
 }
 
 async function scanXlsxSheets(source, options) {
-  const resolved = await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
+  const resolved = immediateSource(source, 'source') ??
+    await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
   const optsJson = encodeScanOptions(options) || null
   const local = options?.projection?.dateFields === 'local'
   const scanner =

@@ -73,20 +73,15 @@ function limitExceededError(limit) {
   return err
 }
 
+// Pass byte views to the native snapshot before the first await. Only blobs
+// and streams need asynchronous resolution.
+function immediateSource(source, argName) {
+  if (isBlob(source) || isReadableStream(source) || isAsyncIterable(source)) return null
+  return toUint8ArrayFromSourceSync(source, argName)
+}
+
 async function resolveAsyncSource(source, maxInputBytes, argName) {
   const effectiveLimit = maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
-  if (typeof source === 'string' || source instanceof URL) {
-    return { kind: 'path', path: resolvePath(source, argName) }
-  }
-  if (isArrayBufferLike(source)) {
-    return { kind: 'bytes', bytes: new Uint8Array(source) }
-  }
-  if (ArrayBuffer.isView(source)) {
-    return {
-      kind: 'bytes',
-      bytes: new Uint8Array(source.buffer, source.byteOffset, source.byteLength),
-    }
-  }
   if (isBlob(source)) {
     if (source.size > effectiveLimit) {
       throw limitExceededError(effectiveLimit)
@@ -190,6 +185,7 @@ module.exports = {
   resolvePath,
   isArrayBufferLike,
   toUint8ArrayFromSourceSync,
+  immediateSource,
   resolveAsyncSource,
   bytesToBase64,
   base64ToUint8Array,

@@ -68,7 +68,7 @@ class XlsxCursor(Iterator[_T], Generic[_T]):
             pass
 
 
-XlsxSource = Union[bytes, str, PathLike[str], BinaryIO]
+XlsxSource = Union[bytes, bytearray, memoryview, str, PathLike[str], BinaryIO]
 
 
 @dataclass
