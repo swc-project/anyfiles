@@ -25,6 +25,7 @@ const READ_INFO_OPTIONS = {
   formats: STRINGS,
   tags: BOOLEAN,
   pictures: STRING,
+  pictureIndex: NUMBER,
   duration: STRING,
   maxTagBytes: NUMBER,
 }

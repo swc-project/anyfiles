@@ -148,7 +148,7 @@ export interface Picture {
   description: string
   /** The size of the picture data in bytes. */
   size: number
-  /** The picture data when `options.pictures` is 'data'. Otherwise null. */
+  /** Data for the selected index, or all pictures in 'data' mode without an index. Otherwise null. */
   data: Buffer | null
 }
 
@@ -230,7 +230,7 @@ export type AudioInfo = Mp3Info | FlacInfo | OtherAudioInfo
 export interface ReadAudioInfoOptions {
   /** Accept only these formats. Default: every format that readAudioInfo can read. */
   formats?: readonly AudioFormat[] | null | undefined
-  /** Read the tags. When false, the result has no tags, pictures, or tag blocks. Default: true. */
+  /** Read the tags. When false, skip tags and blocks. Only pictureIndex requests pictures. Default: true. */
   tags?: boolean | null | undefined
   /**
    * 'none' skips pictures. 'info' reads the type, the MIME type, the
@@ -238,6 +238,8 @@ export interface ReadAudioInfoOptions {
    * Default: 'info'.
    */
   pictures?: 'none' | 'info' | 'data' | null | undefined
+  /** Override pictures and return data only for this zero-based picture index, even with tags: false. */
+  pictureIndex?: number | null | undefined
   /**
    * How to find a duration that the file does not store. 'fast' estimates it
    * from the bitrate. 'exact' counts the frames of the whole file. Only MP3

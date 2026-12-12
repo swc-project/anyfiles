@@ -31,6 +31,7 @@ function readAudioInfoSync(
 interface ReadAudioInfoOptions {
   formats?: readonly AudioFormat[] | null
   tags?: boolean | null
+  pictureIndex?: number | null
   pictures?: 'none' | 'info' | 'data' | null
   duration?: 'fast' | 'exact' | null
   maxTagBytes?: number | null
@@ -59,6 +60,7 @@ def read_audio_info(
     *,
     formats: Sequence[AudioFormat] | None = None,
     tags: bool | None = True,
+    picture_index: int | None = None,
     pictures: Literal["none", "info", "data"] | None = "info",
     duration: Literal["fast", "exact"] | None = "fast",
     max_tag_bytes: int | None = 67108864,
@@ -85,7 +87,8 @@ parallel.
 | Node.js       | Python          | Default      | Description                                                                                                                                                                                                                                 |
 | ------------- | --------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `formats`     | `formats`       | All formats  | Accept only these formats. A file of another format fails with an unsupported-format error.                                                                                                                                                 |
-| `tags`        | `tags`          | `true`       | Read the tags. When false, the result has no tags, pictures, or tag blocks, and the function does not read the tags.                                                                                                                        |
+| `tags`        | `tags`          | `true`       | Read the tags. When false, skip tags and tag blocks. Only `pictureIndex` requests pictures in this case.                                                                                                                        |
+| `pictureIndex` | `picture_index` | not set | Override `pictures`. Return all descriptors but include data only at this zero-based index, even if `tags` is false. |
 | `pictures`    | `pictures`      | `'info'`     | `'none'` skips pictures. `'info'` reads the type, the MIME type, the description, and the size of each picture, but not its data. `'data'` also reads the data.                                                                              |
 | `duration`    | `duration`      | `'fast'`     | How to find a duration that the file does not store. `'fast'` estimates it from the bitrate. `'exact'` counts the frames of the whole file. Only MP3 files without a Xing or VBRI header need this; other files store the duration. |
 | `maxTagBytes` | `max_tag_bytes` | `67108864`   | The maximum size in bytes of a tag block or a picture that the function reads into memory (64 MiB). The same limit applies separately to decoded text and normalized genre storage in each ID3v2 tag. The constant `DEFAULT_MAX_TAG_BYTES` has the default value.                                  |
@@ -123,7 +126,16 @@ tags come from the first stream. In a file with more than one stream at the
 start, the function reads the first audio stream, and the bitrate counts
 only its pages.
 
-When `pictures` is not `'data'`, the function does not read the picture data
+To fetch one cover, find its index in the `pictures` list. Read the same file
+again with `readAudioInfoFile(path, { pictureIndex: index, tags: false })` or
+`read_audio_info_file(path, picture_index=index, tags=False)`. Read the bytes
+from `pictures[index].data`. The index is stable only for unchanged input.
+An index outside the list leaves all data fields empty. Use integers from 0
+through 4294967295. The reader can skip other payloads in FLAC picture blocks,
+MP4 cover boxes and large plain ID3v2 frames. It can still read entire tag
+blocks for encoded, compressed or interleaved pictures. Tag limits still apply.
+
+Without an index, when `pictures` is not `'data'`, the function does not read the picture data
 of FLAC and M4A files, or of an ID3v2 tag that is larger than 64 KiB. An ID3v2
 tag with unsynchronisation, or with a compressed picture frame, is read
 whole. In Ogg Vorbis and Opus files, a
@@ -162,6 +174,7 @@ def read_audio_info_file(
     *,
     formats: Sequence[AudioFormat] | None = None,
     tags: bool | None = True,
+    picture_index: int | None = None,
     pictures: Literal["none", "info", "data"] | None = "info",
     duration: Literal["fast", "exact"] | None = "fast",
     max_tag_bytes: int | None = 67108864,
@@ -295,7 +308,7 @@ normalized keys.
 | `mimeType`    | `mime_type`    | `string`                | The MIME type. When the tag does not give it, the MIME type that `anyfiles` detects, or `''`.        |
 | `description` | `description`  | `string`                | The description of the picture. Often empty.                                                          |
 | `size`        | `size`         | `number`                | The size of the picture data in bytes.                                                                |
-| `data`        | `data`         | `Buffer \| null` / `bytes \| None` | The picture data when `pictures` is `'data'`.                                    |
+| `data`        | `data`         | `Buffer \| null` / `bytes \| None` | The picture data for the selected index or when `pictures` is `'data'` without an index.                                    |
 
 ### `TagBlock`
 

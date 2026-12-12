@@ -293,6 +293,20 @@ def test_read_audio_info_accepts_buffers() -> None:
         MODULE.read_audio_info("text")  # type: ignore[arg-type]
 
 
+def test_read_one_picture(tmp_path):
+    path = tmp_path / "sample.mp3"
+    path.write_bytes(_mp3_file())
+    selected = MODULE.read_audio_info_file(path, tags=False, picture_index=0)
+    assert selected.tags == {} and selected.tag_blocks == []
+    assert selected.pictures[0].data == b"\x89PNG"
+    assert MODULE.read_audio_info(_mp3_file(), picture_index=1).pictures[0].data is None
+    for index in (-1, 2**32):
+        with pytest.raises(ValueError, match="picture_index"):
+            MODULE.read_audio_info_file(path, picture_index=index)
+    with pytest.raises(TypeError, match="picture_index"):
+        MODULE.read_audio_info_file(path, picture_index=True)
+
+
 def test_read_audio_info_applies_the_options() -> None:
     data = _mp3_file()
     assert MODULE.read_audio_info(data, pictures="data").pictures[0].data == b"\x89PNG"

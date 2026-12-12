@@ -174,6 +174,18 @@ fn skips_picture_data() {
         let (full, _) = read(PictureMode::Data, 1 << 20);
         let full = full.unwrap();
         assert_eq!(full.pictures[0].data.as_deref(), Some(&image[..]));
+        let mut selected = ReadInfoOptions {
+            picture_index: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(read_info(&data, &selected).unwrap().pictures, full.pictures);
+        selected.picture_index = Some(1);
+        let mut source = anyfiles::source::CountingSource::new(data.as_slice());
+        let info = crate::read_info_source(&mut source, &selected)
+            .unwrap()
+            .unwrap();
+        assert!(info.pictures[0].data.is_none());
+        assert!(source.bytes_read() < 100_000);
         for mode in [PictureMode::None, PictureMode::Info] {
             let (info, bytes_read) = read(mode, 1 << 20);
             let info = info.unwrap();

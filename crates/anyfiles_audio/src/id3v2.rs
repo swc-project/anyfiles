@@ -352,6 +352,7 @@ pub(crate) fn read_without_picture_data(
                             return Ok(Some(Skipped::TooLarge(kept)));
                         }
                         picture.size += size - head.len() as u64;
+                        picture.payload_offset = Some(end - picture.size);
                         pictures.push(picture);
                     }
                     Some(_) => return Ok(None),

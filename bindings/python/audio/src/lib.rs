@@ -325,7 +325,7 @@ struct Picture {
     description: String,
     /// The size of the picture data in bytes.
     size: u64,
-    /// The picture data when `pictures` is "data". Otherwise None.
+    /// Data for the selected index or all pictures in data mode without an index.
     data: Option<Py<PyBytes>>,
 }
 
@@ -680,6 +680,7 @@ fn parse_formats(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<AudioF
 fn read_info_options<'py>(
     formats: Option<&Bound<'py, PyAny>>,
     tags: Option<&Bound<'py, PyAny>>,
+    picture_index: Option<&Bound<'py, PyAny>>,
     pictures: Option<&Bound<'py, PyAny>>,
     duration: Option<&Bound<'py, PyAny>>,
     max_tag_bytes: Option<&Bound<'py, PyAny>>,
@@ -705,6 +706,14 @@ fn read_info_options<'py>(
             PictureMode::ALL,
             PictureMode::as_str,
         )?;
+    }
+    if let Some(index) = given(picture_index) {
+        if !index.is_instance_of::<PyInt>() || index.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err("picture_index must be an int"));
+        }
+        options.picture_index = Some(index.extract().map_err(|_| {
+            PyValueError::new_err("picture_index must be a non-negative 32-bit integer")
+        })?);
     }
     if let Some(duration) = given(duration) {
         options.duration = parse_name(
@@ -735,20 +744,29 @@ fn read_info_options<'py>(
 /// the entries before the problem. A stream header that is not valid raises
 /// `AudioDecodeError`.
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 #[pyo3(
-    signature = (data, *, formats = None, tags = None, pictures = None, duration = None, max_tag_bytes = None),
-    text_signature = "(data, *, formats=None, tags=True, pictures='info', duration='fast', max_tag_bytes=67108864)"
+    signature = (data, *, formats = None, tags = None, picture_index = None, pictures = None, duration = None, max_tag_bytes = None),
+    text_signature = "(data, *, formats=None, tags=True, picture_index=None, pictures='info', duration='fast', max_tag_bytes=67108864)"
 )]
 fn read_audio_info(
     py: Python<'_>,
     data: &Bound<'_, PyAny>,
     formats: Option<&Bound<'_, PyAny>>,
     tags: Option<&Bound<'_, PyAny>>,
+    picture_index: Option<&Bound<'_, PyAny>>,
     pictures: Option<&Bound<'_, PyAny>>,
     duration: Option<&Bound<'_, PyAny>>,
     max_tag_bytes: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
-    let options = read_info_options(formats, tags, pictures, duration, max_tag_bytes)?;
+    let options = read_info_options(
+        formats,
+        tags,
+        picture_index,
+        pictures,
+        duration,
+        max_tag_bytes,
+    )?;
     let data = bytes_of(data)?;
     let bytes = data.as_bytes();
     let info = py
@@ -761,20 +779,29 @@ fn read_audio_info(
 /// at `path`. Reads only the byte ranges that it needs: the headers, the
 /// tags, and for Ogg files the last page.
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 #[pyo3(
-    signature = (path, *, formats = None, tags = None, pictures = None, duration = None, max_tag_bytes = None),
-    text_signature = "(path, *, formats=None, tags=True, pictures='info', duration='fast', max_tag_bytes=67108864)"
+    signature = (path, *, formats = None, tags = None, picture_index = None, pictures = None, duration = None, max_tag_bytes = None),
+    text_signature = "(path, *, formats=None, tags=True, picture_index=None, pictures='info', duration='fast', max_tag_bytes=67108864)"
 )]
 fn read_audio_info_file(
     py: Python<'_>,
     path: &Bound<'_, PyAny>,
     formats: Option<&Bound<'_, PyAny>>,
     tags: Option<&Bound<'_, PyAny>>,
+    picture_index: Option<&Bound<'_, PyAny>>,
     pictures: Option<&Bound<'_, PyAny>>,
     duration: Option<&Bound<'_, PyAny>>,
     max_tag_bytes: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
-    let options = read_info_options(formats, tags, pictures, duration, max_tag_bytes)?;
+    let options = read_info_options(
+        formats,
+        tags,
+        picture_index,
+        pictures,
+        duration,
+        max_tag_bytes,
+    )?;
     let file: PathBuf = path.extract()?;
     let info = py
         .detach(|| anyfiles_audio::read_info_file(&file, &options))

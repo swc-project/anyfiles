@@ -174,6 +174,14 @@ test('readAudioInfo reads FLAC details', () => {
 
 test('readAudioInfo applies the options', async () => {
   const data = mp3File()
+  const selected = await readAudioInfo(data, { tags: false, pictureIndex: 0 })
+  assert.deepEqual(selected.tags, {})
+  assert.deepEqual(selected.tagBlocks, [])
+  assert.deepEqual([...selected.pictures[0].data], [0x89, 0x50, 0x4e, 0x47])
+  assert.equal(readAudioInfoSync(data, { pictureIndex: 1 }).pictures[0].data, null)
+  for (const pictureIndex of [-1, 0.5, 2 ** 32, NaN]) {
+    assert.throws(() => readAudioInfoSync(data, { pictureIndex }), { code: 'ERR_INVALID_ARG_VALUE' })
+  }
   const withData = readAudioInfoSync(data, { pictures: 'data' })
   assert.ok(Buffer.isBuffer(withData.pictures[0].data))
   assert.deepEqual([...withData.pictures[0].data], [0x89, 0x50, 0x4e, 0x47])

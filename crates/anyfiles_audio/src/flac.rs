@@ -126,7 +126,7 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
 /// Reads a `PICTURE` block. Reads the picture data only when the options
 /// ask for it.
 fn read_picture(cx: &mut Context<'_, '_>, offset: u64, len: u64) -> Result<Option<Picture>> {
-    if cx.pictures() == PictureMode::Data {
+    if cx.pictures() == PictureMode::Data && cx.options.picture_index.is_none() {
         let data = cx.read_tag(offset, len)?;
         return Ok(vorbis::picture_block(&data, PictureMode::Data));
     }
@@ -178,6 +178,9 @@ fn read_picture(cx: &mut Context<'_, '_>, offset: u64, len: u64) -> Result<Optio
         false,
     );
     picture.size = u64::from(header.data_len);
+    if cx.options.picture_index.is_some() {
+        picture.payload_offset = Some(offset + header.data_offset as u64);
+    }
     Ok(Some(picture))
 }
 
@@ -282,6 +285,43 @@ pub(crate) mod tests {
         let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
         let types: Vec<&str> = info.pictures.iter().map(|p| p.mime_type.as_str()).collect();
         assert_eq!(types, ["image/png", "image/gif", "image/jpeg"]);
+        for selected in 0..=3 {
+            let options = ReadInfoOptions {
+                tags: false,
+                picture_index: Some(selected),
+                ..Default::default()
+            };
+            let info = read_info(&data, &options).unwrap();
+            assert!(info.tags.is_empty() && info.tag_blocks.is_empty());
+            assert_eq!(info.pictures.len(), 3);
+            for (index, expected) in [b"PNG".as_slice(), b"GIF", b"JPEG"].iter().enumerate() {
+                assert_eq!(
+                    info.pictures[index].data.as_deref(),
+                    (index == selected as usize).then_some(*expected)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn skips_oversize_unselected_artwork() {
+        let mut data = b"fLaC".to_vec();
+        data.extend(block(0, false, &stream_info(441_000, 0)));
+        data.extend(block(6, false, &picture("image/png", &vec![0; 256 * 1024])));
+        data.extend(block(6, true, &picture("image/jpeg", b"JPEG")));
+        let mut options = ReadInfoOptions {
+            picture_index: Some(1),
+            max_tag_bytes: 100,
+            ..Default::default()
+        };
+        let info = read_info(&data, &options).unwrap();
+        assert!(info.pictures[0].data.is_none());
+        assert_eq!(info.pictures[1].data.as_deref(), Some(b"JPEG".as_slice()));
+        options.picture_index = Some(0);
+        assert!(matches!(
+            read_info(&data, &options),
+            Err(crate::AudioError::Limit { .. })
+        ));
     }
 
     #[test]
