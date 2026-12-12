@@ -10,7 +10,10 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 /** An immutable snapshot shared by font operations. */
-export declare class FontFile {}
+export declare class FontFile {
+  get format(): string
+  get faceCount(): number
+}
 
 /**
  * Identifies the font format of `data` from its leading bytes, on the

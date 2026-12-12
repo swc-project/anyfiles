@@ -14,6 +14,19 @@ pub struct FontFile {
     inner: font::FontFile,
 }
 
+#[napi]
+impl FontFile {
+    #[napi(getter, catch_unwind)]
+    pub fn format(&self) -> &'static str {
+        self.inner.format().as_str()
+    }
+
+    #[napi(getter, catch_unwind)]
+    pub fn face_count(&self) -> u32 {
+        self.inner.face_count() as u32
+    }
+}
+
 type Input<'a> = Either3<ClassInstance<'a, FontFile>, String, Uint8Array>;
 type Output = Either3<FontFile, Buffer, String>;
 

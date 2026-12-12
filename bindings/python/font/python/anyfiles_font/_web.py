@@ -404,9 +404,17 @@ def convert_font(
     *,
     format: OutputFormat,
     face: FaceSelector | None = None,
+    collection: bool | None = None,
 ) -> bytes:
-    """Write one complete face or repackage an entire collection."""
-    return _call("convert", source, locals())
+    """Keep all faces by default. Set collection=False for face zero, or specify face instead."""
+    if collection is not None:
+        if not isinstance(collection, bool):
+            raise TypeError("collection must be a boolean")
+        if face is not None:
+            raise ValueError("choose collection or face, not both")
+        if not collection:
+            face = 0
+    return _call("convert", source, {"format": format, "face": face})
 
 
 def subset_font(

@@ -20,6 +20,7 @@ def test_subset_from_snapshot():
     source = bytearray(FIXTURE.read_bytes())
     file = font.open_font(memoryview(source))
     source[:] = bytes(len(source))
+    assert (file.format, file.face_count) == ("ttf", 1)
     face, = font.list_font_faces(file)
     assert face.postscript_name == "AnyfilesTest-Regular"
     info = font.read_font_info(file, face=face.postscript_name)
@@ -49,6 +50,12 @@ def test_error_types():
 
 def test_collection_member_and_option_types():
     file = font.open_font(FIXTURE.with_name("pair.woff2"))
+    assert (file.format, file.face_count) == ("woff2", 2)
+    for collection in (True, False):
+        converted = font.convert_font(file, format="sfnt", collection=collection)
+        assert font.open_font(converted).face_count == (2 if collection else 1)
+    with pytest.raises(ValueError):
+        font.convert_font(file, format="sfnt", face=0, collection=True)
     info = font.read_font_info(file, face="AnyfilesTest-Second")
     assert info.format == "woff2"
     assert info.tables == tuple(sorted(info.tables))
