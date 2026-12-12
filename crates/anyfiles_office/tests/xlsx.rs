@@ -2193,3 +2193,44 @@ fn what_if_formula_group_materializes_master_and_roundtrips() {
         other => panic!("expected Formula master for whatIf group, got {other:?}"),
     }
 }
+
+#[test]
+fn records_visible_only_maps_sheetjs_formatted_headers_to_visible_columns() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Vis", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(
+            CellCoord::parse_a1("A1").unwrap(),
+            str_val("Hidden"),
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(CellCoord::parse_a1("B1").unwrap(), num(7.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("A2").unwrap(), num(999.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("B2").unwrap(), num(123.0), &mut styles)
+            .unwrap();
+        ws.col_axes.entry(1).or_default().hidden = Some(true);
+    }
+    wb.styles = styles;
+
+    let ws = wb.worksheet_at(0).unwrap();
+    let recs = ws
+        .records(
+            &anyfiles_office::xlsx::XlsxRecordOptions {
+                header_mode: anyfiles_office::xlsx::HeaderMode::SheetJs,
+                visible_only: true,
+                ..Default::default()
+            },
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap();
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0].values, vec![("7".to_owned(), num(123.0))]);
+}

@@ -943,13 +943,24 @@ impl Worksheet {
         fmt_proj.display_format = Some(crate::xlsx::types::DisplayFormatMode::Excel);
 
         let mut rows_with_fmt = Vec::with_capacity(rows.len());
+        let mut visible_cols: Vec<u32> = Vec::new();
+        let mut next_col = col_start;
         for row in rows {
             let mut formatted = Vec::new();
             if opts.header_mode == crate::xlsx::types::HeaderMode::SheetJs {
+                while visible_cols.len() < row.values.len() && next_col <= MAX_COL {
+                    if !proj.visible_only || !self.is_col_hidden(next_col) {
+                        visible_cols.push(next_col);
+                    }
+                    next_col += 1;
+                }
                 for off in 0..row.values.len() {
+                    let Some(&col) = visible_cols.get(off) else {
+                        break;
+                    };
                     let coord = CellCoord {
                         row: row.index,
-                        col: col_start + off as u32,
+                        col,
                     };
                     let fval = self.get(coord, &fmt_proj, date_system, styles, for_js)?;
                     formatted.push(fval.as_plain_text());
