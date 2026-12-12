@@ -35,6 +35,7 @@ anyfiles_font = { path = "crates/anyfiles_font" }
 anyfiles_image = { path = "crates/anyfiles_image" }
 anyfiles_malloc = { path = "crates/anyfiles_malloc" }
 anyfiles_napi = { path = "crates/anyfiles_napi" }
+anyfiles_pyo3 = { path = "crates/anyfiles_pyo3" }
 anyfiles_office = { path = "crates/anyfiles_office" }
 anyfiles_pdf = { path = "crates/anyfiles_pdf" }
 anyfiles_video = { path = "crates/anyfiles_video" }

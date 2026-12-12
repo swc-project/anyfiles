@@ -121,6 +121,7 @@ dependencies = [
  "anyfiles",
  "anyfiles_archive",
  "anyfiles_malloc",
+ "anyfiles_pyo3",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -306,6 +307,7 @@ dependencies = [
  "anyfiles",
  "anyfiles_malloc",
  "anyfiles_office",
+ "anyfiles_pyo3",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -349,11 +351,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyfiles_pyo3"
+version = "0.2.4"
+dependencies = [
+ "anyfiles",
+ "pyo3",
+]
+
+[[package]]
 name = "anyfiles_python"
 version = "0.2.6"
 dependencies = [
  "anyfiles",
  "anyfiles_malloc",
+ "anyfiles_pyo3",
  "pyo3",
  "pyo3-build-config",
 ]

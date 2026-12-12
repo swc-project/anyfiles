@@ -3,6 +3,7 @@ import io
 import sys
 import sysconfig
 import threading
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, TypeVar
@@ -332,3 +333,18 @@ def test_scan_tar_at_payload_limit(format):
     data = a.create_archive([a.WriteEntry("PKG-INFO", data=b"hello")], format=format)
     with a.scan_archive(iter([data]), limits=a.ArchiveLimits(max_total_bytes=5)) as cursor:
         assert [(e.name, e.stream().read()) for e in cursor] == [("PKG-INFO", b"hello")]
+
+
+def test_zip_directory_from_current_position() -> None:
+    class Writer(io.BytesIO):
+        def seek(self, *args: int) -> int:
+            raise io.UnsupportedOperation
+
+    output = Writer()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("[Content_Types].xml", bytes(4096))
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+    stream = io.BytesIO(b"skip" + output.getvalue())
+    stream.seek(4)
+    assert anyfiles_archive.detect_stream(stream) is None
+    assert stream.tell() == 4

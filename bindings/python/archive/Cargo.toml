@@ -17,6 +17,7 @@ test = false
 anyfiles_archive = { workspace = true }
 anyfiles = { workspace = true }
 anyfiles_malloc = { workspace = true }
+anyfiles_pyo3 = { workspace = true }
 pyo3 = { workspace = true }
 
 [build-dependencies]

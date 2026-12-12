@@ -1,0 +1,20 @@
+[package]
+name = "anyfiles_pyo3"
+description = "Shared helpers for the Python bindings of anyfiles"
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lib]
+doctest = false
+test = false
+
+[dependencies]
+anyfiles = { workspace = true }
+pyo3 = { workspace = true }
+
+[lints]
+workspace = true
