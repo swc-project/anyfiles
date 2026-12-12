@@ -112,6 +112,7 @@ jobs:
             filters+=("--filter=./$dir")
           done
           pnpm turbo run test "${filters[@]}"
+          node .github/scripts/load-addons.mjs $PACKAGES
       - name: Check that the generated bindings are committed
         if: matrix.os == 'ubuntu-latest'
         run: git diff --exit-code -- 'bindings/node/*/binding.js' 'bindings/node/*/binding.d.ts'
