@@ -98,6 +98,68 @@ def _flatten_cell_for_frame(val: Any, formulas: Literal["cached", "text"]) -> An
     return val
 
 
+def _is_blank_header(val: Any) -> bool:
+    return val is None or val == "" or (isinstance(val, float) and math.isnan(val))
+
+
+def _resolve_header_row_indices(
+    num_rows: int,
+    header_levels: Sequence[int],
+    skiprows: int | Sequence[int] | Callable[[int], bool] | None,
+) -> list[int]:
+    if skiprows is None or skiprows == 0:
+        kept = list(range(num_rows))
+    elif isinstance(skiprows, int):
+        kept = list(range(skiprows, num_rows))
+    elif callable(skiprows):
+        kept = [i for i in range(num_rows) if not skiprows(i)]
+    else:
+        skip_set = set(skiprows)
+        kept = [i for i in range(num_rows) if i not in skip_set]
+    return [kept[h] for h in header_levels if 0 <= h < len(kept)]
+
+
+def _fill_multiindex_headers(
+    data: list[list[Any]],
+    header_levels: Sequence[int],
+    skiprows: int | Sequence[int] | Callable[[int], bool] | None,
+    index_col: int | Sequence[int] | None,
+) -> None:
+    if len(header_levels) <= 1:
+        return
+    row_indices = _resolve_header_row_indices(len(data), header_levels, skiprows)
+    if len(row_indices) <= 1:
+        return
+
+    index_cols: set[int] = set()
+    if isinstance(index_col, int) and not isinstance(index_col, bool):
+        index_cols.add(index_col)
+    elif isinstance(index_col, Sequence) and not isinstance(index_col, (str, bytes)):
+        for c in index_col:
+            if isinstance(c, int) and not isinstance(c, bool):
+                index_cols.add(c)
+
+    width = len(data[row_indices[0]])
+    for lvl_pos in range(len(row_indices) - 1):
+        row = data[row_indices[lvl_pos]]
+        last_parent: tuple[Any, ...] | None = None
+        last_val: Any = None
+        for col in range(width):
+            if col in index_cols:
+                last_parent = None
+                last_val = None
+                continue
+            parent = tuple(data[row_indices[p]][col] for p in range(lvl_pos))
+            if parent != last_parent:
+                last_parent = parent
+                last_val = None
+            val = row[col]
+            if not _is_blank_header(val):
+                last_val = val
+            elif last_val is not None:
+                row[col] = last_val
+
+
 def _rows_to_frame(
     row_iter: Iterable[Any],
     *,
@@ -169,6 +231,13 @@ def _rows_to_frame(
         for row_vals in data:
             if len(row_vals) < max_width:
                 row_vals.extend([None] * (max_width - len(row_vals)))
+
+    if (
+        isinstance(header, Sequence)
+        and not isinstance(header, (str, bytes))
+        and len(header) > 1
+    ):
+        _fill_multiindex_headers(data, header, skiprows, index_col)
 
     resolved_usecols = _parse_excel_usecols(usecols) if isinstance(usecols, str) else usecols
 

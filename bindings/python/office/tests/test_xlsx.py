@@ -737,3 +737,48 @@ def test_pandas_to_frame_returns_empty_dataframe_for_empty_sheet() -> None:
                 df2 = scanned.to_frame()
     assert df2 == {"empty": True, "columns": [], "rows": []}
     assert "data" not in captured2
+
+
+def test_pandas_to_frame_restores_merged_multiindex_header_labels() -> None:
+    from unittest.mock import patch
+
+    # 1. Round-trip write_frame(merge_cells=True) -> sheet.to_frame & scanned.to_frame
+    cols = _FakeMultiIndex([("group", "a"), ("group", "b"), ("other", "c")])
+    df = _FakeDataFrame(cols, [[1, 2, 3]])
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("MI")
+    modules, captured = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules):
+        sh.write_frame(df, index=False, merge_cells=True)
+        sh.to_frame(header=[0, 1])
+    assert captured["data"][0] == ["group", "group", "other"]
+    assert captured["data"][1] == ["a", "b", "c"]
+
+    raw = write_xlsx(wb)
+    modules2, captured2 = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules2):
+        with scan_xlsx_sheets(raw) as sheets_cur:
+            for scanned in sheets_cur:
+                scanned.to_frame(header=[0, 1])
+    assert captured2["data"][0] == ["group", "group", "other"]
+    assert captured2["data"][1] == ["a", "b", "c"]
+
+    # 2. 3-level MultiIndex does not bleed sub-headers across parent group boundaries
+    wb3 = XlsxWorkbook()
+    sh3 = wb3.add_sheet("MI3")
+    sh3.write_rows(
+        "A1",
+        [
+            ["Title"],
+            ["G1", None, None, "G2", None],
+            ["S1", None, "S2", None, "S3"],
+            ["a", "b", "c", "d", "e"],
+            [1, 2, 3, 4, 5],
+        ],
+    )
+    modules3, captured3 = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules3):
+        sh3.to_frame(skiprows=1, header=[0, 1, 2])
+    assert captured3["data"][1] == ["G1", "G1", "G1", "G2", "G2"]
+    assert captured3["data"][2] == ["S1", "S1", "S2", None, "S3"]
+    assert captured3["data"][3] == ["a", "b", "c", "d", "e"]
