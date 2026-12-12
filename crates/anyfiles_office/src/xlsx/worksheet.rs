@@ -4988,14 +4988,29 @@ fn serialize_cell_element(
             }
             c_el.children.push(XmlNode::Element(v));
         }
-        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
-            let is_calendar = matches!(t.kind, TemporalKind::Date | TemporalKind::DateTime);
-            let final_serial = if is_calendar && src_date_system != target_date_system {
-                rebase_calendar_serial(t.serial, src_date_system, target_date_system)
-                    .map_err(|e| e.with_cell(sheet_name, coord.to_a1()))?
-            } else {
-                t.serial
+        XlsxValue::Scalar(
+            s @ (XlsxScalar::Temporal(_)
+            | XlsxScalar::NativeDateMillis(_)
+            | XlsxScalar::NativeDateTime { .. }
+            | XlsxScalar::NativeDurationMicros(_)),
+        ) => {
+            let (t, already_target_epoch) = match s {
+                XlsxScalar::Temporal(t) => (t, false),
+                ref native => (
+                    native_temporal_to_xlsx_temporal(native, target_date_system)
+                        .map_err(|e| e.with_cell(sheet_name, coord.to_a1()))?
+                        .expect("matched native temporal variant"),
+                    true,
+                ),
             };
+            let is_calendar = matches!(t.kind, TemporalKind::Date | TemporalKind::DateTime);
+            let final_serial =
+                if !already_target_epoch && is_calendar && src_date_system != target_date_system {
+                    rebase_calendar_serial(t.serial, src_date_system, target_date_system)
+                        .map_err(|e| e.with_cell(sheet_name, coord.to_a1()))?
+                } else {
+                    t.serial
+                };
             if date_storage == DateStorage::Iso
                 && let Some(iso) = format_serial_as_iso(final_serial, t.kind, target_date_system)
             {
@@ -5020,6 +5035,17 @@ fn serialize_cell_element(
             }
             let mut v = s_elem("v", s_ns);
             v.set_text(format_shortest_f64(final_serial));
+            c_el.children.push(XmlNode::Element(v));
+        }
+        XlsxValue::Scalar(XlsxScalar::InvalidNativeDate) => {
+            return Err(
+                XlsxError::value("cannot serialize invalid native Date(NaN)")
+                    .with_cell(sheet_name, coord.to_a1()),
+            );
+        }
+        XlsxValue::Scalar(XlsxScalar::NumberToken(tok)) => {
+            let mut v = s_elem("v", s_ns);
+            v.set_text(tok.number_text);
             c_el.children.push(XmlNode::Element(v));
         }
         XlsxValue::Formula(f) => {
@@ -5129,18 +5155,103 @@ fn serialize_cell_element(
                         v.set_text(format_shortest_f64(final_s));
                         c_el.children.push(XmlNode::Element(v));
                     }
-                    _ => {}
+                    XlsxScalar::NativeDateMillis(_)
+                    | XlsxScalar::NativeDateTime { .. }
+                    | XlsxScalar::NativeDurationMicros(_) => {
+                        let t = native_temporal_to_xlsx_temporal(cached, target_date_system)
+                            .map_err(|e| e.with_cell(sheet_name, coord.to_a1()))?
+                            .expect("matched native temporal variant");
+                        let mut v = s_elem("v", s_ns);
+                        v.set_text(format_shortest_f64(t.serial));
+                        c_el.children.push(XmlNode::Element(v));
+                    }
+                    XlsxScalar::InvalidNativeDate => {
+                        return Err(XlsxError::value(
+                            "cannot serialize invalid native Date(NaN) in formula cache",
+                        )
+                        .with_cell(sheet_name, coord.to_a1()));
+                    }
+                    XlsxScalar::NumberToken(tok) => {
+                        let mut v = s_elem("v", s_ns);
+                        v.set_text(&tok.number_text);
+                        c_el.children.push(XmlNode::Element(v));
+                    }
                 }
             }
         }
-        _ => {}
     }
 
     Ok(c_el)
 }
 
+/// Converts native temporal scalar variants (`NativeDateMillis`, `NativeDateTime`,
+/// `NativeDurationMicros`) into an [`XlsxTemporal`] serial in `date_system`.
+pub(crate) fn native_temporal_to_xlsx_temporal(
+    scalar: &XlsxScalar,
+    date_system: DateSystem,
+) -> XlsxResult<Option<XlsxTemporal>> {
+    match scalar {
+        XlsxScalar::NativeDateMillis(ms) => {
+            let serial = crate::xlsx::dates::unix_millis_to_serial(*ms, date_system)?;
+            let kind = if ms.rem_euclid(86_400_000) == 0 {
+                TemporalKind::Date
+            } else {
+                TemporalKind::DateTime
+            };
+            Ok(Some(XlsxTemporal { serial, kind }))
+        }
+        XlsxScalar::NativeDateTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            microsecond,
+            kind,
+        } => {
+            let time = chrono::NaiveTime::from_hms_micro_opt(*hour, *minute, *second, *microsecond)
+                .ok_or_else(|| {
+                    XlsxError::value(format!(
+                        "invalid native time {hour:02}:{minute:02}:{second:02}.{microsecond:06}"
+                    ))
+                })?;
+            let serial = if *kind == TemporalKind::Time {
+                crate::xlsx::dates::naive_time_to_serial(time)
+            } else {
+                let date =
+                    chrono::NaiveDate::from_ymd_opt(*year, *month, *day).ok_or_else(|| {
+                        XlsxError::value(format!("invalid native date {year}-{month:02}-{day:02}"))
+                    })?;
+                crate::xlsx::dates::naive_datetime_to_serial(date.and_time(time), date_system)
+            };
+            Ok(Some(XlsxTemporal {
+                serial,
+                kind: *kind,
+            }))
+        }
+        XlsxScalar::NativeDurationMicros(micros) => Ok(Some(XlsxTemporal {
+            serial: (*micros as f64) / 86_400_000_000.0,
+            kind: TemporalKind::Duration,
+        })),
+        _ => Ok(None),
+    }
+}
+
 fn validate_direct_value(val: &XlsxValue, sheet_name: &str, coord: CellCoord) -> XlsxResult<()> {
     match val {
+        XlsxValue::Scalar(XlsxScalar::InvalidNativeDate) => {
+            return Err(XlsxError::value("cannot write invalid native Date(NaN)")
+                .with_cell(sheet_name, coord.to_a1()));
+        }
+        XlsxValue::Scalar(
+            s @ (XlsxScalar::NativeDateMillis(_)
+            | XlsxScalar::NativeDateTime { .. }
+            | XlsxScalar::NativeDurationMicros(_)),
+        ) => {
+            native_temporal_to_xlsx_temporal(s, DateSystem::Epoch1900)
+                .map_err(|e| e.with_cell(sheet_name, coord.to_a1()))?;
+        }
         XlsxValue::Scalar(XlsxScalar::Number(n)) if !n.is_finite() => {
             return Err(XlsxError::value(format!("number {n} must be finite"))
                 .with_cell(sheet_name, coord.to_a1()));

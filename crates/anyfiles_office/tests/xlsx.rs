@@ -2589,3 +2589,136 @@ fn unstyled_iso_date_converted_to_serial_gets_temporal_format() {
     let st = ws_out.get_style(CellCoord::parse_a1("A1").unwrap(), &wb_out.styles);
     assert!(st.number_format.is_some());
 }
+
+#[test]
+fn native_temporal_scalars_serialize_and_roundtrip_without_blanking() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Native", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let ds = wb.date_system;
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        // Seed a standard date, read it back with dates: Native, and write to B1
+        ws.set(
+            CellCoord::parse_a1("A1").unwrap(),
+            XlsxValue::Scalar(XlsxScalar::Temporal(anyfiles_office::xlsx::XlsxTemporal {
+                serial: 45292.0, // 2024-01-01
+                kind: anyfiles_office::xlsx::dates::TemporalKind::Date,
+            })),
+            &mut styles,
+        )
+        .unwrap();
+        let native_js = ws
+            .get(
+                CellCoord::parse_a1("A1").unwrap(),
+                &XlsxProjection {
+                    dates: anyfiles_office::xlsx::DateProjection::Native,
+                    ..XlsxProjection::default()
+                },
+                ds,
+                &styles,
+                true,
+            )
+            .unwrap();
+        assert!(matches!(
+            native_js,
+            XlsxValue::Scalar(XlsxScalar::NativeDateMillis(_))
+        ));
+        ws.set(CellCoord::parse_a1("B1").unwrap(), native_js, &mut styles)
+            .unwrap();
+
+        // NativeDateTime (date-time)
+        ws.set(
+            CellCoord::parse_a1("B2").unwrap(),
+            XlsxValue::Scalar(XlsxScalar::NativeDateTime {
+                year: 2024,
+                month: 6,
+                day: 15,
+                hour: 12,
+                minute: 0,
+                second: 0,
+                microsecond: 0,
+                kind: anyfiles_office::xlsx::dates::TemporalKind::DateTime,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+
+        // NativeDurationMicros (36 hours = 1.5 days) via write_rows
+        ws.write_rows(
+            CellCoord::parse_a1("B3").unwrap(),
+            &[row_cells(vec![XlsxInputCell::Value(XlsxValue::Scalar(
+                XlsxScalar::NativeDurationMicros(36 * 3600 * 1_000_000),
+            ))])],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+
+        // InvalidNativeDate must be rejected rather than silently saved blank
+        assert!(
+            ws.set(
+                CellCoord::parse_a1("B4").unwrap(),
+                XlsxValue::Scalar(XlsxScalar::InvalidNativeDate),
+                &mut styles,
+            )
+            .is_err()
+        );
+    }
+    wb.styles = styles;
+
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+
+    match ws2
+        .get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &XlsxProjection::default(),
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::Date);
+            assert!((t.serial - 45292.0).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(Date) in B1, got {other:?}"),
+    }
+    match ws2
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &XlsxProjection::default(),
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::DateTime);
+            assert!((t.serial - 45458.5).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(DateTime) in B2, got {other:?}"),
+    }
+    match ws2
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &XlsxProjection::default(),
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::Duration);
+            assert!((t.serial - 1.5).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(Duration) in B3, got {other:?}"),
+    }
+}
