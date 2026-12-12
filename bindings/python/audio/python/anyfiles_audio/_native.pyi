@@ -5,70 +5,7 @@ from typing import BinaryIO, Final, Literal, Sequence, final
 # or an array, for example a NumPy array.
 from typing_extensions import Buffer
 
-AudioFormat = Literal[
-    "mp3", "aac", "m4a", "flac", "wav", "aiff", "opus", "ogg", "midi", "amr"
-]
-AudioCodec = Literal[
-    "mp2",
-    "mp3",
-    "aac",
-    "alac",
-    "flac",
-    "vorbis",
-    "opus",
-    "speex",
-    "pcm",
-    "pcm-float",
-    "alaw",
-    "ulaw",
-]
-TagKey = Literal[
-    "title",
-    "artist",
-    "album",
-    "album-artist",
-    "track-number",
-    "track-total",
-    "disc-number",
-    "disc-total",
-    "date",
-    "genre",
-    "composer",
-    "comment",
-    "lyrics",
-    "compilation",
-    "bpm",
-    "isrc",
-    "copyright",
-    "publisher",
-    "encoder",
-]
-PictureType = Literal[
-    "other",
-    "file-icon",
-    "other-file-icon",
-    "front-cover",
-    "back-cover",
-    "leaflet",
-    "media",
-    "lead-artist",
-    "artist",
-    "conductor",
-    "band",
-    "composer",
-    "lyricist",
-    "recording-location",
-    "during-recording",
-    "during-performance",
-    "screen-capture",
-    "bright-colored-fish",
-    "illustration",
-    "band-logo",
-    "publisher-logo",
-]
-TagBlockKind = Literal[
-    "id3v2", "id3v1", "ape", "vorbis-comment", "mp4-ilst", "riff-info", "aiff-text"
-]
+from ._types import AudioCodec, AudioFormat, PictureType, TagBlockKind, TagKey
 
 class UnsupportedFormatError(ValueError):
     """The format is unknown, has no implementation of the operation, or is not allowed."""
