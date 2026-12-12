@@ -21,6 +21,19 @@ struct FontFile {
     inner: font::FontFile,
 }
 
+#[pymethods]
+impl FontFile {
+    #[getter]
+    pub fn format(&self) -> &'static str {
+        self.inner.format().as_str()
+    }
+
+    #[getter]
+    pub fn face_count(&self) -> u32 {
+        self.inner.face_count() as u32
+    }
+}
+
 #[pyfunction]
 fn process_font(input: &Bound<'_, PyAny>, request: String) -> PyResult<Py<PyAny>> {
     let py = input.py();

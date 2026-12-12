@@ -24,6 +24,7 @@ test('snapshot a byte view and share it between independent subset operations', 
   const promise = openFont(padded.subarray(13))
   padded.fill(0)
   const file = await promise
+  assert.deepEqual([file.format, file.faceCount], ['ttf', 1])
   const [face] = await listFontFaces(file)
   assert.equal(face.postscriptName, 'AnyfilesTest-Regular')
   const info = await readFontInfo(file, { face: face.postscriptName })
@@ -48,6 +49,12 @@ test('report argument and font errors through both entry points', async () => {
 test('read an alternate collection member from an independently encoded WOFF2', async () => {
   const input = new URL('../../../../crates/anyfiles_font/tests/fixtures/pair.woff2', import.meta.url)
   const file = await openFont(input)
+  assert.deepEqual([file.format, file.faceCount], ['woff2', 2])
+  for (const collection of [true, false]) {
+    const converted = convertFontSync(file, { format: 'sfnt', collection })
+    assert.equal((await openFont(converted)).faceCount, collection ? 2 : 1)
+  }
+  assert.throws(() => convertFontSync(file, { format: 'sfnt', face: 0, collection: true }), { code: 'ERR_INVALID_ARG_VALUE' })
   const info = await readFontInfo(file, { face: 'AnyfilesTest-Second' })
   assert.equal(info.format, 'woff2')
   assert.deepEqual(info.tables, [...info.tables].sort())

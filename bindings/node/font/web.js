@@ -19,7 +19,7 @@ const schemas = {
   coverage: { face, cmap: STRING },
   glyphs: { face, cmap: STRING, text: STRING, resolveVariations: BOOLEAN },
   info: { face, language: STRING, featureLanguage: STRING, featureScript: STRING, includePalettes: BOOLEAN },
-  convert: { face, format: STRING },
+  convert: { face, format: STRING, collection: BOOLEAN },
   subset: {
     face, cmap: STRING, text: STRING, format: STRING, ranges, glyphIds: integers, glyphNames: STRINGS,
     features: STRINGS, scripts: STRINGS, dropTables: STRINGS, nameIds: integers, nameLanguageIds: integers,
@@ -51,6 +51,11 @@ function prepare(source, operation, options) {
   }
   const copy = normalizeOptions(options, schemas[operation], 'options') ?? {}
   if (operation === 'convert' && copy.format === undefined) throw invalidType('"options.format" property', 'a string', undefined)
+  if (copy.collection !== undefined) {
+    if (copy.face !== undefined) throw invalidValue('choose collection or face, not both')
+    if (!copy.collection) copy.face = 0
+    delete copy.collection
+  }
   if (copy.text !== undefined && unpairedSurrogate.test(copy.text)) throw invalidValue('text contains an unpaired surrogate')
   if (typeof copy.face === 'number' && (!Number.isSafeInteger(copy.face) || copy.face < 0)) throw invalidValue('invalid face index')
   if (copy.axes) {

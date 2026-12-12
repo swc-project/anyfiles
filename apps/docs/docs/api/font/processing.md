@@ -26,6 +26,13 @@ Conversion and subsetting return a Node.js `Buffer` or Python `bytes`.
 
 ### Check embedding permissions
 
+A snapshot reports its input `format` and `faceCount` (`face_count` in
+Python). Metadata, coverage, glyph reads, and subsetting default to face 0.
+Conversion keeps all faces by default. Set `collection: true` in Node.js or
+`collection=True` in Python to make this explicit. Set it to false to extract
+face 0, or pass `face` instead to select another member. WOFF1 output requires
+a single face.
+
 Before you subset a font or serve it with CSS `@font-face`, check the license
 that came with the input font. The Apache-2.0 license covers anyfiles. Each
 input font has its own license, which determines whether you may modify it
