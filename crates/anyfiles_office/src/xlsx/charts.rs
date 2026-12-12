@@ -515,12 +515,22 @@ fn build_chart_group(
             let dir = if stype == "bar" { "bar" } else { "col" };
             grp.children
                 .push(XmlNode::Element(c_val("barDir", dir, c_ns)));
-            let grouping = chart.grouping.as_deref().unwrap_or("clustered");
+            let grouping = match chart.grouping.as_deref() {
+                Some("clustered" | "stacked" | "percentStacked" | "standard") => {
+                    chart.grouping.as_deref().unwrap()
+                }
+                _ => "clustered",
+            };
             grp.children
                 .push(XmlNode::Element(c_val("grouping", grouping, c_ns)));
         }
         "area" | "line" => {
-            let grouping = chart.grouping.as_deref().unwrap_or("standard");
+            let grouping = match chart.grouping.as_deref() {
+                Some("standard" | "stacked" | "percentStacked") => {
+                    chart.grouping.as_deref().unwrap()
+                }
+                _ => "standard",
+            };
             grp.children
                 .push(XmlNode::Element(c_val("grouping", grouping, c_ns)));
         }
@@ -2143,5 +2153,22 @@ mod tests {
         let xml = doc.to_xml_string().unwrap();
         assert!(!xml.contains("<c:catAx"));
         assert!(xml.contains(r#"<c:valAx><c:axId val="200001""#));
+    }
+
+    #[test]
+    fn combo_chart_normalizes_bar_grouping_for_line_and_area_groups() {
+        let s_col = base_series("Sheet1!$B$2:$B$4");
+        let mut s_line = base_series("Sheet1!$C$2:$C$4");
+        s_line.series_type = Some("line".to_owned());
+        let chart = base_chart("Combo", "column", vec![s_col, s_line]);
+
+        let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+        let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+        let doc2 = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
+        let xml2 = doc2.to_xml_string().unwrap();
+
+        assert!(xml2.contains(r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>"#));
+        assert!(xml2.contains(r#"<c:lineChart><c:grouping val="standard"/>"#));
+        assert!(!xml2.contains(r#"<c:lineChart><c:grouping val="clustered"/>"#));
     }
 }
