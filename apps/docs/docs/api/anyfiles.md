@@ -129,7 +129,7 @@ and `ValueError` in Python.
 type Family = 'image' | 'audio' | 'video' | 'font' | 'archive' | 'pdf' | 'office'
 
 function detect(
-  data: Uint8Array,
+  data: Uint8Array | import('node:buffer').Blob,
   options?: { families?: readonly Family[] | null } | null,
 ): Promise<DetectedFile | null>
 function detectSync(
@@ -149,7 +149,11 @@ await detect(await readFile('photo.jpg'), { families: ['audio', 'video'] })
 // => null
 ```
 
-`detect` copies the prefix for the libuv thread pool. When a ZIP data
+For a `Blob` or `File`, `await detect(blob)` reads all bytes to support ZIP
+central-directory checks. For a large upload, use `detectStream(blob.stream())`
+for prefix detection. `detectSync` accepts bytes only.
+
+For byte arrays, `detect` copies the prefix for the libuv thread pool. When a ZIP data
 descriptor stops prefix detection, it checks the central directory before
 returning. You can change `data` after the call. `detectSync` blocks the event loop. An argument of a wrong type rejects
 the promise of `detect` and makes `detectSync` throw.

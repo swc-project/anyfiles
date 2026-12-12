@@ -41,7 +41,7 @@ export interface DetectOptions {
  *
  * Returns `null` when the format is not recognized.
  */
-export declare function detect(data: Uint8Array, options?: DetectOptions | null): Promise<DetectedFile | null>
+export declare function detect(data: Uint8Array | import('node:buffer').Blob, options?: DetectOptions | null): Promise<DetectedFile | null>
 
 /** The synchronous form of `detect`. */
 export declare function detectSync(data: Uint8Array, options?: DetectOptions | null): DetectedFile | null

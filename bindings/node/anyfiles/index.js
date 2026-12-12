@@ -6,6 +6,7 @@
 // exports of the generated binding that are the public API, and checks the
 // arguments of its functions.
 
+const { Blob } = require('node:buffer')
 const binding = require('./binding.js')
 const { streamFunction, toPath } = require('@swc/anyfiles-utils')
 
@@ -78,6 +79,12 @@ function detectArgs(data, options) {
 // An asynchronous function always returns a promise, so an argument of a
 // wrong type rejects the promise.
 async function detect(data, options) {
+  if (data instanceof Blob) {
+    const families = familiesOf(options)
+    if (families?.length === 0) return null
+    // Preserve the byte API's central-directory fallback for ZIP descriptors.
+    return binding.detect(new Uint8Array(await data.arrayBuffer()), families)
+  }
   return binding.detect(...detectArgs(data, options))
 }
 
