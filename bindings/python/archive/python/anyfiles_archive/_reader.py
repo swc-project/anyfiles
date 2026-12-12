@@ -9,7 +9,7 @@ from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from tempfile import TemporaryFile
 from threading import Lock, local
-from typing import BinaryIO, Callable, Iterable, Literal, Protocol, TypeAlias, TypedDict
+from typing import BinaryIO, Callable, Iterable, Iterator, Literal, Protocol, TypeAlias, TypedDict
 
 
 from . import _native
@@ -221,6 +221,34 @@ class ArchiveReader:
             self._entries = tuple(_entry(v, i, self._count) for i, v in enumerate(json.loads(native.entries())))
         return self._entries
 
+    def entry(self, key: EntryKey) -> ArchiveEntry:
+        """Return metadata for one index or the last member with this name."""
+        native = self._handle()
+        index = self._index(native, key)
+        if self._entries is not None:
+            return self._entries[index]
+        return _entry(json.loads(native.entry(index)), index, self._count)
+
+    def has(self, key: EntryKey) -> bool:
+        """Return false only for a missing entry, not for an invalid key type."""
+        try:
+            self._index(self._handle(), key)
+        except ArchiveError as exc:
+            if exc.code == "ENTRY_NOT_FOUND":
+                return False
+            raise
+        return True
+
+    def find_all(self, name: str) -> tuple[ArchiveEntry, ...]:
+        """Return all occurrences of a name in archive order."""
+        return tuple(self.entry(i) for i in self._handle().matching(name))
+
+    def iter_entries(self) -> Iterator[ArchiveEntry]:
+        """Convert one metadata record at a time while the reader is open."""
+        self._handle()
+        for i in range(self._count):
+            yield self.entry(i)
+
     def _index(self, native, key):
         if isinstance(key, str):
             return native.find(key)
@@ -241,7 +269,7 @@ class ArchiveReader:
                follow_links: bool = False) -> BinaryIO:
         native = self._handle()
         index = native.resolved_index(self._index(native, key), follow_links)
-        end = self.entries()[index].size if end is None else _uint("end", end)
+        end = self.entry(index).size if end is None else _uint("end", end)
         call = self._source.call if self._source else _call_direct
         return io.BufferedReader(_Member(native, call, index, _uint("start", start), end))
 

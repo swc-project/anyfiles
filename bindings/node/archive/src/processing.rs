@@ -116,6 +116,17 @@ impl NativeReader {
     }
 
     #[napi(catch_unwind)]
+    pub fn entry_sync(&self, env: Env, index: u32) -> Result<String> {
+        adapter::entry_info(self.get()?, index as usize).map_err(|e| js_error(&env, e))
+    }
+    #[napi(catch_unwind)]
+    pub fn matching_sync(&self, name: String) -> Result<Vec<u32>> {
+        Ok(adapter::matching_indices(self.get()?, &name)
+            .into_iter()
+            .map(|i| i as u32)
+            .collect())
+    }
+    #[napi(catch_unwind)]
     pub fn info_sync(&self, env: Env) -> Result<String> {
         adapter::archive_info(self.get()?).map_err(|e| js_error(&env, e))
     }

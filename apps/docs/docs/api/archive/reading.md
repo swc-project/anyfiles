@@ -10,6 +10,14 @@ with that name. An index selects one occurrence. ZIP supports stored and
 DEFLATE data. A member stream accepts a half-open byte range and can finish
 after the archive reader closes.
 
+Use `entry(key)` to get metadata without reading the member. `has(key)`
+returns false for a missing name or index. `entry` raises `ENTRY_NOT_FOUND`
+instead. `findAll(name)` (`find_all` in Python) returns all matching entries
+in archive order. `iterEntries()` (`iter_entries` in Python) converts one
+metadata record at a time from the native index. Keep the reader open while
+iterating. Local Node.js readers also provide `entrySync`, `hasSync`,
+`findAllSync`, and `iterEntriesSync`.
+
 ### Node.js
 
 ```js

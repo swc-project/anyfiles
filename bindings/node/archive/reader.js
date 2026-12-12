@@ -133,6 +133,30 @@ function openResult(native, limits, release) {
   }
   const reader = {
     format, entryCount, comment, rawComment,
+    entrySync(key) {
+      const r = handle()
+      const i = index(key)
+      return entries?.[i] ?? metadata(JSON.parse(r.entrySync(i)), i, entryCount)
+    },
+    async entry(key) { return reader.entrySync(key) },
+    hasSync(key) {
+      handle()
+      try { index(key); return true } catch (error) {
+        if (error.code === 'ENTRY_NOT_FOUND') return false
+        throw error
+      }
+    },
+    async has(key) { return reader.hasSync(key) },
+    findAllSync(name) {
+      if (typeof name !== 'string') throw invalidType('name', 'a string', name)
+      return Object.freeze(handle().matchingSync(name).map(i => reader.entrySync(i)))
+    },
+    async findAll(name) { return reader.findAllSync(name) },
+    *iterEntriesSync() {
+      handle()
+      for (let i = 0; i < entryCount; i++) yield reader.entrySync(i)
+    },
+    async *iterEntries() { yield* reader.iterEntriesSync() },
     entriesSync() { const r = handle(); return entries ??= list(r.entriesSync()) },
     async entries() {
       const r = handle()
