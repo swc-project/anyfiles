@@ -240,7 +240,7 @@ pub struct ActiveSheetCursor {
     explicit_range: Option<CellRange>,
     next_gap_row: u32,
     last_emitted_row: u32,
-    pending_row: Option<XlsxRow>,
+    pending_row: Option<(XlsxRow, Vec<Option<String>>)>,
     implicit_row_num: u32,
     shared_templates: BTreeMap<u32, (CellCoord, CellRange, String)>,
     visited_cells: u64,
@@ -375,6 +375,21 @@ impl ActiveSheetCursor {
         metadata: bool,
         for_js: bool,
     ) -> XlsxResult<Option<XlsxRow>> {
+        Ok(self
+            .next_row_with_formatted(ctx, proj, metadata, for_js, false)?
+            .map(|(r, _)| r))
+    }
+
+    /// Pulls the next projected row together with optional Excel-formatted display strings
+    /// aligned to `row.values` (for `HeaderMode::SheetJs` record derivation).
+    fn next_row_with_formatted(
+        &mut self,
+        ctx: &ScanWorkbookContext,
+        proj: &XlsxProjection,
+        metadata: bool,
+        for_js: bool,
+        collect_formatted: bool,
+    ) -> XlsxResult<Option<(XlsxRow, Vec<Option<String>>)>> {
         let start_col = self.explicit_range.map_or(1, |r| r.start.col);
         let target_right_col = if let Some(er) = self.explicit_range {
             Some(er.end.col)
@@ -386,7 +401,7 @@ impl ActiveSheetCursor {
 
         loop {
             // 1. Emit synthesized gap rows before `pending_row` when `empty_rows` is true.
-            if let Some(ref pending) = self.pending_row {
+            if let Some((ref pending, _)) = self.pending_row {
                 if proj.empty_rows && self.next_gap_row < pending.index {
                     let gap_idx = self.next_gap_row;
                     self.next_gap_row += 1;
@@ -394,19 +409,21 @@ impl ActiveSheetCursor {
                     if proj.visible_only && (self.default_rows_hidden || explicitly_hidden) {
                         continue;
                     }
-                    return Ok(Some(self.make_gap_row(
+                    let row = self.make_gap_row(
                         gap_idx,
                         start_col,
                         target_right_col,
                         ctx.date_system,
                         proj.visible_only,
                         metadata,
-                    )));
+                    );
+                    let fmt = vec![None; row.values.len()];
+                    return Ok(Some((row, fmt)));
                 }
-                let row = self.pending_row.take().expect("checked");
+                let (row, fmt) = self.pending_row.take().expect("checked");
                 self.next_gap_row = row.index + 1;
                 self.last_emitted_row = row.index;
-                return Ok(Some(row));
+                return Ok(Some((row, fmt)));
             }
 
             if self.sheet_data_done {
@@ -421,14 +438,16 @@ impl ActiveSheetCursor {
                     if proj.visible_only && (self.default_rows_hidden || explicitly_hidden) {
                         continue;
                     }
-                    return Ok(Some(self.make_gap_row(
+                    let row = self.make_gap_row(
                         gap_idx,
                         start_col,
                         target_right_col,
                         ctx.date_system,
                         proj.visible_only,
                         metadata,
-                    )));
+                    );
+                    let fmt = vec![None; row.values.len()];
+                    return Ok(Some((row, fmt)));
                 }
                 return Ok(None);
             }
@@ -517,6 +536,7 @@ impl ActiveSheetCursor {
                             proj,
                             metadata,
                             for_js,
+                            collect_formatted,
                         )?;
 
                         if let Some(row) = row_opt {
@@ -850,8 +870,15 @@ fn parse_streaming_row(
     proj: &XlsxProjection,
     metadata: bool,
     for_js: bool,
-) -> XlsxResult<Option<XlsxRow>> {
-    let mut row_cells: BTreeMap<u32, (XlsxValue, Option<XlsxStoredCell>)> = BTreeMap::new();
+    collect_formatted: bool,
+) -> XlsxResult<Option<(XlsxRow, Vec<Option<String>>)>> {
+    let mut row_cells: BTreeMap<u32, (XlsxValue, Option<XlsxStoredCell>, Option<String>)> =
+        BTreeMap::new();
+    let fmt_proj = collect_formatted.then(|| {
+        let mut p = proj.clone();
+        p.display_format = Some(crate::xlsx::types::DisplayFormatMode::Excel);
+        p
+    });
     let mut implicit_col = 0u32;
     let mut depth = 1usize;
 
@@ -906,20 +933,22 @@ fn parse_streaming_row(
                     }
 
                     let addr = coord.to_a1();
-                    let projected = project_cell_value(
-                        &raw_val,
-                        proj,
-                        &ProjectCellContext {
-                            date_system: ctx.date_system,
-                            style_id: effective_style_id,
-                            styles: &ctx.styles,
-                            raw_number_text: raw_num.as_deref(),
-                            raw_iso_text: raw_iso.as_deref(),
-                            for_js,
-                            sheet: Some(sheet_name),
-                            address: Some(&addr),
-                        },
-                    )?;
+                    let cell_ctx = ProjectCellContext {
+                        date_system: ctx.date_system,
+                        style_id: effective_style_id,
+                        styles: &ctx.styles,
+                        raw_number_text: raw_num.as_deref(),
+                        raw_iso_text: raw_iso.as_deref(),
+                        for_js,
+                        sheet: Some(sheet_name),
+                        address: Some(&addr),
+                    };
+                    let projected = project_cell_value(&raw_val, proj, &cell_ctx)?;
+                    let formatted_text = if let Some(fp) = fmt_proj.as_ref() {
+                        project_cell_value(&raw_val, fp, &cell_ctx)?.as_plain_text()
+                    } else {
+                        None
+                    };
 
                     let stored_meta = if metadata {
                         Some(XlsxStoredCell {
@@ -939,7 +968,7 @@ fn parse_streaming_row(
                         None
                     };
 
-                    row_cells.insert(coord.col, (projected, stored_meta));
+                    row_cells.insert(coord.col, (projected, stored_meta, formatted_text));
                 } else {
                     xml.skip_element()?;
                 }
@@ -959,6 +988,7 @@ fn parse_streaming_row(
     };
 
     let mut values = Vec::new();
+    let mut formatted = Vec::new();
     let mut stored_cells = Vec::new();
     let mut has_non_null = false;
 
@@ -967,16 +997,22 @@ fn parse_streaming_row(
             if proj.visible_only && hidden_cols.contains(&col) {
                 continue;
             }
-            if let Some((val, meta)) = row_cells.remove(&col) {
+            if let Some((val, meta, fmt_text)) = row_cells.remove(&col) {
                 if !val.is_null() {
                     has_non_null = true;
                 }
                 values.push(val);
+                if collect_formatted {
+                    formatted.push(fmt_text);
+                }
                 if let Some(m) = meta {
                     stored_cells.push(m);
                 }
             } else {
                 values.push(XlsxValue::Scalar(XlsxScalar::Null));
+                if collect_formatted {
+                    formatted.push(None);
+                }
             }
         }
     }
@@ -984,6 +1020,9 @@ fn parse_streaming_row(
     if explicit_range.is_none() && target_right_col.is_none() {
         while values.last().is_some_and(XlsxValue::is_null) {
             values.pop();
+            if collect_formatted {
+                formatted.pop();
+            }
         }
     }
 
@@ -1004,13 +1043,16 @@ fn parse_streaming_row(
         None
     };
 
-    Ok(Some(XlsxRow {
-        index: row_num,
-        values,
-        date_system: ctx.date_system,
-        cells: if metadata { Some(stored_cells) } else { None },
-        layout,
-    }))
+    Ok(Some((
+        XlsxRow {
+            index: row_num,
+            values,
+            date_system: ctx.date_system,
+            cells: if metadata { Some(stored_cells) } else { None },
+            layout,
+        },
+        formatted,
+    )))
 }
 
 type StreamingCellParsed = (
@@ -1612,9 +1654,16 @@ impl XlsxSheetScanner {
             cur.next_gap_row = explicit_range.map_or(1, |r| r.start.row);
         }
 
+        let need_formatted = opts.header_mode == crate::xlsx::types::HeaderMode::SheetJs;
         let mut all_rows = Vec::new();
-        while let Some(r) = cur.next_row(&self.ctx, &proj, false, self.for_js)? {
-            let formatted = vec![None; r.values.len()];
+        while let Some((r, fmt)) =
+            cur.next_row_with_formatted(&self.ctx, &proj, false, self.for_js, need_formatted)?
+        {
+            let formatted = if need_formatted {
+                fmt
+            } else {
+                vec![None; r.values.len()]
+            };
             all_rows.push((r.index, r.values, formatted));
         }
         build_records_from_rows(all_rows, col_start, opts)

@@ -3192,6 +3192,54 @@ fn scanner_preserves_what_if_data_table_formula_group_metadata() {
 }
 
 #[test]
+fn scanner_collect_records_retains_formatted_sheetjs_headers() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Pct", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(0.25), &mut styles)
+            .unwrap();
+        ws.set_style(
+            "A1",
+            &XlsxStyle {
+                number_format: Some("0%".to_owned()),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(CellCoord::parse_a1("A2").unwrap(), num(42.0), &mut styles)
+            .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut scanner = anyfiles_office::xlsx::XlsxSheetScanner::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::xlsx::XlsxScanOptions::default(),
+        false,
+    )
+    .unwrap();
+    assert!(scanner.next_sheet().unwrap().is_some());
+    let mut aliases = BTreeMap::new();
+    aliases.insert("25%".to_owned(), "rate".to_owned());
+    let recs = scanner
+        .collect_records(
+            &anyfiles_office::xlsx::XlsxRecordOptions {
+                header_mode: anyfiles_office::xlsx::HeaderMode::SheetJs,
+                aliases,
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0].values, vec![("rate".to_owned(), num(42.0))]);
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),
