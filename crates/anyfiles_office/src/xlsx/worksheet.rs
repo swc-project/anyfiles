@@ -123,8 +123,10 @@ pub struct Worksheet {
     pub objects: Vec<XlsxObject>,
     /// Whether this worksheet has been modified since opening.
     pub dirty: bool,
-    /// Preserved unmodeled worksheet child elements (e.g. `phoneticPr`, `customProperties`, unknown `extLst` entries).
+    /// Preserved unmodeled worksheet child elements (e.g. `phoneticPr`, `customProperties`).
     pub preserved_extra: Vec<XmlElement>,
+    /// Preserved unmodeled `<ext>` entries from worksheet `<extLst>`.
+    pub preserved_extensions: Vec<XmlElement>,
     /// Opaque subtree kinds skipped on load (e.g. `"validation"`).
     pub opaque_kinds: BTreeSet<String>,
     /// Preserved raw XML for opaque subtrees keyed by local element name.
@@ -157,6 +159,7 @@ impl Worksheet {
             objects: Vec::new(),
             dirty: true,
             preserved_extra: Vec::new(),
+            preserved_extensions: Vec::new(),
             opaque_kinds: BTreeSet::new(),
             opaque_xml: Vec::new(),
             preserved_drawing_anchors: Vec::new(),
@@ -3663,8 +3666,21 @@ impl Worksheet {
                     }
                 }
                 "extLst" => {
-                    for sp in parse_sparklines_ext(child) {
-                        ws.objects.push(XlsxObject::Sparkline(sp));
+                    const X14: &str =
+                        "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+                    for ext in child.child_elements() {
+                        if ext.name.local == "ext"
+                            && ext.child(Some(X14), "sparklineGroups").is_some()
+                            && !opaque_kinds.contains("sparkline")
+                        {
+                            let mut wrapper = XmlElement::new(child.name.clone());
+                            wrapper.children.push(XmlNode::Element(ext.clone()));
+                            for sp in parse_sparklines_ext(&wrapper) {
+                                ws.objects.push(XlsxObject::Sparkline(sp));
+                            }
+                        } else if ext.name.local == "ext" {
+                            ws.preserved_extensions.push(ext.clone());
+                        }
                     }
                 }
                 "drawing" | "legacyDrawing" | "tableParts" | "picture" => {
@@ -4380,6 +4396,18 @@ impl Worksheet {
             .collect();
         if !sparklines.is_empty() {
             ext_children.push(build_sparklines_ext(&sparklines, s_ns)?);
+        }
+        let generated_uris: BTreeSet<String> = ext_children
+            .iter()
+            .filter_map(|e| e.attr("uri").map(str::to_ascii_lowercase))
+            .collect();
+        for preserved in &self.preserved_extensions {
+            let duplicated = preserved
+                .attr("uri")
+                .is_some_and(|u| generated_uris.contains(&u.to_ascii_lowercase()));
+            if !duplicated {
+                ext_children.push(preserved.clone());
+            }
         }
         if !ext_children.is_empty() {
             let mut ext_lst = s_elem("extLst", s_ns);

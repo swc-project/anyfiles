@@ -2341,3 +2341,71 @@ fn hyperlink_range_expansion_is_bounded_by_max_cells() {
         .expect("expected limit error for oversized hyperlink range");
     assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
 }
+
+#[test]
+fn non_sparkline_worksheet_extensions_survive_roundtrip_and_xml_edits() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Ext", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.put_object(
+            XlsxObject::Sparkline(anyfiles_office::xlsx::XlsxSparkline {
+                name: "Sp1".to_owned(),
+                range: Some("B1".to_owned()),
+                targets: vec!["B1".to_owned()],
+                sources: vec!["A1:A5".to_owned()],
+                sparkline_type: Some("line".to_owned()),
+                color: Some("#112233".to_owned()),
+                negative_color: None,
+                highlight_negative: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+
+    // Add a custom <ext> entry via XML escape hatch
+    let (part, base_path) = wb.resolve_sheet_xml_target(sid, None, None).unwrap();
+    let target = anyfiles_office::xlsx::XlsxXmlTarget { part, base_path };
+    wb.xml_append(
+        &target,
+        "extLst",
+        r#"<ext uri="{12345678-1234-1234-1234-1234567890AB}"><customTag>hello</customTag></ext>"#,
+    )
+    .unwrap();
+
+    // Verify immediate read back + save/reopen preserve both sparkline and custom extension
+    let nodes = wb.xml_nodes(&target, "extLst/ext").unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n.contains("12345678-1234-1234-1234-1234567890AB"))
+    );
+
+    let saved = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(saved), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+    assert!(
+        ws2.objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Sparkline(_)))
+    );
+    assert_eq!(ws2.preserved_extensions.len(), 1);
+    let sid2 = ws2.id;
+    let (part2, base_path2) = wb2.resolve_sheet_xml_target(sid2, None, None).unwrap();
+    let target2 = anyfiles_office::xlsx::XlsxXmlTarget {
+        part: part2,
+        base_path: base_path2,
+    };
+    let nodes2 = wb2.xml_nodes(&target2, "extLst/ext").unwrap();
+    assert!(
+        nodes2
+            .iter()
+            .any(|n| n.contains("12345678-1234-1234-1234-1234567890AB") && n.contains("hello"))
+    );
+}
