@@ -409,8 +409,12 @@ def scan_xlsx_rows(
 
 ### `scanXlsxSheets` / `scanXlsxSheetsSync` / `scan_xlsx_sheets`
 
-Iterates worksheets in workbook order and pulls rows, records, or merged ranges
-incrementally from each sheet.
+Iterate worksheets in workbook order. Finish reading a sheet before you advance
+or close the outer cursor. An expired sheet raises `ERR_XLSX_CURSOR`.
+
+Read either `rows` (in batches) or `records()` (collected in memory), not both.
+Read `mergeRanges()` (Python: `merge_ranges()`) last. It skips any unread rows.
+Each view is single-use.
 
 #### Node.js
 

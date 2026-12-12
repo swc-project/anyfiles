@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Callable, Iterable, Iterator, Literal, Mapping, Sequence
+from typing import Any, Callable, Generator, Iterable, Iterator, Literal, Mapping, Sequence
 
 from . import _native
 from ._pandas import scanned_sheet_to_frame
 from ._types import (
     XlsxCursor,
+    XlsxDataError,
     XlsxDataSheet,
     XlsxDeclareSheet,
     XlsxLimits,
@@ -57,18 +58,34 @@ class XlsxScannedSheet:
         declared_range: str | None,
     ) -> None:
         self._scanner = scanner
+        self._mode: str | None = None
         self.tab: XlsxTab = tab
         self.date_system: Literal["1900", "1904"] = date_system
         self.declared_range: str | None = declared_range
         self.rows: XlsxCursor[XlsxRow] = XlsxCursor(self._iter_rows())
 
+    def _check(self, expected: str | None = None) -> None:
+        if expected and self._mode != expected:
+            raise XlsxDataError(f"Cannot resume {expected} after {self._mode}", code="ERR_XLSX_CURSOR")
+        if self._scanner is None:
+            raise XlsxDataError("The sheet cursor has expired", code="ERR_XLSX_CURSOR")
+
+    def _start(self, mode: str) -> None:
+        self._check()
+        if self._mode and (mode != "merges" or self._mode == "merges"):
+            raise XlsxDataError(f"Cannot read {mode} after {self._mode}", code="ERR_XLSX_CURSOR")
+        self._mode = mode
+
     def _iter_rows(self) -> Iterator[XlsxRow]:
+        self._start("rows")
         while True:
+            self._check("rows")
             raw = self._scanner.next_row_batch(_SCAN_BATCH_SIZE)
             batch = json.loads(raw)
             if not batch:
                 break
             for item in batch:
+                self._check("rows")
                 yield _decode_row(item)
 
     def records(self, options: XlsxRecordOptions | None = None) -> XlsxCursor[XlsxRecord]:
@@ -78,13 +95,26 @@ class XlsxScannedSheet:
             if "fallback" in d and d["fallback"] is not None:
                 d["fallback"] = _encode_scalar(options["fallback"])
             opts_json = json.dumps(d)
+        self._start("records")
         raw = self._scanner.collect_records(opts_json)
-        items = [_decode_record(r) for r in json.loads(raw)]
-        return XlsxCursor(iter(items))
+
+        def records() -> Iterator[XlsxRecord]:
+            for item in json.loads(raw):
+                self._check("records")
+                yield _decode_record(item)
+
+        return XlsxCursor(records())
 
     def merge_ranges(self) -> XlsxCursor[str]:
+        self._start("merges")
         merges = self._scanner.take_merge_ranges()
-        return XlsxCursor(iter(merges))
+
+        def ranges() -> Iterator[str]:
+            for item in merges:
+                self._check()
+                yield item
+
+        return XlsxCursor(ranges())
 
     def to_frame(
         self,
@@ -248,20 +278,30 @@ def scan_xlsx_sheets(
         else _native._xlsx_scan_sheets_bytes(payload, opts_json)
     )
 
-    def _gen() -> Iterator[XlsxScannedSheet]:
+    def _gen() -> Generator[XlsxScannedSheet, None, None]:
         while True:
             meta_raw = scanner.next_sheet()
             if meta_raw is None:
                 break
             meta = json.loads(meta_raw)
-            yield XlsxScannedSheet(
+            sheet = XlsxScannedSheet(
                 scanner,
                 meta["tab"],
                 meta["dateSystem"],
                 meta.get("declaredRange"),
             )
+            try:
+                yield sheet
+            finally:
+                sheet._scanner = None
 
-    return XlsxCursor(_gen(), on_close=scanner.close)
+    sheets = _gen()
+
+    def close() -> None:
+        sheets.close()
+        scanner.close()
+
+    return XlsxCursor(sheets, on_close=close)
 
 
 def stream_xlsx_rows(
