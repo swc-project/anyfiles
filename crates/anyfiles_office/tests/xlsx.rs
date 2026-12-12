@@ -2528,3 +2528,64 @@ fn sheet_ranges_export_materializes_partial_shared_formula_group() {
         other => panic!("expected standalone formula in B3, got {other:?}"),
     }
 }
+
+#[test]
+fn unstyled_iso_date_converted_to_serial_gets_temporal_format() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Iso", SheetCollision::Error).unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Inject an unstyled ISO date cell (<c r="A1" t="d"><v>2024-01-01</v></c>)
+    let mut pkg = anyfiles_office::ooxml::Package::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::ooxml::Limits::default(),
+    )
+    .unwrap();
+    let ws_part = anyfiles_office::ooxml::PartName::parse("/xl/worksheets/sheet1.xml").unwrap();
+    let mut xml = String::from_utf8(pkg.read_part_bytes(&ws_part).unwrap()).unwrap();
+    xml = xml.replace(
+        "<sheetData/>",
+        "<sheetData><row r=\"1\"><c r=\"A1\" t=\"d\"><v>2024-01-01</v></c></row></sheetData>",
+    );
+    xml = xml.replace(
+        "<sheetData></sheetData>",
+        "<sheetData><row r=\"1\"><c r=\"A1\" t=\"d\"><v>2024-01-01</v></c></row></sheetData>",
+    );
+    pkg.set_part_bytes(
+        ws_part,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+        xml.into_bytes(),
+    )
+    .unwrap();
+    let crafted = pkg
+        .save_to_bytes(&anyfiles_office::ooxml::ZipWriteOptions::default())
+        .unwrap();
+
+    // Open and re-save with default DateStorage::Serial
+    let wb_in =
+        XlsxWorkbook::open(ZipSource::from_bytes(crafted), &XlsxReadOptions::default()).unwrap();
+    let saved = wb_in.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Reopen: A1 must still project as Temporal(Date), not a plain number!
+    let wb_out =
+        XlsxWorkbook::open(ZipSource::from_bytes(saved), &XlsxReadOptions::default()).unwrap();
+    let ws_out = wb_out.worksheet_at(0).unwrap();
+    let val = ws_out
+        .get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &XlsxProjection::default(),
+            wb_out.date_system,
+            &wb_out.styles,
+            false,
+        )
+        .unwrap();
+    match val {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::Date);
+            assert!((t.serial - 45292.0).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(Date) after serial save/reopen, got {other:?}"),
+    }
+    let st = ws_out.get_style(CellCoord::parse_a1("A1").unwrap(), &wb_out.styles);
+    assert!(st.number_format.is_some());
+}

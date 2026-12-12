@@ -4062,9 +4062,12 @@ impl Worksheet {
                 };
 
                 for (&coord, cell) in self.cells.range(row_start..=row_end) {
+                    let effective_sid = self.effective_style_id(coord);
                     let c_el = serialize_cell_element(
                         coord,
                         cell,
+                        effective_sid,
+                        self.layout.default_date_format.as_deref(),
                         &self.name,
                         &self.formula_groups,
                         &shared_si,
@@ -4867,6 +4870,8 @@ fn parse_inline_str_element(is_el: &XmlElement) -> XlsxValue {
 fn serialize_cell_element(
     coord: CellCoord,
     cell: &StoredCellData,
+    effective_sid: Option<u32>,
+    default_date_format: Option<&str>,
     sheet_name: &str,
     formula_groups: &BTreeMap<CellCoord, XlsxFormulaGroup>,
     shared_si: &BTreeMap<CellCoord, u32>,
@@ -4876,7 +4881,7 @@ fn serialize_cell_element(
     date_storage: DateStorage,
     formulas_mode: WriteFormulasMode,
     sst: &mut SharedStringTable,
-    styles: &StyleSheet,
+    styles: &mut StyleSheet,
     s_ns: &str,
 ) -> XlsxResult<XmlElement> {
     let mut c_el = s_elem("c", s_ns);
@@ -4885,8 +4890,7 @@ fn serialize_cell_element(
         c_el.set_attr(QName::local("s"), sid.to_string());
     }
 
-    let (nf_id, custom) = cell
-        .style_id
+    let (nf_id, custom) = effective_sid
         .map(|sid| styles.num_fmt_of_xf(sid))
         .unwrap_or((0, None));
     let style_temporal = classify_temporal_format(Some(nf_id), custom, None);
@@ -5000,6 +5004,19 @@ fn serialize_cell_element(
                 v.set_text(iso);
                 c_el.children.push(XmlNode::Element(v));
                 return Ok(c_el);
+            }
+            if style_temporal.is_none() {
+                let mask = default_date_format
+                    .filter(|m| classify_temporal_format(None, Some(m), None) == Some(t.kind))
+                    .unwrap_or_else(|| default_format_for_temporal(t.kind));
+                let patched_sid = styles.patch_xf(
+                    effective_sid,
+                    &XlsxStyle {
+                        number_format: Some(mask.to_owned()),
+                        ..XlsxStyle::default()
+                    },
+                )?;
+                c_el.set_attr(QName::local("s"), patched_sid.to_string());
             }
             let mut v = s_elem("v", s_ns);
             v.set_text(format_shortest_f64(final_serial));
