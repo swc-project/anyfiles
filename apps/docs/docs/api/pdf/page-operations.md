@@ -155,6 +155,8 @@ The rules:
   (Python: `PageIndexError`).
 - In Node.js, an index must be an integer. NaN, a non-integer, or an
   infinite index fails with `ERR_INVALID_ARG_VALUE`.
+- In Node.js, use a plain object with only `start`, `end`, and `step` keys.
+  All three are optional. `{}` selects all pages. Unknown keys cause an error.
 - A `PageRange` (Python: a `slice`) follows the rules of a Python slice:
   `start` is included and `end` is excluded. Values outside the document
   are clamped, and a range can select no pages. `step` must not be 0.

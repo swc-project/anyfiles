@@ -687,3 +687,13 @@ test('the functions open an encrypted input with a password', async () => {
   await bothFail(selectPagesSync, selectPages, [data, 0, { password: 'wrong' }], { code: 'ERR_PDF_PASSWORD' })
   await bothFail(splitPdfSync, splitPdf, [data, { password: new Uint8Array([1]) }], { code: 'ERR_PDF_PASSWORD' })
 })
+
+test('invalid page range objects cannot silently select every page', async () => {
+  for (const pages of [{ from: 1, to: 2 }, { page: 1 }, { start: 1, stop: 2 }, [{ typo: 0 }]]) {
+    await bothFail(selectPagesSync, selectPages, [doc, pages], INVALID_VALUE)
+    await bothFail(removePagesSync, removePages, [doc, pages], INVALID_VALUE)
+  }
+  await bothFail(selectPagesSync, selectPages, [doc, new Date()], INVALID_TYPE)
+  assert.deepEqual(pagesOf(selectPagesSync(doc, {})), [0, 1, 2, 3, 4])
+  assert.deepEqual(pagesOf(selectPagesSync(doc, { __proto__: null, end: 2 })), [0, 1])
+})

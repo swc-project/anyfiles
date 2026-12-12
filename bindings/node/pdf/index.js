@@ -162,8 +162,7 @@ function isPageRange(value) {
   return (
     value !== null &&
     typeof value === 'object' &&
-    !isArrayBuffer(value) &&
-    !ArrayBuffer.isView(value) &&
+    (Object.getPrototypeOf(value) === null || Object.getPrototypeOf(value) === Object.prototype) &&
     typeof value[Symbol.iterator] !== 'function'
   )
 }
@@ -185,6 +184,12 @@ function pushIndex(out, value, name) {
 }
 
 function pushRange(out, value, name) {
+  // A misspelled bound must not turn a partial selection into the whole file.
+  for (const key of Reflect.ownKeys(value)) {
+    if (key !== 'start' && key !== 'end' && key !== 'step') {
+      throw invalidValue(`Unknown page range key "${String(key)}" in ${label(name)}. Use start, end, or step.`)
+    }
+  }
   const { start, end, step } = value
   const bounds = [rangeBound(start, `${name}.start`), rangeBound(end, `${name}.end`)]
   let stepValue = NaN
