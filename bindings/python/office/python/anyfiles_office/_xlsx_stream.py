@@ -272,23 +272,43 @@ def scan_xlsx_sheets(
     source: XlsxSource,
     *,
     options: XlsxScanOptions | None = None,
+    sheet: str | int | None = None,
+    exact_name: bool | None = None,
+    active: bool | None = None,
+    range: str | None = None,
+    formulas: Literal["formula", "cached"] | None = None,
+    empty_rows: bool | None = None,
+    projection: XlsxProjection | None = None,
+    metadata: bool | None = None,
+    limits: XlsxLimits | None = None,
+    spool: Literal["auto", "disk", "memory"] | None = None,
 ) -> XlsxCursor[XlsxScannedSheet]:
-    """Consume sheet cursors in workbook order."""
+    """Scan worksheets in order. Set each option once, directly or in options."""
+    direct = {
+        "sheet": sheet, "exact_name": exact_name, "active": active, "range": range,
+        "formulas": formulas, "empty_rows": empty_rows, "projection": projection,
+        "metadata": metadata, "limits": limits, "spool": spool,
+    }
     opts: dict[str, Any] = {}
     max_in: int | None = None
-    if options is not None:
-        for k, v in options.items():
-            if k == "limits" and v is not None:
-                lim_dict = _encode_limits(v)
-                if lim_dict is not None:
-                    opts["limits"] = lim_dict
-                    max_in = lim_dict.get("maxInputBytes")
-            elif v is not None:
-                opts[_snake_to_camel_key(k)] = _dict_to_camel(v)
-    spool = opts.pop("spool", "auto")
+    for group in (options if options is not None else {}, direct):
+        for key, value in group.items():
+            if value is None:
+                continue
+            name = _snake_to_camel_key(key)
+            if name in opts:
+                raise TypeError(f"duplicate scan option: {key}")
+            if name == "limits":
+                encoded = _encode_limits(value)
+                if encoded is not None:
+                    opts[name] = encoded
+                    max_in = encoded.get("maxInputBytes")
+            else:
+                opts[name] = _dict_to_camel(value)
+    spool_mode = opts.pop("spool", "auto")
     opts_json = json.dumps(opts) if opts else None
     with ExitStack() as cleanup, _workbook_source(
-        source, max_in, spool, cursor=cleanup
+        source, max_in, spool_mode, cursor=cleanup
     ) as (kind, payload):
         scanner = (
             _native._xlsx_scan_sheets_file(payload, opts_json)
