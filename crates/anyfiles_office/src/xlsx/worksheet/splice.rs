@@ -1,0 +1,750 @@
+use std::collections::BTreeMap;
+
+use super::{StoredCellData, Worksheet};
+use crate::xlsx::address::{CellCoord, CellRange, MAX_COL, MAX_ROW};
+use crate::xlsx::error::{XlsxError, XlsxResult};
+use crate::xlsx::formula::{
+    rewrite_formula_on_move_range, rewrite_formula_on_row_splice_cells, rewrite_formula_on_splice,
+    translate_formula,
+};
+use crate::xlsx::styles::StyleSheet;
+use crate::xlsx::types::{
+    XlsxCoercion, XlsxFormulaGroup, XlsxInputCell, XlsxRowWrite, XlsxScalar, XlsxValue,
+};
+
+impl Worksheet {
+    /// Splices cells within one physical row (`spliceCells`).
+    pub fn splice_cells(
+        &mut self,
+        start: CellCoord,
+        delete_count: u32,
+        values: &[XlsxInputCell],
+        update_refs: bool,
+        styles: &mut StyleSheet,
+    ) -> XlsxResult<()> {
+        let insert_count = values.len() as u32;
+        let del_end = start.col.saturating_add(delete_count);
+        let delta = i64::from(insert_count) - i64::from(delete_count);
+
+        // Check bounds and merges
+        for m in &self.merges {
+            if m.start.row <= start.row && m.end.row >= start.row && m.end.col >= start.col {
+                return Err(XlsxError::value(
+                    "spliceCells conflicts with merged range on target row",
+                )
+                .with_cell(&self.name, start.to_a1()));
+            }
+        }
+
+        // Collect all coords (cells, links, notes) on this row from start.col onward
+        // and validate all destination bounds BEFORE mutating any storage.
+        let mut row_coord_set = std::collections::BTreeSet::new();
+        let row_range = CellCoord {
+            row: start.row,
+            col: start.col,
+        }..=CellCoord {
+            row: start.row,
+            col: MAX_COL,
+        };
+        for (&k, _) in self.cells.range(row_range.clone()) {
+            row_coord_set.insert(k);
+        }
+        for (&k, _) in self.links.range(row_range.clone()) {
+            row_coord_set.insert(k);
+        }
+        for (&k, _) in self.notes.range(row_range) {
+            row_coord_set.insert(k);
+        }
+        let row_coords: Vec<CellCoord> = row_coord_set.into_iter().collect();
+
+        if insert_count > 0
+            && i64::from(start.col) + i64::from(insert_count) - 1 > i64::from(MAX_COL)
+        {
+            return Err(XlsxError::value(
+                "spliceCells inserts cells out of Excel bounds",
+            ));
+        }
+        for &c in &row_coords {
+            if c.col >= del_end {
+                let nc = i64::from(c.col) + delta;
+                if nc < 1 || nc > i64::from(MAX_COL) {
+                    return Err(XlsxError::value(
+                        "spliceCells shifts cell out of Excel bounds",
+                    ));
+                }
+            }
+        }
+
+        // Snapshot before mutating so an error during write_rows cannot leave partial changes.
+        let backup_cells = self.cells.clone();
+        let backup_links = self.links.clone();
+        let backup_notes = self.notes.clone();
+        let backup_groups = self.formula_groups.clone();
+
+        // Detach any formula groups touched by horizontal cell splicing so followers
+        // never point at a moved or deleted master.
+        let mut touched_masters = std::collections::BTreeSet::new();
+        for &c in &row_coords {
+            if let Some(m) = self.cells.get(&c).and_then(|d| d.formula_group_master) {
+                touched_masters.insert(m);
+            }
+        }
+        if !touched_masters.is_empty() {
+            for m in &touched_masters {
+                self.formula_groups.remove(m);
+            }
+            for cell in self.cells.values_mut() {
+                if let Some(m) = cell.formula_group_master
+                    && touched_masters.contains(&m)
+                {
+                    cell.formula_group_master = None;
+                }
+            }
+        }
+
+        // Collect all cells/links/notes on this row from start.col onward
+        let mut moved_cells = Vec::new();
+        let mut moved_links = Vec::new();
+        let mut moved_notes = Vec::new();
+
+        for c in row_coords {
+            if let Some(data) = self.cells.remove(&c)
+                && c.col >= del_end
+            {
+                let nc = (i64::from(c.col) + delta) as u32;
+                moved_cells.push((
+                    CellCoord {
+                        row: start.row,
+                        col: nc,
+                    },
+                    data,
+                ));
+            }
+            if let Some(l) = self.links.remove(&c)
+                && c.col >= del_end
+            {
+                moved_links.push((
+                    CellCoord {
+                        row: start.row,
+                        col: (i64::from(c.col) + delta) as u32,
+                    },
+                    l,
+                ));
+            }
+            if let Some(n) = self.notes.remove(&c)
+                && c.col >= del_end
+            {
+                moved_notes.push((
+                    CellCoord {
+                        row: start.row,
+                        col: (i64::from(c.col) + delta) as u32,
+                    },
+                    n,
+                ));
+            }
+        }
+
+        for (c, d) in moved_cells {
+            self.cells.insert(c, d);
+        }
+        for (c, l) in moved_links {
+            self.links.insert(c, l);
+        }
+        for (c, n) in moved_notes {
+            self.notes.insert(c, n);
+        }
+
+        // Write inserted cells; restore on error so splice_cells is atomic.
+        if !values.is_empty() {
+            let row_write = XlsxRowWrite {
+                index: Some(start.row),
+                layout: None,
+                values: values.to_vec(),
+            };
+            if let Err(err) = self.write_rows(start, &[row_write], &XlsxCoercion::default(), styles)
+            {
+                self.cells = backup_cells;
+                self.links = backup_links;
+                self.notes = backup_notes;
+                self.formula_groups = backup_groups;
+                return Err(err);
+            }
+        }
+
+        // Update local formula references if requested
+        if update_refs {
+            let sheet_name = self.name.clone();
+            for cell in self.cells.values_mut() {
+                if let XlsxValue::Formula(f) = &mut cell.value {
+                    f.formula = rewrite_formula_on_row_splice_cells(
+                        &f.formula,
+                        Some(&sheet_name),
+                        &sheet_name,
+                        start.row,
+                        start.col,
+                        delete_count,
+                        insert_count,
+                    );
+                }
+            }
+        }
+
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Splices whole rows or columns (`splice`).
+    pub fn splice_axis(
+        &mut self,
+        is_row: bool,
+        first: u32,
+        delete_count: u32,
+        insert_count: u32,
+        inherit: &str,
+        update_refs: bool,
+    ) -> XlsxResult<()> {
+        let max = if is_row { MAX_ROW } else { MAX_COL };
+        if first == 0 || first > max {
+            return Err(XlsxError::value(format!(
+                "splice start {first} out of bounds"
+            )));
+        }
+        let del_end = first.saturating_add(delete_count);
+        let delta = i64::from(insert_count) - i64::from(delete_count);
+
+        let shift_coord = |c: CellCoord| -> XlsxResult<Option<CellCoord>> {
+            let v = if is_row { c.row } else { c.col };
+            if v < first {
+                return Ok(Some(c));
+            }
+            if v < del_end {
+                return Ok(None);
+            }
+            let nv = i64::from(v) + delta;
+            if nv < 1 || nv > i64::from(max) {
+                return Err(XlsxError::value("splice shifts cells out of Excel bounds"));
+            }
+            Ok(Some(if is_row {
+                CellCoord {
+                    row: nv as u32,
+                    col: c.col,
+                }
+            } else {
+                CellCoord {
+                    row: c.row,
+                    col: nv as u32,
+                }
+            }))
+        };
+
+        // Snapshot style/axis source for inherit: 'before' | 'after' BEFORE mutating
+        let inherit_source_idx: Option<u32> = match inherit {
+            "before" if first > 1 => Some(first - 1),
+            "after" => Some(first + delete_count),
+            "none" | "before" => None,
+            other => {
+                return Err(XlsxError::value(format!(
+                    "invalid splice inherit policy {other:?}"
+                )));
+            }
+        };
+
+        let inherited_row_axis = if is_row {
+            inherit_source_idx.and_then(|i| self.row_axes.get(&i).cloned())
+        } else {
+            None
+        };
+        let inherited_col_axis = if !is_row {
+            inherit_source_idx.and_then(|i| self.col_axes.get(&i).cloned())
+        } else {
+            None
+        };
+        let inherited_cell_styles: Vec<(u32, u32)> = if let Some(src_i) = inherit_source_idx {
+            self.cells
+                .iter()
+                .filter_map(|(&coord, cell)| {
+                    let sid = cell.style_id?;
+                    if is_row && coord.row == src_i {
+                        Some((coord.col, sid))
+                    } else if !is_row && coord.col == src_i {
+                        Some((coord.row, sid))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        // Move cells, links, notes, and formula-group metadata
+        let mut new_formula_groups: BTreeMap<CellCoord, XlsxFormulaGroup> = BTreeMap::new();
+        let mut group_master_remap: BTreeMap<CellCoord, Option<CellCoord>> = BTreeMap::new();
+        for (&old_master, grp) in &self.formula_groups {
+            let parsed_range = CellRange::parse_a1(&grp.range).ok();
+            let Some(rng) = parsed_range else {
+                group_master_remap.insert(old_master, None);
+                continue;
+            };
+            let (s, e) = if is_row {
+                (rng.start.row, rng.end.row)
+            } else {
+                (rng.start.col, rng.end.col)
+            };
+            if e < first {
+                // Entire group precedes the splice point: preserve unchanged.
+                let mut kept = grp.clone();
+                if update_refs && let Some(f) = &mut kept.formula {
+                    *f = rewrite_formula_on_splice(
+                        f,
+                        Some(&self.name),
+                        &self.name,
+                        is_row,
+                        first,
+                        delete_count,
+                        insert_count,
+                    );
+                }
+                new_formula_groups.insert(old_master, kept);
+                group_master_remap.insert(old_master, Some(old_master));
+            } else if s >= del_end {
+                // Entire group shifts intact past the splice point.
+                let Some(new_master) = shift_coord(old_master)? else {
+                    group_master_remap.insert(old_master, None);
+                    continue;
+                };
+                let (Some(ns), Some(ne)) = (shift_coord(rng.start)?, shift_coord(rng.end)?) else {
+                    group_master_remap.insert(old_master, None);
+                    continue;
+                };
+                let mut shifted = grp.clone();
+                shifted.master = new_master.to_a1();
+                shifted.range = CellRange { start: ns, end: ne }.to_a1();
+                if update_refs && let Some(f) = &mut shifted.formula {
+                    *f = rewrite_formula_on_splice(
+                        f,
+                        Some(&self.name),
+                        &self.name,
+                        is_row,
+                        first,
+                        delete_count,
+                        insert_count,
+                    );
+                }
+                new_formula_groups.insert(new_master, shifted);
+                group_master_remap.insert(old_master, Some(new_master));
+            } else {
+                // Splice intersects this group: materialize surviving cells as independent
+                // formulas so followers never reference a moved or deleted master.
+                group_master_remap.insert(old_master, None);
+            }
+        }
+
+        let mut new_cells = BTreeMap::new();
+        for (&coord, data) in &self.cells {
+            if let Some(nc) = shift_coord(coord)? {
+                let mut cloned = data.clone();
+                if let Some(old_master) = cloned.formula_group_master {
+                    cloned.formula_group_master =
+                        group_master_remap.get(&old_master).copied().flatten();
+                }
+                if update_refs && let XlsxValue::Formula(f) = &mut cloned.value {
+                    f.formula = rewrite_formula_on_splice(
+                        &f.formula,
+                        Some(&self.name),
+                        &self.name,
+                        is_row,
+                        first,
+                        delete_count,
+                        insert_count,
+                    );
+                }
+                if let XlsxValue::Formula(f) = &mut cloned.value
+                    && let Some(ref range_str) = f.range
+                    && let Ok(fr) = CellRange::parse_a1(range_str)
+                    && let (Ok(Some(ns)), Ok(Some(ne))) =
+                        (shift_coord(fr.start), shift_coord(fr.end))
+                {
+                    f.range = Some(CellRange { start: ns, end: ne }.to_a1());
+                }
+                new_cells.insert(nc, cloned);
+            }
+        }
+
+        let mut new_links = BTreeMap::new();
+        for (&coord, l) in &self.links {
+            if let Some(nc) = shift_coord(coord)? {
+                new_links.insert(nc, l.clone());
+            }
+        }
+
+        let mut new_notes = BTreeMap::new();
+        for (&coord, n) in &self.notes {
+            if let Some(nc) = shift_coord(coord)? {
+                new_notes.insert(nc, n.clone());
+            }
+        }
+
+        // Shift merges
+        let mut new_merges = Vec::new();
+        for m in &self.merges {
+            let (s, e) = if is_row {
+                (m.start.row, m.end.row)
+            } else {
+                (m.start.col, m.end.col)
+            };
+            if delete_count > 0 && s >= first && e < del_end {
+                continue;
+            }
+            let ns = if s < first {
+                s
+            } else if s < del_end {
+                first + insert_count
+            } else {
+                (i64::from(s) + delta) as u32
+            };
+            let ne = if e < first {
+                e
+            } else if e < del_end {
+                first.saturating_sub(1)
+            } else {
+                (i64::from(e) + delta) as u32
+            };
+            if ns <= ne && ns >= 1 && ne <= max {
+                let nm = if is_row {
+                    CellRange {
+                        start: CellCoord {
+                            row: ns,
+                            col: m.start.col,
+                        },
+                        end: CellCoord {
+                            row: ne,
+                            col: m.end.col,
+                        },
+                    }
+                } else {
+                    CellRange {
+                        start: CellCoord {
+                            row: m.start.row,
+                            col: ns,
+                        },
+                        end: CellCoord {
+                            row: m.end.row,
+                            col: ne,
+                        },
+                    }
+                };
+                if nm.start != nm.end {
+                    new_merges.push(nm);
+                }
+            }
+        }
+
+        // Shift row/column axes
+        if is_row {
+            let mut next_axes = BTreeMap::new();
+            for (&r, ax) in &self.row_axes {
+                if r < first {
+                    next_axes.insert(r, ax.clone());
+                } else if r >= del_end {
+                    next_axes.insert((i64::from(r) + delta) as u32, ax.clone());
+                }
+            }
+            if let Some(inh) = inherited_row_axis {
+                for offset in 0..insert_count {
+                    next_axes.insert(first + offset, inh.clone());
+                }
+            }
+            self.row_axes = next_axes;
+        } else {
+            let mut next_axes = BTreeMap::new();
+            for (&c, ax) in &self.col_axes {
+                if c < first {
+                    next_axes.insert(c, ax.clone());
+                } else if c >= del_end {
+                    next_axes.insert((i64::from(c) + delta) as u32, ax.clone());
+                }
+            }
+            if let Some(inh) = inherited_col_axis {
+                for offset in 0..insert_count {
+                    next_axes.insert(first + offset, inh.clone());
+                }
+            }
+            self.col_axes = next_axes;
+        }
+
+        // Apply inherited styled blank cells onto inserted rows/columns
+        if !inherited_cell_styles.is_empty() && insert_count > 0 {
+            for offset in 0..insert_count {
+                let new_i = first + offset;
+                for &(orth, sid) in &inherited_cell_styles {
+                    let coord = if is_row {
+                        CellCoord {
+                            row: new_i,
+                            col: orth,
+                        }
+                    } else {
+                        CellCoord {
+                            row: orth,
+                            col: new_i,
+                        }
+                    };
+                    new_cells.entry(coord).or_insert(StoredCellData {
+                        value: XlsxValue::Scalar(XlsxScalar::Null),
+                        style_id: Some(sid),
+                        shared_string_index: None,
+                        raw_number_text: None,
+                        raw_iso_text: None,
+                        formula_group_master: None,
+                    });
+                }
+            }
+        }
+
+        self.cells = new_cells;
+        self.formula_groups = new_formula_groups;
+        self.links = new_links;
+        self.notes = new_notes;
+        self.merges = new_merges;
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Copies a rectangular block to `target` top-left (`copyRange`).
+    pub fn copy_range(
+        &mut self,
+        source_str: &str,
+        target: CellCoord,
+        translate_formulas: bool,
+    ) -> XlsxResult<()> {
+        let src = CellRange::parse_a1(source_str)?;
+        let drow = i64::from(target.row) - i64::from(src.start.row);
+        let dcol = i64::from(target.col) - i64::from(src.start.col);
+        let dest_end = CellCoord::new(
+            (i64::from(src.end.row) + drow) as u32,
+            (i64::from(src.end.col) + dcol) as u32,
+        )?;
+        let dest = CellRange {
+            start: target,
+            end: dest_end,
+        };
+
+        // Snapshot source cells, links, notes, merges
+        let mut snap_cells = Vec::new();
+        let mut snap_links = Vec::new();
+        let mut snap_notes = Vec::new();
+        for r in src.start.row..=src.end.row {
+            for c in src.start.col..=src.end.col {
+                let sc = CellCoord { row: r, col: c };
+                let dc = CellCoord {
+                    row: (i64::from(r) + drow) as u32,
+                    col: (i64::from(c) + dcol) as u32,
+                };
+                if let Some(cell) = self.cells.get(&sc) {
+                    let mut cloned = cell.clone();
+                    cloned.shared_string_index = None;
+                    cloned.formula_group_master = None;
+                    if translate_formulas && let XlsxValue::Formula(f) = &mut cloned.value {
+                        f.formula = translate_formula(&f.formula, drow, dcol);
+                    }
+                    snap_cells.push((dc, Some(cloned)));
+                } else {
+                    snap_cells.push((dc, None));
+                }
+                if let Some(l) = self.links.get(&sc) {
+                    snap_links.push((dc, l.clone()));
+                }
+                if let Some(n) = self.notes.get(&sc) {
+                    snap_notes.push((dc, n.clone()));
+                }
+            }
+        }
+
+        // Check merge intersections in destination
+        let mut new_merges = Vec::new();
+        for m in &self.merges {
+            if src.contains_range(*m) {
+                let nm = CellRange {
+                    start: CellCoord {
+                        row: (i64::from(m.start.row) + drow) as u32,
+                        col: (i64::from(m.start.col) + dcol) as u32,
+                    },
+                    end: CellCoord {
+                        row: (i64::from(m.end.row) + drow) as u32,
+                        col: (i64::from(m.end.col) + dcol) as u32,
+                    },
+                };
+                new_merges.push(nm);
+            } else if m.intersects(dest) && !dest.contains_range(*m) {
+                return Err(XlsxError::value(
+                    "copyRange destination partially intersects an existing merge",
+                )
+                .with_sheet(&self.name));
+            }
+        }
+
+        // Clear destination and apply snapshot
+        self.merges.retain(|m| !dest.contains_range(*m));
+        for (dc, opt) in snap_cells {
+            self.dissolve_formula_group_at(dc);
+            match opt {
+                Some(cell) => {
+                    self.cells.insert(dc, cell);
+                }
+                None => {
+                    self.cells.remove(&dc);
+                }
+            }
+            self.links.remove(&dc);
+            self.notes.remove(&dc);
+        }
+        for (dc, l) in snap_links {
+            self.links.insert(dc, l);
+        }
+        for (dc, n) in snap_notes {
+            self.notes.insert(dc, n);
+        }
+        for nm in new_merges {
+            if !self.merges.contains(&nm) {
+                self.merges.push(nm);
+            }
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Moves a rectangular block to `target` top-left (`moveRange`), supporting overlap in any direction.
+    pub fn move_range(
+        &mut self,
+        source_str: &str,
+        target: CellCoord,
+        translate_moved: bool,
+        update_external: bool,
+    ) -> XlsxResult<(CellRange, CellCoord)> {
+        let src = CellRange::parse_a1(source_str)?;
+        let drow = i64::from(target.row) - i64::from(src.start.row);
+        let dcol = i64::from(target.col) - i64::from(src.start.col);
+        let dest_end = CellCoord::new(
+            (i64::from(src.end.row) + drow) as u32,
+            (i64::from(src.end.col) + dcol) as u32,
+        )?;
+        let dest = CellRange {
+            start: target,
+            end: dest_end,
+        };
+
+        // Check partial merge intersections
+        for m in &self.merges {
+            if (m.intersects(src) && !src.contains_range(*m))
+                || (m.intersects(dest) && !dest.contains_range(*m) && !src.contains_range(*m))
+            {
+                return Err(
+                    XlsxError::value("moveRange partially intersects an existing merge")
+                        .with_sheet(&self.name),
+                );
+            }
+        }
+
+        // Snapshot source block
+        let mut snap_cells = Vec::new();
+        let mut snap_links = Vec::new();
+        let mut snap_notes = Vec::new();
+        for r in src.start.row..=src.end.row {
+            for c in src.start.col..=src.end.col {
+                let sc = CellCoord { row: r, col: c };
+                let dc = CellCoord {
+                    row: (i64::from(r) + drow) as u32,
+                    col: (i64::from(c) + dcol) as u32,
+                };
+                if let Some(cell) = self.cells.get(&sc) {
+                    let mut cloned = cell.clone();
+                    cloned.formula_group_master = None;
+                    if translate_moved && let XlsxValue::Formula(f) = &mut cloned.value {
+                        f.formula = translate_formula(&f.formula, drow, dcol);
+                    }
+                    snap_cells.push((dc, Some(cloned)));
+                } else {
+                    snap_cells.push((dc, None));
+                }
+                if let Some(l) = self.links.get(&sc) {
+                    snap_links.push((dc, l.clone()));
+                }
+                if let Some(n) = self.notes.get(&sc) {
+                    snap_notes.push((dc, n.clone()));
+                }
+            }
+        }
+
+        let moved_merges: Vec<CellRange> = self
+            .merges
+            .iter()
+            .filter(|m| src.contains_range(**m))
+            .map(|m| CellRange {
+                start: CellCoord {
+                    row: (i64::from(m.start.row) + drow) as u32,
+                    col: (i64::from(m.start.col) + dcol) as u32,
+                },
+                end: CellCoord {
+                    row: (i64::from(m.end.row) + drow) as u32,
+                    col: (i64::from(m.end.col) + dcol) as u32,
+                },
+            })
+            .collect();
+
+        // Remove source and overwritten destination merges
+        self.merges
+            .retain(|m| !src.contains_range(*m) && !dest.contains_range(*m));
+
+        // Clear vacated source cells & destination cells
+        for r in src.start.row..=src.end.row {
+            for c in src.start.col..=src.end.col {
+                let sc = CellCoord { row: r, col: c };
+                self.dissolve_formula_group_at(sc);
+                self.cells.remove(&sc);
+                self.links.remove(&sc);
+                self.notes.remove(&sc);
+            }
+        }
+        for (dc, opt) in snap_cells {
+            self.dissolve_formula_group_at(dc);
+            match opt {
+                Some(cell) => {
+                    self.cells.insert(dc, cell);
+                }
+                None => {
+                    self.cells.remove(&dc);
+                }
+            }
+            self.links.remove(&dc);
+            self.notes.remove(&dc);
+        }
+        for (dc, l) in snap_links {
+            self.links.insert(dc, l);
+        }
+        for (dc, n) in snap_notes {
+            self.notes.insert(dc, n);
+        }
+        self.merges.extend(moved_merges);
+
+        if update_external {
+            let sname = self.name.clone();
+            for (&coord, cell) in &mut self.cells {
+                if dest.contains(coord) {
+                    continue;
+                }
+                if let XlsxValue::Formula(f) = &mut cell.value {
+                    f.formula = rewrite_formula_on_move_range(
+                        &f.formula,
+                        Some(&sname),
+                        &sname,
+                        src,
+                        target,
+                    );
+                }
+            }
+        }
+
+        self.dirty = true;
+        Ok((src, target))
+    }
+}

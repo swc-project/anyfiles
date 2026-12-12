@@ -1,0 +1,571 @@
+use anyfiles_office::ooxml::ZipSource;
+use anyfiles_office::xlsx::address::{CellCoord, SheetCollision};
+use anyfiles_office::xlsx::types::{
+    SheetSelector, WriteFormulasMode, XlsxCellWrite, XlsxCoercion, XlsxFont, XlsxFormula,
+    XlsxFormulaKind, XlsxInputCell, XlsxObject, XlsxProjection, XlsxReadOptions, XlsxScalar,
+    XlsxStyle, XlsxValue, XlsxWriteOptions,
+};
+use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
+
+use crate::{num, row_cells};
+
+#[test]
+fn structural_edits_splice_and_cached_values_save() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Sheet1", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(num(10.0)),
+                    XlsxInputCell::Value(num(20.0)),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(num(30.0)),
+                    XlsxInputCell::Value(XlsxValue::Formula(XlsxFormula {
+                        formula: "A1+A2".to_owned(),
+                        kind: XlsxFormulaKind::Normal,
+                        cached: Some(Box::new(XlsxScalar::Number(40.0))),
+                        range: None,
+                    })),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+
+        // Insert 1 row at row 1 -> old A1:B2 shifts to A2:B3, formula updates to A2+A3
+        ws.splice_axis(true, 1, 0, 1, "none", true).unwrap();
+    }
+    wb.styles = styles;
+
+    let f = wb
+        .worksheet_at(idx)
+        .unwrap()
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap();
+    match f {
+        XlsxValue::Formula(fm) => assert_eq!(fm.formula, "A2+A3"),
+        other => panic!("expected rewritten formula, got {other:?}"),
+    }
+
+    // Save with formulas: cachedValues -> B3 becomes number 40.0
+    let cached_bytes = wb
+        .save_to_bytes(&XlsxWriteOptions {
+            formulas: WriteFormulasMode::CachedValues,
+            ..Default::default()
+        })
+        .unwrap();
+    let wb_cached = XlsxWorkbook::open(
+        ZipSource::from_bytes(cached_bytes),
+        &XlsxReadOptions::default(),
+    )
+    .unwrap();
+    let idx_c = wb_cached
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Sheet1".to_owned()), false)
+        .unwrap();
+    assert_eq!(
+        wb_cached
+            .worksheet_at(idx_c)
+            .unwrap()
+            .get(
+                CellCoord::parse_a1("B3").unwrap(),
+                &XlsxProjection::default(),
+                wb_cached.date_system,
+                &wb_cached.styles,
+                true,
+            )
+            .unwrap(),
+        num(40.0)
+    );
+}
+
+#[test]
+fn splice_updates_shared_formula_group_metadata_across_save() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(10.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("A2").unwrap(), num(20.0), &mut styles)
+            .unwrap();
+        ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            kind: "shared".to_owned(),
+            range: "B1:B2".to_owned(),
+            master: "B1".to_owned(),
+            formula: Some("A1*2".to_owned()),
+            two_dimensional: None,
+            row_input: None,
+            input1: None,
+            input2: None,
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+        // Insert 1 row before the shared group: B1:B2 shifts to B2:B3 and must serialize cleanly.
+        ws.splice_axis(true, 1, 0, 1, "none", true).unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx2 = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let ws2 = wb2.worksheet_at(idx2).unwrap();
+    let proj = XlsxProjection::default();
+    match ws2
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*2"),
+        other => panic!("expected formula at B2, got {other:?}"),
+    }
+    match ws2
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A3*2"),
+        other => panic!("expected formula at B3, got {other:?}"),
+    }
+    assert!(
+        ws2.formula_groups
+            .contains_key(&CellCoord::parse_a1("B2").unwrap())
+    );
+}
+
+#[test]
+fn splice_cells_preserves_existing_data_on_out_of_bounds_error() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::parse_a1("XFD1").unwrap(), num(99.0), &mut styles)
+            .unwrap();
+        let err = ws.splice_cells(
+            CellCoord::parse_a1("A1").unwrap(),
+            0,
+            &[XlsxInputCell::Value(num(2.0))],
+            true,
+            &mut styles,
+        );
+        assert!(err.is_err());
+    }
+    wb.styles = styles;
+    let ws = wb.worksheet_at(idx).unwrap();
+    let proj = XlsxProjection::default();
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(1.0)
+    );
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("XFD1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(99.0)
+    );
+}
+
+#[test]
+fn wide_col_span_preserves_all_covered_columns_across_roundtrip() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Wide", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+            .unwrap();
+        for c in 1..=16_384u32 {
+            ws.col_axes.insert(
+                c,
+                anyfiles_office::xlsx::worksheet::ColAxisData {
+                    width: Some(18.0),
+                    hidden: Some(true),
+                    outline_level: None,
+                    collapsed: None,
+                    style_id: None,
+                },
+            );
+        }
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Verify coalescing emitted a single <col min="1" max="16384" .../> element.
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx2 = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Wide".to_owned()), false)
+        .unwrap();
+    let (sheet_part, sheet_base) = wb2
+        .resolve_sheet_xml_target(wb2.worksheet_at(idx2).unwrap().id, None, None)
+        .unwrap();
+    let sheet_target = XlsxXmlTarget {
+        part: sheet_part,
+        base_path: sheet_base,
+    };
+    let col_nodes = wb2.xml_nodes(&sheet_target, "cols/col").unwrap();
+    assert_eq!(col_nodes.len(), 1);
+    assert!(col_nodes[0].contains(r#"min="1""#));
+    assert!(col_nodes[0].contains(r#"max="16384""#));
+
+    {
+        let ws2 = wb2.worksheet_at(idx2).unwrap();
+        assert_eq!(ws2.col_axes.get(&1).and_then(|c| c.hidden), Some(true));
+        assert_eq!(ws2.col_axes.get(&2000).and_then(|c| c.hidden), Some(true));
+        assert_eq!(ws2.col_axes.get(&16384).and_then(|c| c.hidden), Some(true));
+    }
+    // Modify a cell so worksheet re-serializes, and verify all 16384 columns stay hidden.
+    let mut styles2 = std::mem::take(&mut wb2.styles);
+    wb2.worksheet_at_mut(idx2)
+        .unwrap()
+        .set(CellCoord::parse_a1("A1").unwrap(), num(2.0), &mut styles2)
+        .unwrap();
+    wb2.styles = styles2;
+    let bytes2 = wb2.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb3 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes2), &XlsxReadOptions::default()).unwrap();
+    let idx3 = wb3
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Wide".to_owned()), false)
+        .unwrap();
+    let ws3 = wb3.worksheet_at(idx3).unwrap();
+    assert_eq!(ws3.col_axes.get(&2000).and_then(|c| c.hidden), Some(true));
+    assert_eq!(ws3.col_axes.get(&16384).and_then(|c| c.hidden), Some(true));
+}
+
+#[test]
+fn get_resolves_inherited_row_and_column_axis_styles_for_projection() {
+    use anyfiles_office::xlsx::{DisplayFormatMode, XlsxAxisLayout};
+
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Fmt", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set_axis_col(
+            1,
+            1,
+            &XlsxAxisLayout {
+                style: Some(XlsxStyle {
+                    number_format: Some("0.00".to_owned()),
+                    ..XlsxStyle::default()
+                }),
+                ..XlsxAxisLayout::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set_axis_row(
+            2,
+            2,
+            &XlsxAxisLayout {
+                style: Some(XlsxStyle {
+                    number_format: Some("yyyy-mm-dd".to_owned()),
+                    ..XlsxStyle::default()
+                }),
+                ..XlsxAxisLayout::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+            .unwrap();
+        ws.set(
+            CellCoord::parse_a1("A2").unwrap(),
+            num(45306.0),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    let ws = wb.worksheet_at(idx).unwrap();
+    let fmt_proj = XlsxProjection {
+        display_format: Some(DisplayFormatMode::Excel),
+        ..XlsxProjection::default()
+    };
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &fmt_proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        XlsxValue::Scalar(XlsxScalar::String("1.00".to_owned()))
+    );
+    // Row 2 style overrides Column A style
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A2").unwrap(),
+            &fmt_proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        XlsxValue::Scalar(XlsxScalar::String("2024-01-15".to_owned()))
+    );
+}
+
+#[test]
+fn style_patches_inherit_effective_column_and_row_style() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Styles", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set_axis_col(
+            1,
+            1,
+            &anyfiles_office::xlsx::XlsxAxisLayout {
+                style: Some(XlsxStyle {
+                    number_format: Some("0.00".to_owned()),
+                    ..XlsxStyle::default()
+                }),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(5.0), &mut styles)
+            .unwrap();
+        ws.set_style(
+            "A1",
+            &XlsxStyle {
+                font: Some(XlsxFont {
+                    bold: Some(true),
+                    ..XlsxFont::default()
+                }),
+                ..XlsxStyle::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A2").unwrap(),
+            &[row_cells(vec![XlsxInputCell::Write(Box::new(
+                XlsxCellWrite {
+                    value: Some(num(7.5)),
+                    style: Some(XlsxStyle {
+                        font: Some(XlsxFont {
+                            italic: Some(true),
+                            ..XlsxFont::default()
+                        }),
+                        ..XlsxStyle::default()
+                    }),
+                    ..Default::default()
+                },
+            ))])],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+
+    let st1 = ws2.get_style(CellCoord::parse_a1("A1").unwrap(), &wb2.styles);
+    assert_eq!(st1.number_format.as_deref(), Some("0.00"));
+    assert_eq!(st1.font.as_ref().and_then(|f| f.bold), Some(true));
+
+    let st2 = ws2.get_style(CellCoord::parse_a1("A2").unwrap(), &wb2.styles);
+    assert_eq!(st2.number_format.as_deref(), Some("0.00"));
+    assert_eq!(st2.font.as_ref().and_then(|f| f.italic), Some(true));
+}
+
+#[test]
+fn hyperlink_range_expansion_is_bounded_by_max_cells() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("HL", SheetCollision::Error).unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Inject a compact worksheet hyperlink covering 26,000 empty cells (A1:Z1000)
+    let mut pkg = anyfiles_office::ooxml::Package::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::ooxml::Limits::default(),
+    )
+    .unwrap();
+    let ws_part = anyfiles_office::ooxml::PartName::parse("/xl/worksheets/sheet1.xml").unwrap();
+    let mut xml = String::from_utf8(pkg.read_part_bytes(&ws_part).unwrap()).unwrap();
+    xml = xml.replace(
+        "</worksheet>",
+        "<hyperlinks><hyperlink ref=\"A1:Z1000\" location=\"HL!A1\"/></hyperlinks></worksheet>",
+    );
+    pkg.set_part_bytes(
+        ws_part,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+        xml.into_bytes(),
+    )
+    .unwrap();
+    let crafted = pkg
+        .save_to_bytes(&anyfiles_office::ooxml::ZipWriteOptions::default())
+        .unwrap();
+
+    let mut opts = XlsxReadOptions::default();
+    opts.limits.max_cells = 100;
+    let err = XlsxWorkbook::open(ZipSource::from_bytes(crafted), &opts)
+        .err()
+        .expect("expected limit error for oversized hyperlink range");
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+}
+
+#[test]
+fn non_sparkline_worksheet_extensions_survive_roundtrip_and_xml_edits() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Ext", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.put_object(
+            XlsxObject::Sparkline(anyfiles_office::xlsx::XlsxSparkline {
+                name: "Sp1".to_owned(),
+                range: Some("B1".to_owned()),
+                targets: vec!["B1".to_owned()],
+                sources: vec!["A1:A5".to_owned()],
+                sparkline_type: Some("line".to_owned()),
+                color: Some("#112233".to_owned()),
+                negative_color: None,
+                highlight_negative: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+
+    // Add a custom <ext> entry via XML escape hatch
+    let (part, base_path) = wb.resolve_sheet_xml_target(sid, None, None).unwrap();
+    let target = anyfiles_office::xlsx::XlsxXmlTarget { part, base_path };
+    wb.xml_append(
+        &target,
+        "extLst",
+        r#"<ext uri="{12345678-1234-1234-1234-1234567890AB}"><customTag>hello</customTag></ext>"#,
+    )
+    .unwrap();
+
+    // Verify immediate read back + save/reopen preserve both sparkline and custom extension
+    let nodes = wb.xml_nodes(&target, "extLst/ext").unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n.contains("12345678-1234-1234-1234-1234567890AB"))
+    );
+
+    let saved = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(saved), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+    assert!(
+        ws2.objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Sparkline(_)))
+    );
+    assert_eq!(ws2.preserved_extensions.len(), 1);
+    let sid2 = ws2.id;
+    let (part2, base_path2) = wb2.resolve_sheet_xml_target(sid2, None, None).unwrap();
+    let target2 = anyfiles_office::xlsx::XlsxXmlTarget {
+        part: part2,
+        base_path: base_path2,
+    };
+    let nodes2 = wb2.xml_nodes(&target2, "extLst/ext").unwrap();
+    assert!(
+        nodes2
+            .iter()
+            .any(|n| n.contains("12345678-1234-1234-1234-1234567890AB") && n.contains("hello"))
+    );
+}
+
+#[test]
+fn unfreezing_opened_sheet_clears_stored_pane_state() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Freeze", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .set_layout(&anyfiles_office::xlsx::XlsxLayout {
+            freeze_rows: Some(2),
+            freeze_columns: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Reopen (now layout.view carries frozen pane state) and explicitly unfreeze
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(wb2.worksheet_at(0).unwrap().layout.freeze_rows, Some(2));
+    assert_eq!(wb2.worksheet_at(0).unwrap().layout.freeze_columns, Some(1));
+    wb2.worksheet_at_mut(0)
+        .unwrap()
+        .set_layout(&anyfiles_office::xlsx::XlsxLayout {
+            freeze_rows: Some(0),
+            freeze_columns: Some(0),
+            ..Default::default()
+        })
+        .unwrap();
+
+    let saved = wb2.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb3 =
+        XlsxWorkbook::open(ZipSource::from_bytes(saved), &XlsxReadOptions::default()).unwrap();
+    let ws3 = wb3.worksheet_at(0).unwrap();
+    assert_eq!(ws3.layout.freeze_rows, None);
+    assert_eq!(ws3.layout.freeze_columns, None);
+    assert!(
+        ws3.layout
+            .view
+            .as_ref()
+            .is_none_or(|v| v.state.is_none() && v.split_x.is_none() && v.split_y.is_none())
+    );
+}
