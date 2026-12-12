@@ -12,6 +12,12 @@
   "types": "index.d.ts",
   "files": [
     "index.js",
+    "shared.js",
+    "compare.js",
+    "transform.js",
+    "hash.js",
+    "palette-options.js",
+    "palette.js",
     "index.d.ts",
     "binding.js",
     "binding.d.ts",
