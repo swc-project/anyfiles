@@ -46,19 +46,19 @@ const out = await mergePdfs([
 
 ## Select, remove, split, and rotate pages
 
-Page indices are 0-based, and a negative index counts from the end.
+Page indices are zero-based. A negative index counts from the end. Range
+text uses one-based page numbers, and `z` means the last page.
 
 ```js
 import {
-  parsePageRanges, readPdfInfo, removePages, rotatePages, selectPages, splitPdf,
+  selectPageRanges, removePages, rotatePages, selectPages, splitPdf,
 } from '@swc/anyfiles-pdf'
 
 // Pages 1 to 3 and the last page, with all document data.
 let out = await selectPages('in.pdf', [{ start: 0, end: 3 }, -1])
 
 // The same pages, from text that a person typed.
-const { pageCount } = await readPdfInfo('in.pdf')
-out = await selectPages('in.pdf', parsePageRanges('1-3, z', { pageCount }))
+out = await selectPageRanges('in.pdf', '1-3, z')
 
 // Remove the last page.
 out = await removePages('in.pdf', -1)
@@ -69,6 +69,18 @@ const files = await splitPdf('in.pdf')
 // Rotate all pages by 90 degrees clockwise.
 out = await rotatePages('in.pdf', 90)
 ```
+
+## Read document properties
+
+```js
+import { readPdfSummary } from '@swc/anyfiles-pdf'
+
+const summary = await readPdfSummary('paper.pdf')
+console.log(summary.pageCount, summary.title, summary.author)
+```
+
+The summary reads the page tree and the document's `/Info` dictionary. It
+skips page geometry and does not combine these fields with XMP metadata.
 
 ## Read the pages
 
@@ -95,6 +107,10 @@ await detectVersionFile('paper.pdf')
 
 These functions read only the leading bytes of the file. When the file is
 not a PDF file, `detectVersionFile` returns `null`.
+
+For a stream, use `detectStream` for the format or `detectVersionStream` for
+the version. Read the returned `stream` to replay the header and the rest of
+the file.
 
 ## Documentation
 

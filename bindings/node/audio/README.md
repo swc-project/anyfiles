@@ -3,12 +3,12 @@
 Fast audio metadata for Node.js, written in Rust. `@swc/anyfiles-audio` reads
 the codec, the duration, the sample rate, the channels, the bitrate, the tags,
 and the pictures (cover art) of MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus,
-and Ogg FLAC files. It does not decode the audio.
+and Ogg FLAC files. It also reads properties of ADTS AAC, single-channel AMR,
+and Standard MIDI Files. It does not decode audio samples.
 
 - It replaces music-metadata for reading.
 - `readAudioInfoFile` reads only the byte ranges that it needs, for example
-  the headers and the tags. The size of the audio data does not change the
-  time of the call.
+  the headers and the tags. MIDI timing requires an event scan.
 - The asynchronous functions run on the libuv thread pool, so they do not
   block the event loop. The functions with the `Sync` suffix are the
   synchronous forms.
@@ -34,6 +34,21 @@ info.tags.artist // => ['Artist A', 'Artist B']
 
 To skip the cover art, give `{ pictures: 'none' }`. To read the info from
 bytes in memory, use `readAudioInfo`.
+
+## Load one picture
+
+The default read returns picture descriptions. To load just the first
+picture, use its zero-based index on the same, unchanged file:
+
+```js
+import { readAudioInfoFile } from '@swc/anyfiles-audio'
+
+const info = await readAudioInfoFile('song.flac', { pictureIndex: 0, tags: false })
+const cover = info.pictures[0]?.data
+```
+
+An out-of-range index returns no picture data. For ADTS and AMR, the default
+duration can be an estimate. Set `duration: 'exact'` to scan all frames.
 
 ## Read many files at the same time
 

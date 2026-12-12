@@ -26,6 +26,20 @@ synchronous form with the `Sync` suffix.
 npm install @swc/anyfiles-image
 ```
 
+## Plan a resize without decoding pixels
+
+```js
+import { readImageInfoFile, resizeDimensions } from '@swc/anyfiles-image'
+
+const { width, height, frameCount } = await readImageInfoFile('animation.gif')
+const size = await resizeDimensions(width, height, { width: 320 })
+console.log(frameCount, size.width, size.height)
+```
+
+This calculates the new canvas size. It does not resize GIF frames. Only
+PNG and JPEG support pixel decoding. For rotated images, use the dimensions
+after orientation.
+
 ## Compare two screenshots
 
 ```js

@@ -23,8 +23,9 @@ migrate from music-metadata in Node.js, read
 ## Before you migrate
 
 `read_audio_info_file` reads MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus,
-Ogg FLAC, and Speex in Ogg. tinytag also reads WMA (ASF) files. Keep tinytag
-for these files. Use [`FORMAT_SUPPORT`](../../api/audio#formatsupport) to
+Ogg FLAC, and Speex in Ogg. It also reads stream properties for ADTS AAC and
+single-channel AMR, and timing for Standard MIDI Files. Keep tinytag for WMA
+(ASF) files. Use [`FORMAT_SUPPORT`](../../api/audio#formatsupport) to
 find the formats that `read_audio_info_file` can read.
 
 Install the package:
@@ -62,6 +63,10 @@ tinytag does not read pictures unless you set `image=True`. By default,
 `read_audio_info_file` reads the type, the MIME type, and the size of each
 picture. `pictures="none"` skips the pictures, as tinytag does by default.
 
+To load just one picture, choose its zero-based index from `info.pictures`.
+Read the unchanged file again with `picture_index=index, tags=False`. Only
+`pictures[index]` has data.
+
 The common tags are in `info.common`. `info.tags` has all of the values of
 each normalized key, and `info.tag_blocks` has the native entries. See
 [Tags](/api/audio/metadata#tags).
@@ -81,7 +86,7 @@ info = anyfiles_audio.read_audio_info(f.read())
 | `TinyTag.get(file_obj=f)`              | `read_audio_info(f.read())`                                             |
 | `TinyTag.get(path, tags=False)`        | `read_audio_info_file(path, tags=False)`                                |
 | `TinyTag.get(path, image=True)`        | `read_audio_info_file(path, pictures="data")`                           |
-| `TinyTag.get(path, duration=False)`    | No option. The duration is read from the headers                        |
+| `TinyTag.get(path, duration=False)`    | No option to skip the duration                                         |
 | `TinyTag.get(path, ignore_errors=True)` | No option. A tag that is not valid does not make the call fail         |
 | `TinyTag.get(path, encoding=...)`      | No option                                                               |
 | `TinyTag.is_supported(path)`           | `detect_file(path)`, and check that `read_info` is true for the format in `FORMAT_SUPPORT` |
@@ -89,6 +94,10 @@ info = anyfiles_audio.read_audio_info(f.read())
 | `UnsupportedFormatError`               | `anyfiles_audio.UnsupportedFormatError`                                |
 | `ParseError`                           | `AudioDecodeError`                                                      |
 | `TinyTagException`                     | `ValueError`, the base class of the three exceptions                   |
+
+For ADTS AAC and single-channel AMR, the default duration can be an estimate.
+Pass `duration="exact"` to count all frames. MIDI timing requires a scan of
+the events. A format 2 MIDI file has no single duration.
 
 ## Attribute mapping
 

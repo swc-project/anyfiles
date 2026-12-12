@@ -1,6 +1,8 @@
 # PDF metadata
 
-Read the page count, page boxes, and page rotations of a PDF file.
+Check the header to identify a PDF. Use [`readPdfSummary`](#readpdfsummary)
+for document properties and the page count. Use [`readPdfInfo`](#readpdfinfo)
+when you also need each page's boxes and rotation.
 
 ## Check a header
 

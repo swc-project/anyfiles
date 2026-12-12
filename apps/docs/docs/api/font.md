@@ -114,7 +114,7 @@ example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
 ## `detectStream`
 
 Identifies the font format of a stream, for example an upload or an HTTP
-response. The function reads only the leading bytes that
+response. By default, the detector checks the leading bytes that
 [`detectPrefixLenSync`](#detectprefixlensync) asks for.
 
 ### Node.js
@@ -122,7 +122,8 @@ response. The function reads only the leading bytes that
 ```ts
 function detectStream(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
-): Promise<{ result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
+  options?: import('@swc/anyfiles-utils').StreamDetectionOptions | null,
+): Promise<{ complete: boolean; result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
 ```
 
 ```js
@@ -134,14 +135,14 @@ const { result, stream } = await detectStream(createReadStream('Inter.woff2'))
 // stream gives all of the bytes of Inter.woff2.
 ```
 
-The function reads chunks until it has the bytes that `detectPrefixLenSync` asks
-for, or until the input ends. Then it calls `detect`. The returned `stream`
-gives all of the bytes of the input, including the bytes that the function
-read, so use the returned stream and not the input stream. The input can be a
-web `ReadableStream` or an async iterable, for example a Node.js `Readable`.
-Each chunk must be a `Uint8Array`, for example a `Buffer`. When the returned
-stream ends or is canceled, the function releases its lock on an input
-`ReadableStream`.
+In prefix mode, detection stops when the requested prefix is available or
+the input ends. A larger last chunk does not change the detection result.
+Use the returned `stream` to replay all input bytes. Consume or cancel it
+to release the lock on an input Web stream.
+
+`complete` is true only if detection reached the end of the input. For
+[complete mode](/api/#streams), pass `{ mode: 'complete', maxInputBytes }`
+to buffer the entire input up to the specified byte limit.
 
 ### Python
 

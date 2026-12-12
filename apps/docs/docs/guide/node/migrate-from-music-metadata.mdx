@@ -12,8 +12,9 @@ read the same data in native code:
   depth, the bitrate, the tags, and the pictures. They do not decode the
   audio.
 - `readAudioInfoFile` reads only the byte ranges that it needs, for example
-  the headers and the tags. The size of the audio data does not change the
-  time of the call.
+  the headers and the tags. MIDI timing requires an event scan. For ADTS
+  AAC and single-channel AMR, set `duration: 'exact'` to scan all frames
+  instead of allowing an estimate.
 - The asynchronous functions run on the libuv thread pool, so they do not
   block the event loop. In the [measurement below](#performance), a call
   took 5 to 16 times less time than `parseFile` of music-metadata 13.0.5.
@@ -29,9 +30,10 @@ from tinytag or mutagen in Python, read
 music-metadata for these tasks:
 
 - **Other formats.** `readAudioInfo` reads MP3, M4A, FLAC, WAV, AIFF, Ogg
-  Vorbis, Opus, Ogg FLAC, and Speex in Ogg. music-metadata also reads other
-  formats, for example APE, ASF (WMA), DSF, DSDIFF, Matroska and WebM,
-  Musepack, WavPack, CAF, AAC in an ADTS stream, and MP4 video files. Use
+  Vorbis, Opus, Ogg FLAC, and Speex in Ogg. It also reads stream properties
+  for ADTS AAC and single-channel AMR, and timing for Standard MIDI Files.
+  Keep music-metadata for APE, ASF (WMA), DSF, DSDIFF, Matroska, WebM,
+  Musepack, WavPack, CAF, and MP4 video files. Use
   [`formatSupport`](../../api/audio#formatsupport) to find the formats that
   `readAudioInfo` can read.
 - **Writing tags.** music-metadata 13 writes tags with `updateFile` and
@@ -170,6 +172,9 @@ error. See [Errors](/api/audio/metadata#errors).
 | `format.chapters`, `format.trackInfo` | No replacement                                                                            |
 | `format.hasAudio`, `format.hasVideo` | No replacement. `readAudioInfo` reads only audio files                                     |
 
+For MIDI, `codec`, `sampleRate`, and `channels` are `null`. A format 2 MIDI
+file has no single duration.
+
 An MP3 result also has `mpegVersion`, `layer`, `channelMode`, `vbrHeader`, and
 `encoder`. A FLAC result also has `md5`. See [`AudioInfo`](/api/audio/metadata#audioinfo).
 
@@ -267,6 +272,10 @@ const cover =
   info.pictures.find((p) => p.pictureType === 'front-cover') ?? info.pictures[0]
 if (cover) await writeFile('cover.jpg', cover.data)
 ```
+
+If you only need one picture, choose its zero-based index from the default
+`info.pictures` descriptors. Read the unchanged file again with
+`{ pictureIndex: index, tags: false }`. Only `pictures[index]` has data.
 
 | music-metadata `IPicture` | `Picture`                                              |
 | ------------------------- | ------------------------------------------------------ |

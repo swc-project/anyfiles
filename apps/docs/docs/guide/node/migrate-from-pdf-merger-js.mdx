@@ -155,12 +155,16 @@ check the page numbers of a range too, give the page count to
 `parsePageRanges`:
 
 ```js
-import { mergePdfs, parsePageRanges, readPdfInfo } from '@swc/anyfiles-pdf'
+import { mergePdfs, parsePageRanges, readPdfSummary } from '@swc/anyfiles-pdf'
 
-const { pageCount } = await readPdfInfo('input.pdf')
+const { pageCount } = await readPdfSummary('input.pdf')
 const pages = parsePageRanges(text, { pageCount }) // throws for "2-9" on 3 pages
 const merged = await mergePdfs([{ data: 'input.pdf', pages }])
 ```
+
+To select pages from a single file and keep its document data, use
+`await selectPageRanges('input.pdf', text)`. It resolves the page count
+and checks the range without reopening the file.
 
 ## Save the output
 

@@ -53,7 +53,7 @@ pixelmatch. See
 
 | Purpose                                 | Node.js (asynchronous / synchronous)          | Python                 |
 | --------------------------------------- | --------------------------------------------- | ---------------------- |
-| Identify the format                     | `detect`                                      | `detect`               |
+| Identify the format                     | `detect` / `detectSync`                       | `detect`               |
 | Identify the format of a file           | `detectFile` / `detectFileSync`               | `detect_file`          |
 | Identify the format of a stream         | `detectStream`                                | `detect_stream`        |
 | Tell how many bytes `detect` needs      | `detectPrefixLenSync`                         | `detect_prefix_len`    |
@@ -66,6 +66,7 @@ pixelmatch. See
 | Encode pixels to a file                 | `encode` / `encodeSync`                       | `encode`               |
 | Compare two images or files             | `compareImages` / `compareImagesSync`         | `compare_images`       |
 | Calculate the SSIM of two images        | `ssim` / `ssimSync`                           | `ssim`                 |
+| Plan the resized dimensions             | `resizeDimensions` / `resizeDimensionsSync`   | `resize_dimensions`    |
 | Resize an image                         | `resize` / `resizeSync`                       | `resize`               |
 | Copy a rectangle of an image            | `crop` / `cropSync`                           | `crop`                 |
 | Find the bounds of opaque pixels        | `alphaBounds` / `alphaBoundsSync`             | `alpha_bounds`         |
@@ -81,17 +82,18 @@ pixelmatch. See
 
 ### Asynchronous calls and threads
 
-- In Node.js, `detectFile`, `readImageInfo`, `readImageInfoFile`, `decode`,
+- In Node.js, `detect`, `detectFile`, `readImageInfo`, `readImageInfoFile`, `decode`,
   `decodeFile`, `encode`, `compareImages`, `ssim`, `resize`, `crop`,
   `alphaBounds`, `hashImage`, `extractPalette`, `extractSwatches`,
   `applyPalette`, and `quantize` return a
   `Promise` and run on the libuv thread pool, so they do not block the
-  event loop. Their `Sync` forms return the value directly. `detect`,
+  event loop. Their `Sync` forms return the value directly.
   `detectPrefixLenSync`, `hashDistanceSync`, `selectSwatchesSync`,
   `nearestColorSync`, `remapPaletteSync`, and `supportedFormats` are fast
   and synchronous.
-  `detectStream` returns a `Promise` and reads the stream on the main
-  thread.
+- `resizeDimensions` returns a promise but calculates the dimensions on
+  the calling thread, like `resizeDimensionsSync`. `detectStream` also
+  returns a promise and reads chunks on the main thread.
 - The libuv thread pool has 4 threads by default, and `fs`, `zlib`, and
   `crypto` use the same pool. To run more calls at the same time, set the
   `UV_THREADPOOL_SIZE` environment variable before the process starts.
@@ -247,7 +249,7 @@ example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
 ## `detectStream`
 
 Identifies the image format of a stream, for example an upload or an HTTP
-response. The function reads only the leading bytes that
+response. By default, the detector checks the leading bytes that
 [`detectPrefixLenSync`](#detectprefixlensync) asks for.
 
 ### Node.js
@@ -255,7 +257,8 @@ response. The function reads only the leading bytes that
 ```ts
 function detectStream(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
-): Promise<{ result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
+  options?: import('@swc/anyfiles-utils').StreamDetectionOptions | null,
+): Promise<{ complete: boolean; result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
 ```
 
 ```js
@@ -267,14 +270,14 @@ const { result, stream } = await detectStream(createReadStream('photo.avif'))
 // stream gives all of the bytes of photo.avif.
 ```
 
-The function reads chunks until it has the bytes that `detectPrefixLenSync` asks
-for, or until the input ends. Then it calls `detect`. The returned `stream`
-gives all of the bytes of the input, including the bytes that the function
-read, so use the returned stream and not the input stream. The input can be a
-web `ReadableStream` or an async iterable, for example a Node.js `Readable`.
-Each chunk must be a `Uint8Array`, for example a `Buffer`. When the returned
-stream ends or is canceled, the function releases its lock on an input
-`ReadableStream`.
+In prefix mode, detection stops when the requested prefix is available or
+the input ends. A larger last chunk does not change the detection result.
+Use the returned `stream` to replay all input bytes. Consume or cancel it
+to release the lock on an input Web stream.
+
+`complete` is true only if detection reached the end of the input. For
+[complete mode](/api/#streams), pass `{ mode: 'complete', maxInputBytes }`
+to buffer the entire input up to the specified byte limit.
 
 ### Python
 
@@ -375,7 +378,7 @@ anyfiles_image.supported_formats()
 
 Tells which operations are available for each format that `detect`
 identifies. Node.js has the constant `formatSupport`, and Python has the
-constant `FORMAT_SUPPORT`.
+constant `FORMAT_SUPPORT`. In Node.js, the array and its entries are frozen.
 
 | Node.js    | Python      | Type          | Description                                   |
 | ---------- | ----------- | ------------- | --------------------------------------------- |

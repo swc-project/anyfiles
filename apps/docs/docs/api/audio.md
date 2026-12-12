@@ -1,11 +1,10 @@
 # Audio
 
-The audio family identifies audio formats from the leading bytes of a file.
-It also reads the properties of the audio stream and the tags of MP3, M4A,
-FLAC, WAV, AIFF, Ogg Vorbis, Opus, and Ogg FLAC files, without decoding the
-audio. It also reads properties of ADTS AAC, MIDI, and AMR files.
-For this task, it replaces pure-Python libraries such as tinytag. See
-[`readAudioInfo`](/api/audio/metadata#readaudioinfo).
+Identify audio formats and read stream properties without decoding audio
+samples. For MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus, Ogg FLAC, and
+Speex in Ogg, you can also read tags and pictures. For ADTS AAC and
+single-channel AMR, read stream properties. For Standard MIDI Files, read
+timing information. See [`readAudioInfo`](/api/audio/metadata#readaudioinfo).
 
 | Language | Package               | Module                |
 | -------- | --------------------- | --------------------- |
@@ -68,7 +67,7 @@ you can change `data` after the call. `detectSync` blocks the event loop.
 ### Python
 
 ```python
-def detect(data: bytes | bytearray | memoryview) -> DetectedFormat | None
+def detect(data: Buffer) -> DetectedFormat | None
 ```
 
 ```python
@@ -133,7 +132,7 @@ example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
 ## `detectStream`
 
 Identifies the audio format of a stream, for example an upload or an HTTP
-response. The function reads only the leading bytes that
+response. By default, the detector checks the leading bytes that
 [`detectPrefixLenSync`](#detectprefixlensync) asks for.
 
 ### Node.js
@@ -141,7 +140,8 @@ response. The function reads only the leading bytes that
 ```ts
 function detectStream(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
-): Promise<{ result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
+  options?: import('@swc/anyfiles-utils').StreamDetectionOptions | null,
+): Promise<{ complete: boolean; result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
 ```
 
 ```js
@@ -153,14 +153,14 @@ const { result, stream } = await detectStream(createReadStream('song.flac'))
 // stream gives all of the bytes of song.flac.
 ```
 
-The function reads chunks until it has the bytes that `detectPrefixLenSync` asks
-for, or until the input ends. Then it calls `detect`. The returned `stream`
-gives all of the bytes of the input, including the bytes that the function
-read, so use the returned stream and not the input stream. The input can be a
-web `ReadableStream` or an async iterable, for example a Node.js `Readable`.
-Each chunk must be a `Uint8Array`, for example a `Buffer`. When the returned
-stream ends or is canceled, the function releases its lock on an input
-`ReadableStream`.
+In prefix mode, detection stops when the requested prefix is available or
+the input ends. A larger last chunk does not change the detection result.
+Use the returned `stream` to replay all input bytes. Consume or cancel it
+to release the lock on an input Web stream.
+
+`complete` is true only if detection reached the end of the input. For
+[complete mode](/api/#streams), pass `{ mode: 'complete', maxInputBytes }`
+to buffer the entire input up to the specified byte limit.
 
 ### Python
 
@@ -213,7 +213,7 @@ function detectPrefixLenSync(data: Uint8Array): number
 ### Python
 
 ```python
-def detect_prefix_len(data: bytes | bytearray | memoryview) -> int
+def detect_prefix_len(data: Buffer) -> int
 ```
 
 ## `DetectedFormat`
@@ -262,7 +262,7 @@ anyfiles_audio.supported_formats()
 
 Tells which operations are available for each format that `detect`
 identifies. Node.js has the constant `formatSupport`, and Python has the
-constant `FORMAT_SUPPORT`.
+constant `FORMAT_SUPPORT`. In Node.js, the array and its entries are frozen.
 
 | Node.js     | Python       | Type          | Description                                                                          |
 | ----------- | ------------ | ------------- | ------------------------------------------------------------------------------------ |
@@ -275,15 +275,21 @@ constant `FORMAT_SUPPORT`.
 import { formatSupport } from '@swc/anyfiles-audio'
 
 formatSupport.filter((entry) => entry.readInfo).map((entry) => entry.format)
-// => ['mp3', 'm4a', 'flac', 'wav', 'aiff', 'opus', 'ogg']
+// => ['mp3', 'aac', 'm4a', 'flac', 'wav', 'aiff', 'opus', 'ogg', 'midi', 'amr']
 ```
 
 ```python
 import anyfiles_audio
 
 [entry.format for entry in anyfiles_audio.FORMAT_SUPPORT if entry.read_info]
-# => ['mp3', 'm4a', 'flac', 'wav', 'aiff', 'opus', 'ogg']
+# => ['mp3', 'aac', 'm4a', 'flac', 'wav', 'aiff', 'opus', 'ogg', 'midi', 'amr']
 ```
+
+## Python type aliases
+
+Import `AudioFormat`, `AudioCodec`, `PictureType`, `TagBlockKind`, and `TagKey`
+from `anyfiles_audio` to annotate format filters, codec names, pictures, and
+tags. These are string literal types, not enums.
 
 ## Migration guides
 

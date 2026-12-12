@@ -1,14 +1,14 @@
 # PDF
 
-The PDF family reads the header of a PDF file. It finds the header and its
-version. The MIME type of PDF files is `application/pdf`.
+[Check a header](./pdf/metadata#check-a-header) to identify a PDF and its
+version. Use [the document summary](./pdf/metadata#readpdfsummary) to read
+properties and count pages without loading page geometry.
 
-The family also merges, splits, selects, removes, reorders, duplicates, and
-rotates the pages of PDF files, and it reads the page count, the page boxes,
-and the page rotations. It keeps the content of each page unchanged, and it
-keeps the document data that belongs to the copied pages: outlines, links,
-named destinations, page labels, form fields, optional content, and article
-threads. It also opens encrypted files. For these tasks, it replaces the page
+The PDF family merges, splits, selects, removes, reorders, duplicates, and
+rotates pages. It can also read page boxes and rotations. It leaves the
+content of each page unchanged and keeps the document data that belongs to
+the copied pages: outlines, links, named destinations, page labels, form
+fields, optional content, and article threads. It also opens encrypted files. For these tasks, it replaces the page
 operations of pdf-lib in Node.js and of pypdf in Python. See
 [Page functions](/api/pdf/page-operations#page-functions).
 
@@ -54,7 +54,7 @@ event loop.
 ### Python
 
 ```python
-def is_pdf(data: bytes | bytearray | memoryview) -> bool
+def is_pdf(data: Buffer) -> bool
 ```
 
 ```python
@@ -94,7 +94,7 @@ first 1031 bytes, so you can change `data` after the call.
 ### Python
 
 ```python
-def detect_version(data: bytes | bytearray | memoryview) -> str | None
+def detect_version(data: Buffer) -> str | None
 ```
 
 ```python
@@ -159,15 +159,19 @@ example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
 
 ## `isPdfStream`
 
-Tells if a stream starts with a PDF file header. The function reads only the
-first 1031 bytes of the stream.
+Tells if a stream starts with a PDF file header. By default, the detector
+checks up to 1031 bytes. Use `detectStream` for a format and MIME type or
+`detectVersionStream` for the header version. All three accept the same
+Node.js stream options. In Python, use `is_pdf_stream`, `detect_stream`, or
+`detect_version_stream` with a seekable binary file.
 
 ### Node.js
 
 ```ts
 function isPdfStream(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
-): Promise<{ result: boolean; stream: ReadableStream<Uint8Array> }>
+  options?: import('@swc/anyfiles-utils').StreamDetectionOptions | null,
+): Promise<{ complete: boolean; result: boolean; stream: ReadableStream<Uint8Array> }>
 ```
 
 ```js
@@ -179,13 +183,13 @@ const { result, stream } = await isPdfStream(createReadStream('paper.pdf'))
 // stream gives all of the bytes of paper.pdf.
 ```
 
-The function reads chunks until it has 1031 bytes, or until the input ends.
-Then it calls `isPdf`. The returned `stream` gives all of the bytes of the
-input, including the bytes that the function read, so use the returned stream
-and not the input stream. The input can be a web `ReadableStream` or an async
-iterable, for example a Node.js `Readable`. Each chunk must be a `Uint8Array`,
-for example a `Buffer`. When the returned stream ends or is canceled, the
-function releases its lock on an input `ReadableStream`.
+In prefix mode the detector stops after 1031 bytes or at EOF. Read the
+returned `stream` instead of the input to replay the prefix. Consume or
+cancel it to release the lock on an input Web stream.
+
+`complete` is true only if detection reached the end of the input. For
+[complete mode](/api/#streams), pass `{ mode: 'complete', maxInputBytes }`
+to buffer the entire input up to the specified byte limit.
 
 ### Python
 

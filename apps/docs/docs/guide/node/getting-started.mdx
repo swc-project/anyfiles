@@ -9,27 +9,24 @@ Node.js 18 or later. The [WebAssembly build](./webassembly) needs Node.js
 
 ## Install a package
 
-Install the package of each format family that you use. The examples on this
-page use the image family.
+Install the package of each format family that you use. Start with the image
+package for the examples below.
 
 <PackageManagerTabs command="add @swc/anyfiles-image" />
 
 ## Detect the format of a file
 
-Give the bytes of a file to `detect`. The function needs only the first bytes of
-the file. 64 bytes are enough for most image files.
+Use a path to avoid reading the whole file into JavaScript.
 
 ```js
-import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyfiles-image'
+import { detectFile } from '@swc/anyfiles-image'
 
-await detect(await readFile('photo.avif'))
+await detectFile('photo.avif')
 // => { format: 'avif', mimeType: 'image/avif' }
 ```
 
-When the format is not recognized, `detect` returns `null`. `detect` returns a
-promise and does the work on the libuv thread pool. `detectSync` is the
-synchronous form.
+For bytes in memory, call `await detect(bytes)` or `detectSync(bytes)`.
+An unrecognized format returns `null`.
 
 ## List the supported formats
 
@@ -42,6 +39,32 @@ import { supportedFormats } from '@swc/anyfiles-image'
 supportedFormats()
 // => ['png', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'jxl', 'tiff', 'bmp', 'ico', 'qoi']
 ```
+
+## Check an upload before decoding it
+
+Install the [cross-family detector](../../api/anyfiles) alongside the image
+package. A format match alone does not tell you whether you can decode it.
+
+<PackageManagerTabs command="add @swc/anyfiles" />
+
+```js
+import { detectFile, formatCapabilitiesSync } from '@swc/anyfiles'
+import * as image from '@swc/anyfiles-image'
+
+const file = await detectFile('upload.bin')
+if (file?.family === 'image') {
+  const support = formatCapabilitiesSync(image, file.format)
+  if (support?.decode) {
+    const { width, height } = await image.decodeFile('upload.bin')
+    console.log(width, height)
+  } else if (support?.readInfo) {
+    console.log(await image.readImageInfoFile('upload.bin'))
+  }
+}
+```
+
+For a WebP upload, this example reads metadata. For PNG or JPEG, it decodes
+pixels. Neither check guarantees that the file is valid.
 
 ## Compare two images
 

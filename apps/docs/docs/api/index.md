@@ -1,49 +1,53 @@
 # API reference
 
-Each format family is one package for Node.js and one package for Python. The
-two packages of a family have the same functions and options. Most Node.js
-functions also have a synchronous form with the `Sync` suffix, and the image
-and audio families also have the constant `formatSupport`
-(`FORMAT_SUPPORT` in Python).
+Each family has a Node.js package and a Python package. Use the
+[anyfiles detector](./anyfiles) when the family is unknown. To check whether
+an installed package can process the detected format, pass the module and
+format ID to `formatCapabilitiesSync` or `format_capabilities`. For example,
+GIF supports metadata reads but not pixel decoding.
 
 | Reference | What it covers |
 | --- | --- |
-| [Any format](./anyfiles) | Detect the format of a file across all families. |
+| [Any format](./anyfiles) | Detect uploads, replay streams, and check processing support. |
 | [Image](./image) | Detect formats, read metadata, decode and encode, compare and transform images, compute hashes, and work with palettes. |
-| [Audio](./audio) | Detect formats and read audio properties and tags. |
-| [Video](./video) | Detect video formats. |
-| [Font](./font) | Detect formats, inspect faces and glyphs, convert containers, and subset fonts. |
-| [Archive](./archive) | Detect formats and read, create, or extract archives. |
+| [Audio](./audio) | Read stream properties, tags, and individual pictures. |
+| [Video](./video) | Identify video formats and read MP4, MOV, and 3GP track headers. |
+| [Font](./font) | Detect formats, inspect faces and glyphs, plan coverage, convert containers, and subset fonts. |
+| [Archive](./archive) | Look up members, read byte ranges, create archives, and report extraction results. |
 | [PDF](./pdf) | Detect PDFs, read metadata, and select, merge, split, or rotate pages. |
 | [Office](./office) | Detect Office formats and read, edit, scan, and write XLSX workbooks. |
 
 ## Input
 
-The functions take the bytes of a file: a `Uint8Array` in Node.js, for
-example a `Buffer`, and `bytes` in Python. Some families also accept other
-inputs; the image family, for example, accepts any object with the buffer
-protocol in Python, and raw images in `encode`, `compareImages`, `ssim`,
-`resize`, `crop`, `alphaBounds`, `hashImage`, and the palette functions.
-The page functions of the PDF family also take an `ArrayBuffer` or a path
-in Node.js, and any object with the buffer protocol or a path in Python. The
-detection functions read only the leading bytes, so you can give them the
-start of a file and not the whole file. The page of each family tells how
-many bytes it needs. The functions that decode a file, for example `decode`
-of the image family, need the whole file.
+For byte detection, pass a `Uint8Array` (including a Node.js `Buffer`) or a
+Python buffer such as `bytes`, `bytearray`, or `memoryview`. In Python
+signatures, `Buffer` means an object that supports the buffer protocol.
+In Node.js, the asynchronous byte detector rejects invalid input with `TypeError`
+(`ERR_INVALID_ARG_TYPE`); the synchronous detector throws it. The cross-family
+`detect` also accepts a Node.js `Blob` or `File` and reads it in full.
+
+A prefix often suffices for detection. For a ZIP-based Office document, a
+data descriptor can stop the local header scan. Supply the complete bytes or
+a path so the detector can check the ZIP central directory. Detection does
+not validate the file. Decoders need the complete input.
+
+Some operations accept more input types. For example, the image package can
+resize raw pixels, and PDF page operations accept paths as well as bytes.
+See the family reference for the types that each function accepts.
 
 ### File paths
 
 The functions whose names end with `File` (Python: `_file`), for example
 `detectFile` and `readImageInfoFile`, take the path of a file and read only
-the byte ranges that they need. To get the format of a 2 GB video, they read
-less than 1 KB and not the whole file. A function that decodes a file, for
-example `decodeFile` of the image family, reads the whole file, but it
+the byte ranges that they need. For example, `readVideoInfoFile` seeks to
+the movie headers even when they follow the media data. A decoder such as
+`decodeFile` of the image family reads the whole file, but it
 checks the format in the leading bytes first. The page functions of the
 PDF family, for example `mergePdfs`, take a path in place of the bytes and
 read the whole file. The path is a `string` or a `file:`
 `URL` in Node.js, and a `str` or an `os.PathLike` object in Python.
 
-- In Node.js, each file function has an asynchronous form, which reads the
+- In Node.js, many file functions have an asynchronous form, which reads the
   file on the libuv thread pool, and a form with the `Sync` suffix. An I/O
   error is an `Error` whose `code` is the Node.js errno name, for example
   `ENOENT`, `EACCES`, or `EISDIR`. Other I/O errors have the code `ERR_IO`.
@@ -55,16 +59,22 @@ read the whole file. The path is a `string` or a `file:`
 
 ### Streams
 
-The functions whose names end with `Stream` (Python: `_stream`), for example
-`detectStream`, read the leading bytes of a stream.
+For **Node.js** stream detection, pass a Web `ReadableStream` or an async
+iterable of `Uint8Array` chunks to `detectStream`. Read the returned `stream`
+instead of the input. It replays all bytes, including the detection prefix.
 
-- In Node.js, the input is a web `ReadableStream` or an async iterable, for
-  example a Node.js `Readable`. The function returns the result and a new
-  `ReadableStream` that gives all of the bytes of the input, including the
-  bytes that the function read.
-- In Python, the input is a seekable binary file object. The function seeks
-  back to the position before the call. For an object that cannot seek, read
-  the prefix that `detect_prefix_len` asks for and call `detect`.
+- The default mode checks only the requested prefix, even if the last chunk
+  contains more bytes. `complete` means the detector observed the end of the
+  input, not that it recognized or validated the file.
+- To include the ZIP directory, use `{ mode: 'complete', maxInputBytes: 16777216 }`.
+  This buffers the entire input and rejects with `ERR_OUT_OF_RANGE` above
+  the specified limit (16 MiB here). Both modes return `{ result, stream, complete }`.
+
+For **Python**, `detect_stream` normally requires a seekable binary file and
+restores its position. For a blocking reader that cannot seek, use the
+[cross-family detector](./anyfiles#detectstream) with `replay=True`.
+Read from the returned `.stream`. This mode checks only the prefix. The
+individual family packages do not take the `replay` option.
 
 `detectPrefixLenSync` (Python: `detect_prefix_len`) tells how many leading bytes
 `detect` needs for an input. The value can grow when more bytes are
@@ -75,7 +85,8 @@ available, for example for an audio file that starts with an ID3v2 tag.
 The Node.js API uses camel case, and the Python API uses snake case. A `null`
 result in Node.js is `None` in Python.
 
-In Node.js, a function name without the `Sync` suffix returns a promise and
-does the work on the libuv thread pool, for example `detect`. The form with
-the `Sync` suffix, for example `detectSync`, returns the result and blocks the
-event loop. The Python functions return the result and have no suffix.
+In Node.js, `await detect(data)` returns the result asynchronously.
+`detectSync(data)` runs on the calling thread. Not every function has both
+forms. For example, `detectStream` is asynchronous and `supportedFormats()`
+in a family package returns an array directly. Python functions return the
+result without a `Sync` suffix.

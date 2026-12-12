@@ -179,13 +179,13 @@ const bytes = await selectPages(data, [{ start: 0, end: 3 }, -1])
 title and the attachments. To make a new document with only the data of the
 pages, as pdf-lib does, use `mergePdfs([{ data, pages: [{ start: 0, end: 3 }, -1] }])`.
 
-For a page range that a person typed, with 1-based page numbers, use
-`parsePageRanges`:
+For one-based page numbers from a print dialog, use `selectPageRanges`.
+It checks the numbers against the document's page count:
 
 ```js
-import { parsePageRanges, selectPages } from '@swc/anyfiles-pdf'
+import { selectPageRanges } from '@swc/anyfiles-pdf'
 
-const bytes = await selectPages(data, parsePageRanges('1-3, 8, 10-'))
+const bytes = await selectPageRanges(data, '1-3, 8, 10-')
 ```
 
 ## Split a file
@@ -323,9 +323,9 @@ const odd = await selectPages(data, { step: 2 }) // pages 1, 3, 5, ...
 To move page `from` to the position `to`:
 
 ```js
-import { readPdfInfo, selectPages } from '@swc/anyfiles-pdf'
+import { readPdfSummary, selectPages } from '@swc/anyfiles-pdf'
 
-const { pageCount } = await readPdfInfo(data)
+const { pageCount } = await readPdfSummary(data)
 const order = [...Array(pageCount).keys()]
 order.splice(to, 0, ...order.splice(from, 1))
 const moved = await selectPages(data, order)
@@ -406,8 +406,9 @@ for (const page of info.pages) {
 ```
 
 `readPdfInfo` does not decode the content of the pages.
-`readPdfInfoSync('file.pdf').pageCount` counts the pages of a file in one
-line.
+If you need only the page count or document properties such as `title` and
+`author`, use `readPdfSummary`. For example, `readPdfSummarySync('file.pdf').pageCount`
+counts the pages without returning the boxes and rotation of every page.
 
 `getSize()` of pdf-lib gives the size of the media box. `page.width` and
 `page.height` of `readPdfInfo` are different values: they are the size of
@@ -565,7 +566,7 @@ with the same name gets a new name, for example `Name_2`.
 | `insertPage(index, page)`                                 | `mergePdfs` with parts and `base`                                              |
 | `removePage(index)`                                       | `removePages(data, indices)`                                                   |
 | `copyPages(doc, [i])` and `insertPage` (duplicate)        | `selectPages(data, [{ end: i + 1 }, i, { start: i + 1 }])`                     |
-| `getPageCount()`                                          | `(await readPdfInfo(data)).pageCount`                                          |
+| `getPageCount()`                                          | `(await readPdfSummary(data)).pageCount`                                          |
 | `getPages()`, `getPage(i)`                                | `(await readPdfInfo(data)).pages`, `.pages[i]`                                 |
 | `getPageIndices()`                                        | `[...Array(pageCount).keys()]`, or a range `{}` for all pages                  |
 | `page.setRotation(degrees(angle))`                        | `rotatePages(data, angle, { pages: i, mode: 'set' })`                          |

@@ -318,6 +318,10 @@ page = info.pages[0]
 print(page.media_box.width, page.media_box.height, page.rotation)
 ```
 
+If you only need the page count or document properties such as `title`
+and `author`, use `anyfiles_pdf.read_pdf_summary("in.pdf")`. It does not
+return the boxes and rotation of every page.
+
 | pypdf                                     | `read_pdf_info`                                    |
 | ----------------------------------------- | -------------------------------------------------- |
 | `len(reader.pages)`                       | `info.page_count`                                  |
@@ -349,15 +353,14 @@ finds only the box of the page dictionary.
 
 ## Page ranges as text
 
-`parse_page_ranges` reads the 1-based page ranges that a person types, for
-example in a print dialog:
+`select_page_ranges` accepts one-based page ranges from a print dialog.
+It checks the page numbers against the document's page count:
 
 ```python
-n = anyfiles_pdf.read_pdf_info("in.pdf").page_count
-pages = anyfiles_pdf.parse_page_ranges("1-3, 5, 8-z", page_count=n)
-out = anyfiles_pdf.select_pages("in.pdf", pages)
+out = anyfiles_pdf.select_page_ranges("in.pdf", "1-3, 5, 8-z")
 ```
 
+Use `parse_page_ranges` separately for other operations, such as a merge.
 It does not read the 0-based slice text of `PageRange`, for example
 `"0:3"`. In that text, `"-1"` is the last page. In the text of
 `parse_page_ranges`, it is pages 1 to 1. When your program must keep the

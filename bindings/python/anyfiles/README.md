@@ -34,8 +34,8 @@ anyfiles.detect_file("upload.bin")
 # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
 ```
 
-`detect_file` reads only the leading bytes of the file. When the format is not
-recognized, it returns `None`.
+`detect_file` reads the prefix and can check the ZIP central directory.
+When the format is not recognized, it returns `None`.
 
 ## Accept only some families
 
@@ -58,6 +58,36 @@ with open("upload.bin", "rb") as f:
     # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
     # f.tell() is the same as before the call.
 ```
+
+For a blocking stream that cannot seek, request replay. Read from the
+returned stream to include the bytes that detection consumed:
+
+```python
+import sys
+import anyfiles
+
+sample = anyfiles.detect_stream(sys.stdin.buffer, replay=True)
+with sample.stream as stream:
+    print(sample.result, sample.complete, stream.read(16))
+```
+
+Replay checks a prefix only. `complete` tells you whether detection saw EOF.
+Closing the replay stream does not close the original reader. For ZIP-based
+Office documents, use a seekable file when you need a directory check.
+
+## Check what a family can do
+
+With `anyfiles-image` installed:
+
+```python
+import anyfiles
+import anyfiles_image
+
+webp = anyfiles.format_capabilities(anyfiles_image, "webp")
+# webp.read_info is True; webp.decode is False.
+```
+
+An unknown format or a format from another family returns `None`.
 
 ## Documentation
 

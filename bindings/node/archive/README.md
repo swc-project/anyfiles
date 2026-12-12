@@ -5,7 +5,7 @@ Archive processing for Node.js, written in Rust. `@swc/anyfiles-archive`:
 - Lists, reads, and extracts the members of ZIP, tar, and tar.gz archives.
   From a ZIP file, `openArchive` reads only the central directory and the
   members that you ask for. Extraction rejects unsafe member names and
-  symbolic links.
+  symbolic links by default.
 - Creates ZIP, tar, and tar.gz archives, as a file, a buffer, or a stream.
 - Replaces adm-zip, archiver, and node-tar for these formats.
 - Identifies 9 archive and compression formats from the leading bytes of a
@@ -32,19 +32,33 @@ import { openArchive } from '@swc/anyfiles-archive'
 
 const archive = await openArchive('release.tar.gz')
 try {
-  for (const entry of await archive.entries()) console.log(entry.name, entry.size)
-  const manifest = await archive.read('package.json')
+  if (await archive.has('package.json')) {
+    const entry = await archive.entry('package.json')
+    console.log(entry.index, entry.size)
+    const manifest = await archive.read(entry.index)
+  }
 } finally {
   await archive.close()
 }
 ```
 
+A name selects the last matching entry. Use `await archive.findAll(name)` to
+get every match or `for await (const entry of archive.iterEntries())` to
+visit the index one entry at a time. On a local reader, use
+`archive.chunksSync(key, { start: 0n, end: 64n })` for a synchronous range
+read. The end offset is exclusive.
+
 ## Extract an archive
 
 ```js
-import { extractArchive } from '@swc/anyfiles-archive'
+import { ExtractionReport, extractArchive } from '@swc/anyfiles-archive'
 
-await extractArchive('release.tar.gz', 'staging', { stripComponents: 1 })
+const report = new ExtractionReport()
+try {
+  await extractArchive('release.tar.gz', 'staging', { report, stripComponents: 1 })
+} finally {
+  console.log(report.written, report.skipped, report.failed, report.bytesWritten)
+}
 ```
 
 ## Create an archive

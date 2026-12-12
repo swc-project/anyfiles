@@ -458,14 +458,20 @@ files, or decrypt them with another tool first.
 
 ## API mapping
 
+`await archive.entry(name)` returns the last match or throws
+`ENTRY_NOT_FOUND`. Use `await archive.has(name)` for an optional member and
+`await archive.findAll(name)` for duplicates. On local readers,
+`archive.chunksSync(name, { start: 0n, end: 64n })` reads a byte range
+synchronously. The end offset is exclusive.
+
 | adm-zip                                         | `@swc/anyfiles-archive`                                                    |
 | ----------------------------------------------- | -------------------------------------------------------------------------- |
 | `new AdmZip(path)`, `new AdmZip(buffer)`        | `await openArchive(path)`, `await openArchive(buffer)`, `openArchiveSync` |
 | `new AdmZip()`                                  | A list of entries for `createArchive` or `createArchiveFile`               |
 | `zip.getEntries()`                              | `await archive.entries()`                                                  |
-| `zip.getEntry(name)`                            | `(await archive.entries()).findLast((e) => e.name === name)`               |
+| `zip.getEntry(name)`                            | `await archive.entry(name)`                                                |
 | `zip.getEntryCount()`                           | `archive.entryCount`                                                       |
-| `zip.forEach(callback)`                         | `for (const entry of await archive.entries())`                             |
+| `zip.forEach(callback)`                         | `for await (const entry of archive.iterEntries())`                         |
 | `zip.readFile(entry)`, `entry.getData()`        | `await archive.read(name)` or `await archive.read(entry.index)`            |
 | `zip.readFileAsync(entry, callback)`            | `await archive.read(name)`                                                 |
 | `zip.readAsText(entry)`                         | `(await archive.read(name)).toString('utf8')`                              |

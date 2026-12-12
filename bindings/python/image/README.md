@@ -26,6 +26,20 @@ When you use NumPy, the functions accept NumPy arrays of pixels, and
 pip install anyfiles-image
 ```
 
+## Plan a resize without decoding pixels
+
+```python
+from anyfiles_image import read_image_info_file, resize_dimensions
+
+info = read_image_info_file("animation.gif")
+size = resize_dimensions(info.width, info.height, width=320)
+print(info.frame_count, size)
+```
+
+This calculates the new canvas size. It does not resize GIF frames. Only
+PNG and JPEG support pixel decoding. For rotated images, use the dimensions
+after orientation.
+
 ## Compare two screenshots
 
 ```python
@@ -86,7 +100,7 @@ pixels = np.asarray(anyfiles_image.decode(png))  # shape (480, 640, 4)
 bits = np.asarray(anyfiles_image.hash_image(pixels, algorithm="phash"))  # shape (8, 8)
 ```
 
-See [NumPy arrays](https://anyfiles.swc.rs/api/image#numpy-arrays) in the
+See [NumPy arrays](https://anyfiles.swc.rs/api/image/pixels#numpy-arrays) in the
 API reference.
 
 ## Performance

@@ -21,9 +21,8 @@ anyfiles was named anyformat before. Earlier releases are on npm as
 | [PDF](../api/pdf)         | `@swc/anyfiles-pdf`     | `anyfiles-pdf`     |
 | [Office](../api/office)   | `@swc/anyfiles-office`  | `anyfiles-office`  |
 
-Install only the families that you use. Each package contains one native module
-and has no runtime dependencies. Where no native module can load, the Node.js
-packages can use a [WebAssembly build](./node/webassembly).
+Install only the families that you use. Each family has its own native module.
+If no native module can load, the Node.js packages can use a [WebAssembly build](./node/webassembly).
 
 To identify a file that can be of any family, for example a file that a user
 uploads, install [`@swc/anyfiles`](../api/anyfiles) (`anyfiles` on PyPI).
@@ -34,14 +33,20 @@ family, the format, the MIME type, and the usual file extensions.
 | ----------------------------- | --------------- | ------------ |
 | [Any format](../api/anyfiles) | `@swc/anyfiles` | `anyfiles`   |
 
-## What a package does today
+## Choose a processing operation
+
+Detection tells you the format, not which operations a package supports.
+For example, the image package can read WebP dimensions but cannot decode
+WebP pixels. Pass the installed family module and the format ID to
+[`formatCapabilitiesSync` or `format_capabilities`](../api/anyfiles#formatcapabilitiessync-and-format_capabilities)
+to check before you process a file.
 
 Each family starts with format detection. The `detect` function reads the
 leading bytes of a file and returns the format and its MIME type. It does not
 use the file name or the file extension.
 
-The image family also decodes and encodes PNG and JPEG files, compares two
-images pixel by pixel with the same results as pixelmatch, calculates the
+The image family reads metadata for PNG, JPEG, GIF, WebP, and QOI. It decodes
+and encodes PNG and JPEG files, compares two images pixel by pixel with the same results as pixelmatch, calculates the
 structural similarity (SSIM) of two images, resizes and crops images, and
 computes perceptual hashes with the same results as imagehash. It extracts
 color palettes and swatches and reduces the colors of images. It replaces
@@ -67,18 +72,25 @@ imagequant in Python. See the migration guides:
   and [Migrate from imagequant](./python/migrate-from-imagequant).
 
 The audio family also reads the stream properties, the tags, and the
-pictures of audio files without decoding the audio. It replaces the read
-functions of music-metadata in Node.js, and tinytag and mutagen in Python.
+pictures of audio files without decoding the audio. You can load a single
+picture by index. The reader also handles ADTS AAC, AMR, and MIDI timing.
+It replaces the read functions of music-metadata in Node.js, and tinytag
+and mutagen in Python.
 See the migration guides:
 
 - Node.js: [Migrate from music-metadata](./node/migrate-from-music-metadata).
 - Python: [Migrate from tinytag](./python/migrate-from-tinytag) and
   [Migrate from mutagen](./python/migrate-from-mutagen).
 
+The [video family](../api/video#readvideoinfo) reads movie and track headers
+from MP4, MOV, and 3GP files. It can report duration and display dimensions
+without decoding frames. The other video formats support detection only.
+
 The PDF family also merges, splits, selects, removes, reorders, duplicates,
-and rotates the pages of PDF files, and reads the page count, the page
-boxes, and the page rotations. It keeps the outlines, links, page labels,
-and form fields of the copied pages, and it opens encrypted files. It
+and rotates PDF pages. It accepts one-based page range text and reads
+document properties, page counts, page boxes, and rotations. It keeps
+the outlines, links, page labels, and form fields of the copied pages, and
+it opens encrypted files. It
 replaces the page operations of pdf-lib in Node.js and of pypdf in Python.
 See [Page functions](/api/pdf/page-operations#page-functions) and the migration guides:
 
@@ -89,7 +101,8 @@ See [Page functions](/api/pdf/page-operations#page-functions) and the migration 
 
 The font family also reads the names, metrics, variation axes, and
 Unicode coverage of fonts, extracts the faces of font collections, converts
-between TrueType, WOFF, and WOFF2, and makes subsets for web delivery. It
+between SFNT, WOFF, and WOFF2, and makes subsets for web delivery. You can
+plan coverage across fallback fonts and choose the WOFF2 quality. It
 replaces subset-font in Node.js, and the subsetter and the WOFF2 conversion
 of fontTools in Python. See the migration guides:
 
@@ -97,7 +110,8 @@ of fontTools in Python. See the migration guides:
 - Python: [Migrate from fontTools](./python/migrate-from-fonttools).
 
 The archive family also lists, reads, creates, and extracts ZIP, tar, and
-tar.gz files. Extraction rejects unsafe member paths and links. It replaces
+tar.gz files. An indexed reader can find a member by name or index without
+listing every entry. Extraction can report individual outcomes. It replaces
 adm-zip, archiver, and node-tar in Node.js, and zipfile and tarfile in
 Python. See the migration guides:
 
@@ -107,12 +121,15 @@ Python. See the migration guides:
 - Python:
   [Migrate from zipfile and tarfile](./python/migrate-from-zipfile-and-tarfile).
 
-Decoding, encoding, and conversion will be added to the other families.
+The [Office family](../api/office#xlsx-processing) identifies eight document
+formats. For XLSX, inspect the workbook to list its tabs, scan rows or records
+in batches, or open an editable workbook and save a new snapshot. A scan can
+spool the input to disk. Output streams buffer the finished ZIP in memory.
 
 ## One API for Node.js and Python
 
-The Node.js package and the Python package of a family have the same functions
-and options. Each language uses its own naming style:
+The two bindings use different naming styles. See each family reference for
+the input types and options available in each language:
 
 | Node.js              | Python                |
 | -------------------- | --------------------- |
@@ -122,9 +139,8 @@ and options. Each language uses its own naming style:
 
 ## Status
 
-Each format family is versioned independently. The packages are in `0.x`, so
-the API can change before version 1.0. The Rust crates are not published to
-crates.io yet.
+Each format family is versioned independently. The Rust crates are not
+published to crates.io yet.
 
 ## Next steps
 

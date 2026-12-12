@@ -71,6 +71,8 @@ package loads the WebAssembly build.
 - An I/O error of a file function has the same `code` as in the native build,
   for example `ENOENT`. When you give a relative path, the `path` property is
   the absolute path.
+- File-backed [XLSX scans](../../api/office#xlsx-processing) run each batch
+  on the calling thread to keep the ZIP handle valid.
 - Browsers are not supported. The main package uses Node.js modules, for
   example `node:fs`.
 - Cloudflare Workers and other runtimes without `SharedArrayBuffer` or worker
