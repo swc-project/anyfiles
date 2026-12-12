@@ -3738,6 +3738,86 @@ fn stream_writer_generates_large_shared_formula_group_incrementally() {
 }
 
 #[test]
+fn stream_writer_preserves_string_caches_when_overlaying_formula_groups() {
+    for storage in [
+        anyfiles_office::xlsx::StringStorage::Shared,
+        anyfiles_office::xlsx::StringStorage::Inline,
+    ] {
+        let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions {
+            strings: Some(storage),
+            ..Default::default()
+        })
+        .unwrap();
+        w.declare_sheet(XlsxStreamSheet {
+            name: "StrCache".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+        w.push_row(
+            "StrCache",
+            row_cells(vec![XlsxInputCell::Value(str_val(" alpha "))]),
+        )
+        .unwrap();
+        w.push_row(
+            "StrCache",
+            row_cells(vec![XlsxInputCell::Value(str_val("beta"))]),
+        )
+        .unwrap();
+        w.finish_sheet(
+            "StrCache",
+            XlsxSheetEnd {
+                formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                    kind: "shared".to_owned(),
+                    range: "A1:A2".to_owned(),
+                    master: "A1".to_owned(),
+                    formula: Some("UPPER(B1)".to_owned()),
+                    two_dimensional: None,
+                    row_input: None,
+                    input1: None,
+                    input2: None,
+                    deleted1: None,
+                    deleted2: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+        let wb =
+            XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+        let ws = wb.worksheet_at(0).unwrap();
+        let cached_proj = XlsxProjection {
+            formulas: anyfiles_office::xlsx::FormulaProjection::Cached,
+            ..Default::default()
+        };
+        assert_eq!(
+            ws.get(
+                CellCoord::parse_a1("A1").unwrap(),
+                &cached_proj,
+                wb.date_system,
+                &wb.styles,
+                false,
+            )
+            .unwrap(),
+            str_val(" alpha ")
+        );
+        assert_eq!(
+            ws.get(
+                CellCoord::parse_a1("A2").unwrap(),
+                &cached_proj,
+                wb.date_system,
+                &wb.styles,
+                false,
+            )
+            .unwrap(),
+            str_val("beta")
+        );
+    }
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

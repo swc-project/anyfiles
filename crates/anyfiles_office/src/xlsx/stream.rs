@@ -1394,6 +1394,7 @@ impl StreamWorkbookBuilder {
                             spool_reader,
                             &mut entry,
                             &active_formula_groups,
+                            &self.sst,
                         )?;
                     }
                     entry.write_all(b"</sheetData>")?;
@@ -2755,6 +2756,7 @@ fn merge_spool_with_formula_groups<R: std::io::Read, W: Write>(
     spool_reader: R,
     writer: &mut W,
     groups: &[XlsxFormulaGroup],
+    sst: &SharedStringTable,
 ) -> XlsxResult<()> {
     use std::io::Read as _;
 
@@ -2826,50 +2828,109 @@ fn merge_spool_with_formula_groups<R: std::io::Read, W: Write>(
                             }
 
                             if let Some(spec) = fg_cells.remove(&col) {
-                                // Merge formula group into this existing spooled cell:
-                                // keep `r`, `s`, and any cached `<v>`, replacing `<f>`.
-                                let mut c_el = w.start_element("c")?;
-                                for attr in &ce.attributes {
-                                    if matches!(attr.name.local.as_str(), "r" | "s" | "t") {
-                                        if attr.name.local == "t"
-                                            && matches!(attr.value.as_str(), "s" | "inlineStr")
-                                        {
-                                            continue;
-                                        }
-                                        c_el.attr(&attr.name.local, &attr.value)?;
-                                    }
-                                }
-                                if spec.is_dynamic {
-                                    c_el.attr("cm", "1")?;
-                                }
-                                c_el.finish()?;
-                                write_formula_group_f_element(&mut w, &spec)?;
-                                // Copy any `<v>` cached value from the spooled cell, skip old `<f>`/`<is>`.
+                                // Read the spooled cell's children first so shared/inline strings
+                                // can be converted into `t="str"` formula caches before emitting `<c>`.
+                                let orig_t = ce.attr("t").map(str::to_owned);
                                 let mut depth = 1usize;
                                 let mut in_v = false;
+                                let mut in_is = false;
+                                let mut in_t = false;
+                                let mut v_text: Option<String> = None;
+                                let mut saw_is = false;
+                                let mut inline_text = String::new();
                                 while depth > 0 {
                                     match xml.next_event()? {
                                         XmlEvent::StartElement(child) => {
                                             depth += 1;
                                             if depth == 2 && child.name.local == "v" {
                                                 in_v = true;
-                                                let v_el = w.start_element("v")?;
-                                                v_el.finish()?;
+                                                v_text = Some(String::new());
+                                            } else if depth == 2 && child.name.local == "is" {
+                                                in_is = true;
+                                                saw_is = true;
+                                            } else if in_is && child.name.local == "t" {
+                                                in_t = true;
                                             }
                                         }
-                                        XmlEvent::Text(t) if in_v => {
-                                            w.write_text(&t)?;
+                                        XmlEvent::Text(t) => {
+                                            if in_v {
+                                                if let Some(buf) = &mut v_text {
+                                                    buf.push_str(&t);
+                                                }
+                                            } else if in_t {
+                                                inline_text.push_str(&t);
+                                            }
                                         }
                                         XmlEvent::EndElement(_) => {
-                                            if depth == 2 && in_v {
-                                                w.end_element("v")?;
+                                            if in_t && in_is {
+                                                in_t = false;
+                                            }
+                                            if depth == 2 {
                                                 in_v = false;
+                                                in_is = false;
                                             }
                                             depth -= 1;
                                         }
                                         XmlEvent::Eof => break,
                                         _ => {}
                                     }
+                                }
+
+                                let (merged_t, cached_v): (Option<String>, Option<String>) =
+                                    match orig_t.as_deref() {
+                                        Some("s") => {
+                                            let resolved = v_text
+                                                .as_deref()
+                                                .and_then(|s| s.trim().parse::<u32>().ok())
+                                                .and_then(|idx| sst.get(idx))
+                                                .map(|entry| escape_excel_xstring(&entry.text));
+                                            if resolved.is_some() {
+                                                (Some("str".to_owned()), resolved)
+                                            } else {
+                                                (None, None)
+                                            }
+                                        }
+                                        Some("inlineStr") => {
+                                            if saw_is {
+                                                let decoded =
+                                                    crate::ooxml::xml::chars::unescape_excel_xstring(
+                                                        &inline_text,
+                                                    );
+                                                (
+                                                    Some("str".to_owned()),
+                                                    Some(escape_excel_xstring(&decoded)),
+                                                )
+                                            } else {
+                                                (None, None)
+                                            }
+                                        }
+                                        _ => (orig_t, v_text),
+                                    };
+
+                                let mut c_el = w.start_element("c")?;
+                                for attr in &ce.attributes {
+                                    if matches!(attr.name.local.as_str(), "r" | "s") {
+                                        c_el.attr(&attr.name.local, &attr.value)?;
+                                    }
+                                }
+                                if let Some(t_val) = &merged_t {
+                                    c_el.attr("t", t_val)?;
+                                }
+                                if spec.is_dynamic {
+                                    c_el.attr("cm", "1")?;
+                                }
+                                c_el.finish()?;
+                                write_formula_group_f_element(&mut w, &spec)?;
+                                if let Some(v_str) = &cached_v {
+                                    let mut v_el = w.start_element("v")?;
+                                    if merged_t.as_deref() == Some("str")
+                                        && needs_xml_space_preserve(v_str)
+                                    {
+                                        v_el.attr("xml:space", "preserve")?;
+                                    }
+                                    v_el.finish()?;
+                                    w.write_text(v_str)?;
+                                    w.end_element("v")?;
                                 }
                                 w.end_element("c")?;
                             } else {
