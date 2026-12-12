@@ -1,6 +1,7 @@
 'use strict'
 
 const { Buffer } = require('node:buffer')
+const { closeSync, mkdtempSync, openSync, writeFileSync } = require('node:fs')
 const { mkdtemp, open, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
@@ -90,7 +91,8 @@ async function openSource(source, options, optsJson, fromFile, fromBytes, argNam
   if (direct) return direct.kind === 'path' ? fromFile(direct.path, optsJson) : fromBytes(direct.bytes, optsJson)
   const limit = options?.limits?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
   const mode = options?.spool ?? 'auto'
-  if (isBlob(source)) {
+  const blob = isBlob(source)
+  if (blob) {
     if (source.size > limit) throw limitExceededError(limit)
     if (typeof source.stream !== 'function') {
       const data = await source.arrayBuffer()
@@ -112,31 +114,62 @@ async function openSource(source, options, optsJson, fromFile, fromBytes, argNam
   } : source
   const chunks = []
   let total = 0
-  let directory, path, file
+  let directory, path, file, fd
+  function closeWriter() {
+    if (fd !== undefined) {
+      const opened = fd
+      fd = undefined
+      closeSync(opened)
+    } else if (file) {
+      const opened = file
+      file = undefined
+      return opened.close()
+    }
+  }
   try {
     for await (const value of input) {
       if (!ArrayBuffer.isView(value)) throw typeError(argName, 'a stream of Uint8Array chunks')
       total += value.byteLength
       if (total > limit) throw limitExceededError(limit)
       if (!value.byteLength) continue
-      const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice()
-      if (!file && (mode === 'disk' || (mode === 'auto' && total > 4 * 1024 * 1024))) {
-        directory = await mkdtemp(join(tmpdir(), 'anyfiles-xlsx-'))
-        path = join(directory, 'input')
-        file = await open(path, 'wx', 0o600)
-        for (const prefix of chunks) await file.writeFile(prefix)
-        chunks.length = 0
+      const view = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+      const spill = mode === 'disk' || (mode === 'auto' && total > 4 * 1024 * 1024)
+      if (!spill) {
+        chunks.push(view.slice())
+        continue
       }
-      if (file) await file.writeFile(chunk)
-      else chunks.push(chunk)
+      // A Web Stream can prefetch into the same backing buffer while we
+      // await I/O. Keep the next read pending without buffering unbounded
+      // writes. Blob streams and async iterators can use async backpressure.
+      if (reader && !blob) {
+        if (fd === undefined) {
+          directory = mkdtempSync(join(tmpdir(), 'anyfiles-xlsx-'))
+          path = join(directory, 'input')
+          fd = openSync(path, 'wx', 0o600)
+          for (const prefix of chunks) writeFileSync(fd, prefix)
+          chunks.length = 0
+        }
+        writeFileSync(fd, view)
+      } else {
+        const chunk = view.slice()
+        if (!file) {
+          directory = await mkdtemp(join(tmpdir(), 'anyfiles-xlsx-'))
+          path = join(directory, 'input')
+          file = await open(path, 'wx', 0o600)
+          for (const prefix of chunks) await file.writeFile(prefix)
+          chunks.length = 0
+        }
+        await file.writeFile(chunk)
+      }
     }
-    if (!file) return fromBytes(Buffer.concat(chunks, total), optsJson)
-    await file.close()
-    file = undefined
+    if (!path) return fromBytes(Buffer.concat(chunks, total), optsJson)
+    await closeWriter()
     return await fromFile(path, optsJson)
   } finally {
     reader?.releaseLock()
-    try { await file?.close() } finally {
+    try {
+      await closeWriter()
+    } finally {
       if (directory) await rm(directory, { recursive: true, force: true })
     }
   }

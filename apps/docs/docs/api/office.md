@@ -306,7 +306,9 @@ avoid temporary files. Set `limits.maxInputBytes` (`max_input_bytes` in Python)
 to bound the total. Input must finish before the ZIP reader can start. These
 settings do not limit the size of the parsed workbook. Python scanners keep
 any temporary file until the cursor closes. Use `with` to release it when
-stopping a scan early.
+stopping a scan early. In Node.js, disk spooling writes Web Stream chunks
+synchronously so a producer can reuse its buffer between pulls. Use an async
+iterable for asynchronous disk writes.
 
 #### Node.js
 

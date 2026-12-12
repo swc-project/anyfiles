@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { ReadableStream } from 'node:stream/web'
+import { openSource } from '../xlsx-source.js'
 import {
   XlsxWorkbook, inspectXlsx, readXlsx, scanXlsxRows, scanXlsxSheets,
   scanXlsxSharedStrings, writeXlsxSync,
@@ -52,5 +54,23 @@ test('disk input spools between reads, unlinks on failure and keeps open scanner
     if (old === undefined) delete process.env.TMPDIR
     else process.env.TMPDIR = old
     rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('disk and auto spools preserve Web Stream chunks backed by one buffer', async () => {
+  for (const spool of ['disk', 'auto']) {
+    const scratch = new Uint8Array(spool === 'auto' ? 512 * 1024 : 64)
+    let index = 0
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (index === 12) return controller.close()
+        controller.enqueue(scratch.fill(++index))
+      },
+    })
+    const actual = await openSource(stream, { spool }, null, path => readFile(path), assert.fail)
+    assert.equal(actual.length, 12 * scratch.length)
+    for (let i = 0; i < 12; i++) {
+      assert.deepEqual(actual.subarray(i * scratch.length, (i + 1) * scratch.length), Buffer.alloc(scratch.length, i + 1))
+    }
   }
 })
