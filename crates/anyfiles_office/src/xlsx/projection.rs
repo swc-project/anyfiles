@@ -134,6 +134,15 @@ fn project_display_format(
                 format_excel_number(n, fmt_code, ctx.date_system, proj.date_format.as_deref());
             XlsxValue::Scalar(XlsxScalar::String(formatted))
         }
+        XlsxValue::Scalar(XlsxScalar::NumberToken(tok)) => {
+            if let Ok(n) = tok.number_text.trim().parse::<f64>() {
+                let formatted =
+                    format_excel_number(n, fmt_code, ctx.date_system, proj.date_format.as_deref());
+                XlsxValue::Scalar(XlsxScalar::String(formatted))
+            } else {
+                XlsxValue::Scalar(XlsxScalar::String(tok.number_text))
+            }
+        }
         XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
             let formatted = format_excel_number(
                 t.serial,
@@ -1040,5 +1049,43 @@ mod tests {
         let combined: String = runs.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(combined.encode_utf16().count(), 32_766);
         assert_eq!(combined.chars().count(), 16_383);
+    }
+
+    #[test]
+    fn display_format_applies_to_number_tokens() {
+        let mut styles = StyleSheet::new_default();
+        let xf_id = styles
+            .patch_xf(
+                None,
+                &XlsxStyle {
+                    number_format: Some("0.00".to_owned()),
+                    ..XlsxStyle::default()
+                },
+            )
+            .unwrap();
+        let ctx = ProjectCellContext {
+            date_system: DateSystem::Epoch1900,
+            styles: &styles,
+            style_id: Some(xf_id),
+            sheet: None,
+            address: None,
+            for_js: false,
+            raw_iso_text: None,
+            raw_number_text: None,
+        };
+        let token_val = XlsxValue::Scalar(XlsxScalar::NumberToken(XlsxNumberToken {
+            number_text: "1.2".to_owned(),
+        }));
+        for mode in [DisplayFormatMode::Excel, DisplayFormatMode::Numeric] {
+            let proj = XlsxProjection {
+                display_format: Some(mode),
+                ..XlsxProjection::default()
+            };
+            let out = project_cell_value(&token_val, &proj, &ctx).unwrap();
+            assert_eq!(
+                out,
+                XlsxValue::Scalar(XlsxScalar::String("1.20".to_owned()))
+            );
+        }
     }
 }
