@@ -2452,3 +2452,79 @@ fn unfreezing_opened_sheet_clears_stored_pane_state() {
             .is_none_or(|v| v.state.is_none() && v.split_x.is_none() && v.split_y.is_none())
     );
 }
+
+#[test]
+fn sheet_ranges_export_materializes_partial_shared_formula_group() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Part", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            master: "B1".to_owned(),
+            range: "B1:B3".to_owned(),
+            kind: "shared".to_owned(),
+            formula: Some("A1*2".to_owned()),
+            input1: None,
+            input2: None,
+            row_input: None,
+            two_dimensional: None,
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+
+    let mut sheet_ranges = BTreeMap::new();
+    sheet_ranges.insert("Part".to_owned(), "B2:B3".to_owned());
+    let bytes = wb
+        .save_to_bytes(&XlsxWriteOptions {
+            sheet_ranges: Some(sheet_ranges),
+            ..XlsxWriteOptions::default()
+        })
+        .unwrap();
+
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+    let proj = XlsxProjection {
+        formulas: anyfiles_office::xlsx::FormulaProjection::Formula,
+        ..XlsxProjection::default()
+    };
+    assert_eq!(
+        ws2.get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false
+        )
+        .unwrap(),
+        XlsxValue::Scalar(XlsxScalar::Null)
+    );
+    match ws2
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*2"),
+        other => panic!("expected standalone formula in B2, got {other:?}"),
+    }
+    match ws2
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A3*2"),
+        other => panic!("expected standalone formula in B3, got {other:?}"),
+    }
+}

@@ -4006,13 +4006,24 @@ impl Worksheet {
                 }
             }
 
-            // Assign shared-formula `si` indices
+            // Assign shared-formula `si` indices only for groups fully contained in
+            // `selected_range`; partially selected shared groups materialize as standalone formulas.
             let mut shared_si: BTreeMap<CellCoord, u32> = BTreeMap::new();
             let mut next_si = 0u32;
             for (&master, grp) in &self.formula_groups {
                 if grp.kind == "shared" {
-                    shared_si.insert(master, next_si);
-                    next_si += 1;
+                    let fully_selected = match selected_range {
+                        None => true,
+                        Some(sr) => {
+                            sr.contains(master)
+                                && CellRange::parse_a1(&grp.range)
+                                    .is_ok_and(|gr| sr.contains_range(gr))
+                        }
+                    };
+                    if fully_selected {
+                        shared_si.insert(master, next_si);
+                        next_si += 1;
+                    }
                 }
             }
 
@@ -5002,14 +5013,14 @@ fn serialize_cell_element(
             {
                 match grp.kind.as_str() {
                     "shared" => {
-                        f_el.set_attr(QName::local("t"), "shared");
                         if let Some(&si) = shared_si.get(&master) {
+                            f_el.set_attr(QName::local("t"), "shared");
                             f_el.set_attr(QName::local("si"), si.to_string());
-                        }
-                        if master == coord {
-                            f_el.set_attr(QName::local("ref"), &grp.range);
-                        } else {
-                            emit_expr = false;
+                            if master == coord {
+                                f_el.set_attr(QName::local("ref"), &grp.range);
+                            } else {
+                                emit_expr = false;
+                            }
                         }
                     }
                     "whatIf" if master == coord => {
