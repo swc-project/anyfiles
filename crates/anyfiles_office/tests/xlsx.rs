@@ -3140,6 +3140,58 @@ fn scanner_resolves_inherited_row_and_column_styles_for_projection() {
 }
 
 #[test]
+fn scanner_preserves_what_if_data_table_formula_group_metadata() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("DT", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("B2").unwrap(), num(42.0), &mut styles)
+            .unwrap();
+        ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            master: "B2".to_owned(),
+            range: "B2:C3".to_owned(),
+            kind: "whatIf".to_owned(),
+            formula: None,
+            input1: Some("A1".to_owned()),
+            input2: Some("A2".to_owned()),
+            row_input: Some(false),
+            two_dimensional: Some(true),
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut scanner = anyfiles_office::xlsx::XlsxSheetScanner::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::xlsx::XlsxScanOptions {
+            metadata: true,
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    assert!(scanner.next_sheet().unwrap().is_some());
+    let row = scanner.next_row().unwrap().expect("expected row 2");
+    assert_eq!(row.index, 2);
+    let cells = row.cells.expect("metadata cells requested");
+    let b2 = cells.iter().find(|c| c.address == "B2").expect("B2 cell");
+    let fg = b2
+        .formula_group
+        .as_ref()
+        .expect("whatIf formula group must be preserved in scanner");
+    assert_eq!(fg.kind, "whatIf");
+    assert_eq!(fg.range, "B2:C3");
+    assert_eq!(fg.input1.as_deref(), Some("A1"));
+    assert_eq!(fg.input2.as_deref(), Some("A2"));
+    assert_eq!(fg.two_dimensional, Some(true));
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

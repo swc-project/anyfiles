@@ -1032,8 +1032,20 @@ fn parse_streaming_cell_body(
     sheet_name: &str,
     ctx: &ScanWorkbookContext,
 ) -> XlsxResult<StreamingCellParsed> {
+    struct StreamingFormulaInfo {
+        ft: String,
+        fref: Option<String>,
+        fsi: Option<u32>,
+        expr: String,
+        r1: Option<String>,
+        r2: Option<String>,
+        dtr: Option<bool>,
+        dt2d: Option<bool>,
+        del1: Option<bool>,
+        del2: Option<bool>,
+    }
     let mut v_text: Option<String> = None;
-    let mut f_info: Option<(String, Option<String>, Option<u32>, String)> = None;
+    let mut f_info: Option<StreamingFormulaInfo> = None;
     let mut inline_val: Option<XlsxValue> = None;
     let mut depth = 1usize;
 
@@ -1046,8 +1058,27 @@ fn parse_streaming_cell_body(
                     let ft = se.attr("t").unwrap_or("normal").to_owned();
                     let fref = se.attr("ref").map(str::to_owned);
                     let fsi = se.attr("si").and_then(|s| s.parse::<u32>().ok());
+                    let r1 = se.attr("r1").map(str::to_owned);
+                    let r2 = se.attr("r2").map(str::to_owned);
+                    let parse_bool =
+                        |v: Option<&str>| v.map(|s| s == "1" || s.eq_ignore_ascii_case("true"));
+                    let dtr = parse_bool(se.attr("dtr"));
+                    let dt2d = parse_bool(se.attr("dt2D"));
+                    let del1 = parse_bool(se.attr("del1"));
+                    let del2 = parse_bool(se.attr("del2"));
                     let expr = read_element_text(xml)?;
-                    f_info = Some((ft, fref, fsi, expr));
+                    f_info = Some(StreamingFormulaInfo {
+                        ft,
+                        fref,
+                        fsi,
+                        expr,
+                        r1,
+                        r2,
+                        dtr,
+                        dt2d,
+                        del1,
+                        del2,
+                    });
                 } else if depth == 1 && se.name.matches(Some(SPREADSHEETML), "is") {
                     inline_val = Some(read_inline_str_streaming(xml)?);
                 } else {
@@ -1066,7 +1097,19 @@ fn parse_streaming_cell_body(
     let temporal_kind = classify_temporal_format(Some(nf_id), custom, None);
 
     // Formula cell
-    if let Some((ft, fref, fsi, raw_expr)) = f_info {
+    if let Some(fi) = f_info {
+        let StreamingFormulaInfo {
+            ft,
+            fref,
+            fsi,
+            expr: raw_expr,
+            r1,
+            r2,
+            dtr,
+            dt2d,
+            del1,
+            del2,
+        } = fi;
         let (expr, kind, range, grp) = match ft.as_str() {
             "shared" => {
                 if let Some(si) = fsi {
@@ -1135,6 +1178,22 @@ fn parse_streaming_cell_body(
                     deleted2: None,
                 };
                 (raw_expr, k, Some(gr), Some(fg))
+            }
+            "dataTable" => {
+                let gr = fref.unwrap_or_else(|| coord.to_a1());
+                let fg = XlsxFormulaGroup {
+                    master: coord.to_a1(),
+                    range: gr.clone(),
+                    kind: "whatIf".to_owned(),
+                    formula: None,
+                    input1: r1,
+                    input2: r2,
+                    row_input: dtr,
+                    two_dimensional: dt2d,
+                    deleted1: del1,
+                    deleted2: del2,
+                };
+                (raw_expr, XlsxFormulaKind::Normal, Some(gr), Some(fg))
             }
             _ => (raw_expr, XlsxFormulaKind::Normal, None, None),
         };
