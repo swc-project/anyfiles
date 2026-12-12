@@ -1770,14 +1770,14 @@ pub fn build_sparklines_ext(sparklines: &[&XlsxSparkline], s_ns: &str) -> XlsxRe
         }
         if let Some(c) = &sp.color {
             let norm = normalize_color_token(c)?;
-            let mut el = XmlElement::new(QName::new(Some(X14), Some("x14"), "colorSeries"));
-            el.set_attr(QName::local("rgb"), norm);
+            let mut el = build_color_element("colorSeries", X14, &norm);
+            el.name.prefix = Some("x14".to_owned());
             grp.children.push(XmlNode::Element(el));
         }
         if let Some(nc) = &sp.negative_color {
             let norm = normalize_color_token(nc)?;
-            let mut el = XmlElement::new(QName::new(Some(X14), Some("x14"), "colorNegative"));
-            el.set_attr(QName::local("rgb"), norm);
+            let mut el = build_color_element("colorNegative", X14, &norm);
+            el.name.prefix = Some("x14".to_owned());
             grp.children.push(XmlNode::Element(el));
         }
         let mut list = XmlElement::new(QName::new(Some(X14), Some("x14"), "sparklines"));
@@ -2231,4 +2231,37 @@ pub fn register_drawing_link(
         format!("#{target}")
     };
     Some(rels.add(rel_type, final_target, mode))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparklines_serialize_theme_and_indexed_colors_with_token_helper() {
+        let sp = XlsxSparkline {
+            name: "Sp1".to_owned(),
+            targets: vec!["B1".to_owned()],
+            sources: vec!["A1:A5".to_owned()],
+            range: None,
+            sparkline_type: Some("column".to_owned()),
+            color: Some("theme:4:0.25".to_owned()),
+            highlight_negative: Some(true),
+            negative_color: Some("indexed:10".to_owned()),
+        };
+        let ext = build_sparklines_ext(&[&sp], SPREADSHEETML).unwrap();
+        let xml = ext.to_self_contained_xml(&[]).unwrap();
+        assert!(xml.contains(r#"theme="4""#));
+        assert!(xml.contains(r#"tint="0.25""#));
+        assert!(xml.contains(r#"indexed="10""#));
+        assert!(!xml.contains(r#"rgb="theme:"#));
+        assert!(!xml.contains(r#"rgb="indexed:"#));
+
+        let mut ext_lst = XmlElement::new(QName::new(Some(SPREADSHEETML), None::<&str>, "extLst"));
+        ext_lst.children.push(XmlNode::Element(ext));
+        let parsed = parse_sparklines_ext(&ext_lst);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].color.as_deref(), Some("theme:4:0.25"));
+        assert_eq!(parsed[0].negative_color.as_deref(), Some("indexed:10"));
+    }
 }
