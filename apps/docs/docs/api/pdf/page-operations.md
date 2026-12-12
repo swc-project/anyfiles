@@ -10,12 +10,14 @@ annotations of each page stay as they are.
 
 | Purpose                                        | Node.js (asynchronous / synchronous)  | Python              |
 | ---------------------------------------------- | ------------------------------------- | ------------------- |
+| Read document properties and count pages       | `readPdfSummary` / `readPdfSummarySync` | `read_pdf_summary` |
 | Read the page count, boxes, and rotations      | `readPdfInfo` / `readPdfInfoSync`     | `read_pdf_info`     |
 | Copy the pages of files, in order, to one file | `mergePdfs` / `mergePdfsSync`         | `merge_pdfs`        |
 | Extract, reorder, reverse, or duplicate pages  | `selectPages` / `selectPagesSync`     | `select_pages`      |
 | Remove pages                                   | `removePages` / `removePagesSync`     | `remove_pages`      |
 | Split a file into files                        | `splitPdf` / `splitPdfSync`           | `split_pdf`         |
 | Rotate pages                                   | `rotatePages` / `rotatePagesSync`     | `rotate_pages`      |
+| Copy pages from one-based range text          | `selectPageRanges` / `selectPageRangesSync` | `select_page_ranges` |
 | Parse a page range that a person typed         | `parsePageRanges`                     | `parse_page_ranges` |
 
 These functions do not draw on pages (text, images, watermarks, overlays),
@@ -195,8 +197,10 @@ when every input has no pages, also with `base`.
 For **one-based** page numbers, use `await selectPageRanges(data, 'z,1,1,3-r2')`
 (or `selectPageRangesSync`) in Node.js, or `select_page_ranges(data, "z,1,1,3-r2")`
 in Python. On a five-page document, the result contains pages 5, 1, 1, 3, 4.
-These functions accept the syntax of `parsePageRanges` and the options of
-`selectPages`. They resolve the page count without reopening the file.
+These functions accept the [syntax of `parsePageRanges`](#page-selection-text)
+and the options of `selectPages`. They resolve the page count without
+reopening the file. Use `parsePageRanges` (`parse_page_ranges`) separately
+when you need a selection for another operation, such as a merge.
 
 For **zero-based** page indices, keep using `selectPages` or `select_pages`.
 In Python, pass `[1, 2]` or a generator, not `(1, 2)`. Type checkers cannot
@@ -690,13 +694,13 @@ interface ParsePageRangesOptions {
 ```
 
 ```js
-import { parsePageRanges, readPdfInfo, selectPages } from '@swc/anyfiles-pdf'
+import { parsePageRanges, readPdfSummary } from '@swc/anyfiles-pdf'
 
 parsePageRanges('1-3, 5, 8-')
 // => [{ start: 0, end: 3 }, 4, { start: 7 }]
 
-const { pageCount } = await readPdfInfo(data)
-const out = await selectPages(data, parsePageRanges('1-10, x3-4, 15-z', { pageCount }))
+const { pageCount } = await readPdfSummary(data)
+const pages = parsePageRanges('1-10, x3-4, 15-z', { pageCount })
 ```
 
 ### Python
@@ -714,8 +718,8 @@ import anyfiles_pdf
 anyfiles_pdf.parse_page_ranges("1-3, 5, 8-")
 # => [slice(0, 3, None), 4, slice(7, None, None)]
 
-n = anyfiles_pdf.read_pdf_info(data).page_count
-out = anyfiles_pdf.select_pages(data, anyfiles_pdf.parse_page_ranges("1-10, x3-4, 15-z", page_count=n))
+n = anyfiles_pdf.read_pdf_summary(data).page_count
+pages = anyfiles_pdf.parse_page_ranges("1-10, x3-4, 15-z", page_count=n)
 ```
 
 `pageCount` (Python: `page_count`) is the page count of the document, an
@@ -833,11 +837,11 @@ out = anyfiles_pdf.merge_pdfs([cover, doc], base=1)
 ### Apply a page range in qpdf syntax without the page count
 
 ```js
-const odd = await selectPages(data, parsePageRanges('1-z:odd'))
+const odd = await selectPageRanges(data, '1-z:odd')
 ```
 
 ```python
-odd = anyfiles_pdf.select_pages(data, anyfiles_pdf.parse_page_ranges("1-z:odd"))
+odd = anyfiles_pdf.select_page_ranges(data, "1-z:odd")
 ```
 
 ### Collate the front and back scans of a duplex document

@@ -346,6 +346,9 @@ http.createServer(async (req, res) => {
 })
 ```
 
+`prepareArchive` copies the write options, including the ZIP comment,
+before it expands directories. It does not copy the contents of files.
+
 `contentLength` is a `bigint`. It is `null` for a tar or tar.gz archive,
 for a ZIP archive with compression, and for an entry with `data` that is a
 stream without `size`. `prepareArchive` reads the size of each file of the

@@ -19,10 +19,6 @@ anyfiles was named anyformat before. Earlier releases are on npm as
 | PDF     | `@swc/anyfiles-pdf`     | `anyfiles-pdf`     | PDF (header version)                                           |
 | Office  | `@swc/anyfiles-office`  | `anyfiles-office`  | DOCX, XLSX, PPTX, ODT, ODS, ODP, CFB (DOC/XLS/PPT), RTF        |
 
-The archive packages also read, write, and extract ZIP, tar, and tar.gz. Use
-`openArchive`, `createArchiveFile`, and `extractArchive` in Node.js or
-`open_archive`, `create_archive_file`, and `extract_archive` in Python.
-
 To identify a file of any family, for example an upload, use the `anyfiles`
 package. Its `detect` tries every family in the order image, video, audio,
 font, archive, PDF, office, and returns the family, the format, the MIME type,
@@ -36,6 +32,23 @@ The `anyfiles` crate (`crates/anyfiles`) detects the formats of every family
 from the leading bytes of a file. The packages of each family use it for
 `detect`. Decoding, encoding, and conversion are added per family, in the
 crate of the family (`crates/anyfiles_<family>`).
+
+Detection does not imply support for every operation. Pass the installed
+family module and a format ID to `formatCapabilitiesSync` in Node.js or
+`format_capabilities` in Python. For example, the image package reads metadata
+from PNG, JPEG, GIF, WebP, and QOI, but decodes pixels only from PNG and JPEG.
+
+The [archive packages](https://anyfiles.swc.rs/api/archive) read, create, and
+extract ZIP, tar, and tar.gz. Look up a member by name or index, read a byte
+range, or use `ExtractionReport` to track the results of extraction.
+
+The [Office packages](https://anyfiles.swc.rs/api/office#xlsx-processing)
+inspect, scan, edit, and write XLSX workbooks. For large inputs, scan a path
+or spool a stream to disk. Workbook output streams buffer the complete ZIP.
+
+The [video packages](https://anyfiles.swc.rs/api/video#readvideoinfo) read
+movie duration, track codecs, and display dimensions from MP4, MOV, and 3GP
+headers without decoding frames.
 
 The image family also decodes and encodes PNG and JPEG, compares images
 pixel by pixel with the same results as pixelmatch 8.0.0, 7.2.0, 6.0.0, or
@@ -54,20 +67,23 @@ and [Migrate from imagehash](https://anyfiles.swc.rs/guide/python/migrate-from-i
 
 The audio family also reads the codec, the duration, the sample rate, the
 channels, the bitrate, the tags, and the pictures of MP3, M4A, FLAC, WAV,
-AIFF, Ogg Vorbis, Opus, and Ogg FLAC files, without decoding the audio. It
+AIFF, Ogg Vorbis, Opus, and Ogg FLAC files without decoding the audio. It
+can load one picture by index and read ADTS AAC, AMR, and MIDI properties. It
 replaces pure-Python tag readers such as tinytag, and it releases the GIL, so
 Python threads read files in parallel. See the [audio API reference](https://anyfiles.swc.rs/api/audio),
 [Migrate from music-metadata](https://anyfiles.swc.rs/guide/node/migrate-from-music-metadata),
 [Migrate from tinytag](https://anyfiles.swc.rs/guide/python/migrate-from-tinytag),
 and [Migrate from mutagen](https://anyfiles.swc.rs/guide/python/migrate-from-mutagen).
 
-The font family reads metadata and Unicode coverage, extracts collection faces,
-and produces standalone SFNT, WOFF, and WOFF2 subsets. See the [font API reference](https://anyfiles.swc.rs/api/font).
+The font family reads metadata, plans Unicode coverage across fallback fonts,
+extracts collection faces, and produces SFNT, WOFF, and WOFF2 subsets. You can
+choose the WOFF2 compression quality. See the [font API reference](https://anyfiles.swc.rs/api/font).
 
 The PDF family also merges, splits, selects, removes, reorders, duplicates,
-and rotates the pages of PDF files, and reads the page count, the page boxes,
-and the page rotations. It keeps the outlines, links, page labels, and form
-fields of the copied pages, and it opens encrypted files. It replaces the
+and rotates PDF pages. It reads document properties and page geometry.
+Use `selectPageRanges` or `select_page_ranges` for one-based page numbers.
+The package keeps outlines, links, page labels, and form fields for the
+copied pages. It also opens encrypted files. It replaces the
 page operations of pdf-lib in Node.js and of pypdf in Python, and it releases
 the GIL, so Python threads process files in parallel. See the
 [PDF API reference](https://anyfiles.swc.rs/api/pdf),
@@ -114,10 +130,9 @@ await detectFile('photo.avif')
 Detect a file of any family:
 
 ```js
-import { readFile } from 'node:fs/promises'
-import { detect } from '@swc/anyfiles'
+import { detectFile } from '@swc/anyfiles'
 
-await detect(await readFile('upload.bin'))
+await detectFile('upload.bin')
 // => { family: 'video', format: 'mp4', mimeType: 'video/mp4', extensions: ['mp4', 'm4v'] }
 ```
 
@@ -157,7 +172,7 @@ import anyfiles_pdf
 anyfiles_image.detect_file("photo.avif")
 # => DetectedFormat(format='avif', mime_type='image/avif')
 
-anyfiles.detect(Path("upload.bin").read_bytes())
+anyfiles.detect_file("upload.bin")
 # => DetectedFile(family='video', format='mp4', mime_type='video/mp4', extensions=('mp4', 'm4v'))
 
 result = anyfiles_image.compare_images(

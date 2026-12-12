@@ -224,13 +224,13 @@ when `to` is -1. These functions do the same with `select_pages`:
 
 ```python
 def copy_page(data: anyfiles_pdf.PdfSource, pno: int, to: int = -1) -> bytes:
-    order = list(range(anyfiles_pdf.read_pdf_info(data).page_count))
+    order = list(range(anyfiles_pdf.read_pdf_summary(data).page_count))
     order.insert(len(order) if to == -1 else to, pno)
     return anyfiles_pdf.select_pages(data, order)
 
 
 def move_page(data: anyfiles_pdf.PdfSource, pno: int, to: int = -1) -> bytes:
-    order = list(range(anyfiles_pdf.read_pdf_info(data).page_count))
+    order = list(range(anyfiles_pdf.read_pdf_summary(data).page_count))
     order.insert(len(order) if to == -1 else to, pno)
     # Remove the page from its old position.
     del order[pno + 1 if to != -1 and to <= pno else pno]
@@ -304,6 +304,10 @@ page = info.pages[0]
 print(page.width, page.height, page.rotation)
 ```
 
+If you only need the page count or document properties such as `title`
+and `author`, use `anyfiles_pdf.read_pdf_summary("in.pdf")`. It does not
+return the boxes and rotation of every page.
+
 | PyMuPDF                                    | `read_pdf_info`                                   |
 | ------------------------------------------ | ------------------------------------------------- |
 | `doc.page_count`, `len(doc)`               | `info.page_count`                                 |
@@ -344,18 +348,19 @@ print(pymupdf_box(info.pages[0], "crop_box"))
 
 ## Page ranges as text
 
-`parse_page_ranges` reads 1-based page ranges as a person types them, for
+`select_page_ranges` reads 1-based page ranges as a person types them, for
 example in the inputs of `pymupdf join`. `N` is the last page, as in
 PyMuPDF and MuPDF:
 
 ```python
 # PyMuPDF command line: pymupdf join -output out.pdf in.pdf,,1-3,5-N
-n = anyfiles_pdf.read_pdf_info("in.pdf").page_count
-out = anyfiles_pdf.select_pages("in.pdf", anyfiles_pdf.parse_page_ranges("1-3,5-N", page_count=n))
+out = anyfiles_pdf.select_page_ranges("in.pdf", "1-3,5-N")
 ```
 
-With `page_count`, a page number past the end raises `PageIndexError`. The
-text also accepts `z` for the last page, `r2` for the second page from the
+A page number past the end raises `PageIndexError`. Use `parse_page_ranges`
+separately to build a selection for a merge.
+
+The text also accepts `z` for the last page, `r2` for the second page from the
 end, and the qpdf syntax, for example `"1-z:odd"`. MuPDF reads `"-2"` as
 the second page from the end. `parse_page_ranges` reads it as pages 1 to 2.
 Write `r2` for the second page from the end.

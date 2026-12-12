@@ -49,11 +49,9 @@ for these tasks:
   `GPOS`. `anyfiles-font` gives the glyph IDs, names, and advances, and
   only the tags of the scripts, languages, and features.
 - **The smallest WOFF2 files.** fontTools compresses WOFF2 at Brotli
-  quality 11. `anyfiles-font` uses Brotli quality 8 and has no option to
-  change it.
-  Its WOFF2 files were 6 to 16% larger in the measurement. See
-  [Output size](#output-size) for a way to get files of almost the same
-  size.
+  quality 11. The WOFF2 files from `anyfiles-font` were 6 to 16% larger
+  at the default quality of 8. Try `woff2_quality=11` before you add a
+  separate encoder. See [Output size](#output-size).
 - **Some subset options.** `subset_font` has no equivalent for
   `--desubroutinize`, `--obfuscate-names`, `--legacy-cmap`,
   `--symbol-cmap`, `--legacy-kern`, `--with-zopfli`, `--passthrough-tables`,
@@ -290,10 +288,10 @@ Path("face1.ttf").write_bytes(fonts.convert_font("fonts.ttc", face=1, format="sf
 `face`, they use face 0. fontTools raises `TTLibFileIsCollectionError` when
 you open a collection without `fontNumber`.
 
-Without `face`, `convert_font` keeps the whole collection.
-`format="woff2"` writes the whole collection as one WOFF2 file, and
-`format="sfnt"` returns the collection. WOFF 1.0 has no collections, so
-`format="woff"` needs a `face`.
+By default, `convert_font` keeps the whole collection when you omit `face`.
+Set `collection=True` to keep it explicitly, or `collection=False` to
+extract face 0. To extract another face, use `face` instead. SFNT and
+WOFF2 support collections. WOFF needs a single face.
 
 ## Variable font instances
 
@@ -425,6 +423,17 @@ For Inter, `cmap` was the same as `getBestCmap()`, and `glyph_order` was the
 same as `getGlyphOrder()`. To get only the characters, use
 `read_font_coverage(font).ranges`, a tuple of inclusive ranges.
 
+To check just the characters in your text, use a coverage plan:
+
+```python
+plan = fonts.plan_font_coverage(font, text="Café 한글")
+print(plan.fallback_text)  # Characters to try with the next font, in input order.
+```
+
+`missing_code_points` lists each missing code point once in ascending order.
+If `plan.unicode_range` is not `None`, pass `ranges=plan.ranges` to
+`subset_font` to keep the matching characters.
+
 | fontTools                                    | `anyfiles-font`                                              |
 | -------------------------------------------- | ------------------------------------------------------------ |
 | `name.getDebugName(1)`, `getDebugName(2)`    | `info.face.legacy_family_name`, `info.face.legacy_subfamily_name` |
@@ -543,8 +552,12 @@ ASCII subset of Inter had 84,880 and 85,092 bytes. The static instance of
 `subset_font` is smaller because it has no glyph names and fewer name
 records.
 
-To get smaller WOFF2 files, write `sfnt` with `subset_font` and compress it
-with fontTools:
+For WOFF2 output, `subset_font` and `convert_font` accept `woff2_quality`
+from 0 to 11. Higher levels favor smaller files. The measurements above
+used the default of 8, not 11.
+
+To keep the fontTools encoder instead, write `sfnt` and compress it with
+fontTools:
 
 ```python
 import io
@@ -626,10 +639,9 @@ in the repository.
 
 Notes:
 
-- fontTools compresses WOFF2 at Brotli quality 11, and `anyfiles-font` at
-  quality 8. Quality 11 is slower and gives smaller files. Most of the time
-  of fontTools in the WOFF2 conversion of Inter goes to Brotli. Compare the
-  [output sizes](#output-size) with the times.
+- The measurements used Brotli quality 11 for fontTools and quality 8 for
+  `anyfiles-font`. In the WOFF2 conversion of Inter, fontTools spent most
+  of its time in Brotli. Compare the [output sizes](#output-size) with the times.
 - fontTools holds the GIL. With 4 threads, it took about the same time for
   each subset as with one thread. `subset_font` releases the GIL, and 4
   threads made 3.5 times more subsets per second than one thread.

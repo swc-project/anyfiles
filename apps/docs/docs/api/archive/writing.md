@@ -21,8 +21,14 @@ await createArchiveFile('release.zip', [
 ```
 
 Use `createArchive` to return a buffer or `createArchiveStream` for a Web
-stream. Each has a synchronous form. `prepareArchive` accepts a fixed list
-and returns its stored ZIP length when all member sizes are known.
+stream. Each has a synchronous form. For an uncompressed ZIP with known
+member sizes, `(await prepareArchive(entries, options)).contentLength` gives
+the output length as a `bigint`. Otherwise it is `null`.
+
+`prepareArchive` snapshots the writer options, including byte comments and
+limits, before expanding the entries. Changing the original options later
+does not change the planned ZIP length or stream settings. Keep the member
+sources available until the stream finishes.
 
 ### Python
 
@@ -38,3 +44,10 @@ create_archive_file("release.zip", [
 Use `create_archive` to return bytes or `create_archive_stream` for an
 iterator of byte chunks. `prepare_archive` exposes its planned length as
 `content_length` and its one-shot output through `stream()`.
+
+Pass writer settings as keyword arguments after the entries. `format` is
+required. `create_archive`, `create_archive_stream`, `create_archive_file`,
+and `prepare_archive` accept `level`, `comment`, `reproducible`, `tar_encoding`,
+`zip_encoding`, `on_progress`, `on_entry`, `limits`, `zip64`, and
+`zip_data_descriptors`. Only `create_archive_file` takes `exclusive=True` to
+prevent replacement of an existing file.

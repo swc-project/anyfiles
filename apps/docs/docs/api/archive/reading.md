@@ -25,8 +25,7 @@ import { openArchive } from '@swc/anyfiles-archive'
 
 const archive = await openArchive('release.tar.gz')
 try {
-  const entries = await archive.entries()
-  for (const entry of entries) console.log(entry.name, entry.size)
+  for await (const entry of archive.iterEntries()) console.log(entry.name, entry.size)
   const manifest = await archive.read('package.json')
   await archive.verify()
 } finally {
@@ -34,7 +33,7 @@ try {
 }
 ```
 
-Use `openArchiveSync`, `entriesSync`, `readSync`, `verifySync`, and
+Use `openArchiveSync`, `iterEntriesSync`, `readSync`, `verifySync`, and
 `closeSync` for synchronous access. Both open functions accept a path,
 file URL, or byte array. The asynchronous function also accepts an async
 iterable of byte chunks and remote objects with a bigint `size` and an async
@@ -48,7 +47,7 @@ expose asynchronous operations.
 from anyfiles_archive import open_archive
 
 with open_archive("release.tar.gz") as archive:
-    for entry in archive.entries():
+    for entry in archive.iter_entries():
         print(entry.name, entry.size)
     manifest = archive.read("package.json")
     archive.verify()

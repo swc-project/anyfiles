@@ -3,7 +3,8 @@
 Fast audio metadata for Python, written in Rust. `anyfiles-audio` reads the
 codec, the duration, the sample rate, the channels, the bitrate, the tags, and
 the pictures (cover art) of MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus, and
-Ogg FLAC files. It does not decode the audio.
+Ogg FLAC files. It also reads properties of ADTS AAC, single-channel AMR,
+and Standard MIDI Files. It does not decode audio samples.
 
 - It replaces pure-Python tag readers such as tinytag and mutagen for reading.
 - It releases the GIL, so Python threads read files in parallel.
@@ -28,6 +29,21 @@ info.duration  # => 215.04
 info.common.title  # => 'Song'
 info.tags["artist"]  # => ['Artist A', 'Artist B']
 ```
+
+## Load one picture
+
+The default read returns picture descriptions. To load just the first
+picture, use its zero-based index on the same, unchanged file:
+
+```python
+from anyfiles_audio import read_audio_info_file
+
+info = read_audio_info_file("song.flac", picture_index=0, tags=False)
+cover = info.pictures[0].data if info.pictures else None
+```
+
+An out-of-range index returns no picture data. For ADTS and AMR, the default
+duration can be an estimate. Set `duration="exact"` to scan all frames.
 
 ## Read many files in parallel
 

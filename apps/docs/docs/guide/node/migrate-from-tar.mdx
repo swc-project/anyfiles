@@ -132,6 +132,13 @@ exist.
 from the data. To read only one format, set `format` to `'tar'`,
 `'tar.gz'`, or `'zip'`.
 
+To check which entries the extractor wrote, skipped, or failed to extract,
+create `const report = new ExtractionReport()` and pass `{ report }` to
+`extractArchive`.
+[The report](../../api/archive/reading#extraction-results) lists zero-based
+archive indexes. An error still stops extraction. Inspect `report` in
+`finally` to see partial results.
+
 `extractArchiveSync` is the synchronous form. It replaces `extractSync`:
 
 ```js

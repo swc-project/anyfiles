@@ -216,7 +216,7 @@ The properties of the audio stream and the tags of an audio file.
 | `mimeType`      | `mime_type`       | `string`              | The MIME type of the format.                                                                        |
 | `codec`         | `codec`           | `AudioCodec \| null`  | The codec of the stream: `'mp2'`, `'mp3'`, `'aac'`, `'alac'`, `'flac'`, `'vorbis'`, `'opus'`, `'speex'`, `'pcm'`, `'pcm-float'`, `'alaw'`, `'ulaw'`, `'amr-nb'`, or `'amr-wb'`. |
 | `duration`      | `duration`        | `number \| null`      | The duration in seconds.                                                                            |
-| `durationExact` | `duration_exact`  | `boolean`             | True when the file stores the duration or the number of samples. False for an estimate from the bitrate. |
+| `durationExact` | `duration_exact`  | `boolean`             | True for a known duration, including a complete frame count. False for an estimate or an unknown duration. |
 | `sampleFrames`  | `sample_frames`   | `number \| null`      | The number of samples in each channel. `null` when `durationExact` is false, and for a chained Ogg file whose streams have different sample rates. |
 | `sampleRate`    | `sample_rate`     | `number \| null`      | The sample rate in Hz. For Opus, always 48000.                                                      |
 | `channels`      | `channels`        | `number \| null`      | The number of channels.                                                                             |

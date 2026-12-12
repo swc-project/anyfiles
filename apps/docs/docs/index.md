@@ -24,24 +24,24 @@ hero:
 
 features:
   - title: Image
-    details: Decodes, encodes, and compares PNG and JPEG. Calculates SSIM. Resizes and crops images, and computes perceptual hashes. Extracts color palettes and reduces the colors of images.
+    details: Reads PNG, JPEG, GIF, WebP, and QOI metadata. Decodes, encodes, compares, resizes, and crops PNG and JPEG images. Computes hashes and extracts palettes.
     link: /api/image
   - title: Audio
-    details: Reads the duration, sample rate, channels, bitrate, tags, and cover art of MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, and Opus files without decoding the audio.
+    details: Reads audio properties without decoding samples. Reads tags and loads individual pictures. Supports ADTS AAC, AMR, and MIDI timing.
     link: /api/audio
   - title: Video
-    details: Identifies MP4, MOV, 3GP, WebM, Matroska, AVI, FLV, MPEG-TS, and MPEG-PS files from their leading bytes.
+    details: Identifies nine video formats. Reads movie duration, codecs, and track dimensions from MP4, MOV, and 3GP headers without decoding frames.
     link: /api/video
   - title: Font
-    details: Inspect fonts, extract collection faces, and build WOFF and WOFF2 subsets.
+    details: Checks Unicode coverage, finds missing characters, and extracts collection faces. Builds SFNT, WOFF, and WOFF2 subsets.
     link: /api/font
   - title: Archive
-    details: Lists, reads, creates, and extracts ZIP, tar, and tar.gz files.
+    details: Looks up members, reads byte ranges, and creates ZIP, tar, and tar.gz archives. Reports which entries extraction wrote or skipped.
     link: /api/archive
   - title: PDF
-    details: Merges, splits, selects, removes, reorders, and rotates the pages of PDF files, and reads the page count, page boxes, and rotations. Keeps outlines, links, page labels, and form fields.
+    details: Reads document properties and page geometry. Merges, splits, rotates, and selects pages by index or by page range text.
     link: /api/pdf
   - title: Office
-    details: Coming soon.
+    details: Identifies eight document formats. Inspects, edits, and writes XLSX workbooks. Scans worksheet rows and records in batches.
     link: /api/office
 ---

@@ -8,8 +8,8 @@ call their functions from many threads at the same time.
 
 ## Install a package
 
-Install the package of each format family that you use. The examples on this
-page use the image family.
+Install the package of each format family that you use. Start with the image
+package for the examples below.
 
 ```sh
 pip install anyfiles-image
@@ -17,19 +17,17 @@ pip install anyfiles-image
 
 ## Detect the format of a file
 
-Give the bytes of a file to `detect`. The function needs only the first bytes of
-the file. 64 bytes are enough for most image files.
+Use a path to avoid reading the whole file into Python.
 
 ```python
-from pathlib import Path
-
 import anyfiles_image
 
-anyfiles_image.detect(Path("photo.avif").read_bytes())
+anyfiles_image.detect_file("photo.avif")
 # => DetectedFormat(format='avif', mime_type='image/avif')
 ```
 
-When the format is not recognized, `detect` returns `None`.
+For bytes in memory, call `detect` with `bytes`, `bytearray`, or a
+`memoryview`. An unrecognized format returns `None`.
 
 ## List the supported formats
 
@@ -42,6 +40,32 @@ import anyfiles_image
 anyfiles_image.supported_formats()
 # => ['png', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'jxl', 'tiff', 'bmp', 'ico', 'qoi']
 ```
+
+## Check an upload before decoding it
+
+Install the [cross-family detector](../../api/anyfiles) alongside the image
+package. A format match alone does not tell you whether you can decode it.
+
+```sh
+pip install anyfiles
+```
+
+```python
+import anyfiles
+import anyfiles_image as image
+
+file = anyfiles.detect_file("upload.bin")
+if file is not None and file.family == "image":
+    support = anyfiles.format_capabilities(image, file.format)
+    if support and support.decode:
+        pixels = image.decode_file("upload.bin")
+        print(pixels.width, pixels.height)
+    elif support and support.read_info:
+        print(image.read_image_info_file("upload.bin"))
+```
+
+For a WebP upload, this example reads metadata. For PNG or JPEG, it decodes
+pixels. Neither check guarantees that the file is valid.
 
 ## Compare two images
 

@@ -1,7 +1,6 @@
 # Office
 
-The office document family identifies office document formats from the leading
-bytes of a file.
+Identify Office documents or [inspect, scan, edit, and write XLSX workbooks](#xlsx-processing).
 
 | Language | Package                | Module                 |
 | -------- | ---------------------- | ---------------------- |
@@ -139,19 +138,14 @@ const { result, stream } = await detectStream(createReadStream('report.docx'))
 // stream gives all of the bytes of report.docx.
 ```
 
-In prefix mode, the function reads chunks until it has the bytes that `detectPrefixLenSync` asks
-for, or until the input ends. Then it calls `detect`. The returned `stream`
-gives all of the bytes of the input, including the bytes that the function
-read, so use the returned stream and not the input stream. The input can be a
-web `ReadableStream` or an async iterable, for example a Node.js `Readable`.
-Each chunk must be a `Uint8Array`, for example a `Buffer`. When the returned
-stream ends or is canceled, the function releases its lock on an input
-`ReadableStream`.
+In prefix mode, detection stops when the requested prefix is available or
+the input ends. A larger last chunk does not change the detection result.
+Use the returned `stream` to replay all input bytes. Consume or cancel it
+to release the lock on an input Web stream.
 
-The default mode uses only the requested prefix, even if the last chunk
-contains more data. If `complete` is false, the detector did not see the
-end of the input. A ZIP data descriptor can hide an Office document in this
-case. Use `{ mode: 'complete', maxInputBytes: 16 * 1024 * 1024 }` to check the
+If `complete` is false, the detector did not see the end of the input.
+A ZIP data descriptor can hide an Office document in this case.
+Use `{ mode: 'complete', maxInputBytes: 16 * 1024 * 1024 }` to check the
 whole file in memory. This example cancels the input and rejects with
 `ERR_OUT_OF_RANGE` if the file exceeds 16 MiB. Both modes replay all bytes.
 
@@ -276,6 +270,10 @@ order: `sheet.get("C2")` is `sheet.get([2, 3])` in Node.js and
 | Add data | `appendRows(rows)` | `append_rows(rows)` |
 | Copy cells | `copyRange("A1:B2", "D1")` | `copy_range("A1:B2", "D1")` |
 
+In Node.js, `sparseRows()` returns `XlsxSparseRow` objects. A column with no
+stored value leaves a hole in `row.values`. Reading that position gives
+`undefined`, so check for it before using the cell value.
+
 For date cells, pass `{ dates: 'native' }` to `get` in Node.js, or
 `projection={"dates": "native"}` in Python. Choose `number` for a numeric
 serial. Check `book.dateSystem` (`book.date_system`) before interpreting
@@ -296,8 +294,11 @@ does not undo work already done. This also applies to synchronous iterators.
 
 ### `readXlsx` / `readXlsxSync` / `read_xlsx`
 
-Opens an editable [`XlsxWorkbook`](#xlsxworkbook) from a file path, `URL`,
-byte buffer, `Blob`, or stream.
+Opens an editable [`XlsxWorkbook`](#xlsxworkbook). Both languages accept paths
+and bytes. Node.js also accepts file URLs. The asynchronous Node.js readers,
+inspectors, and scanners copy byte inputs before returning the promise, so
+you can reuse the buffer immediately. Only their asynchronous forms accept
+`Blob` and stream inputs. Python accepts readable binary streams.
 
 For stream inputs to workbook reads, inspection, and scans, `spool` defaults
 to `auto`: the binding keeps up to 4 MiB in memory, then switches to a private
@@ -400,7 +401,12 @@ function inspectXlsxSync(source: XlsxSource, options?: XlsxReadOptions): XlsxInf
 #### Python
 
 ```python
-def inspect_xlsx(source: XlsxSource, *, limits: XlsxLimits | None = None) -> XlsxInfo
+def inspect_xlsx(
+    source: XlsxSource,
+    *,
+    spool: Literal["auto", "disk", "memory"] = "auto",
+    limits: XlsxLimits | None = None,
+) -> XlsxInfo
 ```
 
 ### `scanXlsxSharedStrings` / `scanXlsxSharedStringsSync` / `scan_xlsx_shared_strings`
@@ -413,7 +419,7 @@ entire workbook.
 ```ts
 function scanXlsxSharedStrings(
   source: XlsxSource | Blob | XlsxStream,
-  options?: { limits?: XlsxLimits },
+  options?: { limits?: XlsxLimits; spool?: 'auto' | 'disk' | 'memory' },
 ): Promise<AsyncIterableIterator<XlsxSharedStringEntry>>
 function scanXlsxSharedStringsSync(
   source: XlsxSource,
@@ -427,27 +433,23 @@ function scanXlsxSharedStringsSync(
 def scan_xlsx_shared_strings(
     source: XlsxSource,
     *,
+    spool: Literal["auto", "disk", "memory"] = "auto",
     limits: XlsxLimits | None = None,
 ) -> XlsxCursor[XlsxSharedStringEntry]
 ```
 
 ### `scanXlsxRows` / `scanXlsxRowsSync` / `scan_xlsx_rows`
 
-Pulls rows incrementally from one worksheet with optional cell and row layout
-metadata. In Python, pass keywords to the single-sheet scan and an `options`
-dictionary to the workbook scan. Finish each sheet before advancing.
+Read rows from one worksheet in batches. To read a stream without keeping
+all its bytes in memory, pass `spool="disk"`. For a local file, pass the path
+instead. The scanner can then open the ZIP directly.
 
 ```python
-from anyfiles_office import scan_xlsx_rows, scan_xlsx_sheets
+from anyfiles_office import scan_xlsx_rows
 
 with scan_xlsx_rows("book.xlsx", sheet=0, formulas="cached") as rows:
     for row in rows:
-        print(row)
-
-with scan_xlsx_sheets("book.xlsx", options={"formulas": "cached"}) as sheets:
-    for sheet in sheets:
-        for row in sheet.rows:
-            print(row)
+        print(row.index, row.values)
 ```
 
 #### Node.js
@@ -463,10 +465,11 @@ function scanXlsxRowsSync(source: XlsxSource, options?: XlsxScanOptions): Iterab
 def scan_xlsx_rows(
     source: XlsxSource,
     *,
+    spool: Literal["auto", "disk", "memory"] = "auto",
     sheet: str | int = 0,
     range: str | None = None,
-    formulas: Literal["formula", "cached"] = "formula",
-    empty_rows: bool = False,
+    formulas: Literal["formula", "cached"] | None = None,
+    empty_rows: bool | None = None,
     limits: XlsxLimits | None = None,
     projection: XlsxProjection | None = None,
     exact_name: bool = False,
@@ -486,6 +489,15 @@ With letter headers and missing-cell padding, it first scans the selected rows
 to find the widest row. This extra pass does not store the rows.
 Read `mergeRanges()` (Python: `merge_ranges()`) last. It skips any unread rows.
 Each view is single-use.
+
+```js
+import { scanXlsxSheets } from '@swc/anyfiles-office'
+
+const sheets = await scanXlsxSheets('book.xlsx', { formulas: 'cached' })
+for await (const sheet of sheets) {
+  for await (const record of sheet.records()) console.log(record)
+}
+```
 
 #### Node.js
 
@@ -519,7 +531,9 @@ this function visits all worksheets. You can still pass an `options` mapping.
 Set each option only once. `None` leaves an option unset.
 
 ```python
-with scan_xlsx_sheets(source, sheet="Sales", formulas="cached", spool="disk") as sheets:
+from anyfiles_office import scan_xlsx_sheets
+
+with scan_xlsx_sheets("book.xlsx", sheet="Sales", formulas="cached") as sheets:
     for sheet in sheets:
         for row in sheet.rows:
             print(row.values)

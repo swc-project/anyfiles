@@ -16,6 +16,7 @@ after the source file or buffer changes.
 | List faces in collection order | `listFontFaces` | `list_font_faces` |
 | Read names, metrics, axes, palettes and layout | `readFontInfo` | `read_font_info` |
 | Read inclusive Unicode ranges and variation sequences | `readFontCoverage` | `read_font_coverage` |
+| Plan a subset and find missing characters | `planFontCoverage` | `plan_font_coverage` |
 | Look up nominal glyph IDs, names and advances | `readFontGlyphs` | `read_font_glyphs` |
 | Repackage a font or extract a collection member | `convertFont` | `convert_font` |
 | Build a standalone subset | `subsetFont` | `subset_font` |
@@ -25,19 +26,6 @@ calling thread. Python runs the native font operation with the GIL released.
 Conversion and subsetting return a Node.js `Buffer` or Python `bytes`.
 
 ### Check embedding permissions
-
-A snapshot reports its input `format` and `faceCount` (`face_count` in
-Python). Metadata, coverage, glyph reads, and subsetting default to face 0.
-Conversion keeps all faces by default. Set `collection: true` in Node.js or
-`collection=True` in Python to make this explicit. Set it to false to extract
-face 0, or pass `face` instead to select another member. WOFF1 output requires
-a single face.
-
-For WOFF2 output, conversion and subsetting accept `woff2Quality`
-(`woff2_quality` in Python), an integer from 0 to 11. Lower levels favor
-speed, higher levels favor size. The default for new encodings is 8.
-Converting a whole WOFF2 collection to WOFF2 reuses the input bytes unless
-you request an explicit level. Other output formats reject the option.
 
 Before you subset a font or serve it with CSS `@font-face`, check the license
 that came with the input font. The Apache-2.0 license covers anyfiles. Each
@@ -115,10 +103,15 @@ the face has no outline tables, such as a bitmap-only face, `outline` is
 
 ### Face and character selection
 
-Metadata, coverage, glyph reads and subsets default to face zero. Select a face
-by its zero-based index or exact PostScript name. Conversion preserves a whole
-collection when you omit the face. Use `sfnt` or `woff2` to package all faces.
-Choose a face for WOFF1. SFNT output preserves the outline format.
+A snapshot exposes `format` and `faceCount` (`face_count` in Python).
+Metadata, coverage, glyph reads, and subsetting default to face zero. Use
+`face` with a zero-based index or an exact PostScript name to select a face.
+
+Conversion preserves the collection by default. Set `collection: true`
+(`collection=True`) to request the whole collection explicitly, or set it to
+false to extract face zero. To extract a different face, specify `face`
+instead. WOFF requires a single face. SFNT and WOFF2 can store collections.
+SFNT output preserves the outline format.
 
 Use `language` for display names. Raw name records retain their platform,
 encoding, language and name IDs. Metrics and glyph advances use design units.
@@ -179,6 +172,14 @@ The following options have the same meaning in both bindings.
 | `legacyNames` | `legacy_names` | Accept both Unicode and legacy naming records. |
 | `updateInstanceNames` | `update_instance_names` | Keep source-style names. Enable this to update names from STAT after instancing. |
 | `downgradeCff2` | `downgrade_cff2` | Keep CFF2 outlines. Enable this to write CFF1 when all axes are pinned. |
+
+### WOFF2 compression
+
+For WOFF2 output, conversion and subsetting accept `woff2Quality`
+(`woff2_quality` in Python), an integer from 0 to 11. Lower levels favor
+speed and higher levels favor smaller files. The default for new encodings
+is 8. Converting a whole WOFF2 collection to WOFF2 reuses the input bytes
+unless you request an explicit level. Other output formats reject the option.
 
 ### Errors
 

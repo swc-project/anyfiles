@@ -20,12 +20,18 @@ and no pixel buffer goes through JavaScript or Python.
 ### Node.js
 
 ```ts
-function resize(image: ImageInput, options: ResizeOptions): Promise<RawImage | Buffer>
-function resizeSync(image: ImageInput, options: ResizeOptions): RawImage | Buffer
+type OwnedBuffer = ReturnType<typeof Buffer.alloc>
+
+function resize(image: ImageInput, options: ResizeOptions): Promise<RawImageBuffer | OwnedBuffer>
+function resizeSync(image: ImageInput, options: ResizeOptions): RawImageBuffer | OwnedBuffer
 ```
 
-In TypeScript, the result is a `Buffer` when `output` is encode options, and
-a raw image otherwise.
+Set `width`, `height`, or both. In TypeScript, `resize` and `crop` return
+encoded bytes (`OwnedBuffer`) when you specify encode options. They return
+`RawImageBuffer` for `output: 'raw'` or an omitted output. When the options
+allow either output, check `Buffer.isBuffer(result)` before accessing pixels.
+An indexed image stores palette indexes, not RGBA pixels. Do not pass it as
+a raw image.
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises'
@@ -150,8 +156,8 @@ rectangle.
 ### Node.js
 
 ```ts
-function crop(image: ImageInput, rect: Rect, options?: CropOptions | null): Promise<RawImage | Buffer>
-function cropSync(image: ImageInput, rect: Rect, options?: CropOptions | null): RawImage | Buffer
+function crop(image: ImageInput, rect: Rect, options?: CropOptions | null): Promise<RawImageBuffer | OwnedBuffer>
+function cropSync(image: ImageInput, rect: Rect, options?: CropOptions | null): RawImageBuffer | OwnedBuffer
 
 interface CropOptions {
   decode?: DecodeOptions | null

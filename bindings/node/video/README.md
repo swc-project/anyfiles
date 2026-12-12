@@ -1,16 +1,33 @@
 # @swc/anyfiles-video
 
-Video format detection for Node.js, written in Rust. `@swc/anyfiles-video`
+Video metadata and format detection for Node.js, written in Rust. `@swc/anyfiles-video`
 identifies 9 video formats from the leading bytes of a file: MP4, MOV, 3GP,
 WebM, Matroska, AVI, FLV, MPEG-TS, and MPEG-PS.
 
-Today the package only identifies formats.
+Read movie and track headers from MP4, MOV, and 3GP files without decoding
+frames. The other six formats support detection only.
 
 ## Install
 
 ```sh
 npm install @swc/anyfiles-video
 ```
+
+## Read movie and track headers
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+const movie = await readVideoInfoFile('clip.mp4')
+console.log(movie.duration, movie.fastStart)
+for (const track of movie.tracks) {
+  if (track.handler === 'vide') console.log(track.codec, track.displayWidth, track.displayHeight)
+}
+```
+
+Use `readVideoInfo` for bytes. Both functions have a `Sync` form.
+Duration is in seconds. Display dimensions account for rotation. Unknown
+values are `null`. A header read does not validate the media data.
 
 ## Detect the format of a file
 

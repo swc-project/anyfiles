@@ -28,10 +28,19 @@ subsetting and web distribution. See
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { subsetFont } from '@swc/anyfiles-font'
+import { openFont, planFontCoverage, subsetFont } from '@swc/anyfiles-font'
 
-await writeFile('korean.woff2', await subsetFont('source.ttf', { text: '한글', format: 'woff2' }))
+const font = await openFont('source.ttf')
+const plan = await planFontCoverage(font, { text: '한글' })
+if (plan.unicodeRange) {
+  const data = await subsetFont(font, { ranges: plan.ranges, format: 'woff2', woff2Quality: 8 })
+  await writeFile('korean.woff2', data)
+}
 ```
+
+Use `plan.unicodeRange` for CSS and pass `plan.fallbackText` to the next
+font. Coverage checks character mappings, not shaping. WOFF2 quality ranges
+from 0 to 11 and defaults to 8. Higher levels favor smaller files.
 
 ## Read a face of a font collection
 

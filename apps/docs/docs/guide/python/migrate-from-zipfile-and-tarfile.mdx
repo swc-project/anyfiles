@@ -121,6 +121,11 @@ read the input as one format. For an input of another format, it raises
 `ArchiveError`. `entries()` returns a tuple of `ArchiveEntry` in
 archive order. `archive.entry_count` is the number of members.
 
+Use `archive.iter_entries()` to visit the index one member at a time while
+the reader is open. `archive.entry(name)` returns the last match or raises
+`ArchiveError` with the code `ENTRY_NOT_FOUND`. Use `archive.has(name)` to
+check for a member and `archive.find_all(name)` to get all matches.
+
 `open_archive` accepts a path, `bytes`, a binary file object, an iterable of
 `bytes`, or an object with a `size` and a `read_at(offset, length)` method.
 For a tar.gz archive, it decompresses the tar into a temporary file, so it
@@ -264,6 +269,11 @@ extract_archive("release.tar.gz", "out")
 `extract_archive` reads the archive once, in archive order, and creates
 missing directories. It also replaces `shutil.unpack_archive` for ZIP, tar,
 and tar.gz files.
+
+To track individual results, create `report = ExtractionReport()` and pass
+`report=report` to `extract_archive`. [The report](../../api/archive/reading#extraction-results)
+lists zero-based archive indexes. Errors still stop extraction. Inspect the
+report in `finally` to see partial results.
 
 The defaults are different:
 
@@ -717,6 +727,7 @@ are sorted by name.
 | --------------------------------------------------------------- | ---------------------------------------------------------- |
 | `zipfile.ZipFile(path)`, `tarfile.open(path)`                   | `open_archive(path)`                                       |
 | `ZipFile.infolist()`, `TarFile.getmembers()`                    | `ArchiveReader.entries()`                                  |
+| `ZipFile.getinfo(name)`, `TarFile.getmember(name)`              | `ArchiveReader.entry(name)`                                |
 | `ZipFile.namelist()`, `TarFile.getnames()`                      | `[entry.name for entry in archive.entries()]`              |
 | `ZipFile.read(name)`, `TarFile.extractfile(name).read()`        | `ArchiveReader.read(name)`                                 |
 | `ZipFile.open(name)`, `TarFile.extractfile(name)`               | `ArchiveReader.stream(name)`                               |

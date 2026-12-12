@@ -1,18 +1,41 @@
 # @swc/anyfiles-office
 
-Office document detection for Node.js, written in Rust.
+Office document processing for Node.js, written in Rust.
 `@swc/anyfiles-office` identifies 8 office document formats from the leading
 bytes of a file: DOCX, XLSX, PPTX, ODT, ODS, ODP, Compound File Binary (the
 container of legacy DOC, XLS, and PPT files), and RTF.
 
-Today the package only identifies formats. More office document processing
-will come later.
+For XLSX, inspect workbook metadata, scan rows or records in batches, or
+edit a workbook and save a copy. The other formats support detection only.
 
 ## Install
 
 ```sh
 npm install @swc/anyfiles-office
 ```
+
+## Scan and edit an XLSX file
+
+Use a scan to read rows without building an editable workbook. Sheet indexes
+start at zero. Cell addresses start at one.
+
+```js
+import { scanXlsxRows, readXlsx, writeXlsxFile } from '@swc/anyfiles-office'
+
+const rows = await scanXlsxRows('book.xlsx', { sheet: 0, formulas: 'cached' })
+for await (const row of rows) console.log(row.index, row.values)
+
+const book = await readXlsx('book.xlsx')
+book.sheet(0).set('A1', 'Region')
+await writeXlsxFile('copy.xlsx', book)
+```
+
+`book.hasContentEdits` flags edits that can make stored formula results
+stale. The writer preserves formulas by default. It does not recalculate them.
+
+For a large file, pass its path. Stream inputs must finish before scanning
+starts. The default spool switches to disk above 4 MiB. Output streams buffer
+the complete ZIP. See [XLSX processing](https://anyfiles.swc.rs/api/office#xlsx-processing).
 
 ## Detect the format of a file
 
@@ -26,8 +49,8 @@ supportedFormats()
 // => ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'cfb', 'rtf']
 ```
 
-`detectFile` reads only the leading bytes of the file, and it can read the
-ZIP central directory. When the format is not recognized, it returns `null`.
+`detectFile` reads the prefix and can check the ZIP central directory.
+When the format is not recognized, it returns `null`.
 Use `detect` for bytes in memory and `detectStream` for a stream.
 
 ## Documentation

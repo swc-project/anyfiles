@@ -1,16 +1,33 @@
 # anyfiles-video
 
-Video format detection for Python, written in Rust. `anyfiles-video`
+Video metadata and format detection for Python, written in Rust. `anyfiles-video`
 identifies 9 video formats from the leading bytes of a file: MP4, MOV, 3GP,
 WebM, Matroska, AVI, FLV, MPEG-TS, and MPEG-PS.
 
-Today the package only identifies formats.
+Read movie and track headers from MP4, MOV, and 3GP files without decoding
+frames. The other six formats support detection only.
 
 ## Install
 
 ```sh
 pip install anyfiles-video
 ```
+
+## Read movie and track headers
+
+```python
+from anyfiles_video import read_video_info_file
+
+movie = read_video_info_file("clip.mp4")
+print(movie.duration, movie.fast_start)
+for track in movie.tracks:
+    if track.handler == "vide":
+        print(track.codec, track.display_width, track.display_height)
+```
+
+Use `read_video_info` for bytes.
+Duration is in seconds. Display dimensions account for rotation. Unknown
+values are `None`. A header read does not validate the media data.
 
 ## Detect the format of a file
 

@@ -1,26 +1,37 @@
 # anyfiles-font
 
-Font format detection for Python, written in Rust. `anyfiles-font` identifies
+Font processing and detection for Python, written in Rust. `anyfiles-font` identifies
 6 font formats from the leading bytes of a file: TrueType and OpenType (TTF and
 OTF), font collections (TTC), WOFF, WOFF2, and Embedded OpenType (EOT).
 
 Inspect font metadata and Unicode coverage, extract collection faces, and build
-SFNT, WOFF, and WOFF2 subsets. Before you use the example below, check that
-the license for `source.ttf` permits subsetting and web distribution. See
-[Check embedding permissions](https://anyfiles.swc.rs/api/font/processing#check-embedding-permissions).
-
-```python
-from pathlib import Path
-from anyfiles_font import subset_font
-
-Path("korean.woff2").write_bytes(subset_font("source.ttf", text="한글", format="woff2"))
-```
+SFNT, WOFF, and WOFF2 subsets.
 
 ## Install
 
 ```sh
 pip install anyfiles-font
 ```
+
+## Make a web font subset
+
+Check that the license for `source.ttf` permits subsetting and web distribution.
+See [Check embedding permissions](https://anyfiles.swc.rs/api/font/processing#check-embedding-permissions).
+
+```python
+from pathlib import Path
+from anyfiles_font import open_font, plan_font_coverage, subset_font
+
+font = open_font("source.ttf")
+plan = plan_font_coverage(font, text="한글")
+if plan.unicode_range:
+    data = subset_font(font, ranges=plan.ranges, format="woff2", woff2_quality=8)
+    Path("korean.woff2").write_bytes(data)
+```
+
+Use `plan.unicode_range` for CSS and pass `plan.fallback_text` to the next
+font. Coverage checks character mappings, not shaping. WOFF2 quality ranges
+from 0 to 11 and defaults to 8. Higher levels favor smaller files.
 
 ## Detect the format of a file
 

@@ -37,11 +37,10 @@ subset-font does. Keep subset-font, or add a step, for these tasks:
 
 - **The smallest WOFF2 files.** subset-font compresses WOFF2 with
   [wawoff2](https://github.com/fontello/wawoff2), a WebAssembly build of the
-  WOFF2 encoder of Google. `@swc/anyfiles-font` uses Brotli quality 8 and
-  has no option to change it. Its WOFF2 files were 9 to 14% larger in the
-  measurement. When you make the subsets once, for example in a build step,
-  and each byte counts, see [Output size](#output-size) for a way to get
-  files of almost the same size.
+  Google WOFF2 encoder. At the default Brotli quality of 8, the WOFF2 files
+  from `@swc/anyfiles-font` were 9 to 14% larger in the measurement. Try
+  `woff2Quality: 11` before you add a separate encoder. See
+  [Output size](#output-size).
 - **TrueType output.** For the `sfnt` format, without WOFF2 compression,
   subset-font was about 9 to 10 times faster in the measurement. The subsetter of
   HarfBuzz is fast. Most of the time of subset-font goes to the WOFF2
@@ -363,17 +362,19 @@ await writeFile('Inter.woff2', await convertFont('Inter.ttf', { format: 'woff2' 
 
 ## Check the characters of a font
 
-subset-font has no function that reads a font. `readFontGlyphs` gives the
-glyph of each character of a text. The `id` is `null` when the font does
-not have the character:
+Use `planFontCoverage` to find the characters that need a fallback font:
 
 ```js
-import { readFontGlyphs } from '@swc/anyfiles-font'
+import { planFontCoverage } from '@swc/anyfiles-font'
 
-const glyphs = await readFontGlyphs('Inter.ttf', { text: 'Café 한글' })
-const missing = glyphs.filter((g) => g.id === null).map((g) => String.fromCodePoint(...g.codePoints))
-console.log(missing) // => ['한', '글']
+const plan = await planFontCoverage('Inter.ttf', { text: 'Café 한글' })
+console.log(plan.fallbackText) // => '한글'
 ```
+
+`fallbackText` keeps the input order and repeated characters.
+`missingCodePoints` lists each missing code point once in ascending order.
+If `unicodeRange` is not `null`, pass `plan.ranges` to `subsetFont` to keep
+only the matching characters. Use `readFontGlyphs` if you need glyph IDs.
 
 `readFontCoverage` gives all of the characters of a font as inclusive
 ranges. Use it to check a subset:
@@ -476,8 +477,12 @@ The script reopened each file with `readFontInfoSync` and checked that
 are almost the same size, so the WOFF2 encoder causes most of the
 difference.
 
-To get smaller WOFF2 files, write `sfnt` with `subsetFont` and compress it
-with wawoff2 (`npm install wawoff2`), which subset-font also uses:
+`subsetFont` and `convertFont` accept `woff2Quality` from 0 to 11 for
+WOFF2 output. Higher levels favor smaller files. The measurements above
+used the default of 8, not 11.
+
+To use the same encoder as subset-font instead, write `sfnt` and compress
+it with wawoff2 (`npm install wawoff2`):
 
 ```js
 import wawoff2 from 'wawoff2'

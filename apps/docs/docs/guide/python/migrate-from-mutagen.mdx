@@ -33,10 +33,10 @@ these tasks:
   `write_tags` in [`FORMAT_SUPPORT`](../../api/audio#formatsupport): it is
   false for every format in this version.
 - **Other formats.** `read_audio_info_file` reads MP3, M4A, FLAC, WAV, AIFF,
-  Ogg Vorbis, Opus, Ogg FLAC, and Speex in Ogg. mutagen also reads other
-  formats, for example ASF (WMA), Monkey's Audio, Musepack, WavPack,
-  TrueAudio, OptimFROG, AAC in an ADTS stream, AC-3, DSF, DSDIFF, and
-  Standard MIDI Files.
+  Ogg Vorbis, Opus, Ogg FLAC, and Speex in Ogg. It also reads stream
+  properties for ADTS AAC and single-channel AMR, and timing for Standard
+  MIDI Files. Keep mutagen for ASF (WMA), Monkey's Audio, Musepack,
+  WavPack, TrueAudio, OptimFROG, AC-3, DSF, and DSDIFF.
 - **Binary frames.** `tag_blocks` has only text entries. It does not have
   binary ID3v2 frames such as `POPM` (rating), `UFID`, `PRIV`, or `GEOB`.
   The pictures are in `pictures`.
@@ -114,6 +114,10 @@ info = anyfiles_audio.read_audio_info(fileobj.read())
 type, the MIME type, the description, and the size by default. Set
 `pictures="data"` to get the data, or `pictures="none"` to skip the pictures.
 
+To load just one picture, choose its zero-based index from `info.pictures`.
+Read the unchanged file again with `picture_index=index, tags=False`. Only
+`pictures[index]` has data.
+
 The three exceptions of `anyfiles-audio` are subclasses of `ValueError`,
 not of `MutagenError`. An I/O error raises the `OSError` subclass of the
 error, for example `FileNotFoundError`.
@@ -138,9 +142,13 @@ error, for example `FileNotFoundError`.
 | `codec` (MP4), `"mp4a.40.2"` or `"alac"` | `codec`, `"aac"` or `"alac"`                                        |
 | `codec_description` (MP4)             | No replacement                                                         |
 
-`codec` tells the codec for every format, for example `"flac"` for an Ogg
-FLAC file. mutagen tells it with the class of the result, for example
-`OggFLAC`.
+`codec` identifies the audio codec, for example `"flac"` for an Ogg FLAC
+file. mutagen uses the class of the result, for example `OggFLAC`. MIDI
+has no waveform codec, so `info.codec` is `None`.
+
+For ADTS AAC and single-channel AMR, fast mode can estimate the duration.
+Pass `duration="exact"` to count all frames. MIDI timing requires a scan
+of the events. A format 2 MIDI file has no single duration.
 
 ## Tags
 

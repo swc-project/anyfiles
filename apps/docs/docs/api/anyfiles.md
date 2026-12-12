@@ -11,7 +11,7 @@ for the formats that anyfiles supports.
 | Node.js  | `@swc/anyfiles` | `@swc/anyfiles` |
 | Python   | `anyfiles`      | `anyfiles`      |
 
-The package contains the detection code of every family and nothing else. To
+The package detects formats and queries installed family packages. To
 decode, encode, or compare files, install the package of the family, for
 example [`@swc/anyfiles-image`](./image).
 
@@ -99,7 +99,7 @@ first 1024 bytes, and `detect` returns `tar` for it.
 
 `detect` usually needs only the leading bytes of a file:
 
-- Most formats need at most the first 1032 bytes, because a PDF header can
+- Most formats need at most the first 1031 bytes, because a PDF header can
   start anywhere in the first 1024 bytes.
 - ZIP-based office documents need the local file headers up to the entry that
   identifies the format. This is usually in the first few kilobytes. For
@@ -300,24 +300,12 @@ with open("upload.bin", "rb") as f:
     # f.tell() is the same as before the call.
 ```
 
-With `replay=False` (the default):
-
-`f` must be a seekable binary file object. The function records `f.tell()`,
-reads the detection prefix, and checks the ZIP directory if a data descriptor
-stops the header scan. It then seeks back to the recorded position.
+By default (`replay=False`), `f` must be a seekable binary file object.
+The function records `f.tell()` and reads the detection prefix. It checks
+the ZIP directory if a data descriptor stops the header scan. It then seeks
+back to the recorded position.
 When `f.seekable()` is false, the function raises
-`io.UnsupportedOperation`. For such an object, read a prefix with
-`detect_prefix_len` and call `detect`:
-
-```python
-data = b""
-while len(data) < anyfiles.detect_prefix_len(data):
-    chunk = f.read(anyfiles.detect_prefix_len(data) - len(data))
-    if not chunk:
-        break
-    data += chunk
-anyfiles.detect(data)
-```
+`io.UnsupportedOperation`.
 
 For a blocking reader that cannot seek, call
 `detect_stream` with `replay=True` instead:
@@ -381,15 +369,16 @@ of `extensions` is `tuple[str, ...]`, and the type of the other properties is
 
 ## `supportedFormats`
 
-Every format that `detect` can return, grouped by family in the order that
-`detect` tries the families. It contains every format of `supportedFormats`
-of each family, and PDF. In Node.js, the array and its objects are frozen. In
-Python, the constant is `SUPPORTED_FORMATS`, a tuple of `DetectedFile`.
+The list contains every format that `detect` can return, grouped by family
+in detection order. In Node.js, the array, its entries, and their extension
+arrays are frozen. In Python, `SUPPORTED_FORMATS` is a tuple of `DetectedFile`.
 
 ### Node.js
 
 ```ts
-const supportedFormats: readonly Readonly<DetectedFile>[]
+const supportedFormats: readonly Readonly<
+  Omit<DetectedFile, 'extensions'> & { extensions: readonly string[] }
+>[]
 ```
 
 ```js
