@@ -468,7 +468,10 @@ def scan_xlsx_rows(
 Iterate worksheets in workbook order. Finish reading a sheet before you advance
 or close the outer cursor. An expired sheet raises `ERR_XLSX_CURSOR`.
 
-Read either `rows` (in batches) or `records()` (collected in memory), not both.
+Read either `rows` or `records()`, not both. Both views read in batches.
+`records()` retains the headers and reads at most 128 data rows per batch.
+With letter headers and missing-cell padding, it first scans the selected rows
+to find the widest row. This extra pass does not store the rows.
 Read `mergeRanges()` (Python: `merge_ranges()`) last. It skips any unread rows.
 Each view is single-use.
 

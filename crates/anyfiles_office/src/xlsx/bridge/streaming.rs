@@ -97,6 +97,7 @@ impl BridgeRowScanner {
 /// Streaming multi-worksheet scanner bridge.
 pub struct BridgeSheetScanner {
     inner: XlsxSheetScanner,
+    reading_records: bool,
 }
 
 impl BridgeSheetScanner {
@@ -108,7 +109,10 @@ impl BridgeSheetScanner {
     ) -> XlsxResult<Self> {
         let opts = decode_scan_options(options_json)?;
         let inner = XlsxSheetScanner::open(ZipSource::from_bytes(bytes), opts, for_js)?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            reading_records: false,
+        })
     }
 
     /// Opens from file path.
@@ -119,11 +123,15 @@ impl BridgeSheetScanner {
     ) -> XlsxResult<Self> {
         let opts = decode_scan_options(options_json)?;
         let inner = XlsxSheetScanner::open(ZipSource::from_path(path)?, opts, for_js)?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            reading_records: false,
+        })
     }
 
     /// Advances to the next worksheet, returning JSON `{ tab, dateSystem, declaredRange }` or `None`.
     pub fn next_sheet(&mut self) -> XlsxResult<Option<String>> {
+        self.reading_records = false;
         let Some((tab, ds, declared)) = self.inner.next_sheet()? else {
             return Ok(None);
         };
@@ -141,6 +149,21 @@ impl BridgeSheetScanner {
     pub fn next_row_batch(&mut self, max_rows: usize) -> XlsxResult<String> {
         let batch = self.inner.next_row_batch(max_rows.max(1))?;
         Ok(json!(batch.iter().map(encode_row).collect::<Vec<_>>()).to_string())
+    }
+
+    /// Returns up to 128 records. The first call sets the options for the sheet.
+    pub fn next_record_batch(&mut self, opts_json: Option<&str>) -> XlsxResult<String> {
+        if !self.reading_records {
+            let opts = decode_record_options(opts_json)?;
+            let has_explicit_projection = opts_json
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                .and_then(|v| v.as_object().map(|m| m.contains_key("projection")))
+                .unwrap_or(false);
+            self.inner.start_records(opts, has_explicit_projection)?;
+            self.reading_records = true;
+        }
+        let recs = self.inner.next_record_batch()?;
+        Ok(json!(recs.iter().map(encode_record).collect::<Vec<_>>()).to_string())
     }
 
     /// Drains the current sheet and converts all rows to records according to `opts_json`.

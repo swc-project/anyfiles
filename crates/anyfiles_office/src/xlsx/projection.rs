@@ -926,7 +926,7 @@ pub fn build_records_from_rows(
     Ok(out)
 }
 
-fn derive_headers(
+pub(crate) fn derive_headers(
     vals: &[XlsxValue],
     formatted: &[Option<String>],
     opts: &XlsxRecordOptions,

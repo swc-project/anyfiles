@@ -137,12 +137,19 @@ impl XlsxRowScanner {
     }
 }
 
+struct RecordScan {
+    projection: XlsxProjection,
+    options: XlsxRecordOptions,
+    col_start: u32,
+}
+
 /// Multi-sheet streaming scanner (`scanXlsxSheets`).
 pub struct XlsxSheetScanner {
     ctx: ScanWorkbookContext,
     ws_tab_indices: Vec<usize>,
     next_ws_pos: usize,
     current: Option<ActiveSheetCursor>,
+    records: Option<RecordScan>,
     proj: XlsxProjection,
     explicit_range: Option<CellRange>,
     metadata: bool,
@@ -181,6 +188,7 @@ impl XlsxSheetScanner {
             ws_tab_indices,
             next_ws_pos: 0,
             current: None,
+            records: None,
             proj,
             explicit_range,
             metadata: options.metadata,
@@ -196,6 +204,7 @@ impl XlsxSheetScanner {
         if self.closed {
             return Ok(None);
         }
+        self.records = None;
         // Close previous sheet first
         self.current = None;
 
@@ -251,8 +260,26 @@ impl XlsxSheetScanner {
         opts: &XlsxRecordOptions,
         has_explicit_projection: bool,
     ) -> XlsxResult<Vec<XlsxRecord>> {
+        let mut out = Vec::new();
+        self.start_records(opts.clone(), has_explicit_projection)?;
+        loop {
+            let batch = self.next_record_batch()?;
+            if batch.is_empty() {
+                return Ok(out);
+            }
+            out.extend(batch);
+        }
+    }
+
+    pub(crate) fn start_records(
+        &mut self,
+        mut opts: XlsxRecordOptions,
+        has_explicit_projection: bool,
+    ) -> XlsxResult<()> {
+        use crate::xlsx::types::{HeaderMode, RecordValuePolicy};
+        self.records = None;
         let Some(cur) = self.current.as_mut() else {
-            return Ok(Vec::new());
+            return Ok(());
         };
         let mut proj = if has_explicit_projection || opts.projection != XlsxProjection::default() {
             opts.projection.clone()
@@ -273,19 +300,69 @@ impl XlsxSheetScanner {
             cur.next_gap_row = explicit_range.map_or(1, |r| r.start.row);
         }
 
-        let need_formatted = opts.header_mode == crate::xlsx::types::HeaderMode::SheetJs;
-        let mut all_rows = Vec::new();
-        while let Some((r, fmt)) =
-            cur.next_row_with_formatted(&self.ctx, &proj, false, self.for_js, need_formatted)?
-        {
-            let formatted = if need_formatted {
-                fmt
-            } else {
-                vec![None; r.values.len()]
-            };
-            all_rows.push((r.index, r.values, formatted));
+        if opts.header_mode == HeaderMode::Letters {
+            // An early short row needs keys from later wider rows only when
+            // padding missing cells. Measure width without retaining those rows.
+            if opts.missing_as_null
+                || (opts.value_policy == RecordValuePolicy::SheetJs && opts.fallback.is_some())
+            {
+                let (tab, part) = &self.ctx.tabs[self.ws_tab_indices[self.next_ws_pos - 1]];
+                let part = part
+                    .as_ref()
+                    .ok_or_else(|| XlsxError::value("missing sheet part"))?;
+                let mut pass =
+                    ActiveSheetCursor::open(&self.ctx, tab.clone(), part, explicit_range, false)?;
+                let mut width = 0;
+                while let Some(row) = pass.next_row(&self.ctx, &proj, false, self.for_js)? {
+                    if row.index > cur.last_emitted_row {
+                        width = width.max(row.values.len());
+                    }
+                }
+                opts.headers = Some(
+                    (0..width)
+                        .map(|i| crate::xlsx::address::col_to_letters(col_start + i as u32))
+                        .collect(),
+                );
+                opts.header_mode = HeaderMode::Disambiguate;
+            }
+        } else if opts.headers.is_none() {
+            let formatted = opts.header_mode == HeaderMode::SheetJs;
+            loop {
+                let Some((row, fmt)) =
+                    cur.next_row_with_formatted(&self.ctx, &proj, false, self.for_js, formatted)?
+                else {
+                    return Ok(());
+                };
+                if opts.header_row.is_none_or(|target| row.index == target) {
+                    opts.headers = Some(crate::xlsx::projection::derive_headers(
+                        &row.values,
+                        &fmt,
+                        &opts,
+                    )?);
+                    break;
+                }
+            }
         }
-        build_records_from_rows(all_rows, col_start, opts)
+        self.records = Some(RecordScan {
+            projection: proj,
+            options: opts,
+            col_start,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn next_record_batch(&mut self) -> XlsxResult<Vec<XlsxRecord>> {
+        let (Some(cur), Some(scan)) = (&mut self.current, &self.records) else {
+            return Ok(vec![]);
+        };
+        let mut rows = vec![];
+        for _ in 0..128 {
+            let Some(row) = cur.next_row(&self.ctx, &scan.projection, false, self.for_js)? else {
+                break;
+            };
+            rows.push((row.index, row.values, vec![]));
+        }
+        build_records_from_rows(rows, scan.col_start, &scan.options)
     }
 
     /// Drains any unread rows on the current sheet and returns its merged A1 ranges in source order.
@@ -299,6 +376,7 @@ impl XlsxSheetScanner {
     /// Closes the sheet scanner and drops any open sheet streams.
     pub fn close(&mut self) {
         self.closed = true;
+        self.records = None;
         self.current = None;
     }
 }

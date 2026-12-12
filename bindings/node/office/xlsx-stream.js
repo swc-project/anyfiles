@@ -193,11 +193,15 @@ async function scanXlsxSheets(source, options) {
             }
             return (async function* () {
               view.start('records')
-              const raw = await view.read(() => scanner.collectRecords(roJson))
-              const list = JSON.parse(raw)
-              for (const rec of list) {
+              for (;;) {
                 view.check('records')
-                yield decodeRecord(rec, rlocal)
+                const raw = await view.read(() => scanner.collectRecords(roJson))
+                const list = JSON.parse(raw)
+                if (list.length === 0) break
+                for (const rec of list) {
+                  view.check('records')
+                  yield decodeRecord(rec, rlocal)
+                }
               }
             })()
           },
@@ -271,11 +275,15 @@ function scanXlsxSheetsSync(source, options) {
             }
             return (function* () {
               view.start('records')
-              const raw = scanner.collectRecordsSync(roJson)
-              const list = JSON.parse(raw)
-              for (const rec of list) {
+              for (;;) {
                 view.check('records')
-                yield decodeRecord(rec, rlocal)
+                const raw = scanner.collectRecordsSync(roJson)
+                const list = JSON.parse(raw)
+                if (list.length === 0) break
+                for (const rec of list) {
+                  view.check('records')
+                  yield decodeRecord(rec, rlocal)
+                }
               }
             })()
           },
