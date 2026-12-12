@@ -981,6 +981,7 @@ impl XlsxWorkbook {
             },
         )?;
         *self = reloaded;
+        self.mark_content_dirty();
         Ok(())
     }
 }

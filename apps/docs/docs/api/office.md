@@ -554,6 +554,19 @@ def stream_xlsx_events(
 ) -> XlsxCursor[bytes]
 ```
 
+### Check cached formulas before export
+
+`formulas: "cachedValues"` replaces formulas with their **stored results**.
+It does not recalculate. If `C1` stores `A1*2` with a cached result of 10,
+changing `A1` from 5 to 20 still exports 10, not 40. The default, `preserve`,
+keeps the formula.
+
+Check `book.hasContentEdits` (`book.has_content_edits` in Python) before
+exporting constants. If true, keep formulas or refresh their cached results
+first. This workbook-wide flag tracks edits, not formula dependencies. Writing
+a snapshot does not reset it. False cannot guarantee that the original file
+had current cached results.
+
 ### `XlsxWorkbook`
 
 Editable workbook handle providing worksheet management (`sheet`, `sheetById` /
