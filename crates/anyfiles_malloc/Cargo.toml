@@ -24,9 +24,9 @@ doctest = false
 mimalloc = { workspace = true }
 
 # A Node.js addon or a Python extension module is a shared library that the
-# process loads at runtime. On musl, mimalloc must then use the dynamic TLS
-# model.
-[target.'cfg(target_env = "musl")'.dependencies]
+# process loads at runtime. On Linux, each copy must use the dynamic TLS
+# model to avoid exhausting the static TLS space when several addons load.
+[target.'cfg(any(target_env = "musl", all(target_os = "linux", target_env = "gnu")))'.dependencies]
 mimalloc = { workspace = true, features = ["local_dynamic_tls"] }
 
 [lints]
