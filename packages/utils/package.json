@@ -18,7 +18,7 @@
     "input.js"
   ],
   "engines": {
-    "node": ">= 18"
+    "node": ">= 18.20.8"
   },
   "publishConfig": {
     "access": "public"

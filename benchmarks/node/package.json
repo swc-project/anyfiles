@@ -30,7 +30,7 @@
     "gifenc": "1.0.3",
     "image-q": "4.0.0",
     "jpeg-js": "0.4.4",
-    "music-metadata": "13.0.5",
+    "music-metadata": "13.3.1",
     "node-vibrant": "4.0.4",
     "pdf-lib": "1.17.1",
     "pdf-merger-js": "5.1.2",
@@ -40,6 +40,6 @@
     "ssim.js": "5.0.1",
     "ssim.js-3": "npm:ssim.js@3.5.0",
     "subset-font": "2.10.0",
-    "tar": "8.1.5"
+    "tar": "8.1.7"
   }
 }

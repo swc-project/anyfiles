@@ -2,7 +2,7 @@
   "name": "anyfiles-monorepo",
   "private": true,
   "license": "Apache-2.0",
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "build": "turbo run build",
     "build:debug": "turbo run build:debug",
