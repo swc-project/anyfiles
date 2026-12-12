@@ -338,13 +338,19 @@ export declare function scanXlsxRows(source: XlsxSource | Blob | XlsxStream, opt
 /** Read rows incrementally from bytes or a path. */
 export declare function scanXlsxRowsSync(source: XlsxSource, options?: XlsxScanOptions): IterableIterator<XlsxRow>
 export interface XlsxStreamChartSheet {kind:"chartSheet"; name:string; chart:XlsxChart; visibility?:"visible"|"hidden"|"veryHidden"}
+type SheetFinish = readonly XlsxRule[] | XlsxSheetEnd
+export type XlsxAsyncStreamSheet = Omit<XlsxStreamSheet, 'finish'> & {
+  finish?: (lastRow: number) => SheetFinish | PromiseLike<SheetFinish>
+}
+/** If present, the nested name must match the data sheet name. */
+export type XlsxRowSettings = Omit<XlsxStreamSheet, 'name'> & { name?: string }
 export interface XlsxDataSheet {
-  settings?: XlsxStreamSheet
+  settings?: Omit<XlsxAsyncStreamSheet, 'name'> & { name?: string }
    name: string; rows: Iterable<XlsxInputRow> | AsyncIterable<XlsxInputRow> }
 /** Produce XLSX bytes incrementally from ordered row sources. */
 export declare function streamXlsxRows(sheets: Iterable<XlsxDataSheet | XlsxStreamChartSheet>, options?: XlsxWriteOptions): Promise<ReadableStream<Uint8Array>>
 /** Produce ZIP chunks lazily on the caller thread. */
-export declare function streamXlsxRowsSync(sheets: Iterable<{name: string; rows: Iterable<XlsxInputRow>; settings?: XlsxStreamSheet} | XlsxStreamChartSheet>, options?: XlsxWriteOptions): IterableIterator<Uint8Array>
+export declare function streamXlsxRowsSync(sheets: Iterable<{name: string; rows: Iterable<XlsxInputRow>; settings?: XlsxRowSettings} | XlsxStreamChartSheet>, options?: XlsxWriteOptions): IterableIterator<Uint8Array>
 export interface XlsxMarker {
   fractionMetric?: "cell"|"exceljs"
 
@@ -821,10 +827,11 @@ export declare function inspectXlsxSync(source:XlsxSource, options?:XlsxReadOpti
 export declare function scanXlsxSheets(source:XlsxSource|Blob|XlsxStream, options?:XlsxScanOptions):Promise<AsyncIterableIterator<XlsxScannedSheet>>
 export declare function scanXlsxSheetsSync(source:XlsxSource, options?:XlsxScanOptions):IterableIterator<XlsxScannedSheetSync>
 export interface XlsxDeclareSheet {declare:XlsxStreamSheet|XlsxStreamChartSheet}
+export interface XlsxAsyncDeclareSheet {declare:XlsxAsyncStreamSheet|XlsxStreamChartSheet}
 export interface XlsxChainEntry {sheetId:number; address:string; newLevel?:boolean; childChain?:boolean; newThread?:boolean; array?:boolean}
 export interface XlsxRowEvent {sheet:string; row:XlsxInputRow}
 /** Demultiplex interleaved rows into ordered sheet spools and encode them. */
-export declare function streamXlsxEvents(sheets:readonly (XlsxStreamSheet|XlsxStreamChartSheet)[], rows:AsyncIterable<XlsxRowEvent|XlsxDeclareSheet>|Iterable<XlsxRowEvent|XlsxDeclareSheet>, options?:XlsxWriteOptions):Promise<ReadableStream<Uint8Array>>
+export declare function streamXlsxEvents(sheets:readonly (XlsxAsyncStreamSheet|XlsxStreamChartSheet)[], rows:AsyncIterable<XlsxRowEvent|XlsxAsyncDeclareSheet>|Iterable<XlsxRowEvent|XlsxAsyncDeclareSheet>, options?:XlsxWriteOptions):Promise<ReadableStream<Uint8Array>>
 export declare function streamXlsxEventsSync(sheets:readonly (XlsxStreamSheet|XlsxStreamChartSheet)[], rows:Iterable<XlsxRowEvent|XlsxDeclareSheet>, options?:XlsxWriteOptions):IterableIterator<Uint8Array>
 export interface XlsxFailure extends Error {code:string; reason?:string; sheet?:string; address?:string; requested?:string|number; available?:string[]}
 

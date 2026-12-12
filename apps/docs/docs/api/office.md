@@ -433,6 +433,9 @@ def scan_xlsx_sheets(
 
 Produces XLSX ZIP chunks incrementally from ordered sheet row sources,
 supporting per-sheet `finish(lastRow)` callbacks and chart sheets.
+Set `name` on the data sheet. You can omit it from `settings`. If you set
+both names, they must match. Only the asynchronous Node.js writers accept
+`finish` callbacks that return a promise.
 
 #### Node.js
 
@@ -442,7 +445,7 @@ function streamXlsxRows(
   options?: XlsxWriteOptions,
 ): Promise<ReadableStream<Uint8Array>>
 function streamXlsxRowsSync(
-  sheets: Iterable<{ name: string; rows: Iterable<XlsxInputRow>; settings?: XlsxStreamSheet } | XlsxStreamChartSheet>,
+  sheets: Iterable<{ name: string; rows: Iterable<XlsxInputRow>; settings?: XlsxRowSettings } | XlsxStreamChartSheet>,
   options?: XlsxWriteOptions,
 ): IterableIterator<Uint8Array>
 ```
@@ -466,8 +469,8 @@ into ordered sheet spools and encodes a single XLSX package.
 
 ```ts
 function streamXlsxEvents(
-  sheets: readonly (XlsxStreamSheet | XlsxStreamChartSheet)[],
-  rows: AsyncIterable<XlsxRowEvent | XlsxDeclareSheet> | Iterable<XlsxRowEvent | XlsxDeclareSheet>,
+  sheets: readonly (XlsxAsyncStreamSheet | XlsxStreamChartSheet)[],
+  rows: AsyncIterable<XlsxRowEvent | XlsxAsyncDeclareSheet> | Iterable<XlsxRowEvent | XlsxAsyncDeclareSheet>,
   options?: XlsxWriteOptions,
 ): Promise<ReadableStream<Uint8Array>>
 function streamXlsxEventsSync(

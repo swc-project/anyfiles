@@ -227,6 +227,17 @@ function scanXlsxSheetsSync(source, options) {
   })()
 }
 
+function rowSettings(item) {
+  const { name, settings } = item
+  const sheet = { name, ...settings }
+  if (sheet.name !== name) {
+    const error = new TypeError('settings.name must match the sheet name')
+    error.code = 'ERR_INVALID_ARG_VALUE'
+    throw error
+  }
+  return sheet
+}
+
 async function streamXlsxRows(sheets, options) {
   const local = options?.coercion?.dateFields === 'local'
   const writer = new binding.NativeXlsxStreamWriter(encodeWriteOptions(options) || null)
@@ -235,7 +246,7 @@ async function streamXlsxRows(sheets, options) {
       writer.declareChartSheet(JSON.stringify(item))
       continue
     }
-    const settings = Object.assign({ name: item.name }, item.settings || {})
+    const settings = rowSettings(item)
     writer.declareSheet(encodeStreamSheetSettings(settings))
     const batch = []
     for await (const row of item.rows) {
@@ -268,7 +279,7 @@ function streamXlsxRowsSync(sheets, options) {
       writer.declareChartSheet(JSON.stringify(item))
       continue
     }
-    const settings = Object.assign({ name: item.name }, item.settings || {})
+    const settings = rowSettings(item)
     writer.declareSheet(encodeStreamSheetSettings(settings))
     const batch = []
     for (const row of item.rows) {
@@ -285,6 +296,7 @@ function streamXlsxRowsSync(sheets, options) {
     if (typeof settings.finish === 'function') {
       const lastRow = writer.lastRowOf(settings.name)
       const res = settings.finish(lastRow)
+      if (typeof res?.then === 'function') throw typeError('finish result', 'synchronous')
       endJson = encodeSheetEndResult(res) || null
     }
     writer.finishSheet(settings.name, endJson)
@@ -368,6 +380,7 @@ function streamXlsxEventsSync(sheets, rows, options) {
     if (typeof entry.finish === 'function') {
       const lastRow = writer.lastRowOf(entry.name)
       const res = entry.finish(lastRow)
+      if (typeof res?.then === 'function') throw typeError('finish result', 'synchronous')
       endJson = encodeSheetEndResult(res) || null
     }
     writer.finishSheet(entry.name, endJson)
