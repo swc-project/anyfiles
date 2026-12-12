@@ -107,6 +107,45 @@ function scanXlsxRowsSync(source, options) {
   })()
 }
 
+// The native scanner owns one current sheet. Invalidate even prefetched
+// values before advancing, and let an in-flight native read finish first.
+function sheetView() {
+  let mode
+  let active = true
+  let pending
+  function check(expected) {
+    if (expected && mode !== expected) {
+      throw Object.assign(new Error(`Cannot resume ${expected} after ${mode}`), { code: 'ERR_XLSX_CURSOR' })
+    }
+    if (!active) throw Object.assign(new Error('The sheet cursor has expired'), { code: 'ERR_XLSX_CURSOR' })
+  }
+  return {
+    check,
+    start(next) {
+      check()
+      if (mode && (next !== 'merges' || mode === 'merges' || pending)) {
+        throw Object.assign(new Error(`Cannot read ${next} after ${mode}`), { code: 'ERR_XLSX_CURSOR' })
+      }
+      mode = next
+    },
+    async read(operation) {
+      check()
+      try {
+        pending = operation()
+        const value = await pending
+        check()
+        return value
+      } finally {
+        pending = undefined
+      }
+    },
+    expire() {
+      active = false
+      return pending
+    },
+  }
+}
+
 async function scanXlsxSheets(source, options) {
   const resolved = await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
   const optsJson = encodeScanOptions(options) || null
@@ -121,16 +160,22 @@ async function scanXlsxSheets(source, options) {
         const metaRaw = await scanner.nextSheet()
         if (metaRaw === null || metaRaw === undefined) break
         const meta = JSON.parse(metaRaw)
+        const view = sheetView()
         const sheetObj = {
           tab: meta.tab,
           dateSystem: meta.dateSystem,
           declaredRange: meta.declaredRange,
           rows: (async function* () {
+            view.start('rows')
             for (;;) {
-              const raw = await scanner.nextRowBatch(SCAN_BATCH_SIZE)
+              view.check('rows')
+              const raw = await view.read(() => scanner.nextRowBatch(SCAN_BATCH_SIZE))
               const batch = JSON.parse(raw)
               if (batch.length === 0) break
-              for (const r of batch) yield decodeRow(r, local)
+              for (const r of batch) {
+                view.check('rows')
+                yield decodeRow(r, local)
+              }
             }
           })(),
           records(recOpts) {
@@ -147,19 +192,31 @@ async function scanXlsxSheets(source, options) {
               roJson = JSON.stringify(copy)
             }
             return (async function* () {
-              const raw = await scanner.collectRecords(roJson)
+              view.start('records')
+              const raw = await view.read(() => scanner.collectRecords(roJson))
               const list = JSON.parse(raw)
-              for (const rec of list) yield decodeRecord(rec, rlocal)
+              for (const rec of list) {
+                view.check('records')
+                yield decodeRecord(rec, rlocal)
+              }
             })()
           },
           mergeRanges() {
             return (async function* () {
-              const list = await scanner.takeMergeRanges()
-              for (const m of list) yield m
+              view.start('merges')
+              const list = await view.read(() => scanner.takeMergeRanges())
+              for (const m of list) {
+                view.check()
+                yield m
+              }
             })()
           },
         }
-        yield sheetObj
+        try {
+          yield sheetObj
+        } finally {
+          await view.expire()
+        }
       }
     } finally {
       scanner.close()
@@ -181,16 +238,22 @@ function scanXlsxSheetsSync(source, options) {
         const metaRaw = scanner.nextSheetSync()
         if (metaRaw === null || metaRaw === undefined) break
         const meta = JSON.parse(metaRaw)
+        const view = sheetView()
         const sheetObj = {
           tab: meta.tab,
           dateSystem: meta.dateSystem,
           declaredRange: meta.declaredRange,
           rows: (function* () {
+            view.start('rows')
             for (;;) {
+              view.check('rows')
               const raw = scanner.nextRowBatchSync(SCAN_BATCH_SIZE)
               const batch = JSON.parse(raw)
               if (batch.length === 0) break
-              for (const r of batch) yield decodeRow(r, local)
+              for (const r of batch) {
+                view.check('rows')
+                yield decodeRow(r, local)
+              }
             }
           })(),
           records(recOpts) {
@@ -207,19 +270,31 @@ function scanXlsxSheetsSync(source, options) {
               roJson = JSON.stringify(copy)
             }
             return (function* () {
+              view.start('records')
               const raw = scanner.collectRecordsSync(roJson)
               const list = JSON.parse(raw)
-              for (const rec of list) yield decodeRecord(rec, rlocal)
+              for (const rec of list) {
+                view.check('records')
+                yield decodeRecord(rec, rlocal)
+              }
             })()
           },
           mergeRanges() {
             return (function* () {
+              view.start('merges')
               const list = scanner.takeMergeRangesSync()
-              for (const m of list) yield m
+              for (const m of list) {
+                view.check()
+                yield m
+              }
             })()
           },
         }
-        yield sheetObj
+        try {
+          yield sheetObj
+        } finally {
+          view.expire()
+        }
       }
     } finally {
       scanner.close()

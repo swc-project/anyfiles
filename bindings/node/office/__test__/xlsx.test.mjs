@@ -505,3 +505,33 @@ test('scanXlsxSheets records honors explicit utc dateFields override', async () 
     assert.equal(recs[0].values.When.toISOString(), '2024-01-01T00:00:00.000Z')
   }
 })
+
+test('a sheet view cannot read another sheet, even from a prefetched batch', async () => {
+  const book = new XlsxWorkbook()
+  for (const name of ['First', 'Second']) {
+    const sheet = book.addSheet(name)
+    sheet.writeRows('A1', [['name'], [name], ['end']])
+    sheet.merge('B1:C1')
+  }
+  const bytes = writeXlsxSync(book)
+  const invalid = { code: 'ERR_XLSX_CURSOR' }
+  for (const scan of [scanXlsxSheets, scanXlsxSheetsSync]) {
+    for (const getView of [s => s.rows, s => s.records(), s => s.mergeRanges()]) {
+      const cursor = await scan(bytes)
+      const first = (await cursor.next()).value
+      const old = getView(first)
+      const second = (await cursor.next()).value
+      await assert.rejects(async () => old.next(), invalid)
+      assert.equal((await second.rows.next()).value.values[0], 'name')
+      await assert.rejects(async () => second.records().next(), invalid)
+      assert.equal((await second.rows.next()).value.values[0], 'Second')
+      await cursor.return()
+      await assert.rejects(async () => second.rows.next(), invalid)
+    }
+    const cursor = await scan(bytes)
+    const sheet = (await cursor.next()).value
+    assert.equal((await sheet.mergeRanges().next()).value, 'B1:C1')
+    await assert.rejects(async () => sheet.rows.next(), invalid)
+    await cursor.return()
+  }
+})

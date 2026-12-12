@@ -782,3 +782,31 @@ def test_pandas_to_frame_restores_merged_multiindex_header_labels() -> None:
     assert captured3["data"][1] == ["G1", "G1", "G1", "G2", "G2"]
     assert captured3["data"][2] == ["S1", "S1", "S2", None, "S3"]
     assert captured3["data"][3] == ["a", "b", "c", "d", "e"]
+
+
+def test_sheet_views_expire_on_advance_and_close() -> None:
+    import pytest
+
+    book = XlsxWorkbook()
+    for name in ("First", "Second"):
+        sheet = book.add_sheet(name)
+        sheet.write_rows("A1", [["name"], [name], ["end"]])
+        sheet.merge("B1:C1")
+    data = write_xlsx(book)
+    with scan_xlsx_sheets(data) as cursor:
+        first = next(cursor)
+        second = next(cursor)
+        for read in (lambda: next(first.rows), first.records, first.merge_ranges):
+            with pytest.raises(XlsxDataError, match="expired"):
+                read()
+        assert next(second.rows).values[0] == "name"
+        with pytest.raises(XlsxDataError, match="records after rows"):
+            second.records()
+        assert next(second.rows).values[0] == "Second"
+    with pytest.raises(XlsxDataError, match="expired"):
+        next(second.rows)
+    with scan_xlsx_sheets(data) as cursor:
+        first = next(cursor)
+        assert list(first.merge_ranges()) == ["B1:C1"]
+        with pytest.raises(XlsxDataError, match="rows after merges"):
+            next(first.rows)
