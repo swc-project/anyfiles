@@ -375,6 +375,10 @@ dependencies = [
 [[package]]
 name = "anyfiles_video"
 version = "1.0.0"
+dependencies = [
+ "anyfiles",
+ "serde",
+]
 
 [[package]]
 name = "anyfiles_video_node"
@@ -383,9 +387,11 @@ dependencies = [
  "anyfiles",
  "anyfiles_malloc",
  "anyfiles_napi",
+ "anyfiles_video",
  "napi",
  "napi-build",
  "napi-derive",
+ "serde_json",
 ]
 
 [[package]]
@@ -395,8 +401,10 @@ dependencies = [
  "anyfiles",
  "anyfiles_malloc",
  "anyfiles_pyo3",
+ "anyfiles_video",
  "pyo3",
  "pyo3-build-config",
+ "serde_json",
 ]
 
 [[package]]

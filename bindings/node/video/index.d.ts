@@ -56,3 +56,34 @@ export declare function detectStream(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
   options?: import('@swc/anyfiles-utils').StreamDetectionOptions | null,
 ): Promise<DetectStreamResult>
+
+/** Movie headers. Durations are seconds. The bitrate includes the container. */
+export interface VideoInfo {
+  format: 'mp4' | 'mov' | '3gp'
+  duration: number | null
+  bitrate: number | null
+  fastStart: boolean | null
+  tracks: VideoTrack[]
+}
+
+/** One track in movie order, including non-video tracks. */
+export interface VideoTrack {
+  id: number
+  handler: string
+  codec: string | null
+  duration: number | null
+  language: string | null
+  width: number | null
+  height: number | null
+  displayWidth: number | null
+  displayHeight: number | null
+  rotation: 0 | 90 | 180 | 270 | null
+  frameRate: [number, number] | null
+  variableFrameRate: boolean | null
+}
+
+/** Copies the input before the worker starts. Use the file variant for large inputs. */
+export declare function readVideoInfo(data: Uint8Array): Promise<VideoInfo>
+export declare function readVideoInfoSync(data: Uint8Array): VideoInfo
+export declare function readVideoInfoFile(path: string | URL): Promise<VideoInfo>
+export declare function readVideoInfoFileSync(path: string | URL): VideoInfo

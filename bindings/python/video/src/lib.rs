@@ -171,10 +171,48 @@ fn read_prefix(f: &Bound<'_, PyAny>, prefix_len: impl Fn(&[u8]) -> usize) -> PyR
 #[pymodule(name = "_native")]
 fn anyfiles_video_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DetectedFormat>()?;
+    m.add_function(wrap_pyfunction!(_movie, m)?)?;
+    m.add_function(wrap_pyfunction!(_movie_file, m)?)?;
     m.add_function(wrap_pyfunction!(detect, m)?)?;
     m.add_function(wrap_pyfunction!(detect_file, m)?)?;
     m.add_function(wrap_pyfunction!(detect_prefix_len, m)?)?;
     m.add_function(wrap_pyfunction!(detect_stream, m)?)?;
     m.add_function(wrap_pyfunction!(supported_formats, m)?)?;
     Ok(())
+}
+
+fn movie_result(
+    result: io::Result<anyfiles_video::VideoInfo>,
+    path: Option<&Bound<'_, PyAny>>,
+) -> PyResult<String> {
+    use pyo3::exceptions::PyValueError;
+    let info = result.map_err(|error| {
+        if let Some(path) = path
+            && !matches!(
+                error.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::Unsupported
+            )
+        {
+            return io_error(error, path);
+        }
+        PyValueError::new_err(error.to_string())
+    })?;
+    serde_json::to_string(&info).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+#[pyfunction]
+fn _movie(data: &Bound<'_, PyAny>) -> PyResult<String> {
+    let bytes = anyfiles_pyo3::bytes_of(data)?;
+    let mut input = bytes.as_bytes();
+    movie_result(
+        data.py().detach(|| anyfiles_video::read_info(&mut input)),
+        None,
+    )
+}
+#[pyfunction]
+fn _movie_file(path: &Bound<'_, PyAny>) -> PyResult<String> {
+    let file: PathBuf = path.extract()?;
+    movie_result(
+        path.py().detach(|| anyfiles_video::read_info_file(file)),
+        Some(path),
+    )
 }
