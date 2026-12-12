@@ -56,6 +56,8 @@ export declare function isPdfFileSync(path: string | URL): boolean
 
 /** The result of `isPdfStream`. */
 export interface IsPdfStreamResult {
+  /** True when detection read the entire input. */
+  complete: boolean
   /** `true` when the input starts with a PDF file header. */
   result: boolean
   /** A stream that gives all of the bytes of the input. */
@@ -71,6 +73,7 @@ export interface IsPdfStreamResult {
  */
 export declare function isPdfStream(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+  options?: import('@swc/anyfiles-utils').StreamDetectionOptions | null,
 ): Promise<IsPdfStreamResult>
 
 /**

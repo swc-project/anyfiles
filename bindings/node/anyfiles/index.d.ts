@@ -47,8 +47,8 @@ export declare function detect(data: Uint8Array, options?: DetectOptions | null)
 export declare function detectSync(data: Uint8Array, options?: DetectOptions | null): DetectedFile | null
 
 /**
- * The number of leading bytes that `detect` needs to give its final result
- * for this input: the largest value of the families in `options.families`.
+ * The prefix length requested by the families in `options.families`.
+ * A ZIP data descriptor can require a separate directory check.
  * The value can grow when more bytes are available. The maximum value is
  * 16 MiB. The value is 0 when `options.families` is empty.
  */
@@ -74,6 +74,8 @@ export declare function detectFileSync(path: string | URL, options?: DetectOptio
 
 /** The result of `detectStream`. */
 export interface DetectStreamResult {
+  /** True when detection read the entire input. */
+  complete: boolean
   /** The format, or `null` when the format is not recognized. */
   result: DetectedFile | null
   /** A stream that gives all of the bytes of the input. */
@@ -83,13 +85,14 @@ export interface DetectStreamResult {
 /**
  * Identifies the format of a stream. Reads chunks until it has the bytes
  * that `detectPrefixLenSync` asks for or the input ends.
+ * Complete mode buffers the entire input up to `maxInputBytes`.
  *
  * The returned `stream` gives all of the bytes of the input, including the
  * bytes that the function read. Use it in place of the input stream.
  */
 export declare function detectStream(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
-  options?: DetectOptions | null,
+  options?: DetectOptions & import('@swc/anyfiles-utils').StreamDetectionOptions | null,
 ): Promise<DetectStreamResult>
 
 /**

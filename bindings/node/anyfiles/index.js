@@ -103,7 +103,7 @@ async function detectStream(stream, options) {
     (prefix) => binding.detectPrefixLenSync(prefix, families),
     (prefix) => binding.detectSync(prefix, families),
   )
-  return fn(stream)
+  return fn(stream, options)
 }
 
 module.exports.detect = detect

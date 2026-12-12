@@ -118,7 +118,7 @@ example `FileNotFoundError`, `PermissionError`, or `IsADirectoryError`. The
 ## `detectStream`
 
 Identifies the office document format of a stream, for example an upload or an
-HTTP response. The function reads only the leading bytes that
+HTTP response. By default, the function reads only the leading bytes that
 [`detectPrefixLenSync`](#detectprefixlensync) asks for.
 
 ### Node.js
@@ -126,7 +126,8 @@ HTTP response. The function reads only the leading bytes that
 ```ts
 function detectStream(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
-): Promise<{ result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
+  options?: import('@swc/anyfiles-utils').StreamDetectionOptions | null,
+): Promise<{ complete: boolean; result: DetectedFormat | null; stream: ReadableStream<Uint8Array> }>
 ```
 
 ```js
@@ -138,7 +139,7 @@ const { result, stream } = await detectStream(createReadStream('report.docx'))
 // stream gives all of the bytes of report.docx.
 ```
 
-The function reads chunks until it has the bytes that `detectPrefixLenSync` asks
+In prefix mode, the function reads chunks until it has the bytes that `detectPrefixLenSync` asks
 for, or until the input ends. Then it calls `detect`. The returned `stream`
 gives all of the bytes of the input, including the bytes that the function
 read, so use the returned stream and not the input stream. The input can be a
@@ -146,6 +147,13 @@ web `ReadableStream` or an async iterable, for example a Node.js `Readable`.
 Each chunk must be a `Uint8Array`, for example a `Buffer`. When the returned
 stream ends or is canceled, the function releases its lock on an input
 `ReadableStream`.
+
+The default mode uses only the requested prefix, even if the last chunk
+contains more data. If `complete` is false, the detector did not see the
+end of the input. A ZIP data descriptor can hide an Office document in this
+case. Use `{ mode: 'complete', maxInputBytes: 16 * 1024 * 1024 }` to check the
+whole file in memory. This example cancels the input and rejects with
+`ERR_OUT_OF_RANGE` if the file exceeds 16 MiB. Both modes replay all bytes.
 
 ### Python
 

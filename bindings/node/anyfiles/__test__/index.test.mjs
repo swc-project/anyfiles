@@ -385,3 +385,11 @@ test('detectStream accepts a ReadableStream and rejects bad input', async () => 
     code: 'ERR_INVALID_ARG_VALUE',
   })
 })
+
+test('complete detection preserves family filters and replays the input', async () => {
+  const options = { mode: 'complete', maxInputBytes: PNG.length, families: ['font'] }
+  const { complete, result, stream } = await detectStream(chunked(PNG, 1).iterable, options)
+  assert.equal(complete, true)
+  assert.equal(result, null)
+  assert.deepEqual(await readAll(stream), Buffer.from(PNG))
+})
