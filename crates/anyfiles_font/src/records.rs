@@ -300,3 +300,17 @@ pub struct FontCoverage {
     /// Coverage grouped by variation selector.
     pub variations: Vec<VariationCoverage>,
 }
+
+/// Nominal coverage of a sample, before shaping or subsetting.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FontCoveragePlan {
+    /// Covered scalar values as sorted inclusive ranges.
+    pub ranges: Vec<(u32, u32)>,
+    /// The CSS unicode-range value, or None when no character is covered.
+    pub unicode_range: Option<String>,
+    /// Distinct uncovered scalar values in ascending order.
+    pub missing_code_points: Vec<u32>,
+    /// Uncovered characters, including repetitions, in text order.
+    pub fallback_text: String,
+}

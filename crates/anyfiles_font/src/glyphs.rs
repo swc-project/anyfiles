@@ -114,7 +114,54 @@ fn ranges(points: impl Iterator<Item = u32>) -> Vec<(u32, u32)> {
     result
 }
 
+fn css_ranges(ranges: &[(u32, u32)]) -> Option<String> {
+    use std::fmt::Write;
+    let mut css = String::new();
+    for &(lo, hi) in ranges {
+        if !css.is_empty() {
+            css.push_str(", ");
+        }
+        write!(css, "U+{lo:04X}").unwrap();
+        if lo != hi {
+            write!(css, "-{hi:04X}").unwrap();
+        }
+    }
+    (!css.is_empty()).then_some(css)
+}
+
 impl FontFile {
+    /// Partition a sample by nominal coverage without building a subset.
+    pub fn plan_coverage(
+        &self,
+        face: Option<&FaceSelector>,
+        policy: CmapPolicy,
+        text: &str,
+    ) -> Result<super::FontCoveragePlan> {
+        use std::collections::BTreeSet;
+        let mut font = self.load(self.face_index(face)?)?;
+        let mapping = Mapping::read(&mut font, policy)?;
+        let count = font.glyph_count()?;
+        let mut covered = BTreeSet::new();
+        let mut missing = BTreeSet::new();
+        let mut fallback_text = String::new();
+        for ch in text.chars() {
+            let cp = u32::from(ch);
+            if mapping.id(cp).is_some_and(|id| (id as usize) < count) {
+                covered.insert(cp);
+            } else {
+                missing.insert(cp);
+                fallback_text.push(ch);
+            }
+        }
+        let ranges = ranges(covered.into_iter());
+        Ok(super::FontCoveragePlan {
+            unicode_range: css_ranges(&ranges),
+            ranges,
+            missing_code_points: missing.into_iter().collect(),
+            fallback_text,
+        })
+    }
+
     /// Read the inclusive ranges of nominal code points and variation sequences.
     pub fn coverage(
         &self,
@@ -290,4 +337,13 @@ mod tests {
         assert_eq!(glyphs[0].id, *id);
         assert_eq!(glyphs[0].variation.as_deref(), Some("alternate"));
     }
+}
+
+#[test]
+fn formats_inclusive_css_ranges() {
+    assert_eq!(css_ranges(&[]), None);
+    assert_eq!(
+        css_ranges(&[(0x41, 0x5a), (0x1f600, 0x1f600)]).as_deref(),
+        Some("U+0041-005A, U+1F600")
+    );
 }
