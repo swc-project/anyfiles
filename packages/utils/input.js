@@ -92,31 +92,40 @@ function concat(chunks, length) {
 
 // Reads chunks until there are `prefixLen(prefix)` bytes or the input ends.
 // `prefixLen` can ask for more bytes when it gets more bytes.
-async function readPrefix(reader, prefixLen) {
+async function readPrefix(reader, prefixLen, limit) {
   let prefix = new Uint8Array(0)
-  let need = prefixLen(prefix)
+  let need = limit === undefined ? prefixLen(prefix) : Infinity
   const chunks = []
   let length = 0
   for (;;) {
     while (length < need) {
       const next = await reader.next()
-      if (next.done) return { prefix: concat(chunks, length), done: true }
+      if (next.done) return { bytes: concat(chunks, length), count: length, done: true }
       const chunk = next.value
       if (!isUint8Array(chunk)) {
         const error = invalidType('chunks of the stream', 'Uint8Array objects', chunk)
-        await reader.cancel(error).catch(() => {})
         throw error
       }
+      if (limit !== undefined && chunk.length > limit - length) {
+        const error = new RangeError('Stream exceeds maxInputBytes')
+        error.code = 'ERR_OUT_OF_RANGE'
+        throw error
+      }
+      if (!chunk.length) continue
       // Copy the chunk: an async iterable can reuse its buffer for the next
       // chunk. `Buffer#slice` does not copy, so do not use `chunk.slice()`.
       chunks.push(new Uint8Array(chunk))
       length += chunk.length
     }
-    prefix = concat(chunks, length)
-    chunks.length = 0
-    chunks.push(prefix)
-    const more = prefixLen(prefix)
-    if (more <= length) return { prefix, done: false }
+    if (prefix.length !== length) {
+      prefix = concat(chunks, length)
+      chunks.length = 0
+      chunks.push(prefix)
+    }
+    // Keep the rest for replay. Bytes beyond this request must not change
+    // either the next prefix request or the detection result.
+    const more = prefixLen(prefix.subarray(0, need))
+    if (more <= need) return { bytes: prefix, count: need, done: false }
     need = more
   }
 }
@@ -166,15 +175,27 @@ function prepend(prefix, reader, done) {
 // calls `detect` on it, and returns the result and a stream with all of the
 // bytes of the input.
 function streamFunction(prefixLen, detect) {
-  return async function streamFunction(stream) {
-    const reader = chunkReader(stream)
-    const { prefix, done } = await readPrefix(reader, prefixLen).catch((error) => {
-      reader.release()
+  return async function streamFunction(stream, options) {
+    const mode = options?.mode ?? 'prefix'
+    const limit = options?.maxInputBytes
+    const valid = mode === 'complete'
+      ? Number.isSafeInteger(limit) && limit >= 0
+      : mode === 'prefix' && limit === undefined
+    if (!valid) {
+      const error = new TypeError('Use prefix mode without a limit or complete mode with a nonnegative integer maxInputBytes')
+      error.code = 'ERR_INVALID_ARG_VALUE'
       throw error
-    })
-    // The input ended: the returned stream does not read it again.
-    if (done) reader.release()
-    return { result: detect(prefix), stream: prepend(prefix, reader, done) }
+    }
+    const reader = chunkReader(stream)
+    try {
+      const { bytes, count, done } = await readPrefix(reader, prefixLen, limit)
+      const result = detect(bytes.subarray(0, count))
+      if (done) reader.release()
+      return { result, complete: done, stream: prepend(bytes, reader, done) }
+    } catch (error) {
+      await reader.cancel(error).catch(() => {})
+      throw error
+    }
   }
 }
 

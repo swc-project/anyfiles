@@ -155,8 +155,15 @@ export declare function chunkReader(
   stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
 ): ChunkReader
 
+/** Complete detection buffers the input up to the specified byte limit. */
+export type StreamDetectionOptions =
+  | { mode?: 'prefix'; maxInputBytes?: never }
+  | { mode: 'complete'; maxInputBytes: number }
+
 /** The result of a stream function. */
 export interface StreamResult<T> {
+  /** True if detection read through the end of the input. */
+  complete: boolean
   /** The result of `detect` for the prefix of the input. */
   result: T
   /** A stream that gives all of the bytes of the input. */
@@ -172,4 +179,4 @@ export interface StreamResult<T> {
 export declare function streamFunction<T>(
   prefixLen: (prefix: Uint8Array) => number,
   detect: (prefix: Uint8Array) => T,
-): (stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>) => Promise<StreamResult<T>>
+): (stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>, options?: StreamDetectionOptions | null) => Promise<StreamResult<T>>
