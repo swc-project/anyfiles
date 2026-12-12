@@ -7,25 +7,21 @@ https://anyfiles.swc.rs/api/anyfiles for the API reference.
 
 # The native extension module `anyfiles._native` implements the API.
 
-from typing import Literal
-
 from ._native import (
     SUPPORTED_FORMATS,
     DetectedFile,
     detect,
     detect_file,
     detect_prefix_len,
-    detect_stream,
 )
-
-# The name of a format family.
-Family = Literal["image", "audio", "video", "font", "archive", "pdf", "office"]
+from ._replay import DetectionStream, Family, detect_stream
 
 __all__ = [
     "SUPPORTED_FORMATS",
     "DetectedFile",
     "Family",
     "detect",
+    "DetectionStream",
     "detect_file",
     "detect_prefix_len",
     "detect_stream",
