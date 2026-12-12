@@ -308,7 +308,8 @@ settings do not limit the size of the parsed workbook. Python scanners keep
 any temporary file until the cursor closes. Use `with` to release it when
 stopping a scan early. In Node.js, disk spooling writes Web Stream chunks
 synchronously so a producer can reuse its buffer between pulls. Use an async
-iterable for asynchronous disk writes.
+iterable for asynchronous disk writes. In the WebAssembly build, file-backed
+scans run each batch on the calling thread so the ZIP handle stays valid.
 
 #### Node.js
 

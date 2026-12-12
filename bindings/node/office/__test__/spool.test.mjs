@@ -30,7 +30,12 @@ test('disk input spools between reads, unlinks on failure and keeps open scanner
     for (const scan of [scanXlsxRows, scanXlsxSheets, scanXlsxSharedStrings]) {
       const cursor = await scan(parts(), options)
       assert.deepEqual(readdirSync(directory), [])
-      assert.equal((await cursor.next()).done, false)
+      const first = await cursor.next()
+      assert.equal(first.done, false)
+      if (scan === scanXlsxSheets) {
+        assert.equal((await first.value.rows.next()).done, false)
+        assert.equal((await first.value.mergeRanges().next()).done, true)
+      }
       await cursor.return()
     }
     for (const spool of ['auto', 'memory']) {
