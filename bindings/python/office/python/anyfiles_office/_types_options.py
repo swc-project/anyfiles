@@ -51,7 +51,7 @@ class _XlsxStreamSheetRequired(TypedDict):
     name: str
 
 
-class XlsxStreamSheet(_XlsxStreamSheetRequired, total=False):
+class _SheetSettings(TypedDict, total=False):
     formula_groups: Sequence[XlsxFormulaGroup]
     layout: XlsxLayout
     merges: Sequence[str]
@@ -63,11 +63,15 @@ class XlsxStreamSheet(_XlsxStreamSheetRequired, total=False):
     objects: Sequence[XlsxObject]
 
 
+class XlsxStreamSheet(_XlsxStreamSheetRequired, _SheetSettings):
+    pass
+
+
 @dataclass
 class XlsxDataSheet:
     name: str
     rows: Iterable[XlsxInputRow]
-    settings: XlsxStreamSheet | None = None
+    settings: _SheetSettings | XlsxStreamSheet | None = None
 
 
 class XlsxBookView(TypedDict, total=False):

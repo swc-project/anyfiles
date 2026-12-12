@@ -288,6 +288,8 @@ def stream_xlsx_rows(
         if not isinstance(item, XlsxDataSheet):
             raise TypeError("sheets entries must be XlsxDataSheet or XlsxStreamChartSheet")
         settings_map: dict[str, Any] = dict(item.settings) if item.settings is not None else {}
+        if settings_map.get("name", item.name) != item.name:
+            raise ValueError("settings.name must match the sheet name")
         settings_map["name"] = item.name
         finish_cb = settings_map.get("finish")
         writer.declare_sheet(json.dumps(_encode_stream_sheet(settings_map)))
