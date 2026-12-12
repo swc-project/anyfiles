@@ -192,11 +192,14 @@ pub const DEFAULT_MAX_TAG_BYTES: u64 = 64 << 20;
 pub struct ReadInfoOptions {
     /// Accept only these formats. `None` accepts every format.
     pub formats: Option<Vec<AudioFormat>>,
-    /// Read the tags. When false, the result has no tags, pictures, or tag
-    /// blocks.
+    /// Return text tags and native tag blocks. When false, skip pictures
+    /// too unless `picture_index` is set.
     pub tags: bool,
     /// What to do with pictures.
     pub pictures: PictureMode,
+    /// Override `pictures` to return descriptors with data only for the given
+    /// zero-based index in file order. Out-of-range indices load no data.
+    pub picture_index: Option<u32>,
     /// How to find a duration that the file does not store.
     pub duration: DurationMode,
     /// The maximum size of a tag block or a picture that the function reads
@@ -212,6 +215,7 @@ impl Default for ReadInfoOptions {
             formats: None,
             tags: true,
             pictures: PictureMode::Info,
+            picture_index: None,
             duration: DurationMode::Fast,
             max_tag_bytes: DEFAULT_MAX_TAG_BYTES,
         }
@@ -381,7 +385,27 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         let added = cx.blocks.len() - trailing;
         cx.blocks.rotate_right(added);
     }
-    let tags = merge(cx.blocks);
+    // Resolve indices only after restoring file order. A guessed stream can
+    // yield trailing tags before the ID3v2 blocks at the start of the file.
+    let mut tags = merge(std::mem::take(&mut cx.blocks));
+    if let Some(index) = options.picture_index {
+        for (i, picture) in tags.pictures.iter_mut().enumerate() {
+            let offset = picture.payload_offset.take();
+            if i != index as usize {
+                picture.data = None;
+            } else if let Some(offset) = offset {
+                let data = cx.read_tag(offset, picture.size)?;
+                if data.len() as u64 != picture.size {
+                    return cx.invalid("truncated picture payload");
+                }
+                picture.data = Some(data);
+            }
+        }
+    }
+    if !options.tags {
+        tags.tags.clear();
+        tags.blocks.clear();
+    }
     Ok(AudioInfo {
         format,
         codec: stream.codec,
@@ -433,11 +457,13 @@ impl Context<'_, '_> {
     }
 
     pub(crate) fn tags(&self) -> bool {
-        self.options.tags
+        self.options.tags || self.options.picture_index.is_some()
     }
 
     pub(crate) fn pictures(&self) -> PictureMode {
-        if self.options.tags {
+        if self.options.picture_index.is_some() {
+            PictureMode::Data
+        } else if self.options.tags {
             self.options.pictures
         } else {
             PictureMode::None
@@ -480,12 +506,19 @@ impl Context<'_, '_> {
         // A large tag usually has a picture. Skip its data when the options
         // do not ask for it.
         let mut pictures = Vec::new();
-        let skipped = if self.pictures() != PictureMode::Data && len > id3v2::SKIP_PICTURES_MIN {
+        let targeted = self.options.picture_index.is_some();
+        let skipped = if (targeted || self.pictures() != PictureMode::Data)
+            && len > id3v2::SKIP_PICTURES_MIN
+        {
             id3v2::read_without_picture_data(
                 self.input,
                 offset,
                 len,
-                self.pictures(),
+                if targeted {
+                    PictureMode::Info
+                } else {
+                    self.pictures()
+                },
                 self.options.max_tag_bytes,
             )?
         } else {
@@ -494,6 +527,11 @@ impl Context<'_, '_> {
         let data = match skipped {
             Some(id3v2::Skipped::Tag(data, skipped_pictures)) => {
                 pictures = skipped_pictures;
+                if !targeted {
+                    for picture in &mut pictures {
+                        picture.payload_offset = None;
+                    }
+                }
                 data
             }
             Some(id3v2::Skipped::TooLarge(size)) => return self.check_limit(size),

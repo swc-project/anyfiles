@@ -148,6 +148,16 @@ fn reads_files() {
         assert_eq!(info.tag_blocks[0].entries[2].values, ["5/12"]);
         assert_eq!(info.pictures[0].mime_type, "image/jpeg");
         assert_eq!(info.pictures[0].size, 8);
+        let selected = ReadInfoOptions {
+            picture_index: Some(0),
+            tags: false,
+            ..Default::default()
+        };
+        let info = read_info(&data, &selected).unwrap();
+        assert_eq!(
+            info.pictures[0].data.as_deref(),
+            Some(b"\xff\xd8\xff\xe0JPEG".as_slice())
+        );
     }
 }
 

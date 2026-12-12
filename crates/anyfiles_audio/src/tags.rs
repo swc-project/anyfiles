@@ -252,6 +252,8 @@ pub struct Picture {
     pub size: u64,
     /// The picture data, when the options ask for it.
     pub data: Option<Vec<u8>>,
+    // A directly addressable payload. Cleared before returning to the caller.
+    pub(crate) payload_offset: Option<u64>,
 }
 
 impl Picture {
@@ -270,6 +272,7 @@ impl Picture {
             description,
             size: data.len() as u64,
             data: keep_data.then(|| data.to_vec()),
+            payload_offset: None,
         }
     }
 }

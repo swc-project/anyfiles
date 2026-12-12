@@ -224,7 +224,7 @@ class Picture:
 
     @property
     def data(self) -> bytes | None:
-        """The picture data when `pictures` is "data". Otherwise None."""
+        """The picture data for the selected index or when `pictures` is "data". Otherwise None."""
 
 @final
 class TagEntry:
@@ -353,6 +353,7 @@ def read_audio_info(
     *,
     formats: Sequence[AudioFormat] | None = None,
     tags: bool | None = True,
+    picture_index: int | None = None,
     pictures: Literal["none", "info", "data"] | None = "info",
     duration: Literal["fast", "exact"] | None = "fast",
     max_tag_bytes: int | None = 67108864,
@@ -367,6 +368,8 @@ def read_audio_info(
     the entries before the problem. A stream header that is not valid raises
     `AudioDecodeError`.
 
+    `picture_index`: override `pictures` and return data only for this zero-based
+    picture index, even with `tags=False`. Other pictures have no data.
     `pictures`: "none" skips pictures, "info" reads the type, the MIME type,
     the description, and the size of each picture, and "data" also reads the
     data. `duration`: how to find a duration that the file does not store.
@@ -382,6 +385,7 @@ def read_audio_info_file(
     *,
     formats: Sequence[AudioFormat] | None = None,
     tags: bool | None = True,
+    picture_index: int | None = None,
     pictures: Literal["none", "info", "data"] | None = "info",
     duration: Literal["fast", "exact"] | None = "fast",
     max_tag_bytes: int | None = 67108864,

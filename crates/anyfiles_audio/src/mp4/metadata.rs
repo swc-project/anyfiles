@@ -125,7 +125,12 @@ fn read_cover(cx: &mut Context<'_, '_>, type_code: u32, offset: u64, len: u64) -
         _ => "",
     }
     .to_owned();
-    let mode = cx.pictures();
+    let deferred = cx.options.picture_index.is_some();
+    let mode = if deferred {
+        PictureMode::Info
+    } else {
+        cx.pictures()
+    };
     let data = if mode == PictureMode::Data {
         cx.read_tag(offset, len)?
     } else {
@@ -139,6 +144,9 @@ fn read_cover(cx: &mut Context<'_, '_>, type_code: u32, offset: u64, len: u64) -
         mode == PictureMode::Data,
     );
     picture.size = len;
+    if deferred {
+        picture.payload_offset = Some(offset);
+    }
     Ok(picture)
 }
 

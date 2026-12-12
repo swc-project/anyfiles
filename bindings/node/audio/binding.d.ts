@@ -176,6 +176,8 @@ export interface ReadAudioInfoOptions {
   tags?: boolean
   /** What to do with pictures: 'none', 'info', or 'data'. */
   pictures?: string
+  /** Load data only for this zero-based picture index. */
+  pictureIndex?: number
   /**
    * How to find a duration that the file does not store: 'fast' or
    * 'exact'.

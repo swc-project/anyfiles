@@ -236,6 +236,8 @@ pub struct ReadAudioInfoOptions {
     pub tags: Option<bool>,
     /// What to do with pictures: 'none', 'info', or 'data'.
     pub pictures: Option<String>,
+    /// Load data only for this zero-based picture index.
+    pub picture_index: Option<f64>,
     /// How to find a duration that the file does not store: 'fast' or
     /// 'exact'.
     pub duration: Option<String>,
@@ -273,6 +275,14 @@ impl ReadAudioInfoOptions {
                 PictureMode::ALL,
                 PictureMode::as_str,
             )?;
+        }
+        if let Some(index) = options.picture_index {
+            if index.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&index) {
+                return Err(argument(
+                    "options.pictureIndex must be a non-negative 32-bit integer".to_owned(),
+                ));
+            }
+            core.picture_index = Some(index as u32);
         }
         if let Some(duration) = options.duration {
             core.duration = parse_name(
