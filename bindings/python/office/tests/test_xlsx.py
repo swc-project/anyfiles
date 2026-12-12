@@ -810,3 +810,21 @@ def test_sheet_views_expire_on_advance_and_close() -> None:
         assert list(first.merge_ranges()) == ["B1:C1"]
         with pytest.raises(XlsxDataError, match="rows after merges"):
             next(first.rows)
+
+
+def test_scanned_records_retain_headers_and_defer_late_errors() -> None:
+    import pytest
+
+    book = XlsxWorkbook()
+    sheet = book.add_sheet("Data")
+    sheet.write_rows("A1", [["ignore"], ["id"], *[[i] for i in range(300)]])
+    data = write_xlsx(book)
+    with scan_xlsx_sheets(data) as sheets:
+        records = next(sheets).records({"header_row": 2, "aliases": {"id": "key"}})
+        assert [record.values["key"] for record in records] == list(range(300))
+    with scan_xlsx_sheets(data, options={"limits": {"max_cells": 160}}) as sheets:
+        records = next(sheets).records({"header_row": 2})
+        assert next(records).values["id"] == 0
+        with pytest.raises(XlsxDataError) as error:
+            list(records)
+        assert error.value.code == "ERR_XLSX_LIMIT"

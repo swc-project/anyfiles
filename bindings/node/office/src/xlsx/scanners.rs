@@ -374,7 +374,7 @@ impl NativeXlsxSheetScanner {
             .lock()
             .map_err(|_| Error::from_reason("scanner lock poisoned"))?;
         guard
-            .collect_records(opts_json.as_deref())
+            .next_record_batch(opts_json.as_deref())
             .map_err(|e| xlsx_err_to_napi(&env, e, None))
     }
 
@@ -470,7 +470,7 @@ impl Task for SheetRecordsTask {
             .scanner
             .lock()
             .map_err(|_| Error::from_reason("scanner lock poisoned"))?;
-        Ok(guard.collect_records(self.opts_json.as_deref()))
+        Ok(guard.next_record_batch(self.opts_json.as_deref()))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {

@@ -96,12 +96,16 @@ class XlsxScannedSheet:
                 d["fallback"] = _encode_scalar(options["fallback"])
             opts_json = json.dumps(d)
         self._start("records")
-        raw = self._scanner.collect_records(opts_json)
 
         def records() -> Iterator[XlsxRecord]:
-            for item in json.loads(raw):
+            while True:
                 self._check("records")
-                yield _decode_record(item)
+                batch = json.loads(self._scanner.collect_records(opts_json))
+                if not batch:
+                    break
+                for item in batch:
+                    self._check("records")
+                    yield _decode_record(item)
 
         return XlsxCursor(records())
 

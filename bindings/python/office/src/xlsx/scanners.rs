@@ -161,7 +161,7 @@ impl NativeXlsxSheetScanner {
             let mut guard = sc
                 .lock()
                 .map_err(|_| XlsxError::value("scanner lock poisoned"))?;
-            guard.collect_records(opts_json.as_deref())
+            guard.next_record_batch(opts_json.as_deref())
         })
         .map_err(|e| xlsx_err_to_py(py, e, None))
     }

@@ -535,3 +535,32 @@ test('a sheet view cannot read another sheet, even from a prefetched batch', asy
     await cursor.return()
   }
 })
+
+test('record batches retain headers and defer failures in later rows', async () => {
+  const book = new XlsxWorkbook()
+  book.addSheet('First').writeRows('A1', [['id'], ...Array.from({ length: 300 }, (_, i) => [i]), [300, 'tail']])
+  book.addSheet('Second').writeRows('A1', [['new'], [7]])
+  const data = writeXlsxSync(book)
+  const sheets = scanXlsxSheetsSync(data, { limits: { maxCells: 160 } })
+  const records = sheets.next().value.records()
+  assert.equal(records.next().value.values.id, 0)
+  assert.throws(() => Array.from(records), { code: 'ERR_XLSX_LIMIT' })
+  sheets.return()
+  for await (const sheet of await scanXlsxSheets(data)) {
+    const rows = []
+    for await (const record of sheet.records({ aliases: { id: 'key' } })) rows.push(record.values)
+    if (sheet.tab.name === 'First') {
+      assert.equal(rows.length, 301)
+      assert.equal(rows[128].key, 128)
+      assert.equal(rows[300].key, 300)
+    } else {
+      assert.deepEqual(rows, [{ new: 7 }])
+    }
+  }
+  for (const sheet of scanXlsxSheetsSync(data)) {
+    const rows = [...sheet.records({ headerMode: 'letters', missing: 'null' })]
+    assert.deepEqual(rows[0].values, { A: 'id', B: null })
+    assert.equal(rows.at(-1).values.B, 'tail')
+    break
+  }
+})
