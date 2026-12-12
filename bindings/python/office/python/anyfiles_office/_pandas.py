@@ -161,12 +161,14 @@ def _rows_to_frame(
         if max_needed is not None and len(data) >= max_needed:
             break
 
-    if data:
-        max_width = max(len(r) for r in data)
-        if max_width > 0:
-            for row_vals in data:
-                if len(row_vals) < max_width:
-                    row_vals.extend([None] * (max_width - len(row_vals)))
+    if not data:
+        return pd.DataFrame(columns=list(names) if names is not None else None)
+
+    max_width = max(len(r) for r in data)
+    if max_width > 0:
+        for row_vals in data:
+            if len(row_vals) < max_width:
+                row_vals.extend([None] * (max_width - len(row_vals)))
 
     resolved_usecols = _parse_excel_usecols(usecols) if isinstance(usecols, str) else usecols
 

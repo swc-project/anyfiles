@@ -402,6 +402,8 @@ def _make_fake_pandas_modules():
 
     class FakeTextParser:
         def __init__(self, data, **kwargs):
+            if not data:
+                raise ValueError("No columns to parse from file")
             captured["data"] = data
             captured["kwargs"] = kwargs
 
@@ -411,6 +413,11 @@ def _make_fake_pandas_modules():
 
     pd_mod = types.ModuleType("pandas")
     pd_mod.isna = lambda v: v is None or (isinstance(v, float) and math.isnan(v))
+    pd_mod.DataFrame = lambda data=None, columns=None: {
+        "empty": True,
+        "columns": list(columns) if columns is not None else [],
+        "rows": list(data) if data is not None else [],
+    }
     io_mod = types.ModuleType("pandas.io")
     parsers_mod = types.ModuleType("pandas.io.parsers")
     readers_mod = types.ModuleType("pandas.io.parsers.readers")
@@ -704,3 +711,29 @@ def test_pandas_write_frame_applies_zero_freeze_panes() -> None:
     lay3 = wb2.sheet("Freeze").layout
     assert not lay3.get("freeze_rows")
     assert not lay3.get("freeze_columns")
+
+
+def test_pandas_to_frame_returns_empty_dataframe_for_empty_sheet() -> None:
+    from unittest.mock import patch
+
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Empty")
+
+    modules, captured = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules):
+        df = sh.to_frame()
+    assert df == {"empty": True, "columns": [], "rows": []}
+    assert "data" not in captured
+
+    with patch.dict("sys.modules", modules):
+        df_named = sh.to_frame(names=["A", "B"])
+    assert df_named == {"empty": True, "columns": ["A", "B"], "rows": []}
+
+    raw = write_xlsx(wb)
+    modules2, captured2 = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules2):
+        with scan_xlsx_sheets(raw) as sheets_cur:
+            for scanned in sheets_cur:
+                df2 = scanned.to_frame()
+    assert df2 == {"empty": True, "columns": [], "rows": []}
+    assert "data" not in captured2
