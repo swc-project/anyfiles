@@ -1515,3 +1515,64 @@ fn clearing_last_custom_property_persists_across_save() {
         XlsxWorkbook::open(ZipSource::from_bytes(bytes2), &XlsxReadOptions::default()).unwrap();
     assert!(wb3.custom_properties.is_empty());
 }
+
+#[test]
+fn image_xml_target_counts_anchor_occurrences_by_element_name() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Mix", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        let ch = make_chart(
+            "TwoCellChart",
+            "column",
+            XlsxAnchorSpec::Range("A1:D10".to_owned()),
+            vec![make_series("S", "Mix!$A$1:$A$2", None)],
+        );
+        ws.put_object(XlsxObject::Chart(ch), &mut styles).unwrap();
+        ws.put_object(
+            XlsxObject::Image(XlsxImage {
+                name: "OneCellLogo".to_owned(),
+                anchor: XlsxAnchorSpec::Anchor(Box::new(XlsxAnchor {
+                    from: Some(XlsxMarker {
+                        cell: Some("F2".to_owned()),
+                        ..Default::default()
+                    }),
+                    width: Some(80.0),
+                    height: Some(40.0),
+                    ..Default::default()
+                })),
+                data: b"\x89PNG\r\n\x1a\nFAKEPNG".to_vec(),
+                media_type: "image/png".to_owned(),
+                fallback_png: None,
+                alt: None,
+                title: None,
+                link: None,
+                placement: None,
+                decorative: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx2 = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Mix".to_owned()), false)
+        .unwrap();
+    let sid2 = wb2.tabs[idx2].id();
+    let (part, base_path) = wb2
+        .resolve_sheet_xml_target(sid2, Some("image"), Some("OneCellLogo"))
+        .unwrap();
+    assert_eq!(base_path.as_deref(), Some("xdr:oneCellAnchor[1]/xdr:pic"));
+    let target = XlsxXmlTarget { part, base_path };
+    assert_eq!(
+        wb2.xml_read(&target, "xdr:nvPicPr/xdr:cNvPr/@name")
+            .unwrap()
+            .as_deref(),
+        Some("OneCellLogo")
+    );
+}

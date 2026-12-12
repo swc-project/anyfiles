@@ -2292,14 +2292,18 @@ impl XlsxWorkbook {
                 if let Some(drel) = ws_rels.first_by_type(rel_type::DRAWING) {
                     let dp = drel.resolve_internal(Some(&ws_part))?;
                     let ddoc = self.package.part_xml(&dp)?;
-                    for (idx, anc) in ddoc.root.child_elements().enumerate() {
+                    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+                    for anc in ddoc.root.child_elements() {
+                        let occ = counts.entry(anc.name.local.clone()).or_insert(0);
+                        *occ += 1;
+                        let occ_idx = *occ;
                         if let Some(pic) = anc.child(Some(SPREADSHEET_DRAWING), "pic")
                             && let Some(nv) = pic.child(Some(SPREADSHEET_DRAWING), "nvPicPr")
                             && let Some(cnv) = nv.child(Some(SPREADSHEET_DRAWING), "cNvPr")
                             && cnv.attr("name") == Some(name)
                         {
                             let anc_local = &anc.name.local;
-                            return Ok((dp, Some(format!("xdr:{anc_local}[{}]/xdr:pic", idx + 1))));
+                            return Ok((dp, Some(format!("xdr:{anc_local}[{occ_idx}]/xdr:pic"))));
                         }
                     }
                 }
