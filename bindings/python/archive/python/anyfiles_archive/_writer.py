@@ -262,18 +262,38 @@ def _stream(entries, excluded, *, format, level=6, comment=None, reproducible=Fa
     return _generate(_expand(entries, format, excluded), opts, limits, on_progress, on_entry)
 
 
-def create_archive(entries: Iterable[WriteEntry], **options) -> bytes:
+def create_archive(entries: Iterable[WriteEntry], *, format: ArchiveFormat, level: int = 6,
+                          comment: str | bytes | None = None, reproducible: bool = False,
+                          tar_encoding: str = "utf-8", zip_encoding: str = "utf-8",
+                          on_progress: Callable[[str, int, int | None], None] | None = None,
+                          on_entry: Callable[[ArchiveEntry], None] | None = None, limits: ArchiveLimits | None = None,
+                          zip64: str = "auto", zip_data_descriptors: str = "auto") -> bytes:
     """Return a complete archive in memory."""
-    with closing(create_archive_stream(entries, **options)) as chunks:
+    with closing(create_archive_stream(
+        entries, format=format, level=level, comment=comment, reproducible=reproducible,
+        tar_encoding=tar_encoding, zip_encoding=zip_encoding, on_progress=on_progress, on_entry=on_entry,
+        limits=limits, zip64=zip64, zip_data_descriptors=zip_data_descriptors
+    )) as chunks:
         return b"".join(chunks)
 
 
-def create_archive_file(path: ArchivePath, entries: Iterable[WriteEntry], *, exclusive: bool = False, **options) -> None:
+def create_archive_file(path: ArchivePath, entries: Iterable[WriteEntry], *, format: ArchiveFormat, level: int = 6,
+                          comment: str | bytes | None = None, reproducible: bool = False,
+                          tar_encoding: str = "utf-8", zip_encoding: str = "utf-8",
+                          on_progress: Callable[[str, int, int | None], None] | None = None,
+                          on_entry: Callable[[ArchiveEntry], None] | None = None, limits: ArchiveLimits | None = None,
+                          zip64: str = "auto", zip_data_descriptors: str = "auto",
+                          exclusive: bool = False) -> None:
     """Publish a file after the writer finishes."""
     dest = Path(path)
     with NamedTemporaryFile(dir=dest.parent, prefix=".anyfiles-", delete=False) as staged:
         try:
-            with closing(_stream(entries, os.fstat(staged.fileno()), **options)) as chunks:
+            with closing(_stream(
+                entries, os.fstat(staged.fileno()),
+                format=format, level=level, comment=comment, reproducible=reproducible,
+                tar_encoding=tar_encoding, zip_encoding=zip_encoding, on_progress=on_progress, on_entry=on_entry,
+                limits=limits, zip64=zip64, zip_data_descriptors=zip_data_descriptors
+            )) as chunks:
                 for chunk in chunks:
                     staged.write(chunk)
             staged.close()
