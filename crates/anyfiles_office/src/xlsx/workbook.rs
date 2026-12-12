@@ -2109,10 +2109,8 @@ impl XlsxWorkbook {
             ext_ooxml.application = Some("anyfiles".to_owned());
             snap.set_extended_properties(&ext_ooxml)?;
         }
-        if !eff_custom_props.is_empty() {
-            let cp = map_to_ooxml_custom(&eff_custom_props);
-            snap.set_custom_properties(&cp)?;
-        }
+        let cp = map_to_ooxml_custom(&eff_custom_props);
+        snap.set_custom_properties(&cp)?;
 
         Ok(snap)
     }

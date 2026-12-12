@@ -1494,3 +1494,24 @@ fn worksheet_edit_invalidates_calc_chain_and_requests_full_calc() {
         Some("1")
     );
 }
+
+#[test]
+fn clearing_last_custom_property_persists_across_save() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("S", SheetCollision::Error).unwrap();
+    wb.custom_properties.insert(
+        "Env".to_owned(),
+        XlsxCustomPropValue::String("prod".to_owned()),
+    );
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(wb2.custom_properties.len(), 1);
+    wb2.custom_properties.clear();
+    let bytes2 = wb2.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let wb3 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes2), &XlsxReadOptions::default()).unwrap();
+    assert!(wb3.custom_properties.is_empty());
+}
