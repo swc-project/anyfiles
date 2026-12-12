@@ -677,3 +677,30 @@ def test_pandas_write_frame_preserves_multiindex_columns_and_merge_cells() -> No
     assert sh_cols_only.get("A3") == "r1"
     assert sh_cols_only.get("A4") == "r1"
     assert list(sh_cols_only.merges) == ["C1:D1"]
+
+
+def test_pandas_write_frame_applies_zero_freeze_panes() -> None:
+    from unittest.mock import patch
+
+    modules, _ = _make_fake_pandas_modules()
+    df = _FakeDataFrame(["A", "B"], [[1, 2]])
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Freeze")
+    sh.set_layout({"freeze_rows": 2, "freeze_columns": 3})
+
+    with patch.dict("sys.modules", modules):
+        sh.write_frame(df, index=False, freeze_panes=(1, 0))
+    lay1 = sh.layout
+    assert lay1.get("freeze_rows") == 1
+    assert lay1.get("freeze_columns") == 0
+
+    with patch.dict("sys.modules", modules):
+        sh.write_frame(df, index=False, freeze_panes=(0, 0))
+    lay2 = sh.layout
+    assert lay2.get("freeze_rows") == 0
+    assert lay2.get("freeze_columns") == 0
+
+    wb2 = read_xlsx(write_xlsx(wb))
+    lay3 = wb2.sheet("Freeze").layout
+    assert not lay3.get("freeze_rows")
+    assert not lay3.get("freeze_columns")

@@ -515,10 +515,10 @@ def sheet_write_frame(
     layout_patch: dict[str, Any] = {}
     if freeze_panes is not None:
         fr, fc = freeze_panes
-        if fr > 0:
-            layout_patch["freeze_rows"] = fr
-        if fc > 0:
-            layout_patch["freeze_columns"] = fc
+        if fr < 0 or fc < 0:
+            raise ValueError(f"freeze_panes coordinates must be non-negative: {freeze_panes!r}")
+        layout_patch["freeze_rows"] = int(fr)
+        layout_patch["freeze_columns"] = int(fc)
     if autofilter and out_rows:
         from ._xlsx import _col_to_letters
 
