@@ -212,3 +212,22 @@ test('cancelling archive output cancels a pending Web stream read', { timeout: 5
   assert.equal(cancelled, true)
   assert.equal(data.locked, false)
 })
+
+test('prepared archives keep their planned layout after the caller reuses options', async () => {
+  const { createArchiveSync, prepareArchive } = await import('../index.js')
+  const mtime = new Date('2024-01-01T00:00:00Z')
+  const entries = [{ name: 'a', compression: 'store', data: Buffer.from('x'), mtime }]
+  const comment = Buffer.from('original')
+  const opts = { format: 'zip', level: 0, comment, limits: { maxEntries: 1 } }
+  const expected = createArchiveSync(entries, opts)
+  const pending = prepareArchive(entries, opts)
+  comment.fill(0)
+  mtime.setUTCFullYear(2025)
+  opts.limits.maxEntries = 0
+  const plan = await pending
+  opts.comment = 'new comment'
+  opts.zip64 = 'always'
+  const actual = Buffer.from(await new Response(await plan.stream()).arrayBuffer())
+  assert.equal(plan.contentLength, BigInt(actual.length))
+  assert.deepEqual(actual, expected)
+})

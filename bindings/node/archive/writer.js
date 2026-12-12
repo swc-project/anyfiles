@@ -12,7 +12,8 @@ const binding = require('./binding.js')
 const { indexedChunks, configureScratch, metadata, options, normalize, failure, bytes, uint } = require('./reader.js')
 
 function snapshot(entry) {
-  return { ...entry, ...(types.isUint8Array(entry.data) ? { data: Buffer.from(bytes(entry.data)) } : {}),
+  return { ...entry, ...(entry.mtime instanceof Date ? { mtime: new Date(entry.mtime.getTime()) } : {}),
+    ...(types.isUint8Array(entry.data) ? { data: Buffer.from(bytes(entry.data)) } : {}),
     ...(types.isUint8Array(entry.comment) ? { comment: Buffer.from(bytes(entry.comment)) } : {}) }
 }
 
@@ -361,7 +362,12 @@ async function createArchiveFile(destination, entries, opts) {
   } finally { await fsp.rm(directory, { recursive: true, force: true }) }
 }
 
-async function prepareArchive(entries, opts) {
+async function prepareArchive(entries, options) {
+  // Expansion can suspend, and the caller can reuse the options after planning.
+  // Use the same layout and byte budgets for the plan and its one-shot stream.
+  const opts = { ...options }
+  if (types.isUint8Array(opts.comment)) opts.comment = Buffer.from(bytes(opts.comment))
+  if (opts.limits != null) opts.limits = { ...opts.limits }
   const source = expand(capture(entries), opts, false)
   const prepared = []
   const encoded = settings(opts)
