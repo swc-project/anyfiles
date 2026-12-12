@@ -182,7 +182,7 @@ interface ImageInfoBase {
   width: number
   /** The height that the file stores, before the orientation is applied. */
   height: number
-  /** True when the image has an alpha channel or a tRNS chunk. */
+  /** True when the image has an alpha channel or a transparency flag. */
   hasAlpha: boolean
   /** The number of frames, pages, or sub-images. 1 for a still image. */
   frameCount: number

@@ -2,6 +2,7 @@
 
 Fast image processing for Python, written in Rust. `anyfiles-image`:
 
+- Reads metadata for PNG, JPEG, GIF, WebP, and QOI.
 - Decodes and encodes PNG and JPEG.
 - Compares two images with the same results as pixelmatch, and writes a diff
   image. It replaces pixelmatch-py.

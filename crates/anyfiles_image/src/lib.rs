@@ -1,7 +1,7 @@
 //! High-performance image format processing.
 //!
-//! The crate reads the metadata of PNG and JPEG images, decodes and encodes
-//! them, compares images pixel by pixel, calculates the structural
+//! The crate reads PNG, JPEG, GIF, WebP, and QOI metadata, decodes and encodes
+//! PNG and JPEG images, compares images pixel by pixel, calculates the structural
 //! similarity (SSIM) of images, resizes and crops images, and computes
 //! perceptual hashes. The `anyfiles` crate detects image formats
 //! (`anyfiles::image`) and defines [`ImageFormat`].
@@ -13,6 +13,7 @@ mod color;
 pub mod compare;
 mod error;
 pub mod hash;
+mod headers;
 mod io;
 pub mod jpeg;
 mod orientation;

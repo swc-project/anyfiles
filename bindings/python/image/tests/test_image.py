@@ -1208,3 +1208,20 @@ def test_decode_and_encode_work_from_many_threads() -> None:
     raw = checkered(32, 32)
     encoded = _call_in_threads(lambda: encode(raw, PngEncodeOptions()))
     assert encoded == [encode(raw, PngEncodeOptions())] * 8
+
+
+@pytest.mark.parametrize(
+    ("fmt", "data"),
+    [
+        ("gif", bytes.fromhex("47494638396102000300800000000000ffffff21f90401000000002c00000000010001000002024401003b")),
+        ("webp", bytes.fromhex("5249464612000000574542505650384c050000002f0180001000")),
+        ("qoi", bytes.fromhex("716f696600000002000000030400")),
+    ],
+)
+def test_header_only_formats(tmp_path: Path, fmt: str, data: bytes) -> None:
+    support = next(item for item in anyfiles_image.FORMAT_SUPPORT if item.format == fmt)
+    assert support.read_info and not support.decode and not support.encode
+    path = tmp_path / fmt
+    path.write_bytes(data)
+    for info in (anyfiles_image.read_image_info(data), anyfiles_image.read_image_info_file(path)):
+        assert (info.format, info.width, info.height, info.has_alpha, info.frame_count) == (fmt, 2, 3, True, 1)
