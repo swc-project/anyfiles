@@ -274,12 +274,14 @@ dependencies = [
 name = "anyfiles_office"
 version = "0.2.6"
 dependencies = [
+ "base64-simd",
  "chrono",
  "crc32fast",
  "encoding_rs",
  "flate2",
  "memchr",
  "rawzip",
+ "sha2",
  "tempfile",
 ]
 
