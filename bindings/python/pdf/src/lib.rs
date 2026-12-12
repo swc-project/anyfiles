@@ -19,6 +19,9 @@ fn anyfiles_pdf_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detect::is_pdf_file, m)?)?;
     m.add_function(wrap_pyfunction!(detect::is_pdf_stream, m)?)?;
 
+    m.add_function(wrap_pyfunction!(detect::detect_version_stream, m)?)?;
+    m.add("HEADER_PREFIX_LEN", anyfiles::pdf::HEADER_PREFIX_LEN)?;
+
     let pdf_error = py.get_type::<error::PdfError>();
     // A class default, so that the attribute exists on every error, also
     // on an error that code creates itself.

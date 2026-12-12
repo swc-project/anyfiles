@@ -63,6 +63,17 @@ pub(crate) fn is_pdf_stream(f: &Bound<'_, PyAny>) -> PyResult<bool> {
     Ok(anyfiles::pdf::detect(&data).is_some())
 }
 
+/// Read the header version without changing the position of a seekable stream.
+#[pyfunction]
+pub(crate) fn detect_version_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+    let data = read_stream_prefix(
+        f,
+        anyfiles::pdf::detect_prefix_len,
+        "read a prefix of 1031 bytes and call detect_version",
+    )?;
+    Ok(anyfiles::pdf::detect_version(&data).map(|version| version.to_string()))
+}
+
 /// Reads the leading bytes that `prefix_len` asks for from the binary file
 /// object `f`, and seeks back to the position of `f` before the call.
 /// `fallback` tells what to do when `f` is not seekable.

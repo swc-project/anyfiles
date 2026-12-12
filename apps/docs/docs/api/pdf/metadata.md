@@ -2,6 +2,18 @@
 
 Read the page count, page boxes, and page rotations of a PDF file.
 
+## Check a header
+
+Use `detect`, `detectFile`, or `detectStream` (Python: `detect`, `detect_file`,
+`detect_stream`) to get the format `pdf` and MIME type `application/pdf`, or
+`null` (`None`) if the header is absent. `supportedFormats()` (`supported_formats()`)
+lists the format. `detectPrefixLenSync(data)` (`detect_prefix_len(data)`) returns
+1031. A header match does not validate the document.
+
+For the version instead, use `const { result, stream } = await detectVersionStream(input)`.
+Read the returned stream to get all the bytes, including the header. In Python,
+`detect_version_stream(f)` returns the version and restores the position of `f`.
+
 ## `readPdfInfo`
 
 Reads the version, the page count, the boxes and the rotation of each page,

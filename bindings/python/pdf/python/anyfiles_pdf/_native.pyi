@@ -34,6 +34,9 @@ def is_pdf_stream(f: BinaryIO) -> bool:
     seeks back to that position.
     """
 
+HEADER_PREFIX_LEN: int
+def detect_version_stream(f: BinaryIO) -> str | None: ...
+
 class PdfError(ValueError):
     """The base class of the errors of the page functions. An argument error of one input of `merge_pdfs` (for example two passwords for one source) is a `PdfError` too, with `input`."""
 

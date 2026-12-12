@@ -54,6 +54,18 @@ export declare function isPdfFile(path: string | URL): Promise<boolean>
  */
 export declare function isPdfFileSync(path: string | URL): boolean
 
+export interface DetectedFormat { format: 'pdf', mimeType: 'application/pdf' }
+export declare function supportedFormats(): 'pdf'[]
+export declare function detectPrefixLenSync(data: Uint8Array): number
+export declare function detect(data: Uint8Array): Promise<DetectedFormat | null>
+export declare function detectSync(data: Uint8Array): DetectedFormat | null
+export declare function detectFile(path: string | URL): Promise<DetectedFormat | null>
+export declare function detectFileSync(path: string | URL): DetectedFormat | null
+export type DetectStreamResult = Omit<IsPdfStreamResult, 'result'> & { result: DetectedFormat | null }
+export type DetectVersionStreamResult = Omit<IsPdfStreamResult, 'result'> & { result: string | null }
+export declare function detectStream(...args: Parameters<typeof isPdfStream>): Promise<DetectStreamResult>
+export declare function detectVersionStream(...args: Parameters<typeof isPdfStream>): Promise<DetectVersionStreamResult>
+
 /** The result of `isPdfStream`. */
 export interface IsPdfStreamResult {
   /** True when detection read the entire input. */
