@@ -31,6 +31,7 @@ const OP_QUANTIZE = 21
 const OP_NEAREST_COLOR = 22
 const OP_REMAP_PALETTE = 23
 const OP_ENCODE_INDEXED = 24
+const OP_RESIZE_DIMENSIONS = 25
 
 const DEFAULT_MAX_PIXELS = 16384 * 16384
 const MAX_DIMENSION = 0x7fffffff
@@ -449,6 +450,8 @@ function call(op, isAsync, convert) {
 }
 
 module.exports = {
+  DEFAULT_MAX_PIXELS,
+  OP_RESIZE_DIMENSIONS,
   OP_DETECT,
   OP_DETECT_PREFIX_LEN,
   OP_DETECT_FILE,

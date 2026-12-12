@@ -8,6 +8,18 @@ use crate::codec::{InputHandle, parse_decode_options, parse_output};
 use crate::js::{Args, BindingResult};
 use crate::{JobInputs, JobOp};
 
+pub(crate) fn resize_dimensions(args: &Array<'_>) -> BindingResult<anyfiles_image::Dimensions> {
+    let mut r = Args::new(args);
+    let source = anyfiles_image::Dimensions {
+        width: r.req_u32(0),
+        height: r.req_u32(1),
+    };
+    let mut options = anyfiles_image::ResizeOptions::new(r.opt_u32(2), r.opt_u32(3));
+    options.fit = r.req_enum(ResizeFit::ALL, 4);
+    r.check()?;
+    Ok(anyfiles_image::resize_dimensions(source, &options)?)
+}
+
 pub(crate) enum Transform {
     Resize(anyfiles_image::ResizeOptions),
     Crop(anyfiles_image::Rect),

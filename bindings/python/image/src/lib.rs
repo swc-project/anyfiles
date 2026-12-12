@@ -38,7 +38,8 @@ const OP_ALPHA_BOUNDS: u32 = 13;
 const OP_HASH_IMAGE: u32 = 14;
 const OP_HASH_FROM_HEX: u32 = 15;
 const OP_HASH_DISTANCE: u32 = 16;
-// The palette operations, from 17, are in `palette.rs`.
+// The palette operations, 17 through 25, are in `palette.rs`.
+const OP_RESIZE_DIMENSIONS: u32 = 26;
 
 #[pyfunction]
 #[pyo3(signature = (*call_args))]
@@ -62,6 +63,7 @@ fn invoke_inner(py: Python<'_>, call_args: &Bound<'_, PyTuple>) -> PyResult<Py<P
         OP_ENCODE => codec::encode_op(py, &args),
         OP_COMPARE_IMAGES => compare::compare_images_op(py, &args),
         OP_SSIM => ssim::ssim_op(py, &args),
+        OP_RESIZE_DIMENSIONS => transform::resize_dimensions(py, &args),
         OP_RESIZE | OP_CROP => transform::transform_op(py, &args, op == OP_CROP),
         OP_ALPHA_BOUNDS => transform::alpha_bounds_op(py, &args),
         OP_HASH_IMAGE => hash::hash_image_op(py, &args),

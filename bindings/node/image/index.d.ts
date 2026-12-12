@@ -519,6 +519,17 @@ export declare function ssimSync(a: ImageInput, b: ImageInput, options?: SsimOpt
  */
 export type ImageOutput = 'raw' | EncodeOptions
 
+/** Default decode limit in pixels. */
+export declare const DEFAULT_MAX_PIXELS: number
+/** Calculate the output dimensions without allocating or decoding pixels. */
+export declare function resizeDimensionsSync(
+  sourceWidth: number, sourceHeight: number,
+  options: ({ width: number } | { height: number }) & { width?: number | null, height?: number | null, fit?: ResizeFit | null },
+): { width: number, height: number }
+export declare function resizeDimensions(
+  ...args: Parameters<typeof resizeDimensionsSync>
+): Promise<{ width: number, height: number }>
+
 /**
  * The resampling filter of `resize`.
  *

@@ -557,6 +557,16 @@ ResizeFit = Literal["fill", "inside", "outside"]
 ResizeFilter = Literal["box", "nearest", "jimp"]
 """'jimp': the default resizer of jimp 0.22 (area average), which node-vibrant uses."""
 
+def resize_dimensions(
+    source_width: int,
+    source_height: int,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+    fit: ResizeFit | None = "fill",
+) -> tuple[int, int]:
+    """Return the resized width and height without allocating pixels."""
+
 @overload
 def resize(
     image: RawImage | Buffer,
@@ -1655,6 +1665,7 @@ __all__ = [
     "read_image_info_file",
     "remap_palette",
     "resize",
+    "resize_dimensions",
     "select_swatches",
     "ssim",
     "supported_formats",

@@ -9,6 +9,7 @@
 const binding = require('./binding.js')
 const { invalidType, normalizeOptions, streamFunction, toPath, wrap } = require('@swc/anyfiles-utils')
 const {
+  DEFAULT_MAX_PIXELS,
   DECODE_OPTIONS,
   ENCODE_OPTIONS,
   FORMAT_REQUIRED,
@@ -117,6 +118,9 @@ module.exports.compareImagesSync = compare.compareImagesSync
 module.exports.ssim = compare.ssim
 module.exports.ssimSync = compare.ssimSync
 
+module.exports.DEFAULT_MAX_PIXELS = DEFAULT_MAX_PIXELS
+module.exports.resizeDimensionsSync = transform.resizeDimensions
+module.exports.resizeDimensions = async (...args) => transform.resizeDimensions(...args)
 module.exports.resize = transform.resize
 module.exports.resizeSync = transform.resizeSync
 module.exports.crop = transform.crop

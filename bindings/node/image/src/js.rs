@@ -413,7 +413,7 @@ impl From<Error> for BindingError {
 
 pub(crate) type BindingResult<T> = std::result::Result<T, BindingError>;
 
-fn dimensions_object<'env>(
+pub(crate) fn dimensions_object<'env>(
     env: &'env Env,
     dimensions: anyfiles_image::Dimensions,
 ) -> Result<Unknown<'env>> {

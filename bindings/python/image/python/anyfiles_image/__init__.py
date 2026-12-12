@@ -93,7 +93,7 @@ from ._palette_types import (
     _swatch,
     _swatches,
 )
-from ._transform import alpha_bounds, crop, resize
+from ._transform import alpha_bounds, crop, resize, resize_dimensions
 from ._types import (
     FORMAT_SUPPORT,
     DecodedImage,
@@ -188,6 +188,7 @@ __all__ = [
     "read_image_info_file",
     "remap_palette",
     "resize",
+    "resize_dimensions",
     "select_swatches",
     "ssim",
     "supported_formats",

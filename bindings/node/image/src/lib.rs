@@ -73,6 +73,7 @@ const OP_QUANTIZE: u32 = 21;
 const OP_NEAREST_COLOR: u32 = 22;
 const OP_REMAP_PALETTE: u32 = 23;
 const OP_ENCODE_INDEXED: u32 = 24;
+const OP_RESIZE_DIMENSIONS: u32 = 25;
 
 /// Dispatches all image operations through a single native entry point so
 /// `catch_unwind` and napi callback boilerplate are compiled once.
@@ -98,6 +99,10 @@ fn invoke_inner<'env>(
             let data = arg_req_bytes(&args, 0)?;
             let len = u32::try_from(anyfiles::image::detect_prefix_len(data)).unwrap_or(u32::MAX);
             js_u32(env, len)
+        }
+        OP_RESIZE_DIMENSIONS => {
+            let dimensions = sync_result(env, transform::resize_dimensions(&args))?;
+            js::dimensions_object(env, dimensions)
         }
         OP_FORMAT_SUPPORT => js_str(env, &list_format_support()),
         OP_HASH_DISTANCE => {
