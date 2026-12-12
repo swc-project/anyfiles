@@ -291,8 +291,9 @@ impl BridgeWorkbook {
             .ok_or_else(|| XlsxError::value("source sheet is not a worksheet"))?
             .clone();
         let styles_clone = self.inner.styles.clone();
+        let src_date_system = self.inner.date_system;
         self.inner
-            .copy_sheet_from(&ws_clone, &styles_clone, new_name)
+            .copy_sheet_from(&ws_clone, &styles_clone, src_date_system, new_name)
     }
 
     /// Deep-copies a worksheet from another [`BridgeWorkbook`] into `self`.
@@ -307,8 +308,12 @@ impl BridgeWorkbook {
             .inner
             .worksheet_at(src_tab)
             .ok_or_else(|| XlsxError::value("source sheet is not a worksheet"))?;
-        self.inner
-            .copy_sheet_from(ws, &source_wb.inner.styles, new_name)
+        self.inner.copy_sheet_from(
+            ws,
+            &source_wb.inner.styles,
+            source_wb.inner.date_system,
+            new_name,
+        )
     }
 
     /// Adds a chart sheet tab and returns its `sheetId`.
