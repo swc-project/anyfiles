@@ -16,6 +16,16 @@ A tag that is not valid does not make the function fail: the result keeps
 the entries before the problem. A stream header that is not valid is a decode
 error.
 
+For ADTS AAC and single-channel AMR, fast mode estimates duration from the
+first 64 frames if the file has more frames. Exact mode scans all frame
+headers. AAC properties describe the core stream, not SBR or other decoder
+extensions. A channel configuration of zero leaves the channel count unknown.
+
+For Standard MIDI Files, the reader follows tempo changes in the first track
+and uses the longest track for formats 0 and 1. Format 2 contains independent
+sequences and has no single duration. MIDI does not specify a waveform codec,
+sample rate, or number of audio channels. Those fields are absent.
+
 ### Node.js
 
 ```ts
@@ -90,7 +100,7 @@ parallel.
 | `tags`        | `tags`          | `true`       | Read the tags. When false, skip tags and tag blocks. Only `pictureIndex` requests pictures in this case.                                                                                                                        |
 | `pictureIndex` | `picture_index` | not set | Override `pictures`. Return all descriptors but include data only at this zero-based index, even if `tags` is false. |
 | `pictures`    | `pictures`      | `'info'`     | `'none'` skips pictures. `'info'` reads the type, the MIME type, the description, and the size of each picture, but not its data. `'data'` also reads the data.                                                                              |
-| `duration`    | `duration`      | `'fast'`     | How to find a duration that the file does not store. `'fast'` estimates it from the bitrate. `'exact'` counts the frames of the whole file. Only MP3 files without a Xing or VBRI header need this; other files store the duration. |
+| `duration`    | `duration`      | `'fast'`     | How to find a duration that the file does not store. `'fast'` estimates it from the bitrate. `'exact'` counts the frames of the whole file. This affects ADTS, AMR, and MP3 without a Xing or VBRI header. |
 | `maxTagBytes` | `max_tag_bytes` | `67108864`   | The maximum size in bytes of a tag block or a picture that the function reads into memory (64 MiB). The same limit applies separately to decoded text and normalized genre storage in each ID3v2 tag. The constant `DEFAULT_MAX_TAG_BYTES` has the default value.                                  |
 
 `null` in Node.js and `None` in Python select the default value of an option.
@@ -115,10 +125,10 @@ Reads the info of the audio file at `path`. The result is the same as the
 result of [`readAudioInfo`](#readaudioinfo) on the bytes of the file, but the
 function reads only the byte ranges that it needs: the headers and the tags,
 for an Ogg file, the last page, and for a fragmented M4A file, the header of
-each fragment. The size of the audio data does not change the time of the
-call. The function reads the whole file only for an MP3 file
-without a Xing or VBRI header when `duration` is `'exact'`, for a chained
-Ogg file: a file with streams one after the other, and for an Ogg file with
+each fragment. MIDI timing requires an event scan. In exact mode, ADTS
+and AMR require a full frame scan. The reader also scans an MP3 file
+without a Xing or VBRI header when `duration` is `'exact'`, a chained
+Ogg file: a file with streams one after the other, and an Ogg file with
 more than one stream at the start, for example a video stream. A Skeleton
 stream does not count. The duration of a chained file is the sum of the
 durations of its streams, and each stream has a tag block. The normalized
@@ -204,7 +214,7 @@ The properties of the audio stream and the tags of an audio file.
 | --------------- | ----------------- | --------------------- | --------------------------------------------------------------------------------------------------- |
 | `format`        | `format`          | `AudioFormat`         | The format of the file.                                                                             |
 | `mimeType`      | `mime_type`       | `string`              | The MIME type of the format.                                                                        |
-| `codec`         | `codec`           | `AudioCodec \| null`  | The codec of the stream: `'mp2'`, `'mp3'`, `'aac'`, `'alac'`, `'flac'`, `'vorbis'`, `'opus'`, `'speex'`, `'pcm'`, `'pcm-float'`, `'alaw'`, or `'ulaw'`. |
+| `codec`         | `codec`           | `AudioCodec \| null`  | The codec of the stream: `'mp2'`, `'mp3'`, `'aac'`, `'alac'`, `'flac'`, `'vorbis'`, `'opus'`, `'speex'`, `'pcm'`, `'pcm-float'`, `'alaw'`, `'ulaw'`, `'amr-nb'`, or `'amr-wb'`. |
 | `duration`      | `duration`        | `number \| null`      | The duration in seconds.                                                                            |
 | `durationExact` | `duration_exact`  | `boolean`             | True when the file stores the duration or the number of samples. False for an estimate from the bitrate. |
 | `sampleFrames`  | `sample_frames`   | `number \| null`      | The number of samples in each channel. `null` when `durationExact` is false, and for a chained Ogg file whose streams have different sample rates. |

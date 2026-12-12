@@ -36,6 +36,10 @@ define_ids! {
         Alaw => "alaw",
         /// G.711 μ-law.
         Ulaw => "ulaw",
+        /// Adaptive Multi-Rate narrowband.
+        AmrNb => "amr-nb",
+        /// Adaptive Multi-Rate wideband.
+        AmrWb => "amr-wb",
     }
 }
 
@@ -248,6 +252,9 @@ pub const fn format_support(format: AudioFormat) -> FormatSupport {
                 | AudioFormat::Aiff
                 | AudioFormat::Opus
                 | AudioFormat::Ogg
+                | AudioFormat::Aac
+                | AudioFormat::Amr
+                | AudioFormat::Midi
         ),
         write_tags: false,
     }
@@ -277,7 +284,8 @@ pub fn read_info(
 /// the bytes of the whole input.
 ///
 /// Reads only the ranges that it needs: the headers, the tags, and for Ogg
-/// files the last page. It reads the whole file only for an MP3 file without
+/// files the last page. Full scans can occur for MIDI, for ADTS and AMR in
+/// exact mode, for an MP3 file without
 /// a Xing or VBRI header when `options.duration` is
 /// [`DurationMode::Exact`], for a chained Ogg file, and for an Ogg file with
 /// more than one stream at the start, for example a video stream. A
@@ -432,6 +440,8 @@ fn read_stream(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         AudioFormat::M4a => crate::mp4::read(cx, start),
         AudioFormat::Wav => crate::wav::read(cx, start),
         AudioFormat::Aiff => crate::aiff::read(cx, start),
+        AudioFormat::Aac | AudioFormat::Amr => crate::frames::read(cx, start),
+        AudioFormat::Midi => crate::midi::read(cx, start),
         format => Err(AudioError::UnsupportedFormat {
             format: Some(format),
         }

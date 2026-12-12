@@ -58,6 +58,8 @@ export type AudioCodec =
   | 'pcm-float'
   | 'alaw'
   | 'ulaw'
+  | 'amr-nb'
+  | 'amr-wb'
 
 /**
  * A normalized tag key. The same key has the same meaning in every tag
@@ -242,8 +244,8 @@ export interface ReadAudioInfoOptions {
   pictureIndex?: number | null | undefined
   /**
    * How to find a duration that the file does not store. 'fast' estimates it
-   * from the bitrate. 'exact' counts the frames of the whole file. Only MP3
-   * files without a Xing or VBRI header need this. Default: 'fast'.
+   * from the bitrate. 'exact' counts the frames of the whole file. This affects ADTS,
+   * AMR, and MP3 without a Xing or VBRI header. Default: 'fast'.
    */
   duration?: 'fast' | 'exact' | null | undefined
   /**
