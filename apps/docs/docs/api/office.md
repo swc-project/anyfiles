@@ -258,7 +258,41 @@ anyfiles_office.supported_formats()
 
 `@swc/anyfiles-office` and `anyfiles-office` provide a clean-room XLSX
 (SpreadsheetML) engine for reading, editing, inspecting, scanning, and
-streaming spreadsheets.
+writing spreadsheets.
+
+### Choose a worksheet view
+
+`book.sheet(0)` selects the first worksheet. To select by name, use
+`book.sheet("Data")`. Cell coordinates are **one-based**, in row, column
+order: `sheet.get("C2")` is `sheet.get([2, 3])` in Node.js and
+`sheet.get((2, 3))` in Python. `set` uses the same addresses.
+
+| Task | Node.js | Python |
+| --- | --- | --- |
+| Inspect stored cells | `cells()`, `storedCell("A1")` | `cells()`, `stored_cell("A1")` |
+| Read rows with gaps | `sparseRows()` | `sparse_rows()` |
+| Collect a rectangle | `matrix()` | `matrix()` |
+| Map headers to records | `records()` | `records()` |
+| Add data | `appendRows(rows)` | `append_rows(rows)` |
+| Copy cells | `copyRange("A1:B2", "D1")` | `copy_range("A1:B2", "D1")` |
+
+For date cells, pass `{ dates: 'native' }` to `get` in Node.js, or
+`projection={"dates": "native"}` in Python. Choose `number` for a numeric
+serial. Check `book.dateSystem` (`book.date_system`) before interpreting
+serials: workbooks can use the 1900 or 1904 date system.
+
+### Memory and cancellation
+
+A row scan batches rows. It does not make the ZIP input a one-pass source.
+Pass a path for large files to avoid assembling a complete input buffer in
+the binding. The input byte limit does not limit the size of an editable
+workbook or the memory used by a collected matrix.
+
+The workbook, row, and event **output** streams in both languages finish the
+whole ZIP in memory before yielding the first chunk. Row spooling can reduce
+intermediate storage. It does not bound the final ZIP buffer. A slow consumer
+can delay delivery but cannot slow ZIP generation, and canceling delivery
+does not undo work already done. This also applies to synchronous iterators.
 
 ### `readXlsx` / `readXlsxSync` / `read_xlsx`
 
@@ -325,7 +359,7 @@ def write_xlsx_file(
 
 ### `writeXlsxStream` / `write_xlsx_stream`
 
-Streams an independent XLSX snapshot as ZIP byte chunks.
+Encodes an independent XLSX snapshot, then returns its bytes in chunks.
 
 #### Node.js
 
@@ -388,7 +422,21 @@ def scan_xlsx_shared_strings(
 ### `scanXlsxRows` / `scanXlsxRowsSync` / `scan_xlsx_rows`
 
 Pulls rows incrementally from one worksheet with optional cell and row layout
-metadata.
+metadata. In Python, pass keywords to the single-sheet scan and an `options`
+dictionary to the workbook scan. Finish each sheet before advancing.
+
+```python
+from anyfiles_office import scan_xlsx_rows, scan_xlsx_sheets
+
+with scan_xlsx_rows("book.xlsx", sheet=0, formulas="cached") as rows:
+    for row in rows:
+        print(row)
+
+with scan_xlsx_sheets("book.xlsx", options={"formulas": "cached"}) as sheets:
+    for sheet in sheets:
+        for row in sheet.rows:
+            print(row)
+```
 
 #### Node.js
 
@@ -439,7 +487,7 @@ def scan_xlsx_sheets(
 
 ### `streamXlsxRows` / `streamXlsxRowsSync` / `stream_xlsx_rows`
 
-Produces XLSX ZIP chunks incrementally from ordered sheet row sources,
+Consumes ordered sheet row sources before yielding XLSX ZIP chunks,
 supporting per-sheet `finish(lastRow)` callbacks and chart sheets.
 Set `name` on the data sheet. You can omit it from `settings`. If you set
 both names, they must match. Only the asynchronous Node.js writers accept
