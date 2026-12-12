@@ -149,6 +149,40 @@ with open_archive("release.zip") as archive:
 A Python transform receives the entry and a borrowed binary stream. Return
 a readable binary object or an iterable of byte chunks.
 
+### Extraction results
+
+Pass a fresh `ExtractionReport` as `report` to direct or indexed extraction.
+The extractor updates it in place, so you can inspect it even after an error.
+
+```js
+import { ExtractionReport, extractArchive } from '@swc/anyfiles-archive'
+
+const report = new ExtractionReport()
+try {
+  await extractArchive('release.zip', 'out', { report, ifExists: 'skip' })
+} finally {
+  console.log(report.written, report.skipped, report.failed, report.bytesWritten)
+}
+```
+
+```python
+from anyfiles_archive import ExtractionReport, extract_archive
+
+report = ExtractionReport()
+try:
+    extract_archive("release.zip", "out", report=report, if_exists="skip")
+finally:
+    print(report.written, report.skipped, report.failed, report.bytes_written)
+```
+
+Each list holds zero-based archive indexes, not names. `written` includes
+published files and accepted directories. `skipped` includes filters, stripped
+names, skipped links, and files kept by the collision policy. `deferred` lists
+links queued for finalization, not confirmed publications. `failed` records the
+current member on failure. Errors before selection or during finalization may
+have no member. Extraction still stops on the first error. The byte count is
+for published files after transformation. Unselected indexes do not count.
+
 ### Destination and publication
 
 The caller controls the destination directory tree for the entire call,

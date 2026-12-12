@@ -409,20 +409,21 @@ impl<'a> Extraction<'a> {
         Ok(mode)
     }
     /// Extract one already-selected entry. A replacement stream can provide transformed data.
-    pub fn put(
+    fn put(
         &mut self,
         entry: &Entry,
         name: &str,
         mode: Option<u32>,
         mut data: impl Read,
-    ) -> Result<()> {
+    ) -> Result<&'static str> {
+        let mut outcome = "written";
         let original = components(&entry.name)?;
         let mapped = components(name)?;
         let Some(parts) = mapped.get(self.options.strip..) else {
-            return Ok(());
+            return Ok("skipped");
         };
         let Some((leaf, parents)) = parts.split_last() else {
-            return Ok(());
+            return Ok("skipped");
         };
         let path = parts.join("/");
         let mtime = entry.mtime.filter(|_| self.options.preserve_mtime);
@@ -432,7 +433,7 @@ impl<'a> Extraction<'a> {
         if matches!(entry.kind, Kind::Symlink | Kind::Hardlink) {
             match self.options.links {
                 Links::Reject => return Err(unsafe_path()),
-                Links::Skip => return Ok(()),
+                Links::Skip => return Ok("skipped"),
                 Links::Safe => {}
             }
         }
@@ -443,6 +444,7 @@ impl<'a> Extraction<'a> {
                 self.directories.insert(path.clone(), (mode, mtime));
             }
             Kind::File => 'regular: {
+                outcome = "skipped";
                 let dest = parent.join(leaf);
                 let executable = mode.is_none()
                     && self.options.permissions == Permissions::Executable
@@ -496,7 +498,7 @@ impl<'a> Extraction<'a> {
                             if self.options.collision == Collision::Skip
                                 && e.kind() == io::ErrorKind::AlreadyExists =>
                         {
-                            return Ok(());
+                            return Ok("skipped");
                         }
                         Err(e) => return Err(e.into()),
                     }
@@ -505,9 +507,11 @@ impl<'a> Extraction<'a> {
                     // Rename removed the temporary name. Do not unlink it on drop.
                     stage.disable_cleanup(true);
                 }
+                outcome = "written";
             }
             Kind::Symlink | Kind::Hardlink => {
                 let target = entry.link_target.clone().ok_or_else(unsafe_path)?;
+                outcome = "deferred";
                 self.links.push(PendingLink {
                     original: original.join("/"),
                     path: path.clone(),
@@ -549,7 +553,7 @@ impl<'a> Extraction<'a> {
                 kind = Kind::Directory;
             }
         }
-        Ok(())
+        Ok(outcome)
     }
     /// Resolve selected link targets and apply directory metadata after writing children.
     pub fn finish(mut self) -> Result<()> {
@@ -635,7 +639,11 @@ pub(crate) struct Member {
     pub link_target: Option<String>,
 }
 impl Member {
-    pub(crate) fn publish(self, extraction: &mut Extraction<'_>, data: impl Read) -> Result<()> {
+    pub(crate) fn publish(
+        self,
+        extraction: &mut Extraction<'_>,
+        data: impl Read,
+    ) -> Result<&'static str> {
         let entry = Entry {
             name: self.name,
             kind: self.kind,

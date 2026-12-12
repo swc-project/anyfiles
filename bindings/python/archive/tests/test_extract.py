@@ -124,3 +124,29 @@ def test_reject_existing_link(tmp_path):
             extract_archive(data, path)
         assert exc.value.code == "UNSAFE_PATH"
     assert not list(outside.iterdir())
+
+
+def test_extraction_report(tmp_path):
+    from anyfiles_archive import ExtractionReport
+
+    data = create_archive([WriteEntry(name, data=b"x") for name in ("a", "b", "c", "d")], format="zip")
+    (tmp_path / "b").write_bytes(b"prior")
+    report = ExtractionReport()
+
+    def select(entry):
+        if entry.name == "d":
+            raise ValueError("stop")
+        return False if entry.name == "c" else {}
+
+    with pytest.raises(ValueError, match="stop"):
+        extract_archive(data, tmp_path, if_exists="skip", report=report, map_entry=select,
+                        transform=lambda entry, stream: [b"changed"])
+    assert report.written == [0]
+    assert report.bytes_written == 7
+    assert report.skipped == [1, 2]
+    assert report.failed == [3]
+    selected = ExtractionReport()
+    with open_archive(data) as reader:
+        reader.extract(tmp_path, report=selected, entries=[3])
+    assert selected.written == [3]
+    assert selected.bytes_written == 1

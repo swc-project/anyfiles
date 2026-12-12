@@ -244,10 +244,10 @@ fn extract(archive: &Archive, path: &Path) {
     let mut stream = None;
     loop {
         match writer.event().unwrap() {
-            WriterEvent::Entry if index == archive.entries.len() => {
+            WriterEvent::Entry | WriterEvent::Extracted(_) if index == archive.entries.len() => {
                 writer.extract_entry(None).unwrap();
             }
-            WriterEvent::Entry => {
+            WriterEvent::Entry | WriterEvent::Extracted(_) => {
                 let entry = &archive.entries[index];
                 let metadata = serde_json::json!({
                     "index": index, "name": entry.name, "kind": entry.kind,

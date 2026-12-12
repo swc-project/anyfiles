@@ -79,6 +79,17 @@ class ArchiveEntry:
     compression: str | None
 
 
+class ExtractionReport:
+    """Per-entry indexes and transformed file bytes. Use one report per extraction."""
+
+    def __init__(self) -> None:
+        self.written: list[int] = []
+        self.skipped: list[int] = []
+        self.failed: list[int] = []
+        self.deferred: list[int] = []
+        self.bytes_written = 0
+
+
 class ExtractOverride(TypedDict, total=False):
     name: str
     mode: int
@@ -274,6 +285,7 @@ class ArchiveReader:
         return io.BufferedReader(_Member(native, call, index, _uint("start", start), end))
 
     def extract(self, destination: ArchivePath, *, entries: Iterable[EntryKey] | None = None,
+                report: ExtractionReport | None = None,
                 strip_components: int = 0, if_exists: Literal["error", "replace", "skip", "keep-newer"] = "error",
                 map_entry: MapEntry | None = None, transform: Transform | None = None,
                 links: Literal["reject", "skip", "safe"] = "reject",
@@ -287,7 +299,7 @@ class ArchiveReader:
                 selected = tuple(selected[i] for i in indices)
             _extract(selected, lambda e: reader.stream(e.index), destination, self._limits, strip_components=strip_components,
                      if_exists=if_exists, map_entry=map_entry, transform=transform, links=links,
-                     permissions=permissions, preserve_mtime=preserve_mtime)
+                     permissions=permissions, preserve_mtime=preserve_mtime, report=report)
 
     def verify(self) -> None:
         native = self._handle()

@@ -131,6 +131,8 @@ use crate::{ArchiveWriter, Entry, WriteEntry};
 pub enum WriterEvent {
     /// Ask the producer for the next member.
     Entry,
+    /// Report the previous extraction outcome and ask for the next member.
+    Extracted(&'static str),
     /// Ask for the current member's next chunk.
     Data,
     /// Deliver encoded output to the consumer.
@@ -257,8 +259,9 @@ impl WriterSession {
                 #[cfg(target_os = "wasi")]
                 host,
             )?;
+            let mut next = WriterEvent::Entry;
             loop {
-                events.send(Ok(WriterEvent::Entry)).map_err(|_| closed())?;
+                events.send(Ok(next)).map_err(|_| closed())?;
                 let member = match rx.recv() {
                     Ok(Command::Extract(m)) => m,
                     Ok(Command::End) => break,
@@ -270,7 +273,7 @@ impl WriterSession {
                     pending: io::Cursor::new(Vec::new()),
                     done: false,
                 };
-                member.publish(&mut extraction, data)?;
+                next = WriterEvent::Extracted(member.publish(&mut extraction, data)?);
             }
             extraction.finish()
         })
@@ -318,7 +321,7 @@ impl WriterSession {
         }
         let value = self.events.recv().map_err(|_| closed())??;
         self.awaiting = match value {
-            WriterEvent::Entry => Some(true),
+            WriterEvent::Entry | WriterEvent::Extracted(_) => Some(true),
             WriterEvent::Data => Some(false),
             #[cfg(target_os = "wasi")]
             WriterEvent::Host(_) => Some(false),

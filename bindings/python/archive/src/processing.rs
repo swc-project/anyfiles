@@ -203,6 +203,7 @@ impl NativeWriter {
             .detach(|| -> PyResult<_> { Ok(locked(&self.0)?.event()) })?
             .map_err(|e| error(py, e))?;
         Ok(match event {
+            WriterEvent::Extracted(status) => (status, None, None),
             WriterEvent::Entry => ("entry", None, None),
             WriterEvent::Data => ("data", None, None),
             WriterEvent::Output(b) => ("output", Some(PyBytes::new(py, &b)), None),
