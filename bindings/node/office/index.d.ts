@@ -235,6 +235,12 @@ export interface XlsxRow {
   dateSystem: "1900"|"1904"
   cells?: Array<XlsxStoredCell>
    index: number; values: XlsxValue[] }
+/** A row with holes for columns that have no stored value. */
+export interface XlsxSparseRow {
+  index: number
+  dateSystem: '1900' | '1904'
+  values: Array<XlsxValue | undefined>
+}
 export interface XlsxLink {
   location?: string
    target?: string; tooltip?: string }
@@ -295,7 +301,7 @@ export interface XlsxSheet {
   setStoredCell(address:XlsxAddress, cell:XlsxCellWrite|null):void
   setFormulaGroup(group:XlsxFormulaGroup):void
   scalarMatrix(options?:XlsxScalarOptions):Array<Array<string|number|boolean|Date|null>>
-  sparseRows(options?:XlsxRowOptions):IterableIterator<XlsxRow>
+  sparseRows(options?: XlsxRowOptions): IterableIterator<XlsxSparseRow>
   formulaList(range?:string, options?:{constants?:boolean; temporals?:"serial"|"display"}):string[]
   spliceCells(start:XlsxAddress,deleteCount:number,values:readonly XlsxInputCell[],options?:{references?:"update"|"literal"}):void
   matrix(options?:XlsxProjection):XlsxValue[][]
