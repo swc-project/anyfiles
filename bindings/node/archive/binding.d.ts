@@ -18,6 +18,8 @@ export declare class NativeMember {
 export declare class NativeReader {
   closeSync(): void
   findSync(name: string): number
+  entrySync(index: number): string
+  matchingSync(name: string): Array<number>
   infoSync(): string
   entriesSync(): string
   entries(): Promise<string>

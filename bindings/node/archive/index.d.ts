@@ -100,7 +100,7 @@ export interface RangeSource {
   readonly size: bigint
   readAt(offset: bigint, length: number): Promise<Uint8Array>
 }
-export type AsyncArchiveReader = Omit<ArchiveReader, 'entriesSync' | 'readSync' | 'verifySync' | 'extractSync' | 'closeSync'>
+export type AsyncArchiveReader = Omit<ArchiveReader, `${string}Sync`>
 export type LocalSource = Uint8Array | ArchivePath | import('node:fs/promises').FileHandle
 export type ArchiveSource = LocalSource | ArchiveChunks | RangeSource
 export function openArchive(source: LocalSource | ArchiveChunks, options?: OpenOptions): Promise<ArchiveReader>
@@ -131,6 +131,16 @@ export interface ArchiveReader {
   readonly format: ArchiveFormat
   readonly comment: string | null
   readonly rawComment: Uint8Array | null
+  /** Look up one index or the last member with this name. */
+  entry(key: EntryKey): Promise<ArchiveEntry>
+  entrySync(key: EntryKey): ArchiveEntry
+  has(key: EntryKey): Promise<boolean>
+  hasSync(key: EntryKey): boolean
+  findAll(name: string): Promise<readonly ArchiveEntry[]>
+  findAllSync(name: string): readonly ArchiveEntry[]
+  /** Convert one record at a time while the reader is open. */
+  iterEntries(): AsyncIterableIterator<ArchiveEntry>
+  iterEntriesSync(): IterableIterator<ArchiveEntry>
   /** Return metadata in archive order, including duplicates. */
   entries(): Promise<readonly ArchiveEntry[]>
   entriesSync(): readonly ArchiveEntry[]

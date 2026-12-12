@@ -54,6 +54,25 @@ pub fn open_options(text: &str) -> Result<OpenOptions> {
         windows_separators: variant(args.zip_separators.as_deref(), "strict", "windows")?,
     })
 }
+/// Encode a single indexed member without serializing the rest of the archive.
+pub fn entry_info(archive: &Archive, index: usize) -> Result<String> {
+    let entry = archive
+        .entries
+        .get(index)
+        .ok_or_else(|| Error::new("ENTRY_NOT_FOUND", "invalid member index"))?;
+    encode(entry)
+}
+
+/// Return matching indices in archive order, including duplicate names.
+pub fn matching_indices(archive: &Archive, name: &str) -> Vec<usize> {
+    archive
+        .entries
+        .iter()
+        .enumerate()
+        .filter_map(|(i, entry)| (entry.name == name).then_some(i))
+        .collect()
+}
+
 /// Return the archive-level metadata, without copying the member list.
 pub fn archive_info(archive: &Archive) -> Result<String> {
     encode(&(

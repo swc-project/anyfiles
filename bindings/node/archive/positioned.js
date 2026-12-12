@@ -83,6 +83,7 @@ function reader(native, source, release = () => {}) {
   }
   return {
     infoSync: () => native.infoSync(), findSync: key => native.findSync(key),
+    entrySync: i => native.entrySync(i), matchingSync: name => native.matchingSync(name),
     entries: () => native.entries(), entriesSync: () => native.entriesSync(), closeSync() { native.closeSync(); drop() },
     async read(...args) { return using(async () => (await run(binding.positionedReadSync(native, ...args), source)).bytes) },
     readSync(...args) { return runSync(binding.positionedReadSync(native, ...args), source).bytes },

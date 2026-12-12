@@ -79,6 +79,12 @@ impl NativeReader {
     fn info(&self, py: Python<'_>) -> PyResult<String> {
         adapter::archive_info(&self.0).map_err(|e| error(py, e))
     }
+    fn entry(&self, py: Python<'_>, index: usize) -> PyResult<String> {
+        adapter::entry_info(&self.0, index).map_err(|e| error(py, e))
+    }
+    fn matching(&self, py: Python<'_>, name: &str) -> Vec<usize> {
+        py.detach(|| adapter::matching_indices(&self.0, name))
+    }
     fn entries(&self, py: Python<'_>) -> PyResult<String> {
         py.detach(|| adapter::encode(&self.0.entries))
             .map_err(|e| error(py, e))
