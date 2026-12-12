@@ -2032,3 +2032,113 @@ fn opaque_tables_and_charts_survive_open_save_roundtrip() {
             .any(|o| matches!(o, XlsxObject::Image(i) if i.name == "TypedImg"))
     );
 }
+
+#[test]
+fn replacing_shared_formula_master_materializes_followers() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            master: "B1".to_owned(),
+            range: "B1:B3".to_owned(),
+            kind: "shared".to_owned(),
+            formula: Some("A1*2".to_owned()),
+            input1: None,
+            input2: None,
+            row_input: None,
+            two_dimensional: None,
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+        // Replace master via `set`
+        ws.set(CellCoord::parse_a1("B1").unwrap(), num(99.0), &mut styles)
+            .unwrap();
+
+        // Second shared group replaced via `write_rows`
+        ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            master: "C1".to_owned(),
+            range: "C1:C2".to_owned(),
+            kind: "shared".to_owned(),
+            formula: Some("A1+1".to_owned()),
+            input1: None,
+            input2: None,
+            row_input: None,
+            two_dimensional: None,
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("C1").unwrap(),
+            &[row_cells(vec![XlsxInputCell::Value(num(7.0))])],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+
+    let proj = XlsxProjection {
+        formulas: anyfiles_office::xlsx::FormulaProjection::Formula,
+        ..XlsxProjection::default()
+    };
+    assert_eq!(
+        ws2.get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false
+        )
+        .unwrap(),
+        XlsxValue::Scalar(XlsxScalar::Number(99.0))
+    );
+    match ws2
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*2"),
+        other => panic!("expected formula in B2, got {other:?}"),
+    }
+    match ws2
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A3*2"),
+        other => panic!("expected formula in B3, got {other:?}"),
+    }
+    match ws2
+        .get(
+            CellCoord::parse_a1("C2").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2+1"),
+        other => panic!("expected formula in C2, got {other:?}"),
+    }
+}

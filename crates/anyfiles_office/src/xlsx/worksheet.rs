@@ -320,6 +320,7 @@ impl Worksheet {
             .with_cell(&self.name, coord.to_a1()));
         }
         validate_direct_value(&value, &self.name, coord)?;
+        self.dissolve_formula_group_at(coord);
 
         // If setting a Null on a cell with no style/link/note, remove physical cell.
         if value.is_null() {
@@ -448,6 +449,7 @@ impl Worksheet {
         styles: &mut StyleSheet,
     ) -> XlsxResult<()> {
         let Some(w) = write else {
+            self.dissolve_formula_group_at(coord);
             self.cells.remove(&coord);
             self.links.remove(&coord);
             self.notes.remove(&coord);
@@ -468,6 +470,7 @@ impl Worksheet {
 
         if let Some(val) = &w.value {
             validate_direct_value(val, &self.name, coord)?;
+            self.dissolve_formula_group_at(coord);
             if let XlsxValue::Scalar(XlsxScalar::NumberToken(tok)) = val {
                 cell.value =
                     XlsxValue::Scalar(XlsxScalar::Number(tok.number_text.parse().unwrap_or(0.0)));
@@ -478,6 +481,7 @@ impl Worksheet {
             }
             cell.shared_string_index = None;
             cell.raw_iso_text = None;
+            cell.formula_group_master = None;
         }
         if let Some(sname) = &w.style_name {
             cell.style_id = Some(styles.xf_for_named_style(sname)?);
@@ -508,6 +512,35 @@ impl Worksheet {
             return Ok(Vec::new());
         };
         formula_references(&f.formula).map_err(|e| e.with_cell(&self.name, coord.to_a1()))
+    }
+
+    /// Dissolves a formula group when its master (or any member of a shared group)
+    /// is overwritten or removed so surviving followers remain valid independent formulas.
+    fn dissolve_formula_group_at(&mut self, coord: CellCoord) {
+        if self.formula_groups.is_empty() {
+            return;
+        }
+        let target_master = if self.formula_groups.contains_key(&coord) {
+            Some(coord)
+        } else {
+            self.cells
+                .get(&coord)
+                .and_then(|c| c.formula_group_master)
+                .filter(|master| {
+                    self.formula_groups
+                        .get(master)
+                        .is_some_and(|g| g.kind == "shared")
+                })
+        };
+        let Some(master) = target_master else {
+            return;
+        };
+        self.formula_groups.remove(&master);
+        for cell in self.cells.values_mut() {
+            if cell.formula_group_master == Some(master) {
+                cell.formula_group_master = None;
+            }
+        }
     }
 
     /// Sets a formula group (`shared`, `array`, `dynamic`, or `whatIf`) atomically.
@@ -549,6 +582,7 @@ impl Worksheet {
                     XlsxError::value("shared formulaGroup requires a formula expression")
                 })?;
                 let expr = expr.strip_prefix('=').unwrap_or(expr);
+                self.dissolve_formula_group_at(master);
                 for r in range.start.row..=range.end.row {
                     for c in range.start.col..=range.end.col {
                         let coord = CellCoord { row: r, col: c };
@@ -591,6 +625,7 @@ impl Worksheet {
                     XlsxError::value("array/dynamic formulaGroup requires a formula expression")
                 })?;
                 let expr = expr.strip_prefix('=').unwrap_or(expr);
+                self.dissolve_formula_group_at(master);
                 let kind = if normalized.kind == "dynamic" {
                     XlsxFormulaKind::Dynamic
                 } else {
@@ -634,6 +669,7 @@ impl Worksheet {
                 }
             }
             "whatIf" => {
+                self.dissolve_formula_group_at(master);
                 let style_id = self.cells.get(&master).and_then(|x| x.style_id);
                 let existing_val = self
                     .cells
@@ -1249,6 +1285,7 @@ impl Worksheet {
         let Some(val) = coerced.value else {
             return Ok(());
         };
+        self.dissolve_formula_group_at(coord);
 
         let existing_sid = self.cells.get(&coord).and_then(|c| c.style_id);
         let mut sid = existing_sid;
@@ -3030,6 +3067,7 @@ impl Worksheet {
         // Clear destination and apply snapshot
         self.merges.retain(|m| !dest.contains_range(*m));
         for (dc, opt) in snap_cells {
+            self.dissolve_formula_group_at(dc);
             match opt {
                 Some(cell) => {
                     self.cells.insert(dc, cell);
@@ -3101,6 +3139,7 @@ impl Worksheet {
                 };
                 if let Some(cell) = self.cells.get(&sc) {
                     let mut cloned = cell.clone();
+                    cloned.formula_group_master = None;
                     if translate_moved && let XlsxValue::Formula(f) = &mut cloned.value {
                         f.formula = translate_formula(&f.formula, drow, dcol);
                     }
@@ -3141,12 +3180,14 @@ impl Worksheet {
         for r in src.start.row..=src.end.row {
             for c in src.start.col..=src.end.col {
                 let sc = CellCoord { row: r, col: c };
+                self.dissolve_formula_group_at(sc);
                 self.cells.remove(&sc);
                 self.links.remove(&sc);
                 self.notes.remove(&sc);
             }
         }
         for (dc, opt) in snap_cells {
+            self.dissolve_formula_group_at(dc);
             match opt {
                 Some(cell) => {
                     self.cells.insert(dc, cell);
