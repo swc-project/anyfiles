@@ -59,7 +59,8 @@ export declare function detectStream(
 ): Promise<DetectStreamResult>
 
 export type XlsxPath = string | URL
-export type XlsxSource = ArrayBuffer | ArrayBufferView | XlsxPath
+/** Async reads snapshot the supplied bytes before the call returns. */
+export type XlsxSource = ArrayBufferLike | ArrayBufferView | XlsxPath
 export type XlsxStream = AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>
 export interface XlsxLimits { maxInputBytes?: number; maxExpandedBytes?: number; maxCells?: number }
 /** Open an editable workbook. Stream input can spool to disk. */
