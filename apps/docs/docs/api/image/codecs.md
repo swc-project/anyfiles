@@ -6,7 +6,14 @@ Read image metadata, decode PNG and JPEG files to pixels, and encode pixels to a
 
 Parses the header and the metadata of an encoded image. It does not
 decompress the pixel data. Use it to check the format and the dimensions
-before a full decode. PNG and JPEG files are supported now.
+before a full decode. It supports PNG, JPEG, GIF, WebP, and QOI. Only PNG and JPEG
+also support pixel decoding and encoding.
+
+For GIF and WebP, the dimensions describe the canvas. The reader counts GIF
+image descriptors and WebP animation frames. It does not decode or validate
+frame contents. For GIF, `hasAlpha` indicates a transparent color index. For
+WebP and QOI, it reports the alpha information in the headers. A WebP EXIF
+chunk can be at most 16 MiB.
 
 ### Node.js
 
@@ -56,10 +63,11 @@ Reads the header and the metadata of the image in the file at `path`. The
 result is the same as the result of [`readImageInfo`](#readimageinfo) on the
 bytes of the file, but the function reads only the byte ranges that it needs.
 For a PNG file, it stops at the first `IDAT` chunk, and for a JPEG file, it
-stops at the end of the first `SOS` header. So the size of the pixel data does
-not change the time or the memory of the call. The function reads at most
-16 MiB of a file. When the data before that point is longer, the function
-gives a decode error, but `readImageInfo` can read the file.
+stops at the end of the first `SOS` header. For QOI it needs only the header.
+For WebP it skips large compressed chunks. For GIF it scans the block lengths
+through the trailer, so it can read most of the file. The function reads at
+most 16 MiB in total. If it needs more, it gives a decode error instead of a
+partial frame count. The byte API does not apply this total read limit.
 
 ### Node.js
 
@@ -115,7 +123,7 @@ The header and the metadata of an encoded image.
 | `mimeType`      | `mime_type`       | `string`      | The MIME type of the format.                                                                                                                  |
 | `width`         | `width`           | `number`      | The width that the file stores, before the orientation is applied.                                                                            |
 | `height`        | `height`          | `number`      | The height that the file stores, before the orientation is applied.                                                                           |
-| `hasAlpha`      | `has_alpha`       | `boolean`     | The image has an alpha channel or a `tRNS` chunk. A `tRNS` chunk does not always make a pixel transparent.                                    |
+| `hasAlpha`      | `has_alpha`       | `boolean`     | The file signals alpha or transparency. This does not mean that a pixel is transparent.                                    |
 | `frameCount`    | `frame_count`     | `number`      | The number of frames, pages, or sub-images. 1 for a still image. For APNG, the value of the `acTL` chunk, which the function does not verify. |
 | `orientation`   | `orientation`     | `number`      | The EXIF orientation from 1 to 8. 1 when the file has none.                                                                                   |
 | `hasIccProfile` | `has_icc_profile` | `boolean`     | The file contains an ICC profile.                                                                                                             |

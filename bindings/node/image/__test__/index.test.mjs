@@ -97,6 +97,22 @@ test('reports format support', () => {
   assert.equal(formatSupport.find((support) => support.format === 'gif').decode, false)
 })
 
+test('reads metadata without a pixel decoder', async () => {
+  for (const [format, hex] of [
+    ['gif', '47494638396102000300800000000000ffffff21f90401000000002c00000000010001000002024401003b'],
+    ['webp', '5249464612000000574542505650384c050000002f0180001000'],
+    ['qoi', '716f696600000002000000030400'],
+  ]) {
+    const data = Buffer.from(hex, 'hex')
+    const support = formatSupport.find((item) => item.format === format)
+    assert.deepEqual([support.readInfo, support.decode, support.encode], [true, false, false])
+    const info = await readImageInfo(data)
+    assert.deepEqual(info, readImageInfoSync(data))
+    assert.deepEqual([info.format, info.width, info.height, info.hasAlpha, info.frameCount], [format, 2, 3, true, 1])
+    assert.throws(() => decodeSync(data), { code: 'ERR_UNSUPPORTED_FORMAT' })
+  }
+})
+
 test('encodes and decodes png', async () => {
   const image = checkered(7, 5)
   const png = encodeSync(image, { format: 'png' })

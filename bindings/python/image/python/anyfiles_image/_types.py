@@ -297,7 +297,7 @@ class ImageInfo(_Frozen):
 
     @property
     def has_alpha(self) -> bool:
-        """The image has an alpha channel or a tRNS chunk."""
+        """The image has an alpha channel or a transparency flag."""
         return self._has_alpha
 
     @property

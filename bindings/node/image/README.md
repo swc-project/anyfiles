@@ -2,8 +2,8 @@
 
 Fast image processing for Node.js, written in Rust. `@swc/anyfiles-image`:
 
-- Reads the metadata of PNG and JPEG files, and decodes and encodes them. It
-  replaces pngjs and jpeg-js.
+- Reads metadata for PNG, JPEG, GIF, WebP, and QOI.
+- Decodes and encodes PNG and JPEG. It replaces pngjs and jpeg-js.
 - Compares two images with the same results as pixelmatch 8.0.0, 7.2.0,
   6.0.0, or 5.3.0, and writes a diff image. It replaces pixelmatch.
 - Calculates the structural similarity (SSIM) of two images. It replaces

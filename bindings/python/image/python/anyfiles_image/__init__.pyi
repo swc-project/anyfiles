@@ -225,7 +225,7 @@ class ImageInfo:
 
     @property
     def has_alpha(self) -> bool:
-        """The image has an alpha channel or a tRNS chunk."""
+        """The image has an alpha channel or a transparency flag."""
 
     @property
     def frame_count(self) -> int:

@@ -1,7 +1,8 @@
 # Image
 
 The image family identifies image formats from the leading bytes of a file.
-For PNG and JPEG, it also reads the metadata, decodes, and encodes. It compares two
+It reads metadata for PNG, JPEG, GIF, WebP, and QOI. It decodes and encodes
+PNG and JPEG. It compares two
 images pixel by pixel with the same results as pixelmatch, calculates the
 structural similarity (SSIM) of two images, resizes and crops images, and
 computes perceptual hashes with the same results as imagehash. It extracts
@@ -35,15 +36,15 @@ pixelmatch. See
 | ---------- | -------------------------- | --------------------------------------------------------- | ------------------------- |
 | `png`      | `image/png`                | Portable Network Graphics                                 | Yes                       |
 | `jpeg`     | `image/jpeg`               | JPEG (JFIF or Exif)                                       | Yes                       |
-| `gif`      | `image/gif`                | Graphics Interchange Format                               | No                        |
-| `webp`     | `image/webp`               | WebP                                                      | No                        |
+| `gif`      | `image/gif`                | Graphics Interchange Format                               | Read info only            |
+| `webp`     | `image/webp`               | WebP                                                      | Read info only            |
 | `avif`     | `image/avif`               | AV1 Image File Format                                     | No                        |
 | `heic`     | `image/heic`               | High Efficiency Image File Format with HEVC coding        | No                        |
 | `jxl`      | `image/jxl`                | JPEG XL, as a bare codestream or in an ISO BMFF container | No                        |
 | `tiff`     | `image/tiff`               | Tagged Image File Format, including BigTIFF               | No                        |
 | `bmp`      | `image/bmp`                | Windows bitmap                                            | No                        |
 | `ico`      | `image/vnd.microsoft.icon` | Windows icon                                              | No                        |
-| `qoi`      | `image/qoi`                | Quite OK Image Format                                     | No                        |
+| `qoi`      | `image/qoi`                | Quite OK Image Format                                     | Read info only            |
 
 `detect` identifies every format in the table. Use
 [`formatSupport`](#formatsupport) to find the other operations at run time.

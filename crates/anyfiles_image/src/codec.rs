@@ -31,7 +31,11 @@ pub const fn format_support(format: ImageFormat) -> FormatSupport {
     let supported = matches!(format, ImageFormat::Png | ImageFormat::Jpeg);
     FormatSupport {
         format,
-        read_info: supported,
+        read_info: supported
+            || matches!(
+                format,
+                ImageFormat::Gif | ImageFormat::Webp | ImageFormat::Qoi
+            ),
         decode: supported,
         encode: supported,
     }
@@ -45,6 +49,8 @@ pub enum FormatDetails {
     Png(PngDetails),
     /// The fields of a JPEG file.
     Jpeg(JpegDetails),
+    /// Only the common fields are available.
+    Other,
 }
 
 /// The header and the metadata of an encoded image.
@@ -57,7 +63,7 @@ pub struct ImageInfo {
     pub width: u32,
     /// The height that the file stores, before the orientation is applied.
     pub height: u32,
-    /// The image has an alpha channel or a tRNS chunk.
+    /// The image has an alpha channel or a transparency flag.
     pub has_alpha: bool,
     /// The number of frames, pages, or sub-images. 1 for a still image.
     pub frame_count: u32,
@@ -211,6 +217,14 @@ pub fn read_info(data: &[u8], options: &ReadInfoOptions) -> Result<ImageInfo, Im
     match select_format(data, options.formats.as_deref(), Operation::ReadInfo)? {
         ImageFormat::Png => crate::png::read_info(data),
         ImageFormat::Jpeg => crate::jpeg::read_info(data),
+        format @ (ImageFormat::Gif | ImageFormat::Webp | ImageFormat::Qoi) => {
+            crate::headers::read(&mut &*data, format, data, u64::MAX).unwrap_or_else(|e| {
+                Err(ImageError::Decode {
+                    format,
+                    message: e.to_string(),
+                })
+            })
+        }
         format => Err(ImageError::UnsupportedFormat {
             format: Some(format),
             operation: Operation::ReadInfo,
@@ -223,8 +237,9 @@ pub fn read_info(data: &[u8], options: &ReadInfoOptions) -> Result<ImageInfo, Im
 ///
 /// Reads only the ranges that [`read_info`] needs. For PNG, the function
 /// stops at the header of the first `IDAT` chunk. For JPEG, it stops at the
-/// end of the header of the first scan (`SOS`). It reads at most 16 MiB:
-/// when the data before that point is longer, the result is a decode error.
+/// end of the header of the first scan (`SOS`). GIF and WebP require a scan
+/// of the block headers to count frames. Reads at most 16 MiB in total.
+/// More metadata than this gives a decode error.
 /// The outer result has the I/O errors, and the inner result has the errors
 /// of [`read_info`].
 pub fn read_info_source<S: ByteSource + ?Sized>(
@@ -234,6 +249,10 @@ pub fn read_info_source<S: ByteSource + ?Sized>(
     let mut data = read_prefix(source, detect_prefix_len)?;
     // Read the headers only for a format that `read_info` accepts.
     match select_format(&data, options.formats.as_deref(), Operation::ReadInfo) {
+        Ok(format @ (ImageFormat::Gif | ImageFormat::Webp | ImageFormat::Qoi)) => {
+            let budget = anyfiles::source::MAX_PREFIX_LEN.saturating_sub(data.len());
+            return crate::headers::read(source, format, &data, budget as u64);
+        }
         Ok(ImageFormat::Png) => crate::png::read_to_image_data(source, &mut data)?,
         Ok(ImageFormat::Jpeg) => crate::jpeg::read_to_scan(source, &mut data)?,
         _ => {}
