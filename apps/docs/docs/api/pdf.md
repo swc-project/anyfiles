@@ -54,7 +54,7 @@ event loop.
 ### Python
 
 ```python
-def is_pdf(data: bytes) -> bool
+def is_pdf(data: bytes | bytearray | memoryview) -> bool
 ```
 
 ```python
@@ -94,7 +94,7 @@ first 1031 bytes, so you can change `data` after the call.
 ### Python
 
 ```python
-def detect_version(data: bytes) -> str | None
+def detect_version(data: bytes | bytearray | memoryview) -> str | None
 ```
 
 ```python

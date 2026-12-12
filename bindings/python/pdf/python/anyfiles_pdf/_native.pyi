@@ -5,10 +5,10 @@ from typing import BinaryIO, Iterable, Literal, Mapping, Sequence, SupportsIndex
 # mmap, or an array, for example a NumPy array.
 from typing_extensions import Buffer
 
-def is_pdf(data: bytes) -> bool:
+def is_pdf(data: Buffer) -> bool:
     """Returns `True` when `data` starts with a PDF file header."""
 
-def detect_version(data: bytes) -> str | None:
+def detect_version(data: Buffer) -> str | None:
     """Reads the version, for example `"1.7"`, from the PDF header of `data`.
 
     Returns `None` when the first 1024 bytes of `data` do not contain a PDF

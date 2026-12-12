@@ -158,6 +158,7 @@ dependencies = [
  "anyfiles",
  "anyfiles_audio",
  "anyfiles_malloc",
+ "anyfiles_pyo3",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -201,6 +202,7 @@ dependencies = [
  "anyfiles",
  "anyfiles_font",
  "anyfiles_malloc",
+ "anyfiles_pyo3",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -346,6 +348,7 @@ dependencies = [
  "anyfiles",
  "anyfiles_malloc",
  "anyfiles_pdf",
+ "anyfiles_pyo3",
  "pyo3",
  "pyo3-build-config",
 ]
@@ -391,6 +394,7 @@ version = "1.0.0"
 dependencies = [
  "anyfiles",
  "anyfiles_malloc",
+ "anyfiles_pyo3",
  "pyo3",
  "pyo3-build-config",
 ]

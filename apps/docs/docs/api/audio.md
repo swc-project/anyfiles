@@ -67,7 +67,7 @@ you can change `data` after the call. `detectSync` blocks the event loop.
 ### Python
 
 ```python
-def detect(data: bytes) -> DetectedFormat | None
+def detect(data: bytes | bytearray | memoryview) -> DetectedFormat | None
 ```
 
 ```python
@@ -212,7 +212,7 @@ function detectPrefixLenSync(data: Uint8Array): number
 ### Python
 
 ```python
-def detect_prefix_len(data: bytes) -> int
+def detect_prefix_len(data: bytes | bytearray | memoryview) -> int
 ```
 
 ## `DetectedFormat`
