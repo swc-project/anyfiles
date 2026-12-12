@@ -3549,6 +3549,120 @@ fn stream_writer_converts_native_temporal_inputs_without_blanking() {
 }
 
 #[test]
+fn stream_writer_applies_sheet_ranges_to_formula_groups() {
+    // Disjoint shared group must not emit outside A1:A1
+    let mut ranges1 = BTreeMap::new();
+    ranges1.insert("S".to_owned(), "A1:A1".to_owned());
+    let mut w1 = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges1),
+        ..Default::default()
+    })
+    .unwrap();
+    w1.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        ..Default::default()
+    })
+    .unwrap();
+    w1.push_row("S", row_cells(vec![XlsxInputCell::Value(num(5.0))]))
+        .unwrap();
+    w1.finish_sheet(
+        "S",
+        XlsxSheetEnd {
+            formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                kind: "shared".to_owned(),
+                range: "B1:B3".to_owned(),
+                master: "B1".to_owned(),
+                formula: Some("A1*2".to_owned()),
+                two_dimensional: None,
+                row_input: None,
+                input1: None,
+                input2: None,
+                deleted1: None,
+                deleted2: None,
+            }]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bytes1 = w1.finish_into_writer(Vec::new()).unwrap();
+    let wb1 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes1), &XlsxReadOptions::default()).unwrap();
+    let ws1 = wb1.worksheet_at(0).unwrap();
+    assert_eq!(ws1.cells.len(), 1);
+    assert!(ws1.cells.contains_key(&CellCoord::parse_a1("A1").unwrap()));
+
+    // Partial shared group B1:B3 clipped to B2:B3 translates master to B2
+    let mut ranges2 = BTreeMap::new();
+    ranges2.insert("S".to_owned(), "B2:B3".to_owned());
+    let mut w2 = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges2),
+        ..Default::default()
+    })
+    .unwrap();
+    w2.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        ..Default::default()
+    })
+    .unwrap();
+    w2.finish_sheet(
+        "S",
+        XlsxSheetEnd {
+            formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                kind: "shared".to_owned(),
+                range: "B1:B3".to_owned(),
+                master: "B1".to_owned(),
+                formula: Some("A1*2".to_owned()),
+                two_dimensional: None,
+                row_input: None,
+                input1: None,
+                input2: None,
+                deleted1: None,
+                deleted2: None,
+            }]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bytes2 = w2.finish_into_writer(Vec::new()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes2), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+    assert!(!ws2.cells.contains_key(&CellCoord::parse_a1("B1").unwrap()));
+    let proj = XlsxProjection {
+        formulas: anyfiles_office::xlsx::FormulaProjection::Formula,
+        ..Default::default()
+    };
+    match ws2
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*2"),
+        other => panic!("expected translated formula at B2, got {other:?}"),
+    }
+    match ws2
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A3*2"),
+        other => panic!("expected translated formula at B3, got {other:?}"),
+    }
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

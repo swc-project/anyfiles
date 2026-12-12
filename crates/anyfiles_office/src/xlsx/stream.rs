@@ -1053,15 +1053,21 @@ impl StreamWorkbookBuilder {
         for (tab_idx, tab) in tabs.into_iter().enumerate() {
             match tab {
                 StreamTabEntry::Worksheet(mut ws) => {
+                    // Filter/clip formula groups against `ws.selected_range` before metadata/range/emission
+                    let active_formula_groups: Vec<XlsxFormulaGroup> =
+                        if self.options.formulas == WriteFormulasMode::CachedValues {
+                            Vec::new()
+                        } else {
+                            filter_formula_groups_for_range(
+                                &ws.formula_groups,
+                                ws.selected_range,
+                                &ws.name,
+                            )?
+                        };
+
                     if self.options.formulas != WriteFormulasMode::CachedValues
                         && (ws.has_dynamic_array
-                            || ws.formula_groups.iter().any(|fg| {
-                                fg.kind == "dynamic"
-                                    && ws.selected_range.is_none_or(|sr| {
-                                        CellCoord::parse_a1(&fg.master)
-                                            .is_ok_and(|m| sr.contains(m))
-                                    })
-                            }))
+                            || active_formula_groups.iter().any(|fg| fg.kind == "dynamic"))
                     {
                         ws.has_dynamic_array = true;
                         any_dynamic_array = true;
@@ -1336,11 +1342,9 @@ impl StreamWorkbookBuilder {
                         print_defined_names.push((tab_idx, "_xlnm.Print_Titles".to_owned(), pt_f));
                     }
 
-                    // Expand used_range for declared or finalizer formulaGroups
-                    if !ws.formula_groups.is_empty()
-                        && self.options.formulas != WriteFormulasMode::CachedValues
-                    {
-                        for fg in &ws.formula_groups {
+                    // Expand used_range for active declared or finalizer formulaGroups
+                    if !active_formula_groups.is_empty() {
+                        for fg in &active_formula_groups {
                             if let Ok(fr) = CellRange::parse_a1(&fg.range) {
                                 ws.used_range = Some(match ws.used_range {
                                     Some(u) => CellRange {
@@ -1381,17 +1385,15 @@ impl StreamWorkbookBuilder {
                     let mut entry = pkg.begin_part(&ws.part_name, content_type::WORKSHEET)?;
                     entry.write_all(&header_bytes)?;
                     entry.write_all(b"<sheetData>")?;
-                    if ws.formula_groups.is_empty()
-                        || self.options.formulas == WriteFormulasMode::CachedValues
-                    {
+                    if active_formula_groups.is_empty() {
                         std::io::copy(&mut spool_reader, &mut entry)?;
                     } else if ws.last_row_written == 0 {
-                        write_standalone_formula_groups(&mut entry, &ws.formula_groups)?;
+                        write_standalone_formula_groups(&mut entry, &active_formula_groups)?;
                     } else {
                         merge_spool_with_formula_groups(
                             spool_reader,
                             &mut entry,
-                            &ws.formula_groups,
+                            &active_formula_groups,
                         )?;
                     }
                     entry.write_all(b"</sheetData>")?;
@@ -2424,6 +2426,64 @@ fn write_stream_page_breaks<W: Write>(
     }
     w.end_element(tag)?;
     Ok(())
+}
+
+fn filter_formula_groups_for_range(
+    groups: &[XlsxFormulaGroup],
+    selected_range: Option<CellRange>,
+    sheet_name: &str,
+) -> XlsxResult<Vec<XlsxFormulaGroup>> {
+    let Some(sr) = selected_range else {
+        return Ok(groups.to_vec());
+    };
+    let mut out = Vec::new();
+    for g in groups {
+        let range = CellRange::parse_a1(&g.range)?;
+        if !range.intersects(sr) {
+            continue;
+        }
+        if sr.contains_range(range) {
+            out.push(g.clone());
+            continue;
+        }
+        if g.kind == "shared" {
+            let master = CellCoord::parse_a1(&g.master)?;
+            let clipped = CellRange {
+                start: CellCoord {
+                    row: range.start.row.max(sr.start.row),
+                    col: range.start.col.max(sr.start.col),
+                },
+                end: CellCoord {
+                    row: range.end.row.min(sr.end.row),
+                    col: range.end.col.min(sr.end.col),
+                },
+            };
+            let new_master = clipped.start;
+            let translated = g.formula.as_deref().map(|expr| {
+                let clean = expr.strip_prefix('=').unwrap_or(expr);
+                crate::xlsx::formula::translate_formula(
+                    clean,
+                    i64::from(new_master.row) - i64::from(master.row),
+                    i64::from(new_master.col) - i64::from(master.col),
+                )
+            });
+            out.push(XlsxFormulaGroup {
+                master: new_master.to_a1(),
+                range: clipped.to_a1(),
+                formula: translated,
+                ..g.clone()
+            });
+        } else {
+            return Err(XlsxError::value(format!(
+                "sheetRange {} partially intersects {} formulaGroup {}",
+                sr.to_a1(),
+                g.kind,
+                g.range
+            ))
+            .with_sheet(sheet_name));
+        }
+    }
+    Ok(out)
 }
 
 struct FormulaGroupCellSpec {
