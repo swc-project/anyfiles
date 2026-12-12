@@ -5,6 +5,8 @@ font, archive, pdf, office) and returns the first match. See
 https://anyfiles.swc.rs/api/anyfiles for the API reference.
 """
 
+from ._capabilities import FormatCapabilities, format_capabilities
+
 # The native extension module `anyfiles._native` implements the API.
 
 from typing import Literal
@@ -29,4 +31,6 @@ __all__ = [
     "detect_file",
     "detect_prefix_len",
     "detect_stream",
+    "FormatCapabilities",
+    "format_capabilities",
 ]

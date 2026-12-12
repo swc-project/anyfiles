@@ -382,3 +382,38 @@ import anyfiles
 [format.format for format in anyfiles.SUPPORTED_FORMATS if format.family == "font"]
 # => ['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot']
 ```
+
+## `formatCapabilitiesSync` and `format_capabilities`
+
+Pass a family module and a format identifier. The detector does not install
+or load the processor. Unknown IDs and IDs from another family return `null`
+(`None`). The query checks format support, not the validity of a file.
+
+```js
+import { formatCapabilitiesSync } from '@swc/anyfiles'
+import * as archive from '@swc/anyfiles-archive'
+
+formatCapabilitiesSync(archive, 'gzip').readInfo // false
+formatCapabilitiesSync(archive, 'tar.gz').create // true
+```
+
+```python
+import anyfiles
+import anyfiles_archive as archive
+
+anyfiles.format_capabilities(archive, "gzip").read_info  # False
+anyfiles.format_capabilities(archive, "tar.gz").create  # True
+```
+
+The result gives the `family` and `format`. `detect` says whether detection
+can return that ID. For example, a gzip stream can contain a tar archive,
+but detection returns `gzip`, not `tar.gz`. Do not open arbitrary gzip data
+as an archive.
+
+- `readInfo` (`read_info`) includes listing archive entries. `decode` and
+  `encode` refer to image pixels. `edit` covers page edits, subsetting,
+  workbook edits or tag writes. `create` covers new archives and workbooks.
+- `sources` lists processing inputs: `bytes`, `path`, `stream` (can require
+  spooling) or `range` (a positional reader). It excludes detection inputs.
+- `streamOutput` (`stream_output`) is `incremental` for archive writers,
+  `buffered` for workbook output, or `null` (`None`) without a stream writer.
