@@ -85,7 +85,7 @@ describe('violations', () => {
     ['binding-crates', '.cargo/config.toml', (t) => t.replace('[env]\n', '[env]\nPYO3_NO_PYTHON = "1"\n'), /PYO3_NO_PYTHON/],
     ['node-packages', 'bindings/node/audio/src/lib.rs', (t) => t.replace(/#\[napi\(catch_unwind, ts_return_type = "Promise<AudioInfo>"\)\]/, '#[napi(ts_return_type = "Promise<AudioInfo>")]'), /catch_unwind/],
     ['node-packages', 'bindings/node/audio/src/lib.rs', (t) => t.replace(/#\[napi\(catch_unwind, ts_return_type = "Promise<AudioInfo>"\)\]/, '#[napi(catch_unwind)]'), /ts_return_type/],
-    ['node-packages', 'bindings/node/audio/index.js', (t) => t.replace("module.exports.detectSync = binding.detectSync", "Object.assign(module.exports, binding)"), /one by one/],
+    ['node-packages', 'bindings/node/audio/index.js', (t) => `${t}\nObject.assign(module.exports, binding)\n`, /one by one/],
     ['node-packages', 'bindings/node/audio/index.js', (t) => t.replace('fileFunction(binding.detectFile, binding)', 'fileFunction(binding.detectFile)'), /pass the binding object/],
     ['node-packages', 'bindings/node/audio/index.js', (t) => t.replace("const binding = require('./binding.js')", "const binding = require('./binding.js');"), /semicolons/],
     ['node-packages', 'bindings/node/audio/index.js', (t) => t.replace("'use strict'", ''), /use strict/],
