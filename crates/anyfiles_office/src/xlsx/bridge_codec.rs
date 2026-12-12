@@ -282,17 +282,43 @@ pub fn encode_scalar(s: &XlsxScalar) -> Json {
     }
 }
 
-/// Decodes an [`XlsxScalar`] from tagged JSON.
+/// Checks whether a JSON integer is representable losslessly as IEEE 754 binary64.
+fn json_number_to_f64(n: &serde_json::Number, round_large_integers: bool) -> XlsxResult<f64> {
+    if !round_large_integers {
+        if let Some(i) = n.as_i64() {
+            let u = i.unsigned_abs();
+            if u != 0 && (u >> u.trailing_zeros()) >= (1u64 << 53) {
+                return Err(XlsxError::value(format!(
+                    "integer {i} cannot be represented exactly as an IEEE 754 double (set largeIntegers: \"round\" to allow rounding)"
+                )));
+            }
+        } else if let Some(u) = n.as_u64() {
+            if u != 0 && (u >> u.trailing_zeros()) >= (1u64 << 53) {
+                return Err(XlsxError::value(format!(
+                    "integer {u} cannot be represented exactly as an IEEE 754 double (set largeIntegers: \"round\" to allow rounding)"
+                )));
+            }
+        }
+    }
+    n.as_f64()
+        .ok_or_else(|| XlsxError::value("number out of f64 range"))
+}
+
+/// Decodes an [`XlsxScalar`] from tagged JSON using the default `largeIntegers: "reject"` policy.
 pub fn decode_scalar(v: &Json) -> XlsxResult<XlsxScalar> {
+    decode_scalar_with_policy(v, false)
+}
+
+/// Decodes an [`XlsxScalar`] from tagged JSON with an explicit `round_large_integers` policy.
+pub fn decode_scalar_with_policy(v: &Json, round_large_integers: bool) -> XlsxResult<XlsxScalar> {
     match v {
         Json::Null => Ok(XlsxScalar::Null),
         Json::Bool(b) => Ok(XlsxScalar::Bool(*b)),
         Json::String(s) => Ok(XlsxScalar::String(s.clone())),
-        Json::Number(n) => {
-            Ok(XlsxScalar::Number(n.as_f64().ok_or_else(|| {
-                XlsxError::value("number out of f64 range")
-            })?))
-        }
+        Json::Number(n) => Ok(XlsxScalar::Number(json_number_to_f64(
+            n,
+            round_large_integers,
+        )?)),
         Json::Object(obj) => match get_str(obj, "$t") {
             Some("nan") => Ok(XlsxScalar::Number(f64::NAN)),
             Some("inf") => Ok(XlsxScalar::Number(f64::INFINITY)),
@@ -378,6 +404,11 @@ pub fn encode_value(v: &XlsxValue) -> Json {
 
 /// Decodes an [`XlsxValue`] from tagged JSON.
 pub fn decode_value(v: &Json) -> XlsxResult<XlsxValue> {
+    decode_value_with_policy(v, false)
+}
+
+/// Decodes an [`XlsxValue`] from tagged JSON with an explicit `round_large_integers` policy.
+pub fn decode_value_with_policy(v: &Json, round_large_integers: bool) -> XlsxResult<XlsxValue> {
     if let Some(obj) = v.as_object() {
         match get_str(obj, "$t") {
             Some("formula") => {
@@ -385,7 +416,10 @@ pub fn decode_value(v: &Json) -> XlsxResult<XlsxValue> {
                     .ok_or_else(|| XlsxError::value("formula missing formula string"))?;
                 let cached = match obj.get("cached") {
                     None => None,
-                    Some(c) => Some(Box::new(decode_scalar(c)?)),
+                    Some(c) => Some(Box::new(decode_scalar_with_policy(
+                        c,
+                        round_large_integers,
+                    )?)),
                 };
                 let range = get_string(obj, "range");
                 let kind = match get_str(obj, "kind") {
@@ -413,7 +447,10 @@ pub fn decode_value(v: &Json) -> XlsxResult<XlsxValue> {
             _ => {}
         }
     }
-    Ok(XlsxValue::Scalar(decode_scalar(v)?))
+    Ok(XlsxValue::Scalar(decode_scalar_with_policy(
+        v,
+        round_large_integers,
+    )?))
 }
 
 /// Encodes [`XlsxRun`].
@@ -1190,12 +1227,20 @@ pub fn encode_stored_cell(c: &XlsxStoredCell) -> Json {
 
 /// Decodes [`XlsxCellWrite`].
 pub fn decode_cell_write(v: &Json) -> XlsxResult<XlsxCellWrite> {
+    decode_cell_write_with_policy(v, false)
+}
+
+/// Decodes [`XlsxCellWrite`] with an explicit `round_large_integers` policy.
+pub fn decode_cell_write_with_policy(
+    v: &Json,
+    round_large_integers: bool,
+) -> XlsxResult<XlsxCellWrite> {
     let obj = v
         .as_object()
         .ok_or_else(|| XlsxError::value("cell write must be an object"))?;
     let value = match obj.get("value") {
         None => None,
-        Some(vv) => Some(decode_value(vv)?),
+        Some(vv) => Some(decode_value_with_policy(vv, round_large_integers)?),
     };
     Ok(XlsxCellWrite {
         value,
@@ -1225,22 +1270,45 @@ pub fn decode_cell_write(v: &Json) -> XlsxResult<XlsxCellWrite> {
 
 /// Decodes [`XlsxInputCell`].
 pub fn decode_input_cell(v: &Json) -> XlsxResult<XlsxInputCell> {
+    decode_input_cell_with_policy(v, false)
+}
+
+/// Decodes [`XlsxInputCell`] with an explicit `round_large_integers` policy.
+pub fn decode_input_cell_with_policy(
+    v: &Json,
+    round_large_integers: bool,
+) -> XlsxResult<XlsxInputCell> {
     if let Some(obj) = v.as_object() {
         match get_str(obj, "$t") {
             Some("skip") => return Ok(XlsxInputCell::Skip),
-            Some("cell") => return Ok(XlsxInputCell::Write(Box::new(decode_cell_write(v)?))),
+            Some("cell") => {
+                return Ok(XlsxInputCell::Write(Box::new(
+                    decode_cell_write_with_policy(v, round_large_integers)?,
+                )));
+            }
             _ => {}
         }
     }
-    Ok(XlsxInputCell::Value(decode_value(v)?))
+    Ok(XlsxInputCell::Value(decode_value_with_policy(
+        v,
+        round_large_integers,
+    )?))
 }
 
 /// Decodes [`XlsxRowWrite`].
 pub fn decode_row_write(v: &Json) -> XlsxResult<XlsxRowWrite> {
+    decode_row_write_with_policy(v, false)
+}
+
+/// Decodes [`XlsxRowWrite`] with an explicit `round_large_integers` policy.
+pub fn decode_row_write_with_policy(
+    v: &Json,
+    round_large_integers: bool,
+) -> XlsxResult<XlsxRowWrite> {
     if let Some(arr) = v.as_array() {
         let mut values = Vec::with_capacity(arr.len());
         for item in arr {
-            values.push(decode_input_cell(item)?);
+            values.push(decode_input_cell_with_policy(item, round_large_integers)?);
         }
         return Ok(XlsxRowWrite {
             index: None,
@@ -1257,7 +1325,7 @@ pub fn decode_row_write(v: &Json) -> XlsxResult<XlsxRowWrite> {
         .ok_or_else(|| XlsxError::value("row write missing values array"))?;
     let mut values = Vec::with_capacity(arr.len());
     for item in arr {
-        values.push(decode_input_cell(item)?);
+        values.push(decode_input_cell_with_policy(item, round_large_integers)?);
     }
     Ok(XlsxRowWrite {
         index: get_u32(obj, "index"),

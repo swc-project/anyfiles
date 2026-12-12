@@ -2975,6 +2975,34 @@ fn stream_writer_preserves_formula_groups_with_streamed_rows() {
 }
 
 #[test]
+fn bridge_enforces_large_integer_policy_before_f64_conversion() {
+    let mut bw = anyfiles_office::xlsx::bridge::BridgeWorkbook::new();
+    let sid = bw.add_sheet("Nums", None).unwrap();
+
+    // Default largeIntegers: "reject" must fail on 9007199254740993 (2^53 + 1)
+    let err = bw
+        .sheet_write_rows(sid, r#""A1""#, "[[9007199254740993]]", None)
+        .unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Value);
+
+    // Exact integers like 9007199254740992 (2^53) succeed under default reject
+    bw.sheet_write_rows(sid, r#""A1""#, "[[9007199254740992]]", None)
+        .unwrap();
+
+    // Explicit largeIntegers: "round" allows lossy conversion
+    bw.sheet_write_rows(
+        sid,
+        r#""A2""#,
+        "[[9007199254740993]]",
+        Some(r#"{"largeIntegers":"round"}"#),
+    )
+    .unwrap();
+    let got: f64 =
+        serde_json::from_str(&bw.sheet_get(sid, r#""A2""#, None, false).unwrap()).unwrap();
+    assert_eq!(got, 9_007_199_254_740_992.0);
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

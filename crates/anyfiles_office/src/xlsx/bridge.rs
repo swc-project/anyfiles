@@ -694,7 +694,10 @@ impl BridgeWorkbook {
             .ok_or_else(|| XlsxError::value("rows must be an array"))?;
         let mut rows = Vec::with_capacity(arr.len());
         for r in arr {
-            rows.push(decode_row_write(r)?);
+            rows.push(decode_row_write_with_policy(
+                r,
+                coercion.round_large_integers,
+            )?);
         }
         let mut styles = std::mem::take(&mut self.inner.styles);
         let res = self.inner.worksheet_at_mut(idx).expect("ws").write_rows(
@@ -726,7 +729,10 @@ impl BridgeWorkbook {
             .ok_or_else(|| XlsxError::value("rows must be an array"))?;
         let mut rows = Vec::with_capacity(arr.len());
         for r in arr {
-            rows.push(decode_row_write(r)?);
+            rows.push(decode_row_write_with_policy(
+                r,
+                coercion.round_large_integers,
+            )?);
         }
         let mut styles = std::mem::take(&mut self.inner.styles);
         let res = self.inner.worksheet_at_mut(idx).expect("ws").append_rows(
@@ -1481,9 +1487,10 @@ impl BridgeStreamWriter {
         let arr = v
             .as_array()
             .ok_or_else(|| XlsxError::value("stream rows must be an array"))?;
+        let round = self.inner_mut()?.round_large_integers();
         let mut decoded: Vec<XlsxRowWrite> = Vec::with_capacity(arr.len());
         for item in arr {
-            decoded.push(decode_row_write(item)?);
+            decoded.push(decode_row_write_with_policy(item, round)?);
         }
         let b = self.inner_mut()?;
         for row in decoded {

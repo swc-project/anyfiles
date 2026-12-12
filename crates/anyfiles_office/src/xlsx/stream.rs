@@ -185,6 +185,11 @@ impl StreamWorkbookBuilder {
         })
     }
 
+    /// Returns whether `largeIntegers: "round"` is enabled in the builder coercion options.
+    pub fn round_large_integers(&self) -> bool {
+        self.coercion.round_large_integers
+    }
+
     /// Declares a new data worksheet in workbook tab order.
     pub fn declare_sheet(&mut self, settings: XlsxStreamSheet) -> XlsxResult<()> {
         validate_sheet_name(&settings.name)?;
