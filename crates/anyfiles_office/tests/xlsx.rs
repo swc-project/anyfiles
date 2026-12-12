@@ -3240,6 +3240,44 @@ fn scanner_collect_records_retains_formatted_sheetjs_headers() {
 }
 
 #[test]
+fn stream_writer_emits_metadata_for_dynamic_formula_groups() {
+    let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    writer
+        .declare_sheet(XlsxStreamSheet {
+            name: "Dyn".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    writer
+        .finish_sheet(
+            "Dyn",
+            XlsxSheetEnd {
+                formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                    kind: "dynamic".to_owned(),
+                    range: "A1:A2".to_owned(),
+                    master: "A1".to_owned(),
+                    formula: Some("SEQUENCE(2)".to_owned()),
+                    two_dimensional: None,
+                    row_input: None,
+                    input1: None,
+                    input2: None,
+                    deleted1: None,
+                    deleted2: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let bytes = writer.finish_into_writer(Vec::new()).unwrap();
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert!(
+        wb.package
+            .has_part(&anyfiles_office::ooxml::PartName::parse("/xl/metadata.xml").unwrap())
+    );
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

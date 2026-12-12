@@ -1029,9 +1029,17 @@ impl StreamWorkbookBuilder {
         for (tab_idx, tab) in tabs.into_iter().enumerate() {
             match tab {
                 StreamTabEntry::Worksheet(mut ws) => {
-                    if ws.has_dynamic_array
-                        && self.options.formulas != WriteFormulasMode::CachedValues
+                    if self.options.formulas != WriteFormulasMode::CachedValues
+                        && (ws.has_dynamic_array
+                            || ws.formula_groups.iter().any(|fg| {
+                                fg.kind == "dynamic"
+                                    && ws.selected_range.is_none_or(|sr| {
+                                        CellCoord::parse_a1(&fg.master)
+                                            .is_ok_and(|m| sr.contains(m))
+                                    })
+                            }))
                     {
+                        ws.has_dynamic_array = true;
                         any_dynamic_array = true;
                     }
 
@@ -1280,14 +1288,11 @@ impl StreamWorkbookBuilder {
                         print_defined_names.push((tab_idx, "_xlnm.Print_Titles".to_owned(), pt_f));
                     }
 
-                    // Expand used_range & dynamic-array flag for declared or finalizer formulaGroups
+                    // Expand used_range for declared or finalizer formulaGroups
                     if !ws.formula_groups.is_empty()
                         && self.options.formulas != WriteFormulasMode::CachedValues
                     {
                         for fg in &ws.formula_groups {
-                            if fg.kind == "dynamic" {
-                                ws.has_dynamic_array = true;
-                            }
                             if let Ok(fr) = CellRange::parse_a1(&fg.range) {
                                 ws.used_range = Some(match ws.used_range {
                                     Some(u) => CellRange {
@@ -1304,9 +1309,6 @@ impl StreamWorkbookBuilder {
                                 });
                             }
                         }
-                    }
-                    if ws.has_dynamic_array {
-                        any_dynamic_array = true;
                     }
 
                     // Build worksheet header (before `<sheetData>`) and trailer (after `</sheetData>`),
