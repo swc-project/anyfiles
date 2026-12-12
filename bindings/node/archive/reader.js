@@ -180,6 +180,7 @@ function openResult(native, limits, release) {
         throw err
       }
     },
+    chunksSync(key, opts) { return indexedChunks.get(reader)(key, opts) },
     async stream(key, { start = 0n, end, followLinks = false } = {}) {
       let member = await handle().member(index(key), uint('start', start),
         end === undefined ? undefined : uint('end', end), followLinks).catch(err => { throw normalize(err) })
@@ -207,8 +208,9 @@ function openResult(native, limits, release) {
     closeSync: close,
     async close() { close() },
   }
-  indexedChunks.set(reader, function *(key) {
-    const member = handle().memberSync(index(key), 0n, undefined, false)
+  indexedChunks.set(reader, function *(key, { start = 0n, end, followLinks = false } = {}) {
+    const member = handle().memberSync(index(key), uint('start', start),
+      end === undefined ? undefined : uint('end', end), followLinks)
     try {
       for (;;) {
         const chunk = member.chunkSync()

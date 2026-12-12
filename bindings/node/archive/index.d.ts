@@ -143,6 +143,8 @@ export interface ArchiveReader {
   /** Read one file. A numeric key is its zero-based index. */
   read(key: EntryKey, options?: MemberOptions): Promise<Buffer>
   readSync(key: EntryKey, options?: MemberOptions): Buffer
+  /** Read a half-open byte range. The first iteration opens the member. */
+  chunksSync(key: EntryKey, options?: RangeOptions): IterableIterator<Uint8Array>
   /** Open a bounded-memory file stream. */
   stream(key: EntryKey, options?: RangeOptions): Promise<ReadableStream<Uint8Array>>
   /** Check all supported members to EOF. Throw on the first failure. */

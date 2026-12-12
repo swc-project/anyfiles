@@ -99,13 +99,22 @@ with scan_archive(source) as cursor:
             break
 ```
 
+On an indexed Node.js reader, `reader.chunksSync(key, { start: 1n, end: 4n })`
+reads bytes 1 through 3, just like `await reader.stream(key, options)`.
+Keep the reader open until iteration starts. Use `for...of` so that a `break`
+closes the member. Remote `readAt` sources support only the async method.
+
 ## Extract to a directory
 
 Use direct extraction for a one-pass tar or tar.gz input. ZIP requires its
 central directory, so a nonseekable ZIP source uses temporary storage.
 Use an indexed reader to select members by name or index. The reader resolves
 all selections before writing, processes each selected index once in archive
-order, and accepts an empty selection.
+order, and accepts an empty selection. Direct extraction does not accept
+`entries`: a one-pass scan cannot tell if another entry with the same name
+will appear later. To filter during a scan, return `false` from `mapEntry`
+(`False` from `map_entry`) for each unwanted entry. This tests every duplicate,
+whereas an indexed name selects only the last match.
 
 ### Node.js
 

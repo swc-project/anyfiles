@@ -34,3 +34,19 @@ test('metadata lookup preserves duplicate indices without reading member data', 
   assert.equal(reads, opened)
   await reader.close()
 })
+
+test('sync chunks use indexed name and range semantics', () => {
+  const bytes = createArchiveSync(['first', 'second'].map(data => ({ name: 'a', data: Buffer.from(data) })), { format: 'zip' })
+  const reader = openArchiveSync(bytes)
+  const range = { start: 1n, end: 4n }
+  const read = key => Buffer.concat([...reader.chunksSync(key, range)]).toString()
+  assert.equal(read('a'), 'eco')
+  assert.equal(read(reader.findAllSync('a')[0].index), 'irs')
+  assert.throws(() => reader.chunksSync(0, { start: -1n }).next(), { code: 'ERR_OUT_OF_RANGE' })
+  assert.throws(() => read('missing'), { code: 'ENTRY_NOT_FOUND' })
+  const iter = reader.chunksSync(0)
+  assert.equal(iter.next().done, false)
+  assert.equal(iter.return().done, true)
+  reader.closeSync()
+  assert.throws(() => read(0), { code: 'CLOSED' })
+})
