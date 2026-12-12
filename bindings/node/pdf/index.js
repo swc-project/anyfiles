@@ -311,6 +311,13 @@ const prepareSelect = (schema) => (args) => {
   args.length = 3
 }
 
+const prepareTextSelection = (args) => {
+  args[0] = normalizeSource(args[0], 'data').native
+  if (typeof args[1] !== 'string') throw invalidType(label('text'), 'of type string', args[1])
+  args[2] = normalizeWriteOptions(args[2], SELECT_OPTIONS)
+  args.length = 3
+}
+
 const prepareSplit = (args) => {
   args[0] = normalizeSource(args[0], 'data').native
   args[1] = normalizeWriteOptions(args[1], SPLIT_OPTIONS)
@@ -445,6 +452,8 @@ module.exports.mergePdfs = wrap(binding.mergePdfs, true, prepareMerge)
 module.exports.mergePdfsSync = wrap(binding.mergePdfsSync, false, prepareMerge)
 module.exports.selectPages = wrap(binding.selectPages, true, prepareSelect(SELECT_OPTIONS))
 module.exports.selectPagesSync = wrap(binding.selectPagesSync, false, prepareSelect(SELECT_OPTIONS))
+module.exports.selectPageRanges = wrap(binding.selectPageRanges, true, prepareTextSelection)
+module.exports.selectPageRangesSync = wrap(binding.selectPageRangesSync, false, prepareTextSelection)
 module.exports.removePages = wrap(binding.removePages, true, prepareSelect(REMOVE_OPTIONS))
 module.exports.removePagesSync = wrap(binding.removePagesSync, false, prepareSelect(REMOVE_OPTIONS))
 module.exports.splitPdf = wrap(binding.splitPdf, true, prepareSplit)

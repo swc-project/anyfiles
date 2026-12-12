@@ -143,6 +143,40 @@ pub fn select_pages(
     }))
 }
 
+/// Makes a copy of the document with pages selected by one-based text, in the order
+/// of the selection.
+#[napi(catch_unwind)]
+pub fn select_page_ranges_sync(
+    env: Env,
+    data: Either<Uint8Array, String>,
+    text: String,
+    options: Option<PageOptions>,
+) -> Result<Buffer> {
+    let options = options.unwrap_or_default();
+    let copy = sync_result(&env, options.copy())?;
+    let password = options.password();
+    run_sync(&env, &[data], &[], move |sources| {
+        pdf::select_page_ranges(sources[0], &text, password.as_ref(), &copy)
+    })
+}
+
+/// Makes a copy of the document with pages selected by one-based text, on the
+/// thread pool.
+#[napi(catch_unwind, ts_return_type = "Promise<Buffer>")]
+pub fn select_page_ranges(
+    env: Env,
+    data: Either<Uint8Array, String>,
+    text: String,
+    options: Option<PageOptions>,
+) -> Result<WriteTask> {
+    let options = options.unwrap_or_default();
+    let copy = sync_result(&env, options.copy())?;
+    let password = options.password();
+    Ok(pdf_task(&[data], Vec::new(), move |sources| {
+        pdf::select_page_ranges(sources[0], &text, password.as_ref(), &copy)
+    }))
+}
+
 /// Removes the selected pages.
 #[napi(catch_unwind)]
 pub fn remove_pages_sync(

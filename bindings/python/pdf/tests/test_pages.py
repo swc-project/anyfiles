@@ -492,6 +492,15 @@ def test_other_types_are_rejected() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_select_page_ranges() -> None:
+    out = anyfiles_pdf.select_page_ranges(DOC, "z,1,1,1-r2")
+    assert page_tags(out) == ["doc-page-2", "doc-page-0", "doc-page-0", "doc-page-0", "doc-page-1"]
+    with pytest.raises(ValueError):
+        anyfiles_pdf.select_page_ranges(DOC, "0")
+    with pytest.raises(PageIndexError):
+        anyfiles_pdf.select_page_ranges(DOC, "4")
+
+
 def test_select_pages_order_and_repeats() -> None:
     out = anyfiles_pdf.select_pages(DOC, [2, 0, 0, slice(None, None, -1)])
     assert page_tags(out) == ["doc-page-2", "doc-page-0", "doc-page-0", "doc-page-2", "doc-page-1", "doc-page-0"]

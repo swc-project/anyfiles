@@ -188,6 +188,18 @@ pages, `splitPdf` returns an empty array, `rotatePages` and `removePages`
 write the copy unchanged, and `mergePdfs` writes a document with no pages
 when every input has no pages, also with `base`.
 
+## Select pages from text
+
+For **one-based** page numbers, use `await selectPageRanges(data, 'z,1,1,3-r2')`
+(or `selectPageRangesSync`) in Node.js, or `select_page_ranges(data, "z,1,1,3-r2")`
+in Python. On a five-page document, the result contains pages 5, 1, 1, 3, 4.
+These functions accept the syntax of `parsePageRanges` and the options of
+`selectPages`. They resolve the page count without reopening the file.
+
+For **zero-based** page indices, keep using `selectPages` or `select_pages`.
+In Python, pass `[1, 2]` or a generator, not `(1, 2)`. Type checkers cannot
+exclude tuples from `Iterable`, but the function rejects them at runtime.
+
 ## `selectPages`
 
 Makes a copy of the document with only the selected pages, in the order of

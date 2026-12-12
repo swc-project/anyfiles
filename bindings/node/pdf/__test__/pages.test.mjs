@@ -16,6 +16,8 @@ import {
   removePagesSync,
   rotatePages,
   rotatePagesSync,
+  selectPageRanges,
+  selectPageRangesSync,
   selectPages,
   selectPagesSync,
   splitPdf,
@@ -241,6 +243,13 @@ test('example: remove the password of a file', async () => {
 // ---------------------------------------------------------------------------
 // The functions
 // ---------------------------------------------------------------------------
+
+test('selectPageRanges resolves one-based text with the document page count', async () => {
+  const result = await both(selectPageRangesSync, selectPageRanges, doc, 'z,1,1,3-r2')
+  assert.deepEqual(pagesOf(result), [4, 0, 0, 2, 3])
+  assert.throws(() => selectPageRangesSync(doc, [1]), INVALID_TYPE)
+  await assert.rejects(selectPageRanges(doc, '0'), INVALID_VALUE)
+})
 
 test('selectPages selects, reorders, reverses, and repeats pages', async () => {
   const cases = [
