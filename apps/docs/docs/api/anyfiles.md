@@ -276,8 +276,8 @@ returned stream ends or is canceled, the function releases its lock on an input
 
 ```python
 def detect_stream(
-    f: BinaryIO, *, families: Sequence[Family] | None = None
-) -> DetectedFile | None
+    f: BinaryIO, *, families: Sequence[Family] | None = None, replay: bool = False
+) -> DetectedFile | DetectionStream | None
 ```
 
 ```python
@@ -288,6 +288,8 @@ with open("upload.bin", "rb") as f:
     # => DetectedFile(family='image', format='jpeg', mime_type='image/jpeg', extensions=('jpg', 'jpeg'))
     # f.tell() is the same as before the call.
 ```
+
+With `replay=False` (the default):
 
 `f` must be a seekable binary file object. The function records `f.tell()`,
 reads the bytes that `detect_prefix_len` asks for, and seeks back to the
@@ -304,6 +306,21 @@ while len(data) < anyfiles.detect_prefix_len(data):
     data += chunk
 anyfiles.detect(data)
 ```
+
+For a blocking reader that cannot seek, call
+`detect_stream` with `replay=True` instead:
+
+```python
+sample = anyfiles.detect_stream(f, replay=True, families=["image", "office"])
+with sample.stream as replay:
+    print(sample.result, sample.complete)
+    save_upload(replay)
+```
+
+Read from `sample.stream` instead of `f`. It replays the prefix and reads the
+rest on demand. Closing it does not close `f`. `complete` is true only if
+detection observed EOF. Prefix detection can miss an Office file whose ZIP
+directory is outside the prefix. A read error can leave `f` partly consumed.
 
 ## `detectPrefixLenSync`
 
