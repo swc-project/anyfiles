@@ -13,13 +13,13 @@ class DetectedFormat:
     def mime_type(self) -> str:
         """The most common MIME type of the format."""
 
-def detect(data: bytes) -> DetectedFormat | None:
+def detect(data: bytes | bytearray | memoryview) -> DetectedFormat | None:
     """Identifies the font format of `data` from its leading bytes.
 
     Returns `None` when the format is not recognized.
     """
 
-def detect_prefix_len(data: bytes) -> int:
+def detect_prefix_len(data: bytes | bytearray | memoryview) -> int:
     """The number of leading bytes that `detect` needs to give its final result
     for this input. The value can grow when more bytes are available. The
     maximum value is 16 MiB.

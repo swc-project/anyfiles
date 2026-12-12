@@ -7,7 +7,7 @@ use anyfiles::{Family, Format};
 use anyfiles_malloc as _;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyString, PyTuple};
+use pyo3::types::{PyString, PyTuple};
 
 /// A file format identified by `detect`, with its family.
 #[pyclass(frozen, eq, hash, module = "anyfiles")]
@@ -73,32 +73,6 @@ impl DetectedFile {
     }
 }
 
-/// Returns the bytes of a bytes-like object. `bytes` is not copied. Other
-/// objects that support the buffer protocol are copied once.
-fn bytes_of<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
-    if let Ok(bytes) = data.cast::<PyBytes>() {
-        return Ok(bytes.clone());
-    }
-    if data.is_instance_of::<PyString>() {
-        return Err(PyTypeError::new_err(
-            "expected a bytes-like object, not str",
-        ));
-    }
-    let builtins = data.py().import("builtins")?;
-    let view = builtins
-        .getattr("memoryview")?
-        .call1((data,))
-        .map_err(|_| {
-            PyTypeError::new_err(format!(
-                "expected a bytes-like object, not {}",
-                data.get_type()
-                    .name()
-                    .map_or_else(|_| "?".to_owned(), |n| n.to_string())
-            ))
-        })?;
-    Ok(view.call_method0("tobytes")?.cast_into::<PyBytes>()?)
-}
-
 /// Extracts `families`: a sequence of family names, or None.
 fn parse_families(names: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<Family>>> {
     let Some(names) = names else {
@@ -140,7 +114,7 @@ fn detect(
     families: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Option<DetectedFile>> {
     let families = parse_families(families)?;
-    let data = bytes_of(data)?;
+    let data = anyfiles_pyo3::bytes_of(data)?;
     let format = match families {
         None => anyfiles::detect(data.as_bytes()),
         Some(families) => anyfiles::detect_in(data.as_bytes(), &families),
@@ -161,7 +135,7 @@ fn detect_prefix_len(
     families: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<usize> {
     let families = parse_families(families)?.unwrap_or_else(|| Family::ALL.to_vec());
-    let data = bytes_of(data)?;
+    let data = anyfiles_pyo3::bytes_of(data)?;
     Ok(anyfiles::detect_prefix_len_in(data.as_bytes(), &families))
 }
 

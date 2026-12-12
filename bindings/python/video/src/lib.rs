@@ -42,16 +42,18 @@ impl DetectedFormat {
 ///
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
-fn detect(data: &[u8]) -> Option<DetectedFormat> {
-    anyfiles::video::detect(data).map(DetectedFormat::from)
+fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
+    let bytes = anyfiles_pyo3::bytes_of(data)?;
+    Ok(anyfiles::video::detect(bytes.as_bytes()).map(DetectedFormat::from))
 }
 
 /// The number of leading bytes that `detect` needs to give its final result
 /// for this input. The value can grow when more bytes are available. The
 /// maximum value is 16 MiB.
 #[pyfunction]
-fn detect_prefix_len(data: &[u8]) -> usize {
-    anyfiles::video::detect_prefix_len(data)
+fn detect_prefix_len(data: &Bound<'_, PyAny>) -> PyResult<usize> {
+    let bytes = anyfiles_pyo3::bytes_of(data)?;
+    Ok(anyfiles::video::detect_prefix_len(bytes.as_bytes()))
 }
 
 /// Identifies the video format of the file at `path`. Reads only the leading

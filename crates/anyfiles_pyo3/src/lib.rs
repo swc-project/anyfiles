@@ -1,15 +1,41 @@
-//! Seekable binary streams for Python format detection.
+//! Binary inputs for Python format detection.
 
 #![deny(unsafe_code)]
 
 use std::io;
 
 use anyfiles::source::ByteSource;
-use pyo3::exceptions::PyBlockingIOError;
+use pyo3::exceptions::{PyBlockingIOError, PyTypeError};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyString};
 
 pyo3::import_exception!(io, UnsupportedOperation);
+
+/// Returns the bytes of a bytes-like object. `bytes` is not copied. Other
+/// objects that support the buffer protocol are copied once.
+pub fn bytes_of<'py>(data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
+    if let Ok(bytes) = data.cast::<PyBytes>() {
+        return Ok(bytes.clone());
+    }
+    if data.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "expected a bytes-like object, not str",
+        ));
+    }
+    let builtins = data.py().import("builtins")?;
+    let view = builtins
+        .getattr("memoryview")?
+        .call1((data,))
+        .map_err(|_| {
+            PyTypeError::new_err(format!(
+                "expected a bytes-like object, not {}",
+                data.get_type()
+                    .name()
+                    .map_or_else(|_| "?".to_owned(), |n| n.to_string())
+            ))
+        })?;
+    Ok(view.call_method0("tobytes")?.cast_into::<PyBytes>()?)
+}
 
 /// Detect from the current position, then restore it even after a read error.
 /// Only seek to the end if a ZIP descriptor prevents prefix detection.

@@ -12,8 +12,9 @@ pyo3::import_exception!(io, UnsupportedOperation);
 
 /// Returns `True` when `data` starts with a PDF file header.
 #[pyfunction]
-pub(crate) fn is_pdf(data: &[u8]) -> bool {
-    anyfiles::pdf::detect(data).is_some()
+pub(crate) fn is_pdf(data: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let bytes = anyfiles_pyo3::bytes_of(data)?;
+    Ok(anyfiles::pdf::detect(bytes.as_bytes()).is_some())
 }
 
 /// Reads the version, for example `"1.7"`, from the PDF header of `data`.
@@ -21,8 +22,9 @@ pub(crate) fn is_pdf(data: &[u8]) -> bool {
 /// Returns `None` when the first 1024 bytes of `data` do not contain a PDF
 /// header.
 #[pyfunction]
-pub(crate) fn detect_version(data: &[u8]) -> Option<String> {
-    anyfiles::pdf::detect_version(data).map(|version| version.to_string())
+pub(crate) fn detect_version(data: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+    let bytes = anyfiles_pyo3::bytes_of(data)?;
+    Ok(anyfiles::pdf::detect_version(bytes.as_bytes()).map(|version| version.to_string()))
 }
 
 /// Returns `True` when the file at `path` starts with a PDF file header.
