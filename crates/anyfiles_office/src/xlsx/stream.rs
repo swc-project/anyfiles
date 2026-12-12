@@ -708,15 +708,17 @@ impl StreamWorkbookBuilder {
             write_stream_cell(
                 &mut w,
                 coord,
+                &ws.name,
                 &effective_val,
                 cell.style_id,
+                ws.layout.default_date_format.as_deref(),
                 cell.raw_num.as_deref(),
                 cell.is_stub,
                 self.date_system,
                 self.string_storage,
                 self.options.date_storage,
                 &mut self.sst,
-                &self.styles,
+                &mut self.styles,
                 s_ns,
             )?;
         }
@@ -1617,29 +1619,71 @@ fn resolve_stream_cell_style(
 fn write_stream_cell<W: Write>(
     w: &mut XmlWriter<W>,
     coord: CellCoord,
+    sheet_name: &str,
     val: &XlsxValue,
     style_id: Option<u32>,
+    default_date_format: Option<&str>,
     raw_num: Option<&str>,
     is_stub: bool,
     date_system: DateSystem,
     string_storage: StringStorage,
     date_storage: DateStorage,
     sst: &mut SharedStringTable,
-    styles: &StyleSheet,
+    styles: &mut StyleSheet,
     s_ns: &str,
 ) -> XlsxResult<()> {
+    // Normalize native temporal variants up front before emitting `<c>` attributes so
+    // an unstyled cell can receive a temporal number format XF before `s="..."` is written.
+    let normalized_val: std::borrow::Cow<'_, XlsxValue> = match val {
+        XlsxValue::Scalar(XlsxScalar::InvalidNativeDate) => {
+            return Err(
+                XlsxError::value("cannot serialize invalid native Date(NaN)")
+                    .with_cell(sheet_name, coord.to_a1()),
+            );
+        }
+        XlsxValue::Scalar(
+            sc @ (XlsxScalar::NativeDateMillis(_)
+            | XlsxScalar::NativeDateTime { .. }
+            | XlsxScalar::NativeDurationMicros(_)),
+        ) => {
+            let t = crate::xlsx::worksheet::native_temporal_to_xlsx_temporal(sc, date_system)
+                .map_err(|e| e.with_cell(sheet_name, coord.to_a1()))?
+                .expect("matched native temporal variant");
+            std::borrow::Cow::Owned(XlsxValue::Scalar(XlsxScalar::Temporal(t)))
+        }
+        other => std::borrow::Cow::Borrowed(other),
+    };
+
     let (nf_id, custom) = style_id
         .map(|sid| styles.num_fmt_of_xf(sid))
         .unwrap_or((0, None));
     let style_temporal = classify_temporal_format(Some(nf_id), custom, None);
 
+    let mut effective_style_id = style_id;
+    if let XlsxValue::Scalar(XlsxScalar::Temporal(t)) = normalized_val.as_ref() {
+        let will_emit_iso = date_storage == DateStorage::Iso
+            && format_serial_as_iso(t.serial, t.kind, date_system).is_some();
+        if !will_emit_iso && style_temporal.is_none() {
+            let mask = default_date_format
+                .filter(|m| classify_temporal_format(None, Some(m), None) == Some(t.kind))
+                .unwrap_or_else(|| crate::xlsx::numfmt::default_format_for_temporal(t.kind));
+            effective_style_id = Some(styles.patch_xf(
+                effective_style_id,
+                &crate::xlsx::types::XlsxStyle {
+                    number_format: Some(mask.to_owned()),
+                    ..crate::xlsx::types::XlsxStyle::default()
+                },
+            )?);
+        }
+    }
+
     let mut c = w.start_element("c")?;
     c.attr("r", &coord.to_a1())?;
-    if let Some(sid) = style_id {
+    if let Some(sid) = effective_style_id {
         c.attr("s", &sid.to_string())?;
     }
 
-    match val {
+    match normalized_val.as_ref() {
         XlsxValue::Scalar(XlsxScalar::Null) => {
             let _ = is_stub;
             c.finish_empty()?;
@@ -1794,14 +1838,47 @@ fn write_stream_cell<W: Write>(
                         w.write_text(&format_shortest_f64(t.serial))?;
                         w.end_element("v")?;
                     }
-                    _ => {}
+                    XlsxScalar::NativeDateMillis(_)
+                    | XlsxScalar::NativeDateTime { .. }
+                    | XlsxScalar::NativeDurationMicros(_) => {
+                        let t = crate::xlsx::worksheet::native_temporal_to_xlsx_temporal(
+                            sc,
+                            date_system,
+                        )
+                        .map_err(|e| e.with_cell(sheet_name, coord.to_a1()))?
+                        .expect("matched native temporal variant");
+                        w.start_element("v")?.finish()?;
+                        w.write_text(&format_shortest_f64(t.serial))?;
+                        w.end_element("v")?;
+                    }
+                    XlsxScalar::InvalidNativeDate => {
+                        return Err(XlsxError::value(
+                            "cannot serialize invalid native Date(NaN) in formula cache",
+                        )
+                        .with_cell(sheet_name, coord.to_a1()));
+                    }
+                    XlsxScalar::NumberToken(tok) => {
+                        w.start_element("v")?.finish()?;
+                        w.write_text(&tok.number_text)?;
+                        w.end_element("v")?;
+                    }
                 }
             }
             w.end_element("c")?;
         }
-        _ => {
-            c.finish_empty()?;
+        XlsxValue::Scalar(XlsxScalar::NumberToken(tok)) => {
+            c.finish()?;
+            w.start_element("v")?.finish()?;
+            w.write_text(&tok.number_text)?;
+            w.end_element("v")?;
+            w.end_element("c")?;
         }
+        XlsxValue::Scalar(
+            XlsxScalar::NativeDateMillis(_)
+            | XlsxScalar::NativeDateTime { .. }
+            | XlsxScalar::NativeDurationMicros(_)
+            | XlsxScalar::InvalidNativeDate,
+        ) => unreachable!("native temporal variants normalized above"),
     }
     Ok(())
 }

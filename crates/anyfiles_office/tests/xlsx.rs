@@ -3486,6 +3486,69 @@ fn stream_writer_serializes_requested_selected_tabs() {
 }
 
 #[test]
+fn stream_writer_converts_native_temporal_inputs_without_blanking() {
+    let mut sw = anyfiles_office::xlsx::bridge::BridgeStreamWriter::new(None).unwrap();
+    sw.declare_sheet(r#"{"name":"Dates"}"#).unwrap();
+    sw.push_rows(
+        "Dates",
+        r#"[[{"$t":"date","ms":0},{"$t":"dt","y":2024,"m":6,"d":15,"H":12,"M":0,"S":0,"us":0,"kind":"datetime"},{"$t":"dur","us":129600000000}]]"#,
+    )
+    .unwrap();
+    let bytes = sw.finish_to_bytes().unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws = wb.worksheet_at(0).unwrap();
+    match ws
+        .get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::Date);
+            assert!((t.serial - 25569.0).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(Date) for Unix epoch 0, got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::DateTime);
+            assert!((t.serial - 45458.5).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(DateTime), got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("C1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::Duration);
+            assert!((t.serial - 1.5).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(Duration), got {other:?}"),
+    }
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),
