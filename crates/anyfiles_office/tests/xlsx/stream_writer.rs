@@ -1,0 +1,834 @@
+use std::collections::BTreeMap;
+
+use anyfiles_office::ooxml::ZipSource;
+use anyfiles_office::xlsx::address::CellCoord;
+use anyfiles_office::xlsx::stream::StreamWorkbookBuilder;
+use anyfiles_office::xlsx::types::{
+    SheetSelector, SheetVisibility, XlsxBorder, XlsxBorders, XlsxCellWrite, XlsxInputCell,
+    XlsxLayout, XlsxObject, XlsxProjection, XlsxReadOptions, XlsxScalar, XlsxSheetEnd,
+    XlsxStreamSheet, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxValue, XlsxWriteOptions,
+};
+use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
+
+use crate::{num, row_cells, str_val};
+
+#[test]
+fn stream_writer_preserves_formula_groups_with_streamed_rows() {
+    let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    writer
+        .declare_sheet(XlsxStreamSheet {
+            name: "Report".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    writer
+        .push_row("Report", row_cells(vec![XlsxInputCell::Value(num(10.0))]))
+        .unwrap();
+    writer
+        .push_row("Report", row_cells(vec![XlsxInputCell::Value(num(20.0))]))
+        .unwrap();
+    writer
+        .finish_sheet(
+            "Report",
+            XlsxSheetEnd {
+                formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                    kind: "shared".to_owned(),
+                    range: "B1:B2".to_owned(),
+                    master: "B1".to_owned(),
+                    formula: Some("A1*2".to_owned()),
+                    two_dimensional: None,
+                    row_input: None,
+                    input1: None,
+                    input2: None,
+                    deleted1: None,
+                    deleted2: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let bytes = writer.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Report".to_owned()), false)
+        .unwrap();
+    let ws = wb.worksheet_at(idx).unwrap();
+    let proj = XlsxProjection::default();
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(10.0)
+    );
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("A2").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(20.0)
+    );
+    match ws
+        .get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A1*2"),
+        other => panic!("expected formula at B1, got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*2"),
+        other => panic!("expected formula at B2, got {other:?}"),
+    }
+}
+
+#[test]
+fn stream_writer_emits_metadata_for_dynamic_formula_groups() {
+    let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    writer
+        .declare_sheet(XlsxStreamSheet {
+            name: "Dyn".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    writer
+        .finish_sheet(
+            "Dyn",
+            XlsxSheetEnd {
+                formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                    kind: "dynamic".to_owned(),
+                    range: "A1:A2".to_owned(),
+                    master: "A1".to_owned(),
+                    formula: Some("SEQUENCE(2)".to_owned()),
+                    two_dimensional: None,
+                    row_input: None,
+                    input1: None,
+                    input2: None,
+                    deleted1: None,
+                    deleted2: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let bytes = writer.finish_into_writer(Vec::new()).unwrap();
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert!(
+        wb.package
+            .has_part(&anyfiles_office::ooxml::PartName::parse("/xl/metadata.xml").unwrap())
+    );
+}
+
+#[test]
+fn stream_writer_validates_table_extents_against_sheet_ranges() {
+    let make_tbl = |name: &str, range: &str| {
+        XlsxObject::Table(XlsxTable {
+            name: name.to_owned(),
+            range: range.to_owned(),
+            columns: vec![
+                XlsxTableColumn {
+                    name: "A".to_owned(),
+                    formula: None,
+                    total_label: None,
+                    total_function: None,
+                    total_formula: None,
+                    total_cached: None,
+                    filter_button: None,
+                    body_style: None,
+                },
+                XlsxTableColumn {
+                    name: "B".to_owned(),
+                    formula: None,
+                    total_label: None,
+                    total_function: None,
+                    total_formula: None,
+                    total_cached: None,
+                    filter_button: None,
+                    body_style: None,
+                },
+            ],
+            header: Some(true),
+            totals: None,
+            style: None,
+            filter: None,
+            filter_settings: None,
+            stripes: None,
+            row_bands: None,
+            column_bands: None,
+            first_column: None,
+            last_column: None,
+        })
+    };
+
+    // Partial intersection must fail
+    let mut ranges = BTreeMap::new();
+    ranges.insert("S".to_owned(), "A1:A3".to_owned());
+    let mut w1 = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges),
+        ..Default::default()
+    })
+    .unwrap();
+    w1.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        objects: vec![make_tbl("T1", "A1:B3")],
+        ..Default::default()
+    })
+    .unwrap();
+    let err = w1.finish_into_writer(Vec::new()).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Value);
+
+    // Disjoint table is skipped cleanly
+    let mut ranges2 = BTreeMap::new();
+    ranges2.insert("S".to_owned(), "D1:E3".to_owned());
+    let mut w2 = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges2),
+        ..Default::default()
+    })
+    .unwrap();
+    w2.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        objects: vec![make_tbl("T1", "A1:B3")],
+        ..Default::default()
+    })
+    .unwrap();
+    let bytes = w2.finish_into_writer(Vec::new()).unwrap();
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert!(
+        !wb.worksheet_at(0)
+            .unwrap()
+            .objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Table(_)))
+    );
+}
+
+#[test]
+fn stream_writer_filters_notes_and_hyperlinks_by_sheet_ranges() {
+    let mut ranges = BTreeMap::new();
+    ranges.insert("Notes".to_owned(), "A1:A1".to_owned());
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges),
+        ..Default::default()
+    })
+    .unwrap();
+    w.declare_sheet(XlsxStreamSheet {
+        name: "Notes".to_owned(),
+        visibility: SheetVisibility::Visible,
+        ..Default::default()
+    })
+    .unwrap();
+    w.push_row(
+        "Notes",
+        row_cells(vec![
+            XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                value: Some(str_val("kept")),
+                note: Some(anyfiles_office::xlsx::XlsxNote {
+                    text: "keep note".to_owned(),
+                    author: "A".to_owned(),
+                    visible: None,
+                    box_geom: None,
+                    runs: None,
+                    entries: None,
+                }),
+                link: Some(anyfiles_office::xlsx::XlsxLink {
+                    target: Some("https://example.com/keep".to_owned()),
+                    location: None,
+                    tooltip: None,
+                }),
+                ..Default::default()
+            })),
+            XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                value: Some(str_val("dropped")),
+                note: Some(anyfiles_office::xlsx::XlsxNote {
+                    text: "secret note".to_owned(),
+                    author: "B".to_owned(),
+                    visible: None,
+                    box_geom: None,
+                    runs: None,
+                    entries: None,
+                }),
+                link: Some(anyfiles_office::xlsx::XlsxLink {
+                    target: Some("https://example.com/secret".to_owned()),
+                    location: None,
+                    tooltip: None,
+                }),
+                ..Default::default()
+            })),
+        ]),
+    )
+    .unwrap();
+    let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws = wb.worksheet_at(0).unwrap();
+    assert_eq!(ws.notes.len(), 1);
+    assert!(ws.notes.contains_key(&CellCoord::parse_a1("A1").unwrap()));
+    assert!(!ws.notes.contains_key(&CellCoord::parse_a1("B1").unwrap()));
+    assert_eq!(ws.links.len(), 1);
+    assert!(ws.links.contains_key(&CellCoord::parse_a1("A1").unwrap()));
+    assert!(!ws.links.contains_key(&CellCoord::parse_a1("B1").unwrap()));
+}
+
+#[test]
+fn stream_writer_serializes_editable_ranges_with_sheet_protection() {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    w.declare_sheet(XlsxStreamSheet {
+        name: "Prot".to_owned(),
+        visibility: SheetVisibility::Visible,
+        layout: Some(anyfiles_office::xlsx::XlsxLayout {
+            protection: Some(Some(anyfiles_office::xlsx::XlsxProtection {
+                editable_ranges: Some(vec![anyfiles_office::xlsx::XlsxEditableRange {
+                    name: "InputCells".to_owned(),
+                    range: "B2:C5".to_owned(),
+                    password: None,
+                }]),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+    let mut wb =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let sid = wb.worksheet_at(0).unwrap().id;
+    let (part, base_path) = wb.resolve_sheet_xml_target(sid, None, None).unwrap();
+    let target = anyfiles_office::xlsx::XlsxXmlTarget { part, base_path };
+    let nodes = wb
+        .xml_nodes(&target, "protectedRanges/protectedRange")
+        .unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert!(nodes[0].contains("InputCells"));
+    assert!(nodes[0].contains("B2:C5"));
+}
+
+#[test]
+fn stream_writer_serializes_requested_selected_tabs() {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        selected_tabs: Some(vec!["S1".to_owned(), "S3".to_owned()]),
+        ..Default::default()
+    })
+    .unwrap();
+    for name in ["S1", "S2", "S3"] {
+        w.declare_sheet(XlsxStreamSheet {
+            name: name.to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(wb.selected_tabs, vec!["S1".to_owned(), "S3".to_owned()]);
+}
+
+#[test]
+fn stream_writer_converts_native_temporal_inputs_without_blanking() {
+    let mut sw = anyfiles_office::xlsx::bridge::BridgeStreamWriter::new(None).unwrap();
+    sw.declare_sheet(r#"{"name":"Dates"}"#).unwrap();
+    sw.push_rows(
+        "Dates",
+        r#"[[{"$t":"date","ms":0},{"$t":"dt","y":2024,"m":6,"d":15,"H":12,"M":0,"S":0,"us":0,"kind":"datetime"},{"$t":"dur","us":129600000000}]]"#,
+    )
+    .unwrap();
+    let bytes = sw.finish_to_bytes().unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws = wb.worksheet_at(0).unwrap();
+    match ws
+        .get(
+            CellCoord::parse_a1("A1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::Date);
+            assert!((t.serial - 25569.0).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(Date) for Unix epoch 0, got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::DateTime);
+            assert!((t.serial - 45458.5).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(DateTime), got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("C1").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::Duration);
+            assert!((t.serial - 1.5).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(Duration), got {other:?}"),
+    }
+}
+
+#[test]
+fn stream_writer_applies_sheet_ranges_to_formula_groups() {
+    // Disjoint shared group must not emit outside A1:A1
+    let mut ranges1 = BTreeMap::new();
+    ranges1.insert("S".to_owned(), "A1:A1".to_owned());
+    let mut w1 = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges1),
+        ..Default::default()
+    })
+    .unwrap();
+    w1.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        ..Default::default()
+    })
+    .unwrap();
+    w1.push_row("S", row_cells(vec![XlsxInputCell::Value(num(5.0))]))
+        .unwrap();
+    w1.finish_sheet(
+        "S",
+        XlsxSheetEnd {
+            formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                kind: "shared".to_owned(),
+                range: "B1:B3".to_owned(),
+                master: "B1".to_owned(),
+                formula: Some("A1*2".to_owned()),
+                two_dimensional: None,
+                row_input: None,
+                input1: None,
+                input2: None,
+                deleted1: None,
+                deleted2: None,
+            }]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bytes1 = w1.finish_into_writer(Vec::new()).unwrap();
+    let wb1 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes1), &XlsxReadOptions::default()).unwrap();
+    let ws1 = wb1.worksheet_at(0).unwrap();
+    assert_eq!(ws1.cells.len(), 1);
+    assert!(ws1.cells.contains_key(&CellCoord::parse_a1("A1").unwrap()));
+
+    // Partial shared group B1:B3 clipped to B2:B3 translates master to B2
+    let mut ranges2 = BTreeMap::new();
+    ranges2.insert("S".to_owned(), "B2:B3".to_owned());
+    let mut w2 = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges2),
+        ..Default::default()
+    })
+    .unwrap();
+    w2.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        ..Default::default()
+    })
+    .unwrap();
+    w2.finish_sheet(
+        "S",
+        XlsxSheetEnd {
+            formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                kind: "shared".to_owned(),
+                range: "B1:B3".to_owned(),
+                master: "B1".to_owned(),
+                formula: Some("A1*2".to_owned()),
+                two_dimensional: None,
+                row_input: None,
+                input1: None,
+                input2: None,
+                deleted1: None,
+                deleted2: None,
+            }]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bytes2 = w2.finish_into_writer(Vec::new()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes2), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+    assert!(!ws2.cells.contains_key(&CellCoord::parse_a1("B1").unwrap()));
+    let proj = XlsxProjection {
+        formulas: anyfiles_office::xlsx::FormulaProjection::Formula,
+        ..Default::default()
+    };
+    match ws2
+        .get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*2"),
+        other => panic!("expected translated formula at B2, got {other:?}"),
+    }
+    match ws2
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A3*2"),
+        other => panic!("expected translated formula at B3, got {other:?}"),
+    }
+}
+
+#[test]
+fn stream_writer_generates_large_shared_formula_group_incrementally() {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    w.declare_sheet(XlsxStreamSheet {
+        name: "Big".to_owned(),
+        visibility: SheetVisibility::Visible,
+        ..Default::default()
+    })
+    .unwrap();
+    w.push_row("Big", row_cells(vec![XlsxInputCell::Value(num(1.0))]))
+        .unwrap();
+    w.push_row(
+        "Big",
+        anyfiles_office::xlsx::XlsxRowWrite {
+            index: Some(10_000),
+            layout: None,
+            values: vec![XlsxInputCell::Value(num(2.0))],
+        },
+    )
+    .unwrap();
+    w.finish_sheet(
+        "Big",
+        XlsxSheetEnd {
+            formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                kind: "shared".to_owned(),
+                range: "B1:B10000".to_owned(),
+                master: "B1".to_owned(),
+                formula: Some("A1+1".to_owned()),
+                two_dimensional: None,
+                row_input: None,
+                input1: None,
+                input2: None,
+                deleted1: None,
+                deleted2: None,
+            }]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws = wb.worksheet_at(0).unwrap();
+    let proj = XlsxProjection {
+        formulas: anyfiles_office::xlsx::FormulaProjection::Formula,
+        ..Default::default()
+    };
+    match ws
+        .get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A1+1"),
+        other => panic!("expected B1 formula, got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("B10000").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A10000+1"),
+        other => panic!("expected B10000 formula, got {other:?}"),
+    }
+}
+
+#[test]
+fn stream_writer_preserves_string_caches_when_overlaying_formula_groups() {
+    for storage in [
+        anyfiles_office::xlsx::StringStorage::Shared,
+        anyfiles_office::xlsx::StringStorage::Inline,
+    ] {
+        let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions {
+            strings: Some(storage),
+            ..Default::default()
+        })
+        .unwrap();
+        w.declare_sheet(XlsxStreamSheet {
+            name: "StrCache".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+        w.push_row(
+            "StrCache",
+            row_cells(vec![XlsxInputCell::Value(str_val(" alpha "))]),
+        )
+        .unwrap();
+        w.push_row(
+            "StrCache",
+            row_cells(vec![XlsxInputCell::Value(str_val("beta"))]),
+        )
+        .unwrap();
+        w.finish_sheet(
+            "StrCache",
+            XlsxSheetEnd {
+                formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                    kind: "shared".to_owned(),
+                    range: "A1:A2".to_owned(),
+                    master: "A1".to_owned(),
+                    formula: Some("UPPER(B1)".to_owned()),
+                    two_dimensional: None,
+                    row_input: None,
+                    input1: None,
+                    input2: None,
+                    deleted1: None,
+                    deleted2: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+        let wb =
+            XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+        let ws = wb.worksheet_at(0).unwrap();
+        let cached_proj = XlsxProjection {
+            formulas: anyfiles_office::xlsx::FormulaProjection::Cached,
+            ..Default::default()
+        };
+        assert_eq!(
+            ws.get(
+                CellCoord::parse_a1("A1").unwrap(),
+                &cached_proj,
+                wb.date_system,
+                &wb.styles,
+                false,
+            )
+            .unwrap(),
+            str_val(" alpha ")
+        );
+        assert_eq!(
+            ws.get(
+                CellCoord::parse_a1("A2").unwrap(),
+                &cached_proj,
+                wb.date_system,
+                &wb.styles,
+                false,
+            )
+            .unwrap(),
+            str_val("beta")
+        );
+    }
+}
+
+#[test]
+fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
+    let thin = Some(XlsxBorder {
+        style: "thin".to_owned(),
+        color: Some("#000000".to_owned()),
+    });
+    let border_style = XlsxStyle {
+        borders: Some(XlsxBorders {
+            top: thin.clone(),
+            bottom: thin.clone(),
+            left: thin.clone(),
+            right: thin,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    writer
+        .declare_sheet(XlsxStreamSheet {
+            name: "Spans".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    // Row 1: A1:A3 vertical merge with spanBorders: copy, B1 = 10
+    writer
+        .push_row(
+            "Spans",
+            row_cells(vec![
+                XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                    value: Some(str_val("Group")),
+                    style: Some(border_style),
+                    row_span: Some(3),
+                    span_borders: Some("copy".to_owned()),
+                    ..Default::default()
+                })),
+                XlsxInputCell::Value(num(10.0)),
+            ]),
+        )
+        .unwrap();
+    // Row 2: A2 covered by merge, B2 = 20
+    writer
+        .push_row(
+            "Spans",
+            row_cells(vec![XlsxInputCell::Skip, XlsxInputCell::Value(num(20.0))]),
+        )
+        .unwrap();
+    // Row 3: A3 covered by merge, B3 = 30
+    writer
+        .push_row(
+            "Spans",
+            row_cells(vec![XlsxInputCell::Skip, XlsxInputCell::Value(num(30.0))]),
+        )
+        .unwrap();
+    let bytes = writer.finish_into_writer(Vec::new()).unwrap();
+
+    let mut wb =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Spans".to_owned()), false)
+        .unwrap();
+    let (sheet_part, sheet_base) = wb
+        .resolve_sheet_xml_target(wb.worksheet_at(idx).unwrap().id, None, None)
+        .unwrap();
+    let target = XlsxXmlTarget {
+        part: sheet_part,
+        base_path: sheet_base,
+    };
+    let rows = wb.xml_nodes(&target, "sheetData/row").unwrap();
+    assert_eq!(rows.len(), 3, "expected exactly 3 rows without duplicates");
+    let ws = wb.worksheet_at(idx).unwrap();
+    let proj = XlsxProjection::default();
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("B2").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(20.0)
+    );
+    assert_eq!(
+        ws.get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false
+        )
+        .unwrap(),
+        num(30.0)
+    );
+}
+
+#[test]
+fn stream_writer_serializes_headers_and_footers() {
+    let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    writer
+        .declare_sheet(XlsxStreamSheet {
+            name: "Print".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    writer
+        .push_row("Print", row_cells(vec![XlsxInputCell::Value(num(1.0))]))
+        .unwrap();
+    writer
+        .finish_sheet(
+            "Print",
+            XlsxSheetEnd {
+                layout: Some(XlsxLayout {
+                    headers: Some(anyfiles_office::xlsx::XlsxHeaders {
+                        odd_header: Some("&CQuarterly Report".to_owned()),
+                        odd_footer: Some("&RPage &P of &N".to_owned()),
+                        first_header: Some("&CCover".to_owned()),
+                        different_first: Some(true),
+                        different_odd_even: Some(true),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let bytes = writer.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Print".to_owned()), false)
+        .unwrap();
+    let hf = wb
+        .worksheet_at(idx)
+        .unwrap()
+        .layout
+        .headers
+        .as_ref()
+        .expect("headerFooter must survive streaming write");
+    assert_eq!(hf.odd_header.as_deref(), Some("&CQuarterly Report"));
+    assert_eq!(hf.odd_footer.as_deref(), Some("&RPage &P of &N"));
+    assert_eq!(hf.first_header.as_deref(), Some("&CCover"));
+    assert_eq!(hf.different_first, Some(true));
+    assert_eq!(hf.different_odd_even, Some(true));
+}
