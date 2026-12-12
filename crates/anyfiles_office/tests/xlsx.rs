@@ -1576,3 +1576,46 @@ fn image_xml_target_counts_anchor_occurrences_by_element_name() {
         Some("OneCellLogo")
     );
 }
+
+#[test]
+fn remove_sheet_rejects_retained_chart_and_chartsheet_references() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let ch_sheet = make_chart(
+        "Trend",
+        "line",
+        XlsxAnchorSpec::Range("A1:H10".to_owned()),
+        vec![make_series("V", "Data!$A$1:$A$3", None)],
+    );
+    wb.add_chart_sheet("TrendTab", ch_sheet).unwrap();
+
+    // Removing Data while chartsheet TrendTab references it must fail atomically.
+    let err = wb.remove_sheet("Data").unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Unsupported);
+    assert!(wb.tabs.iter().any(|t| t.name() == "Data"));
+
+    // Also test a chart embedded on another worksheet.
+    let mut wb2 = XlsxWorkbook::new();
+    wb2.add_sheet("Data", SheetCollision::Error).unwrap();
+    let rep_id = wb2.add_sheet("Report", SheetCollision::Error).unwrap();
+    let rep_idx = wb2.resolve_worksheet_by_id(rep_id).unwrap();
+    let mut styles = std::mem::take(&mut wb2.styles);
+    let mut embedded = make_chart(
+        "Summary",
+        "column",
+        XlsxAnchorSpec::Range("B2:F10".to_owned()),
+        vec![make_series("S", "Report!$A$1:$A$2", None)],
+    );
+    embedded.title_ref = Some(anyfiles_office::xlsx::XlsxPointLabel {
+        cell: "Data!$A$1".to_owned(),
+        cached: None,
+        position: None,
+    });
+    wb2.worksheet_at_mut(rep_idx)
+        .unwrap()
+        .put_object(XlsxObject::Chart(embedded), &mut styles)
+        .unwrap();
+    wb2.styles = styles;
+    assert!(wb2.remove_sheet("Data").is_err());
+    assert!(wb2.tabs.iter().any(|t| t.name() == "Data"));
+}

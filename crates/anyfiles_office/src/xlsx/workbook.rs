@@ -865,25 +865,63 @@ impl XlsxWorkbook {
         let exact_name = self.tabs[tab_idx].name().to_owned();
         let removed_id = self.tabs[tab_idx].id();
 
-        // Check for formulas on other sheets referencing the removed sheet
+        // Check for formulas and object/chart references on other tabs referencing the removed sheet
         for (i, tab) in self.tabs.iter().enumerate() {
             if i == tab_idx {
                 continue;
             }
-            if let WorkbookTab::Worksheet(ws) = tab {
-                for cell in ws.cells.values() {
-                    if let XlsxValue::Formula(f) = &cell.value
-                        && formula_references_sheet(&f.formula, &exact_name)
-                    {
+            match tab {
+                WorkbookTab::Worksheet(ws) => {
+                    for cell in ws.cells.values() {
+                        if let XlsxValue::Formula(f) = &cell.value
+                            && formula_references_sheet(&f.formula, &exact_name)
+                        {
+                            return Err(XlsxError::unsupported(
+                                Some(XlsxErrorReason::UnsupportedEdit),
+                                format!(
+                                    "cannot remove sheet {exact_name:?}: referenced by formula on {:?}",
+                                    ws.name
+                                ),
+                            ));
+                        }
+                    }
+                    for obj in &ws.objects {
+                        let referenced = match obj {
+                            XlsxObject::Chart(ch) => chart_references_sheet(ch, &exact_name),
+                            XlsxObject::TextBox(tb) => tb
+                                .text_ref
+                                .as_deref()
+                                .is_some_and(|r| formula_references_sheet(r, &exact_name)),
+                            XlsxObject::Sparkline(sp) => sp
+                                .sources
+                                .iter()
+                                .any(|s| formula_references_sheet(s, &exact_name)),
+                            _ => false,
+                        };
+                        if referenced {
+                            return Err(XlsxError::unsupported(
+                                Some(XlsxErrorReason::UnsupportedEdit),
+                                format!(
+                                    "cannot remove sheet {exact_name:?}: referenced by {:?} on {:?}",
+                                    obj.name(),
+                                    ws.name
+                                ),
+                            ));
+                        }
+                    }
+                }
+                WorkbookTab::ChartSheet(cs) => {
+                    if chart_references_sheet(&cs.chart, &exact_name) {
                         return Err(XlsxError::unsupported(
                             Some(XlsxErrorReason::UnsupportedEdit),
                             format!(
-                                "cannot remove sheet {exact_name:?}: referenced by formula on {:?}",
-                                ws.name
+                                "cannot remove sheet {exact_name:?}: referenced by chart sheet {:?}",
+                                cs.name
                             ),
                         ));
                     }
                 }
+                WorkbookTab::Opaque(_) => {}
             }
         }
         // Check defined names referencing the removed sheet (other than sheet-local names)
@@ -3471,4 +3509,40 @@ fn parse_print_titles_into_layout(formula: &str, layout: &mut crate::xlsx::types
             }
         }
     }
+}
+
+fn chart_references_sheet(chart: &XlsxChart, sheet_name: &str) -> bool {
+    let check_opt =
+        |opt: Option<&str>| opt.is_some_and(|r| formula_references_sheet(r, sheet_name));
+    if check_opt(chart.title_ref.as_ref().map(|r| r.cell.as_str()))
+        || check_opt(chart.x_title_ref.as_ref().map(|r| r.cell.as_str()))
+        || check_opt(chart.y_title_ref.as_ref().map(|r| r.cell.as_str()))
+    {
+        return true;
+    }
+    for ser in &chart.series {
+        if formula_references_sheet(&ser.values, sheet_name)
+            || check_opt(ser.categories.as_deref())
+            || check_opt(ser.x_values.as_deref())
+            || check_opt(ser.bubble_sizes.as_deref())
+            || check_opt(ser.name_ref.as_ref().map(|r| r.cell.as_str()))
+        {
+            return true;
+        }
+        if let Some(ebs) = &ser.error_bars {
+            for eb in ebs {
+                if check_opt(eb.plus.as_deref()) || check_opt(eb.minus.as_deref()) {
+                    return true;
+                }
+            }
+        }
+        if let Some(pts) = &ser.points {
+            for pt in pts {
+                if check_opt(pt.label.as_ref().map(|r| r.cell.as_str())) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
