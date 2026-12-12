@@ -1250,51 +1250,41 @@ pub fn build_color_element(tag: &str, ns_uri: &str, token: &str) -> XmlElement {
 
 /// Builds a `<font>` (for `styles.xml`) or `<rPr>` (for rich text runs when `is_run == true`).
 pub fn build_font_element_tagged(font: &XlsxFont, s_ns: &str, is_run: bool) -> XmlElement {
+    build_font_element_inner(font, s_ns, is_run, false)
+}
+
+fn build_font_element_inner(
+    font: &XlsxFont,
+    s_ns: &str,
+    is_run: bool,
+    emit_false_flags: bool,
+) -> XmlElement {
     let tag = if is_run { "rPr" } else { "font" };
     let mut el = XmlElement::new(QName::new(Some(s_ns), None::<&str>, tag));
 
-    if font.bold == Some(true) {
-        el.children
-            .push(XmlNode::Element(XmlElement::new(QName::new(
-                Some(s_ns),
-                None::<&str>,
-                "b",
-            ))));
-    }
-    if font.italic == Some(true) {
-        el.children
-            .push(XmlNode::Element(XmlElement::new(QName::new(
-                Some(s_ns),
-                None::<&str>,
-                "i",
-            ))));
-    }
-    if font.strike == Some(true) {
-        el.children
-            .push(XmlNode::Element(XmlElement::new(QName::new(
-                Some(s_ns),
-                None::<&str>,
-                "strike",
-            ))));
-    }
-    if font.outline == Some(true) {
-        el.children
-            .push(XmlNode::Element(XmlElement::new(QName::new(
-                Some(s_ns),
-                None::<&str>,
-                "outline",
-            ))));
-    }
-    if font.shadow == Some(true) {
-        el.children
-            .push(XmlNode::Element(XmlElement::new(QName::new(
-                Some(s_ns),
-                None::<&str>,
-                "shadow",
-            ))));
-    }
+    let push_bool_flag = |el: &mut XmlElement, flag: Option<bool>, name: &str| {
+        if flag == Some(true) {
+            el.children
+                .push(XmlNode::Element(XmlElement::new(QName::new(
+                    Some(s_ns),
+                    None::<&str>,
+                    name,
+                ))));
+        } else if emit_false_flags && flag == Some(false) {
+            let mut child = XmlElement::new(QName::new(Some(s_ns), None::<&str>, name));
+            child.set_attr(QName::local("val"), "0");
+            el.children.push(XmlNode::Element(child));
+        }
+    };
+
+    push_bool_flag(&mut el, font.bold, "b");
+    push_bool_flag(&mut el, font.italic, "i");
+    push_bool_flag(&mut el, font.strike, "strike");
+    push_bool_flag(&mut el, font.outline, "outline");
+    push_bool_flag(&mut el, font.shadow, "shadow");
+
     if let Some(us) = &font.underline_style {
-        if us != "none" {
+        if us != "none" || emit_false_flags {
             let mut u = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "u"));
             if us != "single" {
                 u.set_attr(QName::local("val"), us);
@@ -1308,6 +1298,10 @@ pub fn build_font_element_tagged(font: &XlsxFont, s_ns: &str, is_run: bool) -> X
                 None::<&str>,
                 "u",
             ))));
+    } else if emit_false_flags && font.underline == Some(false) {
+        let mut u = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "u"));
+        u.set_attr(QName::local("val"), "none");
+        el.children.push(XmlNode::Element(u));
     }
     if let Some(script) = &font.script {
         let mut va = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "vertAlign"));
@@ -1781,8 +1775,9 @@ fn parse_dxf_element(el: &XmlElement) -> XlsxStyle {
 fn build_dxf_element(style: &XlsxStyle, s_ns: &str) -> XmlElement {
     let mut el = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "dxf"));
     if let Some(font) = &style.font {
-        el.children
-            .push(XmlNode::Element(build_font_element(font, s_ns)));
+        el.children.push(XmlNode::Element(build_font_element_inner(
+            font, s_ns, false, true,
+        )));
     }
     if let Some(code) = &style.number_format {
         let mut nf = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "numFmt"));
@@ -1975,5 +1970,38 @@ mod tests {
         assert!(reenabled_xml.contains("xfComplement"));
         let reparsed_reenabled = parse_xf_element(&reenabled_el);
         assert!(reparsed_reenabled.checkbox);
+    }
+
+    #[test]
+    fn dxf_serializes_explicit_false_font_flags() {
+        let style = XlsxStyle {
+            font: Some(XlsxFont {
+                bold: Some(false),
+                italic: Some(false),
+                strike: Some(false),
+                outline: Some(false),
+                shadow: Some(false),
+                underline: Some(false),
+                ..XlsxFont::default()
+            }),
+            ..XlsxStyle::default()
+        };
+        let dxf = build_dxf_element(&style, SPREADSHEETML);
+        let xml = dxf.to_self_contained_xml(&[]).unwrap();
+        assert!(xml.contains(r#"<b val="0""#));
+        assert!(xml.contains(r#"<i val="0""#));
+        assert!(xml.contains(r#"<strike val="0""#));
+        assert!(xml.contains(r#"<outline val="0""#));
+        assert!(xml.contains(r#"<shadow val="0""#));
+        assert!(xml.contains(r#"<u val="none""#));
+
+        let parsed = parse_dxf_element(&dxf);
+        let font = parsed.font.expect("parsed dxf font");
+        assert_eq!(font.bold, Some(false));
+        assert_eq!(font.italic, Some(false));
+        assert_eq!(font.strike, Some(false));
+        assert_eq!(font.outline, Some(false));
+        assert_eq!(font.shadow, Some(false));
+        assert_eq!(font.underline, Some(false));
     }
 }
