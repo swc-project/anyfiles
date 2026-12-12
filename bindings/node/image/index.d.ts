@@ -160,6 +160,8 @@ export interface RawImage<D extends Uint8Array | Uint8ClampedArray = Uint8Array 
   height: number
   /** Default: 'rgba8'. */
   pixelFormat?: PixelFormat | undefined
+  /** Raw pixels cannot use an array of palette indices. */
+  palette?: boolean | undefined
   /** `width * height * 4` bytes for 'rgba8'. */
   data: D
 }
@@ -538,7 +540,7 @@ export type ResizeFilter = 'box' | 'nearest' | 'jimp'
  */
 export type ResizeFit = 'fill' | 'inside' | 'outside'
 
-export interface ResizeOptions {
+export type ResizeOptions = ({ width: number } | { height: number }) & {
   /**
    * The target width, an integer from 1 to 2^31 - 1. Set `width`, `height`,
    * or both. When only one is set, the other keeps the aspect ratio.
@@ -562,10 +564,12 @@ export interface ResizeOptions {
  * image that already has the target size gives a copy of its pixels.
  */
 export declare function resize(image: ImageInput, options: ResizeOptions & { output: EncodeOptions }): Promise<OwnedBuffer>
-export declare function resize(image: ImageInput, options: ResizeOptions): Promise<RawImageBuffer>
+export declare function resize(image: ImageInput, options: ResizeOptions & { output?: 'raw' | null | undefined }): Promise<RawImageBuffer>
+export declare function resize(image: ImageInput, options: ResizeOptions): Promise<RawImageBuffer | OwnedBuffer>
 /** The synchronous form of `resize`. */
 export declare function resizeSync(image: ImageInput, options: ResizeOptions & { output: EncodeOptions }): OwnedBuffer
-export declare function resizeSync(image: ImageInput, options: ResizeOptions): RawImageBuffer
+export declare function resizeSync(image: ImageInput, options: ResizeOptions & { output?: 'raw' | null | undefined }): RawImageBuffer
+export declare function resizeSync(image: ImageInput, options: ResizeOptions): RawImageBuffer | OwnedBuffer
 
 export interface CropOptions {
   /** The decode options for an input that is an encoded file. */
@@ -584,10 +588,12 @@ export declare function crop(
   rect: Rect,
   options: CropOptions & { output: EncodeOptions },
 ): Promise<OwnedBuffer>
-export declare function crop(image: ImageInput, rect: Rect, options?: CropOptions | null): Promise<RawImageBuffer>
+export declare function crop(image: ImageInput, rect: Rect, options?: CropOptions & { output?: 'raw' | null | undefined } | null): Promise<RawImageBuffer>
+export declare function crop(image: ImageInput, rect: Rect, options?: CropOptions | null): Promise<RawImageBuffer | OwnedBuffer>
 /** The synchronous form of `crop`. */
 export declare function cropSync(image: ImageInput, rect: Rect, options: CropOptions & { output: EncodeOptions }): OwnedBuffer
-export declare function cropSync(image: ImageInput, rect: Rect, options?: CropOptions | null): RawImageBuffer
+export declare function cropSync(image: ImageInput, rect: Rect, options?: CropOptions & { output?: 'raw' | null | undefined } | null): RawImageBuffer
+export declare function cropSync(image: ImageInput, rect: Rect, options?: CropOptions | null): RawImageBuffer | OwnedBuffer
 
 export interface AlphaBoundsOptions {
   /** An integer from 0 to 255. Default: 255. */
