@@ -453,6 +453,8 @@ const prepareReadInfo = (args) => {
   args[1] = normalizeOptions(args[1], READ_INFO_OPTIONS, 'options')
 }
 
+module.exports.readPdfSummary = wrap(binding.readPdfSummary, true, prepareReadInfo)
+module.exports.readPdfSummarySync = wrap(binding.readPdfSummarySync, false, prepareReadInfo)
 module.exports.readPdfInfo = wrap(binding.readPdfInfo, true, prepareReadInfo)
 module.exports.readPdfInfoSync = wrap(binding.readPdfInfoSync, false, prepareReadInfo)
 

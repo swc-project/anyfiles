@@ -105,6 +105,71 @@ pub struct PageInfo {
     pub defined_boxes: Vec<PageBox>,
 }
 
+/// Document properties without the geometry of individual pages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PdfSummary {
+    /// The PDF header version.
+    pub version: String,
+    /// The number of pages in the resolved page tree.
+    pub page_count: usize,
+    /// Whether the file contains an encryption dictionary.
+    pub encrypted: bool,
+    /// Whether the parser repaired the document.
+    pub repaired: bool,
+    /// The /Title text in the information dictionary.
+    pub title: Option<String>,
+    /// The /Author text in the information dictionary.
+    pub author: Option<String>,
+    /// The /Subject text in the information dictionary.
+    pub subject: Option<String>,
+    /// The /Keywords text in the information dictionary.
+    pub keywords: Option<String>,
+    /// The /Creator text in the information dictionary.
+    pub creator: Option<String>,
+    /// The /Producer text in the information dictionary.
+    pub producer: Option<String>,
+    /// The /CreationDate text in the information dictionary.
+    pub creation_date: Option<String>,
+    /// The /ModDate text in the information dictionary.
+    pub mod_date: Option<String>,
+}
+
+/// Read the resolved page count and standard information dictionary strings.
+/// This loads the document like [`read_pdf_info`] but skips page geometry.
+/// Dates are the original PDF text, not timestamps. XMP is not consulted.
+pub fn read_pdf_summary(data: &[u8], password: Option<&Password>) -> Result<PdfSummary> {
+    let loaded = load(data, password)?;
+    guard(|| {
+        let doc = &loaded.document;
+        let info = doc
+            .trailer
+            .get(b"Info")
+            .ok()
+            .and_then(|obj| doc.dereference(obj).ok())
+            .and_then(|(_, obj)| obj.as_dict().ok());
+        let text = |key: &[u8]| {
+            let obj = info?.get(key).ok()?;
+            let (_, value) = doc.dereference(obj).ok()?;
+            lopdf::decode_text_string(value).ok()
+        };
+        Ok(PdfSummary {
+            version: loaded.version,
+            page_count: loaded.pages.len(),
+            encrypted: loaded.encrypted,
+            repaired: loaded.repaired,
+            title: text(b"Title"),
+            author: text(b"Author"),
+            subject: text(b"Subject"),
+            keywords: text(b"Keywords"),
+            creator: text(b"Creator"),
+            producer: text(b"Producer"),
+            creation_date: text(b"CreationDate"),
+            mod_date: text(b"ModDate"),
+        })
+    })
+}
+
 /// The result of [`read_pdf_info`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct PdfInfo {
@@ -293,6 +358,26 @@ mod tests {
             info.trim_box,
             info.art_box,
         ]
+    }
+
+    #[test]
+    fn summary_uses_the_page_tree_and_resolves_info_strings() {
+        let data = PdfBuilder::new("1.7")
+            .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 97 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R >>")
+            .object(
+                4,
+                "<< /Title 5 0 R /Author (Sam) /Subject 1 /ModDate (D:20260101) >>",
+            )
+            .object(5, "<FEFFD55C>")
+            .build("/Root 1 0 R /Info 4 0 R");
+        let summary = read_pdf_summary(&data, None).unwrap();
+        assert_eq!(summary.page_count, 1);
+        assert_eq!(summary.title.as_deref(), Some("한"));
+        assert_eq!(summary.author.as_deref(), Some("Sam"));
+        assert_eq!(summary.subject, None);
+        assert_eq!(summary.mod_date.as_deref(), Some("D:20260101"));
     }
 
     #[test]

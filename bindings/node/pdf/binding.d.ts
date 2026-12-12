@@ -187,6 +187,22 @@ export interface PdfRect {
   height: number
 }
 
+/** Document properties without per-page geometry. */
+export interface PdfSummary {
+  version: string
+  pageCount: number
+  encrypted: boolean
+  repaired: boolean
+  title: string | null
+  author: string | null
+  subject: string | null
+  keywords: string | null
+  creator: string | null
+  producer: string | null
+  creationDate: string | null
+  modDate: string | null
+}
+
 /**
  * Reads the version, the page count, and the boxes and rotations of the
  * pages, on the thread pool.
@@ -198,6 +214,12 @@ export declare function readPdfInfo(data: Uint8Array | string, options?: PageOpt
  * pages.
  */
 export declare function readPdfInfoSync(data: Uint8Array | string, options?: PageOptions | undefined | null): PdfInfo
+
+/** Reads the page count and document properties, on the thread pool. */
+export declare function readPdfSummary(data: Uint8Array | string, options?: PageOptions | undefined | null): Promise<PdfSummary>
+
+/** Reads the page count and document properties. */
+export declare function readPdfSummarySync(data: Uint8Array | string, options?: PageOptions | undefined | null): PdfSummary
 
 /** Removes the selected pages, on the thread pool. */
 export declare function removePages(data: Uint8Array | string, pages: Float64Array, options?: PageOptions | undefined | null): Promise<Buffer>

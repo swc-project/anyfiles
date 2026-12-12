@@ -111,3 +111,66 @@ pub fn read_pdf_info(
         pdf::read_pdf_info(sources[0], password.as_ref())
     })
 }
+
+/// Document properties without per-page geometry.
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct PdfSummary {
+    pub version: String,
+    pub page_count: f64,
+    pub encrypted: bool,
+    pub repaired: bool,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub subject: Option<String>,
+    pub keywords: Option<String>,
+    pub creator: Option<String>,
+    pub producer: Option<String>,
+    pub creation_date: Option<String>,
+    pub mod_date: Option<String>,
+}
+
+impl crate::runtime::JsOutput for pdf::PdfSummary {
+    type Js = PdfSummary;
+
+    fn into_js(self, _env: &Env) -> Result<PdfSummary> {
+        Ok(PdfSummary {
+            version: self.version,
+            page_count: self.page_count as f64,
+            encrypted: self.encrypted,
+            repaired: self.repaired,
+            title: self.title,
+            author: self.author,
+            subject: self.subject,
+            keywords: self.keywords,
+            creator: self.creator,
+            producer: self.producer,
+            creation_date: self.creation_date,
+            mod_date: self.mod_date,
+        })
+    }
+}
+
+/// Reads the page count and document properties.
+#[napi(catch_unwind)]
+pub fn read_pdf_summary_sync(
+    env: Env,
+    data: Either<Uint8Array, String>,
+    options: Option<PageOptions>,
+) -> Result<PdfSummary> {
+    let password = options.unwrap_or_default().password();
+    run_sync(&env, &[data], &[], move |sources| {
+        pdf::read_pdf_summary(sources[0], password.as_ref())
+    })
+}
+
+/// Reads the page count and document properties, on the thread pool.
+#[napi(catch_unwind, ts_return_type = "Promise<PdfSummary>")]
+pub fn read_pdf_summary(
+    data: Either<Uint8Array, String>,
+    options: Option<PageOptions>,
+) -> AsyncTask<PanicSafe> {
+    let password = options.unwrap_or_default().password();
+    pdf_task(&[data], Vec::new(), move |sources| {
+        pdf::read_pdf_summary(sources[0], password.as_ref())
+    })
+}

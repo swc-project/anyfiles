@@ -119,3 +119,18 @@ compare by value and have a hash and a repr. They are not iterable.
   above it defines, with the value of the file (not normalized, not
   intersected). So `readPdfInfo` gives the same `PdfPageInfo` for a copied
   page as for its source page, unless the function changed its rotation.
+
+## `readPdfSummary`
+
+Use `await readPdfSummary(source, { password })`, `readPdfSummarySync` or
+`read_pdf_summary(source, password=password)` when you do not need page boxes.
+These functions accept the same sources and passwords as `readPdfInfo`.
+They still load the document and walk the page tree. They do not trust a
+stored page count or build a geometry record for each page.
+
+`PdfSummary` contains `version`, `pageCount` (`page_count`), `encrypted`, and
+`repaired`. It also reads `title`, `author`, `subject`, `keywords`, `creator`,
+`producer`, `creationDate` (`creation_date`) and `modDate` (`mod_date`) from
+`/Info`. These fields are strings. Missing or unreadable entries are `null`
+(`None`). Dates keep their original PDF text and keywords are not split.
+The reader does not merge XMP metadata or modify the document.
