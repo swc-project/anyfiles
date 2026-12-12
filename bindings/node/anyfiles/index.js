@@ -120,3 +120,37 @@ module.exports.detectFile = detectFile
 module.exports.detectFileSync = detectFileSync
 module.exports.detectStream = detectStream
 module.exports.supportedFormats = supportedFormats
+
+// Read the caller's installed processor. The detector does not install or
+// load any of the family packages, which can have independent versions.
+module.exports.formatCapabilitiesSync = function formatCapabilitiesSync(processor, format) {
+  if (typeof format !== 'string') throw invalidType('"format" argument', 'a string', format)
+  if (!processor || typeof processor !== 'object') throw invalidType('"processor" argument', 'a family module', processor)
+  const has = (key) => typeof processor[key] === 'function'
+  const tarGz = format === 'tar.gz' && has('openArchive')
+  const family = tarGz ? 'archive' : supportedFormats.find(entry => entry.format === format)?.family
+  if (!family) return null
+  if (!tarGz && !(family === 'pdf' && has('isPdf'))) {
+    if (!has('supportedFormats') || !processor.supportedFormats().includes(format)) return null
+  }
+
+  const flags = processor.formatSupport?.find(entry => entry.format === format)
+  const image = family === 'image'
+  const font = family === 'font' && format !== 'eot' && has('readFontInfo')
+  const movie = family === 'video' && ['mp4', 'mov', '3gp'].includes(format) && has('readVideoInfo')
+  const pdf = family === 'pdf' && has('readPdfInfo')
+  const workbook = family === 'office' && format === 'xlsx' && has('readXlsx')
+  const archive = family === 'archive' && ['zip', 'tar', 'tar.gz'].includes(format) && has('openArchive')
+  const readInfo = Boolean(flags?.readInfo || font || movie || pdf || workbook || archive)
+  const sources = readInfo ? ['bytes', 'path'] : []
+  if (workbook || archive) sources.push('stream')
+  if (archive) sources.push('range')
+  return Object.freeze({
+    family, format, detect: !tarGz, readInfo,
+    decode: image && Boolean(flags?.decode), encode: image && Boolean(flags?.encode),
+    edit: pdf || workbook || font || Boolean(flags?.writeTags),
+    create: archive || workbook,
+    sources: Object.freeze(sources),
+    streamOutput: archive ? 'incremental' : workbook ? 'buffered' : null,
+  })
+}

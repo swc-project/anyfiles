@@ -26,6 +26,29 @@ export interface DetectedFile {
   extensions: string[]
 }
 
+/** Processing operations of the installed family package. */
+export type FormatCapabilities = (
+  | { readonly family: 'image', readonly format: 'png' | 'jpeg' | 'gif' | 'webp' | 'avif' | 'heic' | 'jxl' | 'tiff' | 'bmp' | 'ico' | 'qoi' }
+  | { readonly family: 'video', readonly format: 'mp4' | 'mov' | '3gp' | 'webm' | 'mkv' | 'avi' | 'flv' | 'ts' | 'mpg' }
+  | { readonly family: 'audio', readonly format: 'mp3' | 'aac' | 'm4a' | 'flac' | 'wav' | 'aiff' | 'opus' | 'ogg' | 'midi' | 'amr' }
+  | { readonly family: 'font', readonly format: 'ttf' | 'otf' | 'ttc' | 'woff' | 'woff2' | 'eot' }
+  | { readonly family: 'archive', readonly format: 'zip' | 'tar' | 'gzip' | 'bzip2' | 'xz' | 'zstd' | 'lz4' | '7z' | 'rar' | 'tar.gz' }
+  | { readonly family: 'pdf', readonly format: 'pdf' }
+  | { readonly family: 'office', readonly format: 'docx' | 'xlsx' | 'pptx' | 'odt' | 'ods' | 'odp' | 'cfb' | 'rtf' }
+) & {
+  readonly detect: boolean
+  readonly readInfo: boolean
+  readonly decode: boolean
+  readonly encode: boolean
+  readonly edit: boolean
+  readonly create: boolean
+  /** Processing inputs, not detection inputs. A stream can require spooling. */
+  readonly sources: readonly ('bytes' | 'path' | 'stream' | 'range')[]
+  readonly streamOutput: 'incremental' | 'buffered' | null
+}
+/** Pass the imported family module and an ID. Unknown or mismatched IDs return null. */
+export declare function formatCapabilitiesSync(processor: object, format: string): FormatCapabilities | null
+
 /** The options of the detection functions. */
 export interface DetectOptions {
   /** Limit the detection to these families. Default: every family. */
