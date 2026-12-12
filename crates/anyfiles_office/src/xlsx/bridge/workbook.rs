@@ -68,6 +68,7 @@ impl BridgeWorkbook {
         let names = self.inner.global_names_map();
         json!({
             "tabs": self.inner.tab_descriptors().iter().map(encode_tab).collect::<Vec<_>>(),
+            "hasContentEdits": self.inner.has_content_edits(),
             "activeTab": self.inner.active_tab,
             "selectedTabs": self.inner.selected_tabs,
             "dateSystem": self.inner.date_system.as_str(),

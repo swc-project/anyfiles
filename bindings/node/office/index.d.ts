@@ -275,6 +275,8 @@ export declare class XlsxWorkbook {
   namesAt(sheet:string,address:XlsxAddress):XlsxDefinedName[]
   constructor()
   readonly sheets: readonly XlsxSheet[]
+  /** Edits may invalidate cached formulas. False does not prove a cache is current. */
+  readonly hasContentEdits: boolean
   dateSystem: '1900' | '1904'
   sheet(key: string | number, options?: {exactName?:boolean}): XlsxSheet
   addSheet(name: string, options?: {collision?:'error'|'number'|'appendNumber'}): XlsxSheet

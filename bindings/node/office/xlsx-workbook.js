@@ -65,6 +65,10 @@ class XlsxWorkbook {
       .map((t) => new XlsxSheet(this, t.id))
   }
 
+  get hasContentEdits() {
+    return this._meta().hasContentEdits
+  }
+
   get dateSystem() {
     return this._meta().dateSystem
   }

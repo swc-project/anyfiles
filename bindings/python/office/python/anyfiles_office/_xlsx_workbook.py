@@ -98,6 +98,11 @@ class XlsxWorkbook:
         ]
 
     @property
+    def has_content_edits(self) -> bool:
+        """Edits can invalidate cached results. False does not prove a cache is current."""
+        return self._meta()["hasContentEdits"]
+
+    @property
     def date_system(self) -> Literal["1900", "1904"]:
         return self._meta()["dateSystem"]
 
