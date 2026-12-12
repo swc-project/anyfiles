@@ -141,3 +141,63 @@ impl Task for DetectFileTask {
 pub fn detect_file(path: String) -> AsyncTask<PanicSafe> {
     async_task(DetectFileTask { path })
 }
+
+fn movie_result(
+    env: &Env,
+    result: io::Result<anyfiles_video::VideoInfo>,
+    path: Option<&str>,
+) -> Result<String> {
+    let info = result.map_err(|error| {
+        if let Some(path) = path
+            && !matches!(
+                error.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::Unsupported
+            )
+        {
+            return io_error(env, error, path);
+        }
+        Error::from_reason(error.to_string())
+    })?;
+    serde_json::to_string(&info).map_err(|e| Error::from_reason(e.to_string()))
+}
+
+pub enum MovieTask {
+    Bytes(Vec<u8>),
+    File(String),
+}
+impl Task for MovieTask {
+    type Output = io::Result<anyfiles_video::VideoInfo>;
+    type JsValue = String;
+    fn compute(&mut self) -> Result<Self::Output> {
+        Ok(match self {
+            Self::Bytes(data) => anyfiles_video::read_info(&mut data.as_slice()),
+            Self::File(path) => anyfiles_video::read_info_file(path),
+        })
+    }
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<String> {
+        movie_result(
+            &env,
+            output,
+            match self {
+                Self::File(path) => Some(path),
+                Self::Bytes(_) => None,
+            },
+        )
+    }
+}
+#[napi(catch_unwind, ts_return_type = "Promise<string>")]
+pub fn movie(data: &[u8]) -> AsyncTask<PanicSafe> {
+    async_task(MovieTask::Bytes(data.to_vec()))
+}
+#[napi(catch_unwind)]
+pub fn movie_sync(env: Env, mut data: &[u8]) -> Result<String> {
+    movie_result(&env, anyfiles_video::read_info(&mut data), None)
+}
+#[napi(catch_unwind, ts_return_type = "Promise<string>")]
+pub fn movie_file(path: String) -> AsyncTask<PanicSafe> {
+    async_task(MovieTask::File(path))
+}
+#[napi(catch_unwind)]
+pub fn movie_file_sync(env: Env, path: String) -> Result<String> {
+    movie_result(&env, anyfiles_video::read_info_file(&path), Some(&path))
+}

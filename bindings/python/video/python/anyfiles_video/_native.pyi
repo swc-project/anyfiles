@@ -42,3 +42,6 @@ def detect_stream(f: BinaryIO) -> DetectedFormat | None:
 
 def supported_formats() -> list[str]:
     """Returns the identifiers of every format that `detect` can return."""
+
+def _movie(data: bytes | bytearray | memoryview) -> str: ...
+def _movie_file(path: str | os.PathLike[str]) -> str: ...

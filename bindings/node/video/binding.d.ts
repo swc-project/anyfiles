@@ -56,5 +56,13 @@ export declare function detectPrefixLenSync(data: Uint8Array): number
  */
 export declare function detectSync(data: Uint8Array): DetectedFormat | null
 
+export declare function movie(data: Uint8Array): Promise<string>
+
+export declare function movieFile(path: string): Promise<string>
+
+export declare function movieFileSync(path: string): string
+
+export declare function movieSync(data: Uint8Array): string
+
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>

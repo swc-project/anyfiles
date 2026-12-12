@@ -5,6 +5,7 @@ extension module `anyfiles_video._native` implements it. Optional feature
 packages will connect to the public API here.
 """
 
+from ._movie import VideoInfo, VideoTrack, read_video_info, read_video_info_file
 from ._native import (
     DetectedFormat,
     detect,
@@ -15,6 +16,10 @@ from ._native import (
 )
 
 __all__ = [
+    "VideoInfo",
+    "VideoTrack",
+    "read_video_info",
+    "read_video_info_file",
     "DetectedFormat",
     "detect",
     "detect_file",

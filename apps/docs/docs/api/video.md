@@ -21,12 +21,54 @@ The video family identifies video formats from the leading bytes of a file.
 | `ts`       | `video/mp2t`       | MPEG transport stream           |
 | `mpg`      | `video/mpeg`       | MPEG program stream             |
 
+## `readVideoInfo`
+
+Read movie headers from **MP4, MOV, or 3GP**. The other formats above support
+only detection. These functions do not decode frames or validate media data.
+
+```js
+import { readVideoInfoFile } from '@swc/anyfiles-video'
+
+const movie = await readVideoInfoFile('clip.mp4')
+const video = movie.tracks.find(track => track.handler === 'vide')
+console.log(movie.duration, video?.displayWidth, video?.displayHeight)
+```
+
+```python
+from anyfiles_video import read_video_info_file
+
+movie = read_video_info_file("clip.mp4")
+for track in movie.tracks:
+    print(track.id, track.handler, track.codec, track.language)
+```
+
+Use `readVideoInfo` or `read_video_info` for bytes. Node.js also has
+`readVideoInfoSync` and `readVideoInfoFileSync`. The async byte function
+copies the input. The file functions read the detection prefix and then seek
+to headers, even when the movie follows the media data. Unsupported inputs and
+malformed headers raise `Error` in Node.js or `ValueError` in Python.
+
+- `format` identifies the container. `duration` is in seconds. `bitrate` is
+  the average for the entire file in bits per second. `fastStart` is true if
+  the movie header comes before the first media data atom.
+- `tracks` includes all handlers in file order. `codec` is the first sample
+  entry code. Track duration is the media duration before timeline edits.
+  `width` and `height` come from the video sample entry. `displayWidth` and
+  `displayHeight` account for `rotation` (clockwise quarter turns in degrees).
+- `frameRate` is a numerator and denominator. `variableFrameRate` compares
+  sample durations in the time-to-sample table, not presentation timestamps.
+  The reader does not combine fragments. It inspects up to 65,536 timing runs
+  and rejects files that need more than 65,536 atom headers or 1,024 tracks.
+
+Python uses snake case, for example `fast_start` and `frame_rate`. Unknown
+values are `null` or `None`, including rotation for nonstandard matrices.
+
 ## `detect`
 
 Identifies the video format of `data` from its leading bytes. Returns `null` in
 Node.js and `None` in Python when the format is not recognized.
 
-The first 581 bytes of a file are enough for every video format. An MPEG
+The detector requests 581 bytes initially and can request more for a long `ftyp` box. An MPEG
 transport stream needs at least two packets: 377 bytes for 188-byte packets,
 and 389 bytes for the 192-byte packets of M2TS, which start with a 4-byte
 timestamp. `detect` checks the sync byte of up to four packets.
@@ -181,7 +223,7 @@ anyfiles_video.detect(data)
 ## `detectPrefixLenSync`
 
 Returns the number of leading bytes that `detect` needs to give its final
-result for `data`, the bytes read so far. The value is always 581 bytes. The
+result for `data`, the bytes read so far. The maximum is 16 MiB. The
 other families have a function with the same name whose value can grow, so the
 stream and file functions of all families work the same way.
 
