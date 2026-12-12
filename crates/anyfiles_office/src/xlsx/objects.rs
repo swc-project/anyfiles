@@ -1851,7 +1851,9 @@ pub fn parse_comments_xml(doc: &XmlDocument) -> XlsxResult<Vec<(CellCoord, XlsxN
     let mut authors = Vec::new();
     if let Some(auths) = root.child(Some(SPREADSHEETML), "authors") {
         for a in auths.children_named(Some(SPREADSHEETML), "author") {
-            authors.push(a.text_content());
+            authors.push(crate::ooxml::xml::chars::unescape_excel_xstring(
+                &a.text_content(),
+            ));
         }
     }
     let mut by_cell: Vec<(CellCoord, XlsxNote)> = Vec::new();
@@ -1880,12 +1882,16 @@ pub fn parse_comments_xml(doc: &XmlDocument) -> XlsxResult<Vec<(CellCoord, XlsxN
                             .map(crate::xlsx::styles::parse_font_element);
                         let t = ch
                             .child(Some(SPREADSHEETML), "t")
-                            .map(XmlElement::text_content)
+                            .map(|el| {
+                                crate::ooxml::xml::chars::unescape_excel_xstring(&el.text_content())
+                            })
                             .unwrap_or_default();
                         text.push_str(&t);
                         runs.push(XlsxRun { text: t, font });
                     } else if ch.name.matches(Some(SPREADSHEETML), "t") {
-                        text.push_str(&ch.text_content());
+                        text.push_str(&crate::ooxml::xml::chars::unescape_excel_xstring(
+                            &ch.text_content(),
+                        ));
                     }
                 }
                 if !is_rich {
@@ -1958,14 +1964,14 @@ pub fn build_comments_xml(notes: &[(CellCoord, &XlsxNote)], dialect: Dialect) ->
                     }
                     let mut t = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "t"));
                     t.set_attr(QName::new(Some(ns::XML), Some("xml"), "space"), "preserve");
-                    t.set_text(&run.text);
+                    t.set_text(crate::ooxml::xml::chars::escape_excel_xstring(&run.text));
                     r.children.push(XmlNode::Element(t));
                     txt.children.push(XmlNode::Element(r));
                 }
             } else {
                 let mut t = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "t"));
                 t.set_attr(QName::new(Some(ns::XML), Some("xml"), "space"), "preserve");
-                t.set_text(text);
+                t.set_text(crate::ooxml::xml::chars::escape_excel_xstring(text));
                 txt.children.push(XmlNode::Element(t));
             }
             cm.children.push(XmlNode::Element(txt));
@@ -1998,7 +2004,7 @@ pub fn build_comments_xml(notes: &[(CellCoord, &XlsxNote)], dialect: Dialect) ->
     let mut auths_el = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "authors"));
     for a in &authors {
         let mut a_el = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "author"));
-        a_el.set_text(a.as_str());
+        a_el.set_text(crate::ooxml::xml::chars::escape_excel_xstring(a));
         auths_el.children.push(XmlNode::Element(a_el));
     }
     root.children.push(XmlNode::Element(auths_el));
@@ -2263,5 +2269,50 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].color.as_deref(), Some("theme:4:0.25"));
         assert_eq!(parsed[0].negative_color.as_deref(), Some("indexed:10"));
+    }
+
+    #[test]
+    fn comments_escape_and_unescape_excel_xstrings() {
+        let plain_text = "ctrl\u{0001}and_x0041_lit";
+        let rich_text = "rich\u{0002}_x0042_";
+        let plain_note = XlsxNote {
+            author: "Auth\u{0001}".to_owned(),
+            text: plain_text.to_owned(),
+            runs: None,
+            visible: None,
+            box_geom: None,
+            entries: None,
+        };
+        let rich_note = XlsxNote {
+            author: "Bob".to_owned(),
+            text: rich_text.to_owned(),
+            runs: Some(vec![XlsxRun {
+                text: rich_text.to_owned(),
+                font: None,
+            }]),
+            visible: None,
+            box_geom: None,
+            entries: None,
+        };
+        let doc = build_comments_xml(
+            &[
+                (CellCoord { row: 1, col: 1 }, &plain_note),
+                (CellCoord { row: 2, col: 1 }, &rich_note),
+            ],
+            Dialect::Transitional,
+        );
+        let xml = doc.to_xml_string().unwrap();
+        assert!(xml.contains("_x0001_"));
+        assert!(xml.contains("_x005F_x0041_"));
+        assert!(xml.contains("_x0002_"));
+        assert!(xml.contains("_x005F_x0042_"));
+
+        let reparsed_doc = XmlDocument::parse_slice(xml.as_bytes()).unwrap();
+        let parsed = parse_comments_xml(&reparsed_doc).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].1.author, "Auth\u{0001}");
+        assert_eq!(parsed[0].1.text, plain_text);
+        assert_eq!(parsed[1].1.text, rich_text);
+        assert_eq!(parsed[1].1.runs.as_ref().unwrap()[0].text, rich_text);
     }
 }
