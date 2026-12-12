@@ -352,8 +352,8 @@ impl Worksheet {
                 XlsxValue::Scalar(XlsxScalar::Number(parsed))
             }
             XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
-                let existing_sid = self.cells.get(&coord).and_then(|c| c.style_id);
-                let has_date_fmt = existing_sid.is_some_and(|sid| {
+                let effective_sid = self.effective_style_id(coord);
+                let has_date_fmt = effective_sid.is_some_and(|sid| {
                     let (id, custom) = styles.num_fmt_of_xf(sid);
                     classify_temporal_format(Some(id), custom, None).is_some()
                 });
@@ -372,8 +372,9 @@ impl Worksheet {
 
         let existing_sid = self.cells.get(&coord).and_then(|c| c.style_id);
         let final_sid = if let Some(mask) = auto_num_fmt {
+            let base_sid = existing_sid.or_else(|| self.effective_style_id(coord));
             Some(styles.patch_xf(
-                existing_sid,
+                base_sid,
                 &XlsxStyle {
                     number_format: Some(mask),
                     ..XlsxStyle::default()
@@ -487,7 +488,8 @@ impl Worksheet {
             cell.style_id = Some(styles.xf_for_named_style(sname)?);
         }
         if let Some(st) = &w.style {
-            cell.style_id = Some(styles.patch_xf(cell.style_id, st)?);
+            let base_sid = cell.style_id.or_else(|| self.effective_style_id(coord));
+            cell.style_id = Some(styles.patch_xf(base_sid, st)?);
         }
         if let Some(link) = &w.link {
             self.links.insert(coord, link.clone());
@@ -1272,8 +1274,7 @@ impl Worksheet {
                         if coord == span_range.start {
                             continue;
                         }
-                        let existing = self.cells.get(&coord);
-                        let base_sid = existing.and_then(|x| x.style_id);
+                        let base_sid = self.effective_style_id(coord);
                         let new_sid = if let Some(sid) = base_sid {
                             // If covered blank had an explicit style, keep its overrides on top of copied border
                             let explicit_st = styles.resolve_xf(sid);
@@ -1322,10 +1323,12 @@ impl Worksheet {
             sid = Some(styles.xf_for_named_style(sn)?);
         }
         if let Some(auto_st) = &coerced.auto_style {
-            sid = Some(styles.patch_xf(sid, auto_st)?);
+            let base = sid.or_else(|| self.effective_style_id(coord));
+            sid = Some(styles.patch_xf(base, auto_st)?);
         }
         if let Some(st) = style {
-            sid = Some(styles.patch_xf(sid, st)?);
+            let base = sid.or_else(|| self.effective_style_id(coord));
+            sid = Some(styles.patch_xf(base, st)?);
         }
 
         if let Some(l) = link.or(coerced.auto_link.as_ref()) {
@@ -1384,7 +1387,8 @@ impl Worksheet {
             sid = Some(styles.xf_for_named_style(sn)?);
         }
         if let Some(st) = style {
-            sid = Some(styles.patch_xf(sid, st)?);
+            let base = sid.or_else(|| self.effective_style_id(coord));
+            sid = Some(styles.patch_xf(base, st)?);
         }
         let entry = self.cells.entry(coord).or_insert(StoredCellData {
             value: XlsxValue::Scalar(XlsxScalar::Null),
@@ -1489,7 +1493,7 @@ impl Worksheet {
         for r in range.start.row..=range.end.row {
             for c in range.start.col..=range.end.col {
                 let coord = CellCoord { row: r, col: c };
-                let base_sid = self.cells.get(&coord).and_then(|cell| cell.style_id);
+                let base_sid = self.effective_style_id(coord);
                 let new_sid = styles.patch_xf(base_sid, patch)?;
                 let entry = self.cells.entry(coord).or_insert(StoredCellData {
                     value: XlsxValue::Scalar(XlsxScalar::Null),

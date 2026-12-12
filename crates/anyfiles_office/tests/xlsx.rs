@@ -2234,3 +2234,74 @@ fn records_visible_only_maps_sheetjs_formatted_headers_to_visible_columns() {
     assert_eq!(recs.len(), 1);
     assert_eq!(recs[0].values, vec![("7".to_owned(), num(123.0))]);
 }
+
+#[test]
+fn style_patches_inherit_effective_column_and_row_style() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Styles", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set_axis_col(
+            1,
+            1,
+            &anyfiles_office::xlsx::XlsxAxisLayout {
+                style: Some(XlsxStyle {
+                    number_format: Some("0.00".to_owned()),
+                    ..XlsxStyle::default()
+                }),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(5.0), &mut styles)
+            .unwrap();
+        ws.set_style(
+            "A1",
+            &XlsxStyle {
+                font: Some(XlsxFont {
+                    bold: Some(true),
+                    ..XlsxFont::default()
+                }),
+                ..XlsxStyle::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A2").unwrap(),
+            &[row_cells(vec![XlsxInputCell::Write(Box::new(
+                XlsxCellWrite {
+                    value: Some(num(7.5)),
+                    style: Some(XlsxStyle {
+                        font: Some(XlsxFont {
+                            italic: Some(true),
+                            ..XlsxFont::default()
+                        }),
+                        ..XlsxStyle::default()
+                    }),
+                    ..Default::default()
+                },
+            ))])],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+
+    let st1 = ws2.get_style(CellCoord::parse_a1("A1").unwrap(), &wb2.styles);
+    assert_eq!(st1.number_format.as_deref(), Some("0.00"));
+    assert_eq!(st1.font.as_ref().and_then(|f| f.bold), Some(true));
+
+    let st2 = ws2.get_style(CellCoord::parse_a1("A2").unwrap(), &wb2.styles);
+    assert_eq!(st2.number_format.as_deref(), Some("0.00"));
+    assert_eq!(st2.font.as_ref().and_then(|f| f.italic), Some(true));
+}
