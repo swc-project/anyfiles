@@ -198,6 +198,23 @@ LANDSCAPE = make_pdf(((612, 792), (792, 612), (612, 792), (842, 595)), tag="land
 # ---------------------------------------------------------------------------
 
 
+def test_read_pdf_summary(tmp_path: Path) -> None:
+    data = build_pdf({
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [] /Count 0 >>",
+        3: b"<< /Title (Summary) /Author (Sam) >>",
+    }, "/Root 1 0 R /Info 3 0 R")
+    path = tmp_path / "summary.pdf"
+    path.write_bytes(data)
+    info = anyfiles_pdf.read_pdf_summary(path)
+    assert info == anyfiles_pdf.read_pdf_summary(memoryview(data))
+    assert info.page_count == 0 and not hasattr(info, "pages")
+    assert info.title == "Summary" and info.author == "Sam" and info.keywords is None
+    with pytest.raises(anyfiles_pdf.PdfPasswordError):
+        anyfiles_pdf.read_pdf_summary(encrypted_pdf())
+    assert anyfiles_pdf.read_pdf_summary(encrypted_pdf(), password="user").encrypted
+
+
 def test_read_pdf_info() -> None:
     data = make_pdf(((612, 792), (792, 612)), rotations=(0, 90))
     info = anyfiles_pdf.read_pdf_info(data)

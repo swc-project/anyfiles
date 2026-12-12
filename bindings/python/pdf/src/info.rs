@@ -283,3 +283,48 @@ pub(crate) fn read_pdf_info(
             .collect::<PyResult<_>>()?,
     })
 }
+
+/// Document properties and the page count without per-page geometry.
+#[pyclass(frozen, eq, hash, get_all, module = "anyfiles_pdf")]
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct PdfSummary {
+    version: String,
+    page_count: usize,
+    encrypted: bool,
+    repaired: bool,
+    title: Option<String>,
+    author: Option<String>,
+    subject: Option<String>,
+    keywords: Option<String>,
+    creator: Option<String>,
+    producer: Option<String>,
+    creation_date: Option<String>,
+    mod_date: Option<String>,
+}
+
+/// Read document properties and the resolved page count. Dates are PDF text.
+#[pyfunction]
+#[pyo3(signature = (data, *, password = None), text_signature = "(data, *, password=None)")]
+pub(crate) fn read_pdf_summary(
+    data: &Bound<'_, PyAny>,
+    password: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PdfSummary> {
+    let password = password_option(password)?;
+    let summary = with_source(data, |bytes| {
+        anyfiles_pdf::read_pdf_summary(bytes, password.as_ref())
+    })?;
+    Ok(PdfSummary {
+        version: summary.version,
+        page_count: summary.page_count,
+        encrypted: summary.encrypted,
+        repaired: summary.repaired,
+        title: summary.title,
+        author: summary.author,
+        subject: summary.subject,
+        keywords: summary.keywords,
+        creator: summary.creator,
+        producer: summary.producer,
+        creation_date: summary.creation_date,
+        mod_date: summary.mod_date,
+    })
+}

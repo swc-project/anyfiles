@@ -34,6 +34,8 @@ fn anyfiles_pdf_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<info::PdfRect>()?;
     m.add_class::<info::PdfPageInfo>()?;
     m.add_class::<info::PdfInfo>()?;
+    m.add_class::<info::PdfSummary>()?;
+    m.add_function(wrap_pyfunction!(info::read_pdf_summary, m)?)?;
     m.add_class::<pages::PdfPart>()?;
     m.add_function(wrap_pyfunction!(pages::parse_page_ranges, m)?)?;
     m.add_function(wrap_pyfunction!(info::read_pdf_info, m)?)?;

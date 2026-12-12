@@ -22,7 +22,7 @@ mod tree;
 mod write;
 
 pub use error::{Error, ErrorKind, Result};
-pub use info::{PageBox, PageInfo, PdfInfo, Rect, read_pdf_info};
+pub use info::{PageBox, PageInfo, PdfInfo, PdfSummary, Rect, read_pdf_info, read_pdf_summary};
 pub use load::Password;
 pub use merge::{
     CopyOptions, FormFields, MergeOptions, Part, merge_pdfs, remove_pages, select_pages,

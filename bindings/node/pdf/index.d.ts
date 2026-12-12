@@ -479,6 +479,24 @@ export interface PdfPageInfo {
   definedBoxes: readonly ('media' | 'crop' | 'bleed' | 'trim' | 'art')[]
 }
 
+/** Document properties and the page count without per-page geometry. Dates are PDF text. */
+export interface PdfSummary {
+  version: string
+  pageCount: number
+  encrypted: boolean
+  repaired: boolean
+  title: string | null
+  author: string | null
+  subject: string | null
+  keywords: string | null
+  creator: string | null
+  producer: string | null
+  creationDate: string | null
+  modDate: string | null
+}
+export declare function readPdfSummary(data: PdfSource, options?: ReadPdfInfoOptions | null): Promise<PdfSummary>
+export declare function readPdfSummarySync(data: PdfSource, options?: ReadPdfInfoOptions | null): PdfSummary
+
 /** The result of `readPdfInfo`. */
 export interface PdfInfo {
   /** The version of the PDF header, for example "1.7". */
