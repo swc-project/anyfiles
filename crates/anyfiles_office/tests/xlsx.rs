@@ -1751,7 +1751,9 @@ fn copy_sheet_from_rewrites_structured_references_on_table_rename() {
 
     let src_ws = wb.worksheet_at(idx1).unwrap().clone();
     let src_styles = wb.styles.clone();
-    let copy_id = wb.copy_sheet_from(&src_ws, &src_styles, "Copy").unwrap();
+    let copy_id = wb
+        .copy_sheet_from(&src_ws, &src_styles, wb.date_system, "Copy")
+        .unwrap();
     let copy_idx = wb.resolve_worksheet_by_id(copy_id).unwrap();
     let copy_ws = wb.worksheet_at(copy_idx).unwrap();
     let total_val = copy_ws
@@ -1772,5 +1774,112 @@ fn copy_sheet_from_rewrites_structured_references_on_table_rename() {
             );
         }
         other => panic!("expected formula in B3, got {other:?}"),
+    }
+}
+
+#[test]
+fn copy_sheet_from_rebases_dates_across_date_systems() {
+    use anyfiles_office::xlsx::{DateSystem, DisplayFormatMode, TemporalKind, XlsxTemporal};
+
+    let mut src_wb = XlsxWorkbook::new();
+    src_wb.date_system = DateSystem::Epoch1904;
+    let sid = src_wb
+        .add_sheet("Dates1904", SheetCollision::Error)
+        .unwrap();
+    let idx = src_wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut src_wb.styles);
+    let date_xf = styles
+        .patch_xf(
+            None,
+            &XlsxStyle {
+                number_format: Some("yyyy-mm-dd".to_owned()),
+                ..XlsxStyle::default()
+            },
+        )
+        .unwrap();
+    {
+        let ws = src_wb.worksheet_at_mut(idx).unwrap();
+        // 1904-01-01 is serial 0 in Epoch1904 -> serial 1462 in Epoch1900.
+        ws.set(
+            CellCoord::parse_a1("A1").unwrap(),
+            XlsxValue::Scalar(XlsxScalar::Temporal(XlsxTemporal {
+                kind: TemporalKind::Date,
+                serial: 0.0,
+            })),
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(CellCoord::parse_a1("A2").unwrap(), num(0.0), &mut styles)
+            .unwrap();
+        ws.cells
+            .get_mut(&CellCoord::parse_a1("A2").unwrap())
+            .unwrap()
+            .style_id = Some(date_xf);
+        ws.set(
+            CellCoord::parse_a1("A3").unwrap(),
+            XlsxValue::Formula(XlsxFormula {
+                formula: "A1".to_owned(),
+                kind: XlsxFormulaKind::Normal,
+                cached: Some(Box::new(XlsxScalar::Number(0.0))),
+                range: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+        ws.cells
+            .get_mut(&CellCoord::parse_a1("A3").unwrap())
+            .unwrap()
+            .style_id = Some(date_xf);
+    }
+    src_wb.styles = styles;
+
+    let mut dst_wb = XlsxWorkbook::new();
+    dst_wb.date_system = DateSystem::Epoch1900;
+    let copy_id = dst_wb
+        .copy_sheet_from(
+            src_wb.worksheet_at(idx).unwrap(),
+            &src_wb.styles,
+            src_wb.date_system,
+            "Copied",
+        )
+        .unwrap();
+    let copy_idx = dst_wb.resolve_worksheet_by_id(copy_id).unwrap();
+    let copy_ws = dst_wb.worksheet_at(copy_idx).unwrap();
+    let fmt_proj = XlsxProjection {
+        display_format: Some(DisplayFormatMode::Excel),
+        ..XlsxProjection::default()
+    };
+    assert_eq!(
+        copy_ws
+            .get(
+                CellCoord::parse_a1("A2").unwrap(),
+                &fmt_proj,
+                dst_wb.date_system,
+                &dst_wb.styles,
+                false,
+            )
+            .unwrap(),
+        str_val("1904-01-01")
+    );
+    assert_eq!(
+        copy_ws
+            .get(
+                CellCoord::parse_a1("A3").unwrap(),
+                &fmt_proj,
+                dst_wb.date_system,
+                &dst_wb.styles,
+                false,
+            )
+            .unwrap(),
+        str_val("1904-01-01")
+    );
+    match copy_ws
+        .cells
+        .get(&CellCoord::parse_a1("A1").unwrap())
+        .unwrap()
+        .value
+    {
+        XlsxValue::Scalar(XlsxScalar::Temporal(ref t)) => assert_eq!(t.serial, 1462.0),
+        ref other => panic!("expected rebased temporal in A1, got {other:?}"),
     }
 }

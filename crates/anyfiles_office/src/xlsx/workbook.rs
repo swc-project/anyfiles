@@ -1086,6 +1086,7 @@ impl XlsxWorkbook {
         &mut self,
         source_ws: &Worksheet,
         source_styles: &StyleSheet,
+        source_date_system: DateSystem,
         new_name: &str,
     ) -> XlsxResult<u32> {
         self.package.ensure_writable()?;
@@ -1104,6 +1105,58 @@ impl XlsxWorkbook {
         cloned.name = new_name.to_owned();
         cloned.part_name = part;
         cloned.dirty = true;
+
+        // Rebase calendar serials when copying across 1900 <-> 1904 workbooks,
+        // before remapping style IDs into the destination stylesheet.
+        if source_date_system != self.date_system {
+            use crate::xlsx::dates::{TemporalKind, rebase_calendar_serial};
+            use crate::xlsx::types::XlsxScalar;
+            let rebase_scalar = |sc: &mut XlsxScalar, is_cal_fmt: bool| -> XlsxResult<()> {
+                match sc {
+                    XlsxScalar::Temporal(t)
+                        if matches!(t.kind, TemporalKind::Date | TemporalKind::DateTime) =>
+                    {
+                        t.serial =
+                            rebase_calendar_serial(t.serial, source_date_system, self.date_system)?;
+                    }
+                    XlsxScalar::Number(n) if is_cal_fmt => {
+                        *n = rebase_calendar_serial(*n, source_date_system, self.date_system)?;
+                    }
+                    XlsxScalar::NumberToken(tok) if is_cal_fmt => {
+                        if let Ok(n) = tok.number_text.trim().parse::<f64>() {
+                            let rebased =
+                                rebase_calendar_serial(n, source_date_system, self.date_system)?;
+                            tok.number_text = crate::xlsx::numfmt::format_general_number(rebased);
+                        }
+                    }
+                    _ => {}
+                }
+                Ok(())
+            };
+            for (coord, cell) in &mut cloned.cells {
+                let eff_sid = source_ws.effective_style_id(*coord);
+                let (num_fmt_id, custom_code) = eff_sid
+                    .map(|sid| source_styles.num_fmt_of_xf(sid))
+                    .unwrap_or((0, None));
+                let is_cal_fmt = matches!(
+                    crate::xlsx::numfmt::classify_temporal_format(
+                        Some(num_fmt_id),
+                        custom_code,
+                        None,
+                    ),
+                    Some(TemporalKind::Date | TemporalKind::DateTime)
+                );
+                match &mut cell.value {
+                    XlsxValue::Scalar(sc) => rebase_scalar(sc, is_cal_fmt)?,
+                    XlsxValue::Formula(f) => {
+                        if let Some(cached) = &mut f.cached {
+                            rebase_scalar(cached, is_cal_fmt)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
 
         // Remap style indices into destination workbook stylesheet!
         for cell in cloned.cells.values_mut() {
