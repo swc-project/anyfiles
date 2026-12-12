@@ -65,3 +65,17 @@ def test_collection_member_and_option_types():
         font.subset_font(file, glyph_ids=[False])
     with pytest.raises(TypeError):
         font.subset_font(file, text="A", axes=[])
+
+
+def test_woff2_quality():
+    low = font.convert_font(FIXTURE, format="woff2", woff2_quality=0)
+    high = font.convert_font(FIXTURE, format="woff2", woff2_quality=11)
+    assert low != high
+    assert font.read_font_coverage(low) == font.read_font_coverage(high)
+    assert font.open_font(font.subset_font(low, text="A", woff2_quality=1)).format == "woff2"
+    with pytest.raises(TypeError):
+        font.convert_font(FIXTURE, format="woff2", woff2_quality=True)
+    with pytest.raises(ValueError):
+        font.subset_font(low, text="A", woff2_quality=-1)
+    with pytest.raises(ValueError):
+        font.convert_font(FIXTURE, format="woff", woff2_quality=1)

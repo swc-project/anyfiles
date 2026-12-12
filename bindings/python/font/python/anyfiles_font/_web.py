@@ -317,6 +317,11 @@ def _call(operation, source, options, record=None):
     for key, value in options.items():
         if key == "source" or value is None:
             continue
+        if key == "woff2_quality":
+            if type(value) is not int:
+                raise TypeError("woff2_quality must be an integer")
+            if not 0 <= value <= 11:
+                raise ValueError("woff2_quality must be from 0 to 11")
         if key == "axes":
             value = _axes(value)
         elif key in _SEQUENCES:
@@ -405,6 +410,7 @@ def convert_font(
     format: OutputFormat,
     face: FaceSelector | None = None,
     collection: bool | None = None,
+    woff2_quality: int | None = None,
 ) -> bytes:
     """Keep all faces by default. Set collection=False for face zero, or specify face instead."""
     if collection is not None:
@@ -414,7 +420,7 @@ def convert_font(
             raise ValueError("choose collection or face, not both")
         if not collection:
             face = 0
-    return _call("convert", source, {"format": format, "face": face})
+    return _call("convert", source, {"format": format, "face": face, "woff2_quality": woff2_quality})
 
 
 def subset_font(
@@ -429,6 +435,7 @@ def subset_font(
     cmap: CmapPolicy | None = None,
     face: FaceSelector | None = None,
     format: OutputFormat | None = None,
+    woff2_quality: int | None = None,
     text: str | None = None,
     ranges: Sequence[UnicodeRange] | None = None,
     glyph_ids: Sequence[int] | None = None,

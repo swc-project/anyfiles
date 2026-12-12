@@ -93,3 +93,17 @@ test('keep full-width font timestamps and accept paired surrogates', async () =>
     await assert.rejects(readFontGlyphs(fixture, { text }), expected)
   }
 })
+
+test('WOFF2 effort applies to single faces, subsets, and collections', async () => {
+  const pair = await openFont(new URL('pair.woff2', fixture))
+  const options = { format: 'woff2' }
+  assert.deepEqual(convertFontSync(fixture, options), convertFontSync(fixture, { ...options, woff2Quality: 8 }))
+  for (const woff2Quality of [0, 11]) {
+    const opts = { ...options, woff2Quality }
+    assert.equal((await openFont(convertFontSync(fixture, opts))).format, 'woff2')
+    assert.equal((await openFont(convertFontSync(pair, opts))).faceCount, 2)
+    assert.deepEqual((await readFontCoverage(await subsetFont(fixture, { ...opts, text: 'A' }))).ranges, [[65, 65]])
+  }
+  assert.throws(() => convertFontSync(pair, { ...options, woff2Quality: 12 }), RangeError)
+  await assert.rejects(subsetFont(fixture, { text: 'A', format: 'woff', woff2Quality: 4 }), { code: 'ERR_INVALID_ARG_VALUE' })
+})

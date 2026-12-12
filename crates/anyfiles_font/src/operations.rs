@@ -83,6 +83,8 @@ pub enum Request {
         face: Option<FaceSelector>,
         /// The container of the output.
         format: OutputFormat,
+        /// Compression effort for WOFF2 output (0 to 11, default 8).
+        woff2_quality: Option<u32>,
     },
     /// Build a single-face subset.
     Subset(Box<SubsetOptions>),
@@ -124,9 +126,13 @@ impl Request {
                 text,
                 resolve_variations,
             } => records(&file.glyphs(face.as_ref(), cmap, text.as_deref(), resolve_variations)?),
-            Self::Convert { face, format } => {
-                file.convert(format, face.as_ref()).map(Response::Bytes)
-            }
+            Self::Convert {
+                face,
+                format,
+                woff2_quality,
+            } => file
+                .convert_with_quality(format, face.as_ref(), woff2_quality)
+                .map(Response::Bytes),
             Self::Subset(options) => file.subset(&options).map(Response::Bytes),
         }
     }

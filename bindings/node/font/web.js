@@ -20,8 +20,9 @@ const schemas = {
   planCoverage: { face, cmap: STRING, text: STRING },
   glyphs: { face, cmap: STRING, text: STRING, resolveVariations: BOOLEAN },
   info: { face, language: STRING, featureLanguage: STRING, featureScript: STRING, includePalettes: BOOLEAN },
-  convert: { face, format: STRING, collection: BOOLEAN },
+  convert: { face, format: STRING, collection: BOOLEAN, woff2Quality: integer },
   subset: {
+    woff2Quality: integer,
     face, cmap: STRING, text: STRING, format: STRING, ranges, glyphIds: integers, glyphNames: STRINGS,
     features: STRINGS, scripts: STRINGS, dropTables: STRINGS, nameIds: integers, nameLanguageIds: integers,
     allGlyphs: BOOLEAN, legacyNames: BOOLEAN, hinting: BOOLEAN, layoutClosure: BOOLEAN,
@@ -52,6 +53,9 @@ function prepare(source, operation, options) {
   }
   const copy = normalizeOptions(options, schemas[operation], 'options') ?? {}
   if (operation === 'convert' && copy.format === undefined) throw invalidType('"options.format" property', 'a string', undefined)
+  if (copy.woff2Quality !== undefined && (copy.woff2Quality < 0 || copy.woff2Quality > 11)) {
+    throw invalidValue('woff2Quality must be from 0 to 11')
+  }
   if (copy.collection !== undefined) {
     if (copy.face !== undefined) throw invalidValue('choose collection or face, not both')
     if (!copy.collection) copy.face = 0
