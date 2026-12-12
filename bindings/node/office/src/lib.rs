@@ -2,6 +2,8 @@
 
 #![deny(clippy::all)]
 
+pub mod xlsx;
+
 use std::io;
 
 use anyfiles::office::OfficeFormat;

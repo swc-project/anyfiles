@@ -9,6 +9,129 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+export declare class NativeXlsxRowScanner {
+  nextBatchSync(maxRows: number): string
+  nextBatch(maxRows: number): Promise<string>
+  close(): void
+}
+
+export declare class NativeXlsxSharedStringScanner {
+  nextBatchSync(maxItems: number): string
+  nextBatch(maxItems: number): Promise<string>
+  close(): void
+}
+
+export declare class NativeXlsxSheetScanner {
+  nextSheetSync(): string | null
+  nextSheet(): Promise<string | null>
+  nextRowBatchSync(maxRows: number): string
+  nextRowBatch(maxRows: number): Promise<string>
+  collectRecordsSync(optsJson?: string | undefined | null): string
+  collectRecords(optsJson?: string | undefined | null): Promise<string>
+  takeMergeRangesSync(): Array<string>
+  takeMergeRanges(): Promise<Array<string>>
+  close(): void
+}
+
+export declare class NativeXlsxStreamWriter {
+  constructor(optionsJson?: string | undefined | null)
+  declareSheet(sheetJson: string): void
+  declareChartSheet(chartSheetJson: string): void
+  pushRows(sheetName: string, rowsJson: string): void
+  lastRowOf(sheetName: string): number
+  finishSheet(sheetName: string, endJson?: string | undefined | null): void
+  finishBytesSync(): Buffer
+  finishBytes(): Promise<Buffer>
+}
+
+export declare class NativeXlsxWorkbook {
+  constructor()
+  getMetaJson(): string
+  setDateSystem(ds: string): void
+  setActiveTab(name: string): void
+  setSelectedTabs(namesJson: string): void
+  setView(viewJson: string): void
+  setProperties(propsJson: string): void
+  setExtendedProperties(propsJson: string): void
+  setCustomProperties(propsJson: string): void
+  setProtection(protJson?: string | undefined | null): void
+  setPrivacy(privacy: boolean): void
+  setCalculation(calcJson: string): void
+  getTheme(): Uint8Array | null
+  setTheme(data?: Uint8Array | undefined | null): void
+  applyTheme(preset: string): void
+  setDefaultStyle(styleJson: string): void
+  setNamedStyles(mapJson: string): void
+  resolveSheet(keyJson: string, exactName: boolean): number
+  sheetById(id: number): number
+  addSheet(name: string, collision?: string | undefined | null): number
+  removeSheet(name: string): number
+  moveSheet(name: string, index: number): void
+  copySheetSame(sourceSheetId: number, newName: string): number
+  copySheetFrom(sourceWb: NativeXlsxWorkbook, sourceSheetId: number, newName: string): number
+  addChartSheet(name: string, chartJson: string): number
+  getChartSheet(name: string): string
+  setChartSheetName(sheetId: number, newName: string): void
+  setChartSheetChart(sheetId: number, chartJson: string): void
+  putName(defJson: string): void
+  deleteName(name: string, sheet?: string | undefined | null): void
+  defineName(name: string, formula?: string | undefined | null): void
+  namesAt(sheet: string, addrJson: string): string
+  sheetMeta(sheetId: number): string
+  sheetSetName(sheetId: number, newName: string): void
+  sheetSetVisibility(sheetId: number, vis: string): void
+  sheetSetDeclaredRange(sheetId: number, range?: string | undefined | null): void
+  sheetMaster(sheetId: number, addrJson: string): string
+  sheetGet(sheetId: number, addrJson: string, projJson?: string | undefined | null): string
+  sheetSet(sheetId: number, addrJson: string, valJson: string): void
+  sheetStoredCell(sheetId: number, addrJson: string): string | null
+  sheetSetStoredCell(sheetId: number, addrJson: string, cellJson?: string | undefined | null): void
+  sheetCells(sheetId: number, range?: string | undefined | null): string
+  sheetFormulaReferences(sheetId: number, addrJson: string): Array<string>
+  sheetSetFormulaGroup(sheetId: number, groupJson: string): void
+  sheetRows(sheetId: number, optsJson?: string | undefined | null): string
+  sheetSparseRows(sheetId: number, optsJson?: string | undefined | null): string
+  sheetMatrix(sheetId: number, projJson?: string | undefined | null): string
+  sheetRecords(sheetId: number, optsJson?: string | undefined | null): string
+  sheetFormulaList(sheetId: number, range: string | undefined | null, constants: boolean, temporalsDisplay: boolean): Array<string>
+  sheetWriteRows(sheetId: number, startJson: string, rowsJson: string, coercionJson?: string | undefined | null): void
+  sheetAppendRows(sheetId: number, rowsJson: string, coercionJson?: string | undefined | null): void
+  sheetReplaceRows(sheetId: number, rowsJson: string): void
+  sheetGetStyle(sheetId: number, addrJson: string): string
+  sheetSetStyle(sheetId: number, range: string, patchJson: string): void
+  sheetSetStyleName(sheetId: number, range: string, name: string): void
+  sheetMerge(sheetId: number, range: string, covered?: string | undefined | null): void
+  sheetUnmerge(sheetId: number, range: string): void
+  sheetAxis(sheetId: number, axis: string, index: number): string
+  sheetSetAxis(sheetId: number, axis: string, first: number, last: number, patchJson: string): void
+  sheetSetLayout(sheetId: number, patchJson: string): void
+  sheetAutofit(sheetId: number, first: number, last: number, maxPixels?: number | undefined | null): void
+  sheetGetLink(sheetId: number, addrJson: string): string | null
+  sheetSetLink(sheetId: number, addrJson: string, linkJson?: string | undefined | null): void
+  sheetGetNote(sheetId: number, addrJson: string): string | null
+  sheetSetNote(sheetId: number, addrJson: string, noteJson?: string | undefined | null): void
+  sheetPutObject(sheetId: number, objJson: string, binaryData?: Uint8Array | undefined | null): void
+  sheetRemoveObject(sheetId: number, kind: string, name: string): void
+  sheetEditTable(sheetId: number, name: string, axis: string, editJson: string): void
+  sheetSplice(sheetId: number, axis: string, first: number, deleteCount: number, insertCount: number, inherit?: string | undefined | null, references?: string | undefined | null): void
+  sheetSpliceCells(sheetId: number, startJson: string, deleteCount: number, valuesJson: string, references?: string | undefined | null): void
+  sheetCopyRange(sheetId: number, source: string, targetJson: string, formulas?: string | undefined | null): void
+  sheetMoveRange(sheetId: number, source: string, targetJson: string, formulas?: string | undefined | null, externalReferences?: string | undefined | null): void
+  xmlResolveBook(part?: string | undefined | null): string
+  xmlResolveSheet(sheetId: number, kind?: string | undefined | null, key?: string | undefined | null): string
+  xmlRead(targetJson: string, path: string): string | null
+  xmlNodes(targetJson: string, path: string): Array<string>
+  xmlSet(targetJson: string, path: string, value?: string | undefined | null): void
+  xmlAppend(targetJson: string, parent: string, xml: string): void
+  xmlReplace(targetJson: string, path: string, xml?: string | undefined | null): void
+  xmlRelated(targetJson: string, id: string): string
+  xmlAttach(targetJson: string, relType: string, mediaType: string, data: Uint8Array): string
+  saveBytesSync(optionsJson?: string | undefined | null): Buffer
+  saveFileSync(path: string, optionsJson?: string | undefined | null): void
+  saveBytes(optionsJson?: string | undefined | null): Promise<Buffer>
+  saveFile(path: string, optionsJson?: string | undefined | null): Promise<void>
+}
+
 /**
  * Identifies the office document format of `data`. Copies the prefix for
  * the thread pool. Checks the XLSX central directory before returning
@@ -56,3 +179,43 @@ export declare function detectSync(data: Uint8Array): DetectedFormat | null
 
 /** Returns the identifiers of every format that `detect` can return. */
 export declare function supportedFormats(): Array<string>
+
+export declare function xlsxInspectBytes(bytes: Uint8Array, optionsJson?: string | undefined | null): Promise<string>
+
+export declare function xlsxInspectBytesSync(bytes: Uint8Array, optionsJson?: string | undefined | null): string
+
+export declare function xlsxInspectFile(path: string, optionsJson?: string | undefined | null): Promise<string>
+
+export declare function xlsxInspectFileSync(path: string, optionsJson?: string | undefined | null): string
+
+export declare function xlsxOpenBytes(bytes: Uint8Array, optionsJson?: string | undefined | null): Promise<NativeXlsxWorkbook>
+
+export declare function xlsxOpenBytesSync(bytes: Uint8Array, optionsJson?: string | undefined | null): NativeXlsxWorkbook
+
+export declare function xlsxOpenFile(path: string, optionsJson?: string | undefined | null): Promise<NativeXlsxWorkbook>
+
+export declare function xlsxOpenFileSync(path: string, optionsJson?: string | undefined | null): NativeXlsxWorkbook
+
+export declare function xlsxScanRowsBytes(bytes: Uint8Array, optionsJson?: string | undefined | null): Promise<NativeXlsxRowScanner>
+
+export declare function xlsxScanRowsBytesSync(bytes: Uint8Array, optionsJson?: string | undefined | null): NativeXlsxRowScanner
+
+export declare function xlsxScanRowsFile(path: string, optionsJson?: string | undefined | null): Promise<NativeXlsxRowScanner>
+
+export declare function xlsxScanRowsFileSync(path: string, optionsJson?: string | undefined | null): NativeXlsxRowScanner
+
+export declare function xlsxScanSheetsBytes(bytes: Uint8Array, optionsJson?: string | undefined | null): Promise<NativeXlsxSheetScanner>
+
+export declare function xlsxScanSheetsBytesSync(bytes: Uint8Array, optionsJson?: string | undefined | null): NativeXlsxSheetScanner
+
+export declare function xlsxScanSheetsFile(path: string, optionsJson?: string | undefined | null): Promise<NativeXlsxSheetScanner>
+
+export declare function xlsxScanSheetsFileSync(path: string, optionsJson?: string | undefined | null): NativeXlsxSheetScanner
+
+export declare function xlsxScanSstBytes(bytes: Uint8Array, optionsJson?: string | undefined | null): Promise<NativeXlsxSharedStringScanner>
+
+export declare function xlsxScanSstBytesSync(bytes: Uint8Array, optionsJson?: string | undefined | null): NativeXlsxSharedStringScanner
+
+export declare function xlsxScanSstFile(path: string, optionsJson?: string | undefined | null): Promise<NativeXlsxSharedStringScanner>
+
+export declare function xlsxScanSstFileSync(path: string, optionsJson?: string | undefined | null): NativeXlsxSharedStringScanner

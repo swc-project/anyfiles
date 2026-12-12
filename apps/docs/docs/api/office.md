@@ -245,3 +245,257 @@ import anyfiles_office
 anyfiles_office.supported_formats()
 # => ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'cfb', 'rtf']
 ```
+
+## XLSX Processing
+
+`@swc/anyfiles-office` and `anyfiles-office` provide a clean-room XLSX
+(SpreadsheetML) engine for reading, editing, inspecting, scanning, and
+streaming spreadsheets.
+
+### `readXlsx` / `readXlsxSync` / `read_xlsx`
+
+Opens an editable [`XlsxWorkbook`](#xlsxworkbook) from a file path, `URL`,
+byte buffer, `Blob`, or stream.
+
+#### Node.js
+
+```ts
+function readXlsx(source: XlsxSource | Blob | XlsxStream, options?: XlsxReadOptions): Promise<XlsxWorkbook>
+function readXlsxSync(source: XlsxSource, options?: XlsxReadOptions): XlsxWorkbook
+```
+
+#### Python
+
+```python
+def read_xlsx(
+    source: XlsxSource,
+    *,
+    limits: XlsxLimits | None = None,
+    opaque: Sequence[str] = (),
+    spool: str = "auto",
+) -> XlsxWorkbook
+```
+
+### `writeXlsx` / `writeXlsxSync` / `write_xlsx`
+
+Serializes an independent snapshot of an `XlsxWorkbook` to owned XLSX bytes.
+
+#### Node.js
+
+```ts
+function writeXlsx(book: XlsxWorkbook, options?: XlsxWriteOptions): Promise<Buffer>
+function writeXlsxSync(book: XlsxWorkbook, options?: XlsxWriteOptions): Buffer
+```
+
+#### Python
+
+```python
+def write_xlsx(book: XlsxWorkbook, *, options: XlsxWriteOptions | None = None) -> bytes
+```
+
+### `writeXlsxFile` / `writeXlsxFileSync` / `write_xlsx_file`
+
+Publishes a complete XLSX snapshot atomically to a path.
+
+#### Node.js
+
+```ts
+function writeXlsxFile(path: XlsxPath, book: XlsxWorkbook, options?: XlsxWriteOptions): Promise<void>
+function writeXlsxFileSync(path: XlsxPath, book: XlsxWorkbook, options?: XlsxWriteOptions): void
+```
+
+#### Python
+
+```python
+def write_xlsx_file(
+    path: str | PathLike[str],
+    book: XlsxWorkbook,
+    *,
+    options: XlsxWriteOptions | None = None,
+) -> None
+```
+
+### `writeXlsxStream` / `write_xlsx_stream`
+
+Streams an independent XLSX snapshot as ZIP byte chunks.
+
+#### Node.js
+
+```ts
+function writeXlsxStream(book: XlsxWorkbook, options?: XlsxWriteOptions): Promise<ReadableStream<Uint8Array>>
+```
+
+#### Python
+
+```python
+def write_xlsx_stream(book: XlsxWorkbook, *, options: XlsxWriteOptions | None = None) -> XlsxCursor[bytes]
+```
+
+### `inspectXlsx` / `inspectXlsxSync` / `inspect_xlsx`
+
+Reads tab metadata, active tab, date system, and document properties without
+decoding worksheet cell payloads.
+
+#### Node.js
+
+```ts
+function inspectXlsx(source: XlsxSource | Blob | XlsxStream, options?: XlsxReadOptions): Promise<XlsxInfo>
+function inspectXlsxSync(source: XlsxSource, options?: XlsxReadOptions): XlsxInfo
+```
+
+#### Python
+
+```python
+def inspect_xlsx(source: XlsxSource, *, limits: XlsxLimits | None = None) -> XlsxInfo
+```
+
+### `scanXlsxSharedStrings` / `scanXlsxSharedStringsSync` / `scan_xlsx_shared_strings`
+
+Streams original shared-string table entries in file order without loading the
+entire workbook.
+
+#### Node.js
+
+```ts
+function scanXlsxSharedStrings(
+  source: XlsxSource | Blob | XlsxStream,
+  options?: { limits?: XlsxLimits },
+): Promise<AsyncIterableIterator<XlsxSharedStringEntry>>
+function scanXlsxSharedStringsSync(
+  source: XlsxSource,
+  options?: { limits?: XlsxLimits },
+): IterableIterator<XlsxSharedStringEntry>
+```
+
+#### Python
+
+```python
+def scan_xlsx_shared_strings(
+    source: XlsxSource,
+    *,
+    limits: XlsxLimits | None = None,
+) -> XlsxCursor[XlsxSharedStringEntry]
+```
+
+### `scanXlsxRows` / `scanXlsxRowsSync` / `scan_xlsx_rows`
+
+Pulls rows incrementally from one worksheet with optional cell and row layout
+metadata.
+
+#### Node.js
+
+```ts
+function scanXlsxRows(source: XlsxSource | Blob | XlsxStream, options?: XlsxScanOptions): Promise<AsyncIterableIterator<XlsxRow>>
+function scanXlsxRowsSync(source: XlsxSource, options?: XlsxScanOptions): IterableIterator<XlsxRow>
+```
+
+#### Python
+
+```python
+def scan_xlsx_rows(
+    source: XlsxSource,
+    *,
+    sheet: str | int = 0,
+    range: str | None = None,
+    formulas: Literal["formula", "cached"] = "formula",
+    empty_rows: bool = False,
+    limits: XlsxLimits | None = None,
+    projection: XlsxProjection | None = None,
+    exact_name: bool = False,
+    metadata: bool = False,
+    active: bool = False,
+) -> XlsxCursor[XlsxRow]
+```
+
+### `scanXlsxSheets` / `scanXlsxSheetsSync` / `scan_xlsx_sheets`
+
+Iterates worksheets in workbook order and pulls rows, records, or merged ranges
+incrementally from each sheet.
+
+#### Node.js
+
+```ts
+function scanXlsxSheets(source: XlsxSource | Blob | XlsxStream, options?: XlsxScanOptions): Promise<AsyncIterableIterator<XlsxScannedSheet>>
+function scanXlsxSheetsSync(source: XlsxSource, options?: XlsxScanOptions): IterableIterator<XlsxScannedSheetSync>
+```
+
+#### Python
+
+```python
+def scan_xlsx_sheets(
+    source: XlsxSource,
+    *,
+    options: XlsxScanOptions | None = None,
+) -> XlsxCursor[XlsxScannedSheet]
+```
+
+### `streamXlsxRows` / `streamXlsxRowsSync` / `stream_xlsx_rows`
+
+Produces XLSX ZIP chunks incrementally from ordered sheet row sources,
+supporting per-sheet `finish(lastRow)` callbacks and chart sheets.
+
+#### Node.js
+
+```ts
+function streamXlsxRows(
+  sheets: Iterable<XlsxDataSheet | XlsxStreamChartSheet>,
+  options?: XlsxWriteOptions,
+): Promise<ReadableStream<Uint8Array>>
+function streamXlsxRowsSync(
+  sheets: Iterable<{ name: string; rows: Iterable<XlsxInputRow>; settings?: XlsxStreamSheet } | XlsxStreamChartSheet>,
+  options?: XlsxWriteOptions,
+): IterableIterator<Uint8Array>
+```
+
+#### Python
+
+```python
+def stream_xlsx_rows(
+    sheets: Iterable[XlsxDataSheet | XlsxStreamChartSheet],
+    *,
+    options: XlsxWriteOptions | None = None,
+) -> XlsxCursor[bytes]
+```
+
+### `streamXlsxEvents` / `streamXlsxEventsSync` / `stream_xlsx_events`
+
+Demultiplexes interleaved per-sheet row events and dynamic sheet declarations
+into ordered sheet spools and encodes a single XLSX package.
+
+#### Node.js
+
+```ts
+function streamXlsxEvents(
+  sheets: readonly (XlsxStreamSheet | XlsxStreamChartSheet)[],
+  rows: AsyncIterable<XlsxRowEvent | XlsxDeclareSheet> | Iterable<XlsxRowEvent | XlsxDeclareSheet>,
+  options?: XlsxWriteOptions,
+): Promise<ReadableStream<Uint8Array>>
+function streamXlsxEventsSync(
+  sheets: readonly (XlsxStreamSheet | XlsxStreamChartSheet)[],
+  rows: Iterable<XlsxRowEvent | XlsxDeclareSheet>,
+  options?: XlsxWriteOptions,
+): IterableIterator<Uint8Array>
+```
+
+#### Python
+
+```python
+def stream_xlsx_events(
+    sheets: Sequence[XlsxStreamSheet | XlsxStreamChartSheet],
+    rows: Iterable[XlsxRowEvent | XlsxDeclareSheet],
+    *,
+    options: XlsxWriteOptions | None = None,
+) -> XlsxCursor[bytes]
+```
+
+### `XlsxWorkbook`
+
+Editable workbook handle providing worksheet management (`sheet`, `sheetById` /
+`sheet_by_id`, `addSheet` / `add_sheet`, `removeSheet` / `remove_sheet`,
+`moveSheet` / `move_sheet`, `copySheet` / `copy_sheet`, `addChartSheet` /
+`add_chart_sheet`, `chartSheet` / `chart_sheet`), defined names (`putName` /
+`put_name`, `deleteName` / `delete_name`, `defineName` / `define_name`,
+`namesAt` / `names_at`), styles and themes (`defaultStyle` / `default_style`,
+`namedStyles` / `named_styles`, `applyTheme` / `apply_theme`), document
+properties, and the lossless `xml()` escape hatch.
+

@@ -17,6 +17,7 @@ test = false
 anyfiles = { workspace = true }
 anyfiles_malloc = { workspace = true }
 anyfiles_napi = { workspace = true }
+anyfiles_office = { workspace = true }
 napi = { workspace = true }
 napi-derive = { workspace = true }
 

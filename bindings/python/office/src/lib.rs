@@ -1,5 +1,7 @@
 //! Python binding for the office family of `anyfiles`.
 
+mod xlsx;
+
 use std::io;
 use std::path::PathBuf;
 
@@ -124,7 +126,7 @@ pyo3::import_exception!(io, UnsupportedOperation);
 /// Makes the `OSError` subclass for an I/O error on the file at `path`, as
 /// `open` does. For example, a missing file gives `FileNotFoundError`, and
 /// the `filename` of the exception is `path`.
-fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
+pub(crate) fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
     let py = path.py();
     let class = PyErr::from(io::Error::from(error.kind())).get_type(py);
     let message = error.to_string();
@@ -214,5 +216,6 @@ fn anyfiles_office_python(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detect_prefix_len, m)?)?;
     m.add_function(wrap_pyfunction!(detect_stream, m)?)?;
     m.add_function(wrap_pyfunction!(supported_formats, m)?)?;
+    xlsx::register(m)?;
     Ok(())
 }
