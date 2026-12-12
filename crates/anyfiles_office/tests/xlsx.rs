@@ -3057,6 +3057,89 @@ fn scanner_honors_full_hidden_column_interval_beyond_4096() {
 }
 
 #[test]
+fn scanner_resolves_inherited_row_and_column_styles_for_projection() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Inherit", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set_axis_col(
+            1,
+            1,
+            &anyfiles_office::xlsx::XlsxAxisLayout {
+                style: Some(XlsxStyle {
+                    number_format: Some("yyyy-mm-dd".to_owned()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set_axis_row(
+            2,
+            2,
+            &anyfiles_office::xlsx::XlsxAxisLayout {
+                style: Some(XlsxStyle {
+                    number_format: Some("0%".to_owned()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(
+            CellCoord::parse_a1("A1").unwrap(),
+            num(45292.0),
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(CellCoord::parse_a1("B2").unwrap(), num(0.25), &mut styles)
+            .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Scan default projection: A1 inherits column date style -> Temporal(Date)
+    let mut scanner = anyfiles_office::xlsx::XlsxSheetScanner::open(
+        ZipSource::from_bytes(bytes.clone()),
+        anyfiles_office::xlsx::XlsxScanOptions::default(),
+        false,
+    )
+    .unwrap();
+    assert!(scanner.next_sheet().unwrap().is_some());
+    let r1 = scanner.next_row().unwrap().unwrap();
+    match &r1.values[0] {
+        XlsxValue::Scalar(XlsxScalar::Temporal(t)) => {
+            assert_eq!(t.kind, anyfiles_office::xlsx::dates::TemporalKind::Date);
+            assert!((t.serial - 45292.0).abs() < 1e-9);
+        }
+        other => panic!("expected Temporal(Date) via inherited col style, got {other:?}"),
+    }
+
+    // Scan display_format: Excel -> B2 inherits row percentage style -> "25%"
+    let mut scanner2 = anyfiles_office::xlsx::XlsxSheetScanner::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::xlsx::XlsxScanOptions {
+            projection: XlsxProjection {
+                display_format: Some(anyfiles_office::xlsx::types::DisplayFormatMode::Excel),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    assert!(scanner2.next_sheet().unwrap().is_some());
+    let r1_fmt = scanner2.next_row().unwrap().unwrap();
+    assert_eq!(r1_fmt.values[0], str_val("2024-01-01"));
+    let r2_fmt = scanner2.next_row().unwrap().unwrap();
+    assert_eq!(r2_fmt.values[1], str_val("25%"));
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

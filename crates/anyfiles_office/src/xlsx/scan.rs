@@ -230,6 +230,7 @@ pub struct ActiveSheetCursor {
     declared_range: Option<CellRange>,
     default_rows_hidden: bool,
     hidden_cols: BTreeSet<u32>,
+    col_styles: BTreeMap<u32, u32>,
     hidden_rows: BTreeSet<u32>,
     xml: Option<XmlReader<ZipPartReader>>,
     in_sheet_data: bool,
@@ -259,6 +260,7 @@ impl ActiveSheetCursor {
         let mut declared_range = None;
         let mut default_rows_hidden = false;
         let mut hidden_cols = BTreeSet::new();
+        let mut col_styles = BTreeMap::new();
         let mut in_sheet_data = false;
         let mut sheet_data_done = false;
         let mut in_worksheet = false;
@@ -292,7 +294,7 @@ impl ActiveSheetCursor {
                             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
                         xml.skip_element()?;
                     } else if se.name.matches(Some(SPREADSHEETML), "cols") {
-                        parse_cols_hidden(&mut xml, &mut hidden_cols)?;
+                        parse_cols_metadata(&mut xml, &mut hidden_cols, &mut col_styles)?;
                     } else if se.name.matches(Some(SPREADSHEETML), "sheetData") {
                         in_sheet_data = true;
                         break;
@@ -336,6 +338,7 @@ impl ActiveSheetCursor {
             declared_range,
             default_rows_hidden,
             hidden_cols,
+            col_styles,
             hidden_rows: BTreeSet::new(),
             xml: Some(xml),
             in_sheet_data,
@@ -504,6 +507,7 @@ impl ActiveSheetCursor {
                             target_right_col,
                             self.explicit_range,
                             &self.hidden_cols,
+                            &self.col_styles,
                             &mut self.shared_templates,
                             &mut self.visited_cells,
                             &self.notes,
@@ -649,32 +653,41 @@ impl ActiveSheetCursor {
     }
 }
 
-fn parse_cols_hidden(
+fn parse_cols_metadata(
     xml: &mut XmlReader<ZipPartReader>,
     hidden_cols: &mut BTreeSet<u32>,
+    col_styles: &mut BTreeMap<u32, u32>,
 ) -> XlsxResult<()> {
     let mut depth = 1usize;
     while depth > 0 {
         match xml.next_event()? {
             XmlEvent::StartElement(se) => {
-                if depth == 1
-                    && se.name.matches(Some(SPREADSHEETML), "col")
-                    && se
+                if depth == 1 && se.name.matches(Some(SPREADSHEETML), "col") {
+                    let is_hidden = se
                         .attr("hidden")
-                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                {
-                    let min = se
-                        .attr("min")
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(1)
-                        .clamp(1, MAX_COL);
-                    let max = se
-                        .attr("max")
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .unwrap_or(min)
-                        .clamp(min, MAX_COL);
-                    for c in min..=max {
-                        hidden_cols.insert(c);
+                        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+                    let style_id = se.attr("style").and_then(|s| s.parse::<u32>().ok());
+                    if is_hidden || style_id.is_some() {
+                        let min = se
+                            .attr("min")
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .unwrap_or(1)
+                            .clamp(1, MAX_COL);
+                        let max = se
+                            .attr("max")
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .unwrap_or(min)
+                            .clamp(min, MAX_COL);
+                        if is_hidden {
+                            for c in min..=max {
+                                hidden_cols.insert(c);
+                            }
+                        }
+                        if let Some(sid) = style_id {
+                            for c in min..=max {
+                                col_styles.insert(c, sid);
+                            }
+                        }
                     }
                 }
                 depth += 1;
@@ -827,6 +840,7 @@ fn parse_streaming_row(
     target_right_col: Option<u32>,
     explicit_range: Option<CellRange>,
     hidden_cols: &BTreeSet<u32>,
+    col_styles: &BTreeMap<u32, u32>,
     shared_templates: &mut BTreeMap<u32, (CellCoord, CellRange, String)>,
     visited_cells: &mut u64,
     notes: &BTreeMap<CellCoord, XlsxNote>,
@@ -864,14 +878,17 @@ fn parse_streaming_row(
                         .with_cell(sheet_name, coord.to_a1()));
                     }
 
-                    let style_id = se.attr("s").and_then(|s| s.parse::<u32>().ok());
+                    let cell_style_id = se.attr("s").and_then(|s| s.parse::<u32>().ok());
+                    let effective_style_id = cell_style_id
+                        .or(row_style_id)
+                        .or_else(|| col_styles.get(&coord.col).copied());
                     let cell_type = se.attr("t").unwrap_or("n").to_owned();
                     let has_cm = se.attr("cm").is_some();
 
                     let (raw_val, ss_idx, raw_num, raw_iso, grp) = parse_streaming_cell_body(
                         xml,
                         coord,
-                        style_id,
+                        effective_style_id,
                         &cell_type,
                         has_cm,
                         shared_templates,
@@ -894,7 +911,7 @@ fn parse_streaming_row(
                         proj,
                         &ProjectCellContext {
                             date_system: ctx.date_system,
-                            style_id,
+                            style_id: effective_style_id,
                             styles: &ctx.styles,
                             raw_number_text: raw_num.as_deref(),
                             raw_iso_text: raw_iso.as_deref(),
@@ -912,8 +929,9 @@ fn parse_streaming_row(
                             value: projected.clone(),
                             shared_string_index: ss_idx,
                             formula_group: grp,
-                            style: style_id.map(|sid| ctx.styles.resolve_xf(sid)),
-                            style_name: style_id.and_then(|sid| ctx.styles.style_name_of_xf(sid)),
+                            style: cell_style_id.map(|sid| ctx.styles.resolve_xf(sid)),
+                            style_name: cell_style_id
+                                .and_then(|sid| ctx.styles.style_name_of_xf(sid)),
                             link: links.get(&coord).cloned(),
                             note: notes.get(&coord).cloned(),
                         })
