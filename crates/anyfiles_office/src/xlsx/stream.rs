@@ -1230,9 +1230,13 @@ impl StreamWorkbookBuilder {
                         None
                     };
 
-                    let vml_rid = if !ws.notes.is_empty() {
-                        let notes_vec: Vec<(CellCoord, &XlsxNote)> =
-                            ws.notes.iter().map(|(&c, n)| (c, n)).collect();
+                    let notes_vec: Vec<(CellCoord, &XlsxNote)> = ws
+                        .notes
+                        .iter()
+                        .filter(|&(&c, _)| ws.selected_range.is_none_or(|sr| sr.contains(c)))
+                        .map(|(&c, n)| (c, n))
+                        .collect();
+                    let vml_rid = if !notes_vec.is_empty() {
                         let cdoc = build_comments_xml(&notes_vec, dialect);
                         let cpart =
                             PartName::parse(&format!("/xl/comments{next_comment_num}.xml"))?;
@@ -1260,9 +1264,14 @@ impl StreamWorkbookBuilder {
                         None
                     };
 
-                    // Register hyperlinks on worksheet rels
+                    // Register hyperlinks on worksheet rels (filtered by selected_range)
                     let mut link_rids: Vec<(CellCoord, Option<String>, &XlsxLink)> = Vec::new();
                     for (&coord, link) in &ws.links {
+                        if let Some(sr) = ws.selected_range
+                            && !sr.contains(coord)
+                        {
+                            continue;
+                        }
                         let rid = link.target.as_ref().map(|t| {
                             pkg.part_rels_mut(&ws.part_name).add(
                                 rel_type::HYPERLINK,

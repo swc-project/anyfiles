@@ -3363,6 +3363,73 @@ fn stream_writer_validates_table_extents_against_sheet_ranges() {
 }
 
 #[test]
+fn stream_writer_filters_notes_and_hyperlinks_by_sheet_ranges() {
+    let mut ranges = BTreeMap::new();
+    ranges.insert("Notes".to_owned(), "A1:A1".to_owned());
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges),
+        ..Default::default()
+    })
+    .unwrap();
+    w.declare_sheet(XlsxStreamSheet {
+        name: "Notes".to_owned(),
+        visibility: SheetVisibility::Visible,
+        ..Default::default()
+    })
+    .unwrap();
+    w.push_row(
+        "Notes",
+        row_cells(vec![
+            XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                value: Some(str_val("kept")),
+                note: Some(anyfiles_office::xlsx::XlsxNote {
+                    text: "keep note".to_owned(),
+                    author: "A".to_owned(),
+                    visible: None,
+                    box_geom: None,
+                    runs: None,
+                    entries: None,
+                }),
+                link: Some(anyfiles_office::xlsx::XlsxLink {
+                    target: Some("https://example.com/keep".to_owned()),
+                    location: None,
+                    tooltip: None,
+                }),
+                ..Default::default()
+            })),
+            XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                value: Some(str_val("dropped")),
+                note: Some(anyfiles_office::xlsx::XlsxNote {
+                    text: "secret note".to_owned(),
+                    author: "B".to_owned(),
+                    visible: None,
+                    box_geom: None,
+                    runs: None,
+                    entries: None,
+                }),
+                link: Some(anyfiles_office::xlsx::XlsxLink {
+                    target: Some("https://example.com/secret".to_owned()),
+                    location: None,
+                    tooltip: None,
+                }),
+                ..Default::default()
+            })),
+        ]),
+    )
+    .unwrap();
+    let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws = wb.worksheet_at(0).unwrap();
+    assert_eq!(ws.notes.len(), 1);
+    assert!(ws.notes.contains_key(&CellCoord::parse_a1("A1").unwrap()));
+    assert!(!ws.notes.contains_key(&CellCoord::parse_a1("B1").unwrap()));
+    assert_eq!(ws.links.len(), 1);
+    assert!(ws.links.contains_key(&CellCoord::parse_a1("A1").unwrap()));
+    assert!(!ws.links.contains_key(&CellCoord::parse_a1("B1").unwrap()));
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),
