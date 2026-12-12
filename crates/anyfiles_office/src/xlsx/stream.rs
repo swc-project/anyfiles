@@ -1995,6 +1995,18 @@ fn build_stream_sheet_trailer(
     if let Some(Some(prot)) = &ws.layout.protection {
         let el = build_sheet_protection_element(prot, s_ns);
         crate::xlsx::shared_strings::write_xml_element_raw(&mut w, &el)?;
+        if let Some(ers) = &prot.editable_ranges
+            && !ers.is_empty()
+        {
+            w.start_element("protectedRanges")?.finish()?;
+            for er in ers {
+                let mut r_el = w.start_element("protectedRange")?;
+                r_el.attr("name", &er.name)?;
+                r_el.attr("sqref", &er.range)?;
+                r_el.finish_empty()?;
+            }
+            w.end_element("protectedRanges")?;
+        }
     }
 
     if let Some(af) = &ws.layout.filter {

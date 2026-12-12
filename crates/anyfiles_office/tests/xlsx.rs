@@ -3430,6 +3430,41 @@ fn stream_writer_filters_notes_and_hyperlinks_by_sheet_ranges() {
 }
 
 #[test]
+fn stream_writer_serializes_editable_ranges_with_sheet_protection() {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    w.declare_sheet(XlsxStreamSheet {
+        name: "Prot".to_owned(),
+        visibility: SheetVisibility::Visible,
+        layout: Some(anyfiles_office::xlsx::XlsxLayout {
+            protection: Some(Some(anyfiles_office::xlsx::XlsxProtection {
+                editable_ranges: Some(vec![anyfiles_office::xlsx::XlsxEditableRange {
+                    name: "InputCells".to_owned(),
+                    range: "B2:C5".to_owned(),
+                    password: None,
+                }]),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+    let mut wb =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let sid = wb.worksheet_at(0).unwrap().id;
+    let (part, base_path) = wb.resolve_sheet_xml_target(sid, None, None).unwrap();
+    let target = anyfiles_office::xlsx::XlsxXmlTarget { part, base_path };
+    let nodes = wb
+        .xml_nodes(&target, "protectedRanges/protectedRange")
+        .unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert!(nodes[0].contains("InputCells"));
+    assert!(nodes[0].contains("B2:C5"));
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),
