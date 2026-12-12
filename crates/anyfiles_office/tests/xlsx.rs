@@ -3003,6 +3003,60 @@ fn bridge_enforces_large_integer_policy_before_f64_conversion() {
 }
 
 #[test]
+fn scanner_honors_full_hidden_column_interval_beyond_4096() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("WideHide", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::new(1, 1).unwrap(), num(1.0), &mut styles)
+            .unwrap();
+        ws.set(CellCoord::new(1, 5000).unwrap(), num(2.0), &mut styles)
+            .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut pkg = anyfiles_office::ooxml::Package::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::ooxml::Limits::default(),
+    )
+    .unwrap();
+    let ws_part = anyfiles_office::ooxml::PartName::parse("/xl/worksheets/sheet1.xml").unwrap();
+    let mut xml = String::from_utf8(pkg.read_part_bytes(&ws_part).unwrap()).unwrap();
+    xml = xml.replace(
+        "<sheetData>",
+        "<cols><col min=\"2\" max=\"16384\" hidden=\"1\"/></cols><sheetData>",
+    );
+    pkg.set_part_bytes(
+        ws_part,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+        xml.into_bytes(),
+    )
+    .unwrap();
+    let crafted = pkg
+        .save_to_bytes(&anyfiles_office::ooxml::ZipWriteOptions::default())
+        .unwrap();
+
+    let mut scanner = anyfiles_office::xlsx::XlsxSheetScanner::open(
+        ZipSource::from_bytes(crafted),
+        anyfiles_office::xlsx::XlsxScanOptions {
+            projection: XlsxProjection {
+                visible_only: true,
+                ..XlsxProjection::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    assert!(scanner.next_sheet().unwrap().is_some());
+    let row = scanner.next_row().unwrap().expect("expected row 1");
+    assert_eq!(row.values, vec![num(1.0)]);
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

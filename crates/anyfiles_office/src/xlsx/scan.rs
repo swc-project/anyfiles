@@ -673,8 +673,7 @@ fn parse_cols_hidden(
                         .and_then(|s| s.parse::<u32>().ok())
                         .unwrap_or(min)
                         .clamp(min, MAX_COL);
-                    let cap = max.min(min.saturating_add(4096));
-                    for c in min..=cap {
+                    for c in min..=max {
                         hidden_cols.insert(c);
                     }
                 }
