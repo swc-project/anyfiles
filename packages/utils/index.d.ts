@@ -13,6 +13,9 @@ export declare function invalidType(name: string, expected: string, value: unkno
   code: 'ERR_INVALID_ARG_TYPE'
 }
 
+/** Check that the first argument is a byte array. Use with `wrap`. */
+export declare function checkData(args: unknown[]): void
+
 /** Returns true for a `Uint8Array`, for example a `Buffer`. */
 export declare function isUint8Array(value: unknown): value is Uint8Array
 

@@ -23,4 +23,11 @@ function isUint8Array(value) {
   return ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]'
 }
 
-module.exports = { describe, invalidType, isUint8Array }
+// Argument check for byte detectors wrapped with `wrap`.
+function checkData(args) {
+  if (!isUint8Array(args[0])) {
+    throw invalidType('"data" argument', 'a Uint8Array, for example a Buffer', args[0])
+  }
+}
+
+module.exports = { checkData, describe, invalidType, isUint8Array }

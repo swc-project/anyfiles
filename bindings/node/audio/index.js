@@ -9,13 +9,12 @@
 const binding = require('./binding.js')
 const {
   BOOLEAN,
+  checkData,
   NUMBER,
   STRING,
   STRINGS,
   fileFunction,
   fileFunctionSync,
-  invalidType,
-  isUint8Array,
   streamFunction,
   toPath,
   wrap,
@@ -30,24 +29,15 @@ const READ_INFO_OPTIONS = {
   maxTagBytes: NUMBER,
 }
 
-const checkData = (args) => {
-  if (!isUint8Array(args[0])) {
-    throw invalidType('"data" argument', 'a Uint8Array, for example a Buffer', args[0])
-  }
-}
 const checkPath = (args) => {
   args[0] = toPath(args[0], binding)
 }
 
-// The native function throws for an argument of a wrong type. An
-// asynchronous function always returns a promise, so reject in that case.
-module.exports.detect = async function detect(data) {
-  return binding.detect(data)
-}
-module.exports.detectSync = binding.detectSync
+module.exports.detect = wrap(binding.detect, true, checkData)
+module.exports.detectSync = wrap(binding.detectSync, false, checkData)
 module.exports.detectFile = fileFunction(binding.detectFile, binding)
 module.exports.detectFileSync = fileFunctionSync(binding.detectFileSync, binding)
-module.exports.detectPrefixLenSync = binding.detectPrefixLenSync
+module.exports.detectPrefixLenSync = wrap(binding.detectPrefixLenSync, false, checkData)
 module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, binding.detectSync)
 module.exports.supportedFormats = binding.supportedFormats
 module.exports.formatSupport = Object.freeze(
