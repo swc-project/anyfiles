@@ -39,7 +39,7 @@ export interface FormatSupport {
 }
 
 /** The operations that are available for each format that `detect` identifies. */
-export declare const formatSupport: readonly FormatSupport[]
+export declare const formatSupport: readonly Readonly<FormatSupport>[]
 
 /** The default value of `maxTagBytes`: 67108864 (64 MiB). */
 export declare const DEFAULT_MAX_TAG_BYTES: number

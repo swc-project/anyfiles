@@ -96,4 +96,4 @@ export declare function detectStream(
  * Every format that `detect` can return, grouped by family in the order that
  * `detect` tries the families. The array and its objects are frozen.
  */
-export declare const supportedFormats: readonly Readonly<DetectedFile>[]
+export declare const supportedFormats: readonly Readonly<Omit<DetectedFile, 'extensions'> & { extensions: readonly string[] }>[]
