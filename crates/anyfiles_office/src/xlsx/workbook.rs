@@ -1127,7 +1127,7 @@ impl XlsxWorkbook {
         }
 
         // Remap table names to remain unique across destination workbook
-        let existing_tables: BTreeSet<String> = self
+        let mut existing_tables: BTreeSet<String> = self
             .tabs
             .iter()
             .flat_map(|t| match t {
@@ -1142,18 +1142,56 @@ impl XlsxWorkbook {
                 _ => Vec::new(),
             })
             .collect();
+        let mut table_renames: Vec<(String, String)> = Vec::new();
         for obj in &mut cloned.objects {
-            if let XlsxObject::Table(tb) = obj
-                && existing_tables.contains(&tb.name.to_ascii_lowercase())
-            {
-                let mut n = 2u32;
-                loop {
-                    let cand = format!("{}_{n}", tb.name);
-                    if !existing_tables.contains(&cand.to_ascii_lowercase()) {
-                        tb.name = cand;
-                        break;
+            if let XlsxObject::Table(tb) = obj {
+                if existing_tables.contains(&tb.name.to_ascii_lowercase()) {
+                    let old_name = tb.name.clone();
+                    let mut n = 2u32;
+                    loop {
+                        let cand = format!("{old_name}_{n}");
+                        if !existing_tables.contains(&cand.to_ascii_lowercase()) {
+                            existing_tables.insert(cand.to_ascii_lowercase());
+                            tb.name = cand.clone();
+                            table_renames.push((old_name, cand));
+                            break;
+                        }
+                        n += 1;
                     }
-                    n += 1;
+                } else {
+                    existing_tables.insert(tb.name.to_ascii_lowercase());
+                }
+            }
+        }
+        if !table_renames.is_empty() {
+            for cell in cloned.cells.values_mut() {
+                if let XlsxValue::Formula(f) = &mut cell.value {
+                    f.formula = rewrite_formula_table_names(&f.formula, &table_renames);
+                }
+            }
+            for grp in cloned.formula_groups.values_mut() {
+                if let Some(f) = &mut grp.formula {
+                    *f = rewrite_formula_table_names(f, &table_renames);
+                }
+            }
+            for obj in &mut cloned.objects {
+                match obj {
+                    XlsxObject::Table(tb) => {
+                        for col in &mut tb.columns {
+                            if let Some(f) = &mut col.formula {
+                                *f = rewrite_formula_table_names(f, &table_renames);
+                            }
+                            if let Some(tf) = &mut col.total_formula {
+                                *tf = rewrite_formula_table_names(tf, &table_renames);
+                            }
+                        }
+                    }
+                    XlsxObject::Rule(r) => {
+                        for f in &mut r.formulas {
+                            *f = rewrite_formula_table_names(f, &table_renames);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -3598,4 +3636,82 @@ fn chart_references_sheet(chart: &XlsxChart, sheet_name: &str) -> bool {
         }
     }
     false
+}
+
+fn rewrite_formula_table_names(expr: &str, renames: &[(String, String)]) -> String {
+    let mut out = String::with_capacity(expr.len());
+    let bytes = expr.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    let is_ident_char = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '.' || ch == '\\';
+
+    while i < len {
+        match bytes[i] {
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < len {
+                    if bytes[i] == b'"' {
+                        i += 1;
+                        if i < len && bytes[i] == b'"' {
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+                out.push_str(&expr[start..i]);
+            }
+            b'\'' => {
+                let start = i;
+                i += 1;
+                while i < len {
+                    if bytes[i] == b'\'' {
+                        i += 1;
+                        if i < len && bytes[i] == b'\'' {
+                            i += 1;
+                            continue;
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+                out.push_str(&expr[start..i]);
+            }
+            _ => {
+                let ch = expr[i..].chars().next().expect("valid char");
+                let prev_ch = out.chars().next_back();
+                let boundary_ok = prev_ch.is_none_or(|p| !is_ident_char(p) && p != '!' && p != ']');
+                if boundary_ok && (ch.is_alphabetic() || ch == '_' || ch == '\\') {
+                    let start = i;
+                    i += ch.len_utf8();
+                    while i < len {
+                        let next = expr[i..].chars().next().expect("valid char");
+                        if is_ident_char(next) {
+                            i += next.len_utf8();
+                        } else {
+                            break;
+                        }
+                    }
+                    let ident = &expr[start..i];
+                    if i < len
+                        && bytes[i] == b'['
+                        && let Some((_, new_name)) = renames
+                            .iter()
+                            .find(|(old, _)| old.eq_ignore_ascii_case(ident))
+                    {
+                        out.push_str(new_name);
+                    } else {
+                        out.push_str(ident);
+                    }
+                } else {
+                    out.push(ch);
+                    i += ch.len_utf8();
+                }
+            }
+        }
+    }
+    out
 }

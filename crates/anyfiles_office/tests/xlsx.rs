@@ -1677,3 +1677,100 @@ fn remove_sheet_prunes_deleted_worksheet_and_owned_parts_from_saved_package() {
             .has_part(&anyfiles_office::ooxml::PartName::parse("/xl/comments1.xml").unwrap())
     );
 }
+
+#[test]
+fn copy_sheet_from_rewrites_structured_references_on_table_rename() {
+    let mut wb = XlsxWorkbook::new();
+    let s1 = wb.add_sheet("Src", SheetCollision::Error).unwrap();
+    let idx1 = wb.resolve_worksheet_by_id(s1).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx1).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("Item")),
+                    XlsxInputCell::Value(str_val("Amount")),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("A")),
+                    XlsxInputCell::Value(num(10.0)),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("Total")),
+                    XlsxInputCell::Value(XlsxValue::Scalar(XlsxScalar::Null)),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+        ws.put_object(
+            XlsxObject::Table(XlsxTable {
+                name: "Sales".to_owned(),
+                range: "A1:B3".to_owned(),
+                columns: vec![
+                    XlsxTableColumn {
+                        name: "Item".to_owned(),
+                        formula: None,
+                        total_label: Some("Total".to_owned()),
+                        total_function: None,
+                        total_formula: None,
+                        total_cached: None,
+                        filter_button: None,
+                        body_style: None,
+                    },
+                    XlsxTableColumn {
+                        name: "Amount".to_owned(),
+                        formula: None,
+                        total_label: None,
+                        total_function: Some("sum".to_owned()),
+                        total_formula: None,
+                        total_cached: None,
+                        filter_button: None,
+                        body_style: None,
+                    },
+                ],
+                header: Some(true),
+                totals: Some(true),
+                style: None,
+                filter: Some(true),
+                filter_settings: None,
+                stripes: Some(true),
+                row_bands: None,
+                column_bands: None,
+                first_column: None,
+                last_column: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+
+    let src_ws = wb.worksheet_at(idx1).unwrap().clone();
+    let src_styles = wb.styles.clone();
+    let copy_id = wb.copy_sheet_from(&src_ws, &src_styles, "Copy").unwrap();
+    let copy_idx = wb.resolve_worksheet_by_id(copy_id).unwrap();
+    let copy_ws = wb.worksheet_at(copy_idx).unwrap();
+    let total_val = copy_ws
+        .get(
+            CellCoord::parse_a1("B3").unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap();
+    match total_val {
+        XlsxValue::Formula(f) => {
+            assert!(
+                f.formula.contains("Sales_2[Amount]"),
+                "expected rewritten structured ref, got {}",
+                f.formula
+            );
+        }
+        other => panic!("expected formula in B3, got {other:?}"),
+    }
+}
