@@ -2409,3 +2409,46 @@ fn non_sparkline_worksheet_extensions_survive_roundtrip_and_xml_edits() {
             .any(|n| n.contains("12345678-1234-1234-1234-1234567890AB") && n.contains("hello"))
     );
 }
+
+#[test]
+fn unfreezing_opened_sheet_clears_stored_pane_state() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Freeze", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .set_layout(&anyfiles_office::xlsx::XlsxLayout {
+            freeze_rows: Some(2),
+            freeze_columns: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Reopen (now layout.view carries frozen pane state) and explicitly unfreeze
+    let mut wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(wb2.worksheet_at(0).unwrap().layout.freeze_rows, Some(2));
+    assert_eq!(wb2.worksheet_at(0).unwrap().layout.freeze_columns, Some(1));
+    wb2.worksheet_at_mut(0)
+        .unwrap()
+        .set_layout(&anyfiles_office::xlsx::XlsxLayout {
+            freeze_rows: Some(0),
+            freeze_columns: Some(0),
+            ..Default::default()
+        })
+        .unwrap();
+
+    let saved = wb2.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb3 =
+        XlsxWorkbook::open(ZipSource::from_bytes(saved), &XlsxReadOptions::default()).unwrap();
+    let ws3 = wb3.worksheet_at(0).unwrap();
+    assert_eq!(ws3.layout.freeze_rows, None);
+    assert_eq!(ws3.layout.freeze_columns, None);
+    assert!(
+        ws3.layout
+            .view
+            .as_ref()
+            .is_none_or(|v| v.state.is_none() && v.split_x.is_none() && v.split_y.is_none())
+    );
+}

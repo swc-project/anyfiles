@@ -1923,6 +1923,44 @@ impl Worksheet {
         if let Some(v) = &patch.view {
             self.layout.view = Some(v.clone());
         }
+        if (patch.freeze_rows.is_some() || patch.freeze_columns.is_some())
+            && patch.view.is_none()
+            && let Some(v) = &mut self.layout.view
+        {
+            let fr = self.layout.freeze_rows.unwrap_or(0);
+            let fc = self.layout.freeze_columns.unwrap_or(0);
+            if fr == 0 && fc == 0 {
+                v.split_x = None;
+                v.split_y = None;
+                v.pane_top_left = None;
+                v.active_pane = None;
+                v.state = None;
+                if *v == XlsxView::default() {
+                    self.layout.view = None;
+                }
+            } else {
+                v.split_x = (fc > 0).then_some(f64::from(fc));
+                v.split_y = (fr > 0).then_some(f64::from(fr));
+                v.pane_top_left = Some(
+                    CellCoord {
+                        row: fr + 1,
+                        col: fc + 1,
+                    }
+                    .to_a1(),
+                );
+                v.active_pane = Some(
+                    if fr > 0 && fc > 0 {
+                        "bottomRight"
+                    } else if fr > 0 {
+                        "bottomLeft"
+                    } else {
+                        "topRight"
+                    }
+                    .to_owned(),
+                );
+                v.state = Some("frozen".to_owned());
+            }
+        }
         if let Some(v) = &patch.tab_color {
             self.layout.tab_color = Some(v.clone());
         }
