@@ -220,7 +220,7 @@ test('readAudioInfo reports files that it cannot read', async () => {
     return true
   })
   assert.throws(() => readAudioInfoSync(Buffer.from('MThd\0\0\0\x06', 'latin1')), {
-    code: 'ERR_UNSUPPORTED_FORMAT',
+    code: 'ERR_AUDIO_DECODE',
     format: 'midi',
   })
   const truncated = flacFile().subarray(0, 20)
@@ -254,7 +254,20 @@ test('lists the operations of each format', () => {
   )
   const mp3 = formatSupport.find((support) => support.format === 'mp3')
   assert.deepEqual(mp3, { format: 'mp3', mimeType: 'audio/mpeg', readInfo: true, writeTags: false })
-  assert.equal(formatSupport.find((support) => support.format === 'midi').readInfo, false)
+  assert.equal(formatSupport.find((support) => support.format === 'midi').readInfo, true)
   assert.ok(Object.isFrozen(formatSupport))
   assert.equal(DEFAULT_MAX_TAG_BYTES, 64 * 1024 * 1024)
+})
+
+test('reads ADTS, AMR and MIDI properties without decoding', async () => {
+  const aac = await readAudioInfo(Buffer.from('fff15080011ffc00', 'hex'))
+  assert.equal(aac.codec, 'aac')
+  assert.equal(aac.sampleRate, 44100)
+  assert.equal(aac.channels, 2)
+  const amr = readAudioInfoSync(Buffer.concat([Buffer.from('#!AMR\n'), Buffer.alloc(13)]))
+  assert.equal(amr.codec, 'amr-nb')
+  assert.equal(amr.duration, 0.02)
+  const midi = readAudioInfoSync(Buffer.from('4d546864000000060000000100604d54726b0000000460ff2f00', 'hex'))
+  assert.equal(midi.duration, 0.5)
+  assert.equal(midi.codec, null)
 })

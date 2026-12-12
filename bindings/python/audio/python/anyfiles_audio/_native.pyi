@@ -308,7 +308,7 @@ def read_audio_info(
     the description, and the size of each picture, and "data" also reads the
     data. `duration`: how to find a duration that the file does not store.
     "fast" estimates it from the bitrate, and "exact" counts the frames of the
-    whole file. Only MP3 files without a Xing or VBRI header need this.
+    whole file. This affects ADTS, AMR, and MP3 without a Xing or VBRI header.
     `max_tag_bytes`: the maximum size of a tag block or a picture that the
     function reads into memory. A larger one raises `AudioLimitError`. None
     selects the default value of each option.

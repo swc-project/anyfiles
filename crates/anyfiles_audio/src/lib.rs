@@ -1,7 +1,8 @@
 //! High-performance audio format processing.
 //!
 //! The crate reads the properties of the audio stream and the tags of audio
-//! files: MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus, and Ogg FLAC. The
+//! files: MP3, M4A, FLAC, WAV, AIFF, Ogg Vorbis, Opus, and Ogg FLAC.
+//! It also reads properties of ADTS AAC, MIDI, and AMR files. The
 //! `anyfiles` crate detects audio formats (`anyfiles::audio`) and defines
 //! [`AudioFormat`].
 //!
@@ -17,10 +18,12 @@ mod aiff;
 mod ape;
 mod error;
 mod flac;
+mod frames;
 mod id3v1;
 mod id3v2;
 mod info;
 mod input;
+mod midi;
 mod mp3;
 mod mp4;
 mod ogg;
@@ -70,11 +73,7 @@ mod tests {
         for &format in AudioFormat::ALL {
             let support = format_support(format);
             assert!(!support.write_tags);
-            let readable = !matches!(
-                format,
-                AudioFormat::Aac | AudioFormat::Midi | AudioFormat::Amr
-            );
-            assert_eq!(support.read_info, readable, "{format}");
+            assert!(support.read_info, "{format}");
         }
     }
 

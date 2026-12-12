@@ -3,7 +3,8 @@
 The audio family identifies audio formats from the leading bytes of a file.
 It also reads the properties of the audio stream and the tags of MP3, M4A,
 FLAC, WAV, AIFF, Ogg Vorbis, Opus, and Ogg FLAC files, without decoding the
-audio. For this task, it replaces pure-Python libraries such as tinytag. See
+audio. It also reads properties of ADTS AAC, MIDI, and AMR files.
+For this task, it replaces pure-Python libraries such as tinytag. See
 [`readAudioInfo`](/api/audio/metadata#readaudioinfo).
 
 | Language | Package               | Module                |
@@ -20,15 +21,15 @@ audio. For this task, it replaces pure-Python libraries such as tinytag. See
 | Identifier | MIME type    | Format                                           | Read info |
 | ---------- | ------------ | ------------------------------------------------ | --------- |
 | `mp3`      | `audio/mpeg` | MPEG-1/2 Audio Layer III                         | Yes       |
-| `aac`      | `audio/aac`  | Advanced Audio Coding in an ADTS stream          | No        |
+| `aac`      | `audio/aac`  | Advanced Audio Coding in an ADTS stream          | Yes       |
 | `m4a`      | `audio/mp4`  | MPEG-4 audio (`.m4a`, `.m4b`)                    | Yes       |
 | `flac`     | `audio/flac` | Free Lossless Audio Codec                        | Yes       |
 | `wav`      | `audio/wav`  | Waveform Audio File Format                       | Yes       |
 | `aiff`     | `audio/aiff` | Audio Interchange File Format, including AIFF-C  | Yes       |
 | `opus`     | `audio/opus` | Opus in an Ogg container                         | Yes       |
 | `ogg`      | `audio/ogg`  | Ogg with a codec other than Opus, usually Vorbis | Yes       |
-| `midi`     | `audio/midi` | Standard MIDI File                               | No        |
-| `amr`      | `audio/amr`  | Adaptive Multi-Rate audio                        | No        |
+| `midi`     | `audio/midi` | Standard MIDI File                               | Yes       |
+| `amr`      | `audio/amr`  | Adaptive Multi-Rate audio                        | Yes       |
 
 `readAudioInfo` reads these tag formats: ID3v2.2, ID3v2.3, and ID3v2.4 (MP3
 files, and `id3 ` chunks of WAV and AIFF files; in an MP3 file, also an

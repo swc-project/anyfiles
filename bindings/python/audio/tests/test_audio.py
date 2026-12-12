@@ -338,7 +338,7 @@ def test_read_audio_info_reports_files_that_it_cannot_read() -> None:
     with pytest.raises(MODULE.UnsupportedFormatError) as unknown:
         MODULE.read_audio_info(b"plain text")
     assert unknown.value.format is None
-    with pytest.raises(MODULE.UnsupportedFormatError) as midi:
+    with pytest.raises(MODULE.AudioDecodeError) as midi:
         MODULE.read_audio_info(b"MThd\0\0\0\x06")
     assert midi.value.format == "midi"
     with pytest.raises(MODULE.AudioDecodeError) as decode:
@@ -371,7 +371,7 @@ def test_lists_the_operations_of_each_format() -> None:
     assert support["mp3"].read_info is True
     assert support["mp3"].write_tags is False
     assert support["mp3"].mime_type == "audio/mpeg"
-    assert support["midi"].read_info is False
+    assert support["midi"].read_info is True
     assert "format='mp3'" in repr(support["mp3"])
     assert MODULE.DEFAULT_MAX_TAG_BYTES == 64 * 1024 * 1024
 
@@ -419,3 +419,15 @@ def test_audio_info_gives_the_same_objects_to_all_threads() -> None:
     assert all(p[0] is pictures[0][0] for p in pictures)
     blocks = _call_in_threads(lambda: info.tag_blocks)
     assert all(b[0] is blocks[0][0] for b in blocks)
+
+
+def test_frame_and_sequence_properties(tmp_path: Path) -> None:
+    aac = MODULE.read_audio_info(bytes.fromhex("fff15080011ffc00"))
+    assert (aac.codec, aac.sample_rate, aac.channels) == ("aac", 44100, 2)
+    path = tmp_path / "audio.amr"
+    path.write_bytes(b"#!AMR-WB\n" + bytes(18))
+    amr = MODULE.read_audio_info_file(path)
+    assert (amr.codec, amr.duration) == ("amr-wb", 0.02)
+    midi = MODULE.read_audio_info(bytes.fromhex("4d546864000000060000000100604d54726b0000000460ff2f00"))
+    assert midi.duration == 0.5
+    assert midi.codec is None

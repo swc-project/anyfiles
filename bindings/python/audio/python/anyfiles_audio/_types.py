@@ -18,6 +18,8 @@ AudioCodec = Literal[
     "pcm-float",
     "alaw",
     "ulaw",
+    "amr-nb",
+    "amr-wb",
 ]
 TagKey = Literal[
     "title",
