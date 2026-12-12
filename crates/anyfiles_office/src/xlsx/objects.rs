@@ -1143,11 +1143,9 @@ pub fn build_textbox_element(
     sp_pr.children.push(XmlNode::Element(prst));
     if let Some(fill) = tb.style.as_ref().and_then(|s| s.fill.as_deref())
         && let Ok(norm) = normalize_color_token(fill)
+        && let Ok(clr) = crate::xlsx::charts::build_drawingml_color(&norm, a_ns)
     {
-        let rgb = norm.strip_prefix("FF").unwrap_or(&norm);
         let mut sf = XmlElement::new(QName::new(Some(a_ns), Some("a"), "solidFill"));
-        let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "srgbClr"));
-        clr.set_attr(QName::local("val"), &rgb[rgb.len().saturating_sub(6)..]);
         sf.children.push(XmlNode::Element(clr));
         sp_pr.children.push(XmlNode::Element(sf));
     }
@@ -1196,11 +1194,9 @@ pub fn build_textbox_element(
                 }
                 if let Some(col) = &font.color
                     && let Ok(norm) = normalize_color_token(col)
+                    && let Ok(clr) = crate::xlsx::charts::build_drawingml_color(&norm, a_ns)
                 {
-                    let rgb = norm.strip_prefix("FF").unwrap_or(&norm);
                     let mut sf = XmlElement::new(QName::new(Some(a_ns), Some("a"), "solidFill"));
-                    let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "srgbClr"));
-                    clr.set_attr(QName::local("val"), &rgb[rgb.len().saturating_sub(6)..]);
                     sf.children.push(XmlNode::Element(clr));
                     rpr.children.push(XmlNode::Element(sf));
                 }
@@ -2314,5 +2310,43 @@ mod tests {
         assert_eq!(parsed[0].1.text, plain_text);
         assert_eq!(parsed[1].1.text, rich_text);
         assert_eq!(parsed[1].1.runs.as_ref().unwrap()[0].text, rich_text);
+    }
+
+    #[test]
+    fn text_box_serializes_theme_and_indexed_colors_cleanly() {
+        use crate::xlsx::{XlsxFont, XlsxStyle};
+
+        let tb = XlsxTextBox {
+            name: "Callout".to_owned(),
+            anchor: XlsxAnchorSpec::Range("A1:B2".to_owned()),
+            text: "Hello".to_owned(),
+            text_ref: None,
+            link: None,
+            runs: Some(vec![XlsxRun {
+                text: "Hello".to_owned(),
+                font: Some(XlsxFont {
+                    color: Some("indexed:10".to_owned()),
+                    ..XlsxFont::default()
+                }),
+            }]),
+            style: Some(XlsxStyle {
+                fill: Some("theme:4".to_owned()),
+                ..XlsxStyle::default()
+            }),
+        };
+        let sp = build_textbox_element(
+            1,
+            &tb,
+            None,
+            ns::SPREADSHEET_DRAWING,
+            ns::DRAWINGML,
+            ns::OFFICE_RELS,
+        )
+        .unwrap();
+        let xml = sp.to_self_contained_xml(&[]).unwrap();
+        assert!(xml.contains(r#"<a:schemeClr val="accent1""#));
+        assert!(xml.contains(r#"<a:srgbClr val="FF0000""#));
+        assert!(!xml.contains("heme:4"));
+        assert!(!xml.contains("xed:10"));
     }
 }

@@ -1144,7 +1144,7 @@ const THEME_SCHEME_NAMES: [&str; 12] = [
     "hlink", "folHlink",
 ];
 
-fn build_drawingml_color(token: &str, a_ns: &str) -> XlsxResult<XmlElement> {
+pub(crate) fn build_drawingml_color(token: &str, a_ns: &str) -> XlsxResult<XmlElement> {
     if let Some(rest) = token.strip_prefix("theme:") {
         let mut parts = rest.split(':');
         let idx: usize = parts
