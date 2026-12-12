@@ -1509,6 +1509,7 @@ pub fn build_conditional_formattings(
             rule_el.set_attr(QName::local("dxfId"), dxf_id.to_string());
         }
 
+        let mut base_rule_guid: Option<String> = None;
         if let Some(cond) = &r.condition {
             if let Some(rank) = cond.rank {
                 rule_el.set_attr(QName::local("rank"), rank.to_string());
@@ -1617,6 +1618,8 @@ pub fn build_conditional_formattings(
                         || cond.axis_color.is_some()
                         || cond.gradient.is_some()
                     {
+                        let rule_guid =
+                            format!("{{A1B2C3D4-0001-4000-8000-{:012X}}}", x14_entries.len() + 1);
                         let mut xcf = XmlElement::new(QName::new(
                             Some(X14),
                             Some("x14"),
@@ -1625,6 +1628,7 @@ pub fn build_conditional_formattings(
                         let mut xrule =
                             XmlElement::new(QName::new(Some(X14), Some("x14"), "cfRule"));
                         xrule.set_attr(QName::local("type"), "dataBar");
+                        xrule.set_attr(QName::local("id"), &rule_guid);
                         let mut xdb =
                             XmlElement::new(QName::new(Some(X14), Some("x14"), "dataBar"));
                         if let Some(g) = cond.gradient {
@@ -1641,27 +1645,21 @@ pub fn build_conditional_formattings(
                         }
                         if let Some(bc) = &cond.border_color {
                             let norm = normalize_color_token(bc)?;
-                            xdb.children.push(XmlNode::Element(build_color_element(
-                                "borderColor",
-                                X14,
-                                &norm,
-                            )));
+                            let mut el = build_color_element("borderColor", X14, &norm);
+                            el.name.prefix = Some("x14".to_owned());
+                            xdb.children.push(XmlNode::Element(el));
                         }
                         if let Some(nc) = &cond.negative_color {
                             let norm = normalize_color_token(nc)?;
-                            xdb.children.push(XmlNode::Element(build_color_element(
-                                "negativeFillColor",
-                                X14,
-                                &norm,
-                            )));
+                            let mut el = build_color_element("negativeFillColor", X14, &norm);
+                            el.name.prefix = Some("x14".to_owned());
+                            xdb.children.push(XmlNode::Element(el));
                         }
                         if let Some(ac) = &cond.axis_color {
                             let norm = normalize_color_token(ac)?;
-                            xdb.children.push(XmlNode::Element(build_color_element(
-                                "axisColor",
-                                X14,
-                                &norm,
-                            )));
+                            let mut el = build_color_element("axisColor", X14, &norm);
+                            el.name.prefix = Some("x14".to_owned());
+                            xdb.children.push(XmlNode::Element(el));
                         }
                         xrule.children.push(XmlNode::Element(xdb));
                         xcf.children.push(XmlNode::Element(xrule));
@@ -1669,6 +1667,7 @@ pub fn build_conditional_formattings(
                         xsq.set_text(&sqref);
                         xcf.children.push(XmlNode::Element(xsq));
                         x14_entries.push(xcf);
+                        base_rule_guid = Some(rule_guid);
                     }
                 }
                 "iconSet" => {
@@ -1696,6 +1695,21 @@ pub fn build_conditional_formattings(
             let mut f_el = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "formula"));
             f_el.set_text(f.as_str());
             rule_el.children.push(XmlNode::Element(f_el));
+        }
+
+        if let Some(guid) = base_rule_guid {
+            let mut ext_lst = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "extLst"));
+            let mut ext = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "ext"));
+            ext.set_attr(
+                QName::local("uri"),
+                "{B025F937-C7B1-47D3-B67F-A62EFF666E3E}",
+            );
+            ext.ensure_ns_decl(Some("x14"), X14);
+            let mut id_el = XmlElement::new(QName::new(Some(X14), Some("x14"), "id"));
+            id_el.set_text(guid);
+            ext.children.push(XmlNode::Element(id_el));
+            ext_lst.children.push(XmlNode::Element(ext));
+            rule_el.children.push(XmlNode::Element(ext_lst));
         }
 
         cf_el.children.push(XmlNode::Element(rule_el));
@@ -2348,5 +2362,48 @@ mod tests {
         assert!(xml.contains(r#"<a:srgbClr val="FF0000""#));
         assert!(!xml.contains("heme:4"));
         assert!(!xml.contains("xed:10"));
+    }
+
+    #[test]
+    fn extended_databar_links_base_and_x14_rules_with_matching_guid() {
+        let mut styles = StyleSheet::new_default();
+        let rule = XlsxRule {
+            kind: "conditionalFormat".to_owned(),
+            name: "Bars".to_owned(),
+            range: "A1:A10".to_owned(),
+            rule_type: "dataBar".to_owned(),
+            operator: None,
+            formulas: Vec::new(),
+            style: None,
+            allow_blank: Some(false),
+            message: None,
+            prompt_title: None,
+            prompt: None,
+            error_title: None,
+            error_text: None,
+            show_prompt: None,
+            show_error: None,
+            show_dropdown: None,
+            error_style: None,
+            priority: Some(1),
+            stop_if_true: None,
+            condition: Some(XlsxCondition {
+                direction: Some("rightToLeft".to_owned()),
+                gradient: Some(false),
+                negative_color: Some("#FF0000".to_owned()),
+                ..XlsxCondition::default()
+            }),
+        };
+        let (cfs, x14_ext) =
+            build_conditional_formattings(&[&rule], &mut styles, SPREADSHEETML).unwrap();
+        let base_xml = cfs[0].to_self_contained_xml(&[]).unwrap();
+        let ext_xml = x14_ext
+            .expect("x14 extension")
+            .to_self_contained_xml(&[])
+            .unwrap();
+        let expected_guid = "{A1B2C3D4-0001-4000-8000-000000000001}";
+        assert!(base_xml.contains("{B025F937-C7B1-47D3-B67F-A62EFF666E3E}"));
+        assert!(base_xml.contains(&format!("<x14:id>{expected_guid}</x14:id>")));
+        assert!(ext_xml.contains(&format!(r#"id="{expected_guid}""#)));
     }
 }
