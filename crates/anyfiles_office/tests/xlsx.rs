@@ -3278,6 +3278,91 @@ fn stream_writer_emits_metadata_for_dynamic_formula_groups() {
 }
 
 #[test]
+fn stream_writer_validates_table_extents_against_sheet_ranges() {
+    let make_tbl = |name: &str, range: &str| {
+        XlsxObject::Table(XlsxTable {
+            name: name.to_owned(),
+            range: range.to_owned(),
+            columns: vec![
+                XlsxTableColumn {
+                    name: "A".to_owned(),
+                    formula: None,
+                    total_label: None,
+                    total_function: None,
+                    total_formula: None,
+                    total_cached: None,
+                    filter_button: None,
+                    body_style: None,
+                },
+                XlsxTableColumn {
+                    name: "B".to_owned(),
+                    formula: None,
+                    total_label: None,
+                    total_function: None,
+                    total_formula: None,
+                    total_cached: None,
+                    filter_button: None,
+                    body_style: None,
+                },
+            ],
+            header: Some(true),
+            totals: None,
+            style: None,
+            filter: None,
+            filter_settings: None,
+            stripes: None,
+            row_bands: None,
+            column_bands: None,
+            first_column: None,
+            last_column: None,
+        })
+    };
+
+    // Partial intersection must fail
+    let mut ranges = BTreeMap::new();
+    ranges.insert("S".to_owned(), "A1:A3".to_owned());
+    let mut w1 = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges),
+        ..Default::default()
+    })
+    .unwrap();
+    w1.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        objects: vec![make_tbl("T1", "A1:B3")],
+        ..Default::default()
+    })
+    .unwrap();
+    let err = w1.finish_into_writer(Vec::new()).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Value);
+
+    // Disjoint table is skipped cleanly
+    let mut ranges2 = BTreeMap::new();
+    ranges2.insert("S".to_owned(), "D1:E3".to_owned());
+    let mut w2 = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges2),
+        ..Default::default()
+    })
+    .unwrap();
+    w2.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        objects: vec![make_tbl("T1", "A1:B3")],
+        ..Default::default()
+    })
+    .unwrap();
+    let bytes = w2.finish_into_writer(Vec::new()).unwrap();
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert!(
+        !wb.worksheet_at(0)
+            .unwrap()
+            .objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Table(_)))
+    );
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

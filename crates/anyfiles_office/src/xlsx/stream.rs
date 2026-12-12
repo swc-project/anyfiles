@@ -1054,6 +1054,21 @@ impl StreamWorkbookBuilder {
                     for obj in &ws.objects {
                         match obj {
                             XlsxObject::Table(tbl) => {
+                                if let Some(sr) = ws.selected_range {
+                                    let tr = CellRange::parse_a1(&tbl.range)?;
+                                    if !sr.contains_range(tr) {
+                                        if tr.intersects(sr) {
+                                            return Err(XlsxError::value(format!(
+                                                "sheetRange {} partially intersects table {:?} ({})",
+                                                sr.to_a1(),
+                                                tbl.name,
+                                                tbl.range
+                                            ))
+                                            .with_sheet(&ws.name));
+                                        }
+                                        continue;
+                                    }
+                                }
                                 let mut t_write = tbl.clone();
                                 if self.options.formulas == WriteFormulasMode::CachedValues {
                                     for c in &mut t_write.columns {
