@@ -204,6 +204,16 @@ export interface FontCoverage {
   readonly ranges: readonly UnicodeRange[]
   readonly variations: readonly VariationCoverage[]
 }
+export interface FontCoveragePlan {
+  readonly ranges: readonly UnicodeRange[]
+  readonly unicodeRange: string | null
+  readonly missingCodePoints: readonly number[]
+  readonly fallbackText: string
+}
+/** Split text by nominal coverage. Does not shape text or resolve variation sequences. */
+export declare function planFontCoverage(source: FontSource, options: FaceOptions & { readonly text: string }): Promise<FontCoveragePlan>
+/** The synchronous form of planFontCoverage. */
+export declare function planFontCoverageSync(source: FontSource, options: FaceOptions & { readonly text: string }): FontCoveragePlan
 export interface GlyphReadOptions extends FaceOptions {
   readonly text?: string
   readonly resolveVariations?: boolean

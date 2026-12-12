@@ -51,6 +51,16 @@ pub enum Request {
         #[serde(default)]
         cmap: CmapPolicy,
     },
+    /// Check nominal coverage of a text sample.
+    PlanCoverage {
+        /// The face to read. Defaults to the first face.
+        face: Option<FaceSelector>,
+        /// How to choose the character map.
+        #[serde(default)]
+        cmap: CmapPolicy,
+        /// The Unicode sample to partition.
+        text: String,
+    },
     /// Read original glyph identities and advances.
     Glyphs {
         /// The face to read. The default is the first face.
@@ -105,6 +115,9 @@ impl Request {
             Self::Faces { language } => records(&file.faces(language.as_deref())?),
             Self::Info(options) => records(&file.info(&options)?),
             Self::Coverage { face, cmap } => records(&file.coverage(face.as_ref(), cmap)?),
+            Self::PlanCoverage { face, cmap, text } => {
+                records(&file.plan_coverage(face.as_ref(), cmap, &text)?)
+            }
             Self::Glyphs {
                 face,
                 cmap,

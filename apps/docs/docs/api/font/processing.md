@@ -113,6 +113,16 @@ Use `includePalettes` (`include_palettes`) to read packed RGBA colors and labels
 Use `featureScript` and `featureLanguage` (`feature_script` and `feature_language`)
 to select the layout feature summary.
 
+Use `planFontCoverage(font, { text })` or `plan_font_coverage(font, text=text)`
+before you build a subset. Pass the returned `ranges` to the subset operation.
+Use `unicodeRange` (`unicode_range`) as the CSS `unicode-range` value. If no
+characters match, the value is `null` (`None`): skip this face, not just the
+CSS descriptor. `missingCodePoints` (`missing_code_points`) lists each missing
+scalar once in ascending order. Pass `fallbackText` (`fallback_text`) to the
+next face to check unmatched characters in input order, including repeats.
+This checks nominal mappings only. It does not shape text, group combining
+marks, or resolve variation selectors. Do not use the sample as rendered text.
+
 Coverage uses the preferred Unicode cmap by default. Use `cmap="harfbuzz"` for
 Windows symbol mappings or `"legacy"` for a Macintosh fallback. Glyph queries
 with text return one result per scalar in input order. Set `resolveVariations`

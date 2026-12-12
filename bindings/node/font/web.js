@@ -17,6 +17,7 @@ const schemas = {
   open: {},
   faces: { language: STRING },
   coverage: { face, cmap: STRING },
+  planCoverage: { face, cmap: STRING, text: STRING },
   glyphs: { face, cmap: STRING, text: STRING, resolveVariations: BOOLEAN },
   info: { face, language: STRING, featureLanguage: STRING, featureScript: STRING, includePalettes: BOOLEAN },
   convert: { face, format: STRING },
@@ -53,6 +54,7 @@ function prepare(source, operation, options) {
   if (operation === 'convert' && copy.format === undefined) throw invalidType('"options.format" property', 'a string', undefined)
   if (copy.text !== undefined && unpairedSurrogate.test(copy.text)) throw invalidValue('text contains an unpaired surrogate')
   if (typeof copy.face === 'number' && (!Number.isSafeInteger(copy.face) || copy.face < 0)) throw invalidValue('invalid face index')
+  if (operation === 'planCoverage' && copy.text === undefined) throw invalidType('"options.text" property', 'a string', undefined)
   if (copy.axes) {
     const axes = Object.create(null)
     for (const [tag, axis] of Object.entries(copy.axes)) {

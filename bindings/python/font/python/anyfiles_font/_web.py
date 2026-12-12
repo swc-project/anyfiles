@@ -205,6 +205,15 @@ class FontCoverage:
     variations: tuple[VariationCoverage, ...]
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class FontCoveragePlan:
+    ranges: tuple[UnicodeRange, ...]
+    unicode_range: str | None
+    missing_code_points: tuple[int, ...]
+    fallback_text: str
+
+
 def _tuple(value):
     if isinstance(value, list):
         return tuple(_tuple(item) for item in value)
@@ -365,6 +374,19 @@ def read_font_info(
 ) -> FontInfo:
     """Read metadata for one face."""
     return _call("info", source, locals(), FontInfo)
+
+
+def plan_font_coverage(
+    source: FontSource,
+    *,
+    text: str,
+    cmap: CmapPolicy | None = None,
+    face: FaceSelector | None = None,
+) -> FontCoveragePlan:
+    """Split text by nominal coverage without shaping or resolving variation sequences."""
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    return _call("planCoverage", source, locals(), FontCoveragePlan)
 
 
 def read_font_coverage(
