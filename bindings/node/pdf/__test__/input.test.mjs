@@ -7,6 +7,7 @@ import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import {
+  detect, detectSync, detectFile, detectFileSync, detectStream, detectVersionStream, detectPrefixLenSync, supportedFormats,
   detectVersion,
   detectVersionFile,
   detectVersionFileSync,
@@ -178,5 +179,24 @@ test('isPdfStream keeps the bytes of a chunk that the input reuses', async () =>
       assert.deepEqual(Buffer.from(first.value), Buffer.from(data.subarray(0, first.value.length)), `sample ${index}`)
     }
     await reader.cancel()
+  }
+})
+
+test('format and version adapters preserve the header boundary and replay every byte', async () => {
+  assert.deepEqual(supportedFormats(), ['pdf'])
+  assert.equal(detectPrefixLenSync(lateHeader), 1031)
+  const path = join(dir, 'header-only.pdf')
+  writeFileSync(path, lateHeader)
+  assert.deepEqual(await detectFile(path), detectSync(lateHeader))
+  assert.deepEqual(detectFileSync(pathToFileURL(path)), detectSync(lateHeader))
+  for (const data of SAMPLES) {
+    const expected = isPdfSync(data) ? { format: 'pdf', mimeType: 'application/pdf' } : null
+    assert.deepEqual(detectSync(data), expected)
+    assert.deepEqual(await detect(data), expected)
+    for (const [fn, match] of [[detectStream, expected], [detectVersionStream, detectVersionSync(data)]]) {
+      const { result, stream } = await fn(chunks(data, 7))
+      assert.deepEqual(result, match)
+      assert.deepEqual(new Uint8Array(await new Response(stream).arrayBuffer()), data)
+    }
   }
 })

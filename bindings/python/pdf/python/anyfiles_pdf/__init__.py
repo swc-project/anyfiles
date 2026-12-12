@@ -7,9 +7,11 @@ packages will connect to the public API here.
 
 import os
 import sys
-from typing import TYPE_CHECKING, Iterable, SupportsIndex
+from typing import TYPE_CHECKING, BinaryIO, Iterable, Literal, NamedTuple, SupportsIndex
 
 from ._native import (
+    HEADER_PREFIX_LEN as _HEADER_PREFIX_LEN,
+    detect_version_stream,
     PageIndexError,
     PdfError,
     PdfInfo,
@@ -59,7 +61,49 @@ PageSelection = SupportsIndex | slice | Iterable[SupportsIndex | slice]
 # handler requires. `bytes` are used as is.
 PdfPassword = str | bytes
 
+
+class DetectedFormat(NamedTuple):
+    """A PDF header match. This does not validate the document."""
+
+    format: Literal["pdf"] = "pdf"
+    mime_type: Literal["application/pdf"] = "application/pdf"
+
+
+def detect(data: Buffer) -> DetectedFormat | None:
+    """Check the header of a byte buffer."""
+    view = memoryview(data)
+    prefix = view.cast("B")[:_HEADER_PREFIX_LEN] if view.c_contiguous else view
+    return DetectedFormat() if is_pdf(prefix.tobytes()) else None
+
+
+def detect_prefix_len(data: Buffer) -> int:
+    """Return the fixed prefix size for PDF header detection."""
+    memoryview(data)
+    return _HEADER_PREFIX_LEN
+
+
+def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None:
+    """Check a file header without reading the entire file."""
+    return DetectedFormat() if is_pdf_file(path) else None
+
+
+def detect_stream(f: BinaryIO) -> DetectedFormat | None:
+    """Check a seekable stream and restore its position."""
+    return DetectedFormat() if is_pdf_stream(f) else None
+
+
+def supported_formats() -> list[str]:
+    return ["pdf"]
+
+
 __all__ = [
+    "DetectedFormat",
+    "detect",
+    "detect_file",
+    "detect_prefix_len",
+    "detect_stream",
+    "detect_version_stream",
+    "supported_formats",
     "PageIndexError",
     "PageSelection",
     "PageSelectionItem",

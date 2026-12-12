@@ -138,3 +138,22 @@ def test_import_keeps_the_gil_disabled() -> None:
 def test_detect_version_works_from_many_threads() -> None:
     results = _call_in_threads(lambda: anyfiles_pdf.detect_version(_LATE_HEADER))
     assert results == ["1.4"] * 8
+
+
+def test_family_detection_and_stream_version(tmp_path):
+    data = b" " * 1023 + b"%PDF-2.0"
+    path = tmp_path / "example.pdf"
+    path.write_bytes(data)
+    assert anyfiles_pdf.supported_formats() == ["pdf"]
+    assert anyfiles_pdf.detect_prefix_len(data) == 1031
+    assert anyfiles_pdf.detect(b" " + data) is None
+    match = anyfiles_pdf.detect(bytearray(data))
+    assert match.format == "pdf" and match.mime_type == "application/pdf"
+    assert anyfiles_pdf.detect_file(path) == match
+    stream = io.BytesIO(b"junk" + data)
+    stream.seek(4)
+    assert anyfiles_pdf.detect_stream(stream) == match
+    assert anyfiles_pdf.detect_version_stream(stream) == "2.0"
+    assert stream.tell() == 4
+    with pytest.raises(io.UnsupportedOperation):
+        anyfiles_pdf.detect_version_stream(_Unseekable())

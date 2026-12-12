@@ -41,6 +41,22 @@ module.exports.isPdfFile = fileFunction(binding.isPdfFile, binding)
 module.exports.isPdfFileSync = fileFunctionSync(binding.isPdfFileSync, binding)
 module.exports.isPdfStream = streamFunction(headerPrefixLen, binding.isPdfSync)
 
+function detected(match) {
+  return match ? { format: 'pdf', mimeType: 'application/pdf' } : null
+}
+
+module.exports.supportedFormats = () => ['pdf']
+module.exports.detectPrefixLenSync = function detectPrefixLenSync(data) {
+  if (!isUint8Array(data)) throw invalidType('"data" argument', 'a Uint8Array', data)
+  return headerPrefixLen()
+}
+module.exports.detect = async data => detected(await module.exports.isPdf(data))
+module.exports.detectSync = data => detected(module.exports.isPdfSync(data))
+module.exports.detectFile = async path => detected(await module.exports.isPdfFile(path))
+module.exports.detectFileSync = path => detected(module.exports.isPdfFileSync(path))
+module.exports.detectStream = streamFunction(headerPrefixLen, data => detected(binding.isPdfSync(data)))
+module.exports.detectVersionStream = streamFunction(headerPrefixLen, binding.detectVersionSync)
+
 // ---------------------------------------------------------------------------
 // Argument checks of the page functions
 // ---------------------------------------------------------------------------
