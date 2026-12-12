@@ -8,9 +8,7 @@ use std::path::PathBuf;
 
 use anyfiles::archive::ArchiveFormat;
 use anyfiles_malloc as _;
-use pyo3::exceptions::PyBlockingIOError;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
 
 /// A format identified by `detect`.
 #[pyclass(frozen, eq, hash, get_all, module = "anyfiles_archive")]
@@ -71,19 +69,20 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
     Ok(format.map(DetectedFormat::from))
 }
 
-/// Identifies the archive format of the seekable binary file object `f`. Reads
-/// the bytes that `detect_prefix_len` asks for from the position of `f`, and
-/// then seeks back to that position.
+/// Detects the format from the current position of a seekable binary file.
+/// Checks the ZIP directory if necessary and restores the original position.
 ///
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
-    let data = read_stream_prefix(
+    let format = anyfiles_pyo3::detect_stream(
         f,
         anyfiles::archive::detect_prefix_len,
-        "read a prefix of detect_prefix_len(data) bytes and call detect",
+        true,
+        anyfiles::archive::detect,
+        |source| anyfiles::archive::detect_source(source),
     )?;
-    Ok(anyfiles::archive::detect(&data).map(DetectedFormat::from))
+    Ok(format.map(DetectedFormat::from))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -95,8 +94,6 @@ fn supported_formats() -> Vec<&'static str> {
         .map(ArchiveFormat::as_str)
         .collect()
 }
-
-pyo3::import_exception!(io, UnsupportedOperation);
 
 /// Makes the `OSError` subclass for an I/O error on the file at `path`, as
 /// `open` does. For example, a missing file gives `FileNotFoundError`, and
@@ -121,51 +118,6 @@ fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
     match result {
         Ok(value) => PyErr::from_value(value),
         Err(error) => error,
-    }
-}
-
-/// Reads the leading bytes that `prefix_len` asks for from the binary file
-/// object `f`, and seeks back to the position of `f` before the call.
-/// `fallback` tells what to do when `f` is not seekable.
-fn read_stream_prefix(
-    f: &Bound<'_, PyAny>,
-    prefix_len: impl Fn(&[u8]) -> usize,
-    fallback: &str,
-) -> PyResult<Vec<u8>> {
-    if !f.call_method0("seekable")?.is_truthy()? {
-        return Err(UnsupportedOperation::new_err(format!(
-            "the file object is not seekable; {fallback}"
-        )));
-    }
-    let position = f.call_method0("tell")?;
-    let result = read_prefix(f, prefix_len);
-    // Seek back also after an error of `read`.
-    let seek = f.call_method1("seek", (position,));
-    let data = result?;
-    seek?;
-    Ok(data)
-}
-
-fn read_prefix(f: &Bound<'_, PyAny>, prefix_len: impl Fn(&[u8]) -> usize) -> PyResult<Vec<u8>> {
-    let mut data = Vec::new();
-    loop {
-        let len = prefix_len(&data);
-        if data.len() >= len {
-            return Ok(data);
-        }
-        while data.len() < len {
-            let chunk = f.call_method1("read", (len - data.len(),))?;
-            if chunk.is_none() {
-                return Err(PyBlockingIOError::new_err(
-                    "the file object is in non-blocking mode and has no data",
-                ));
-            }
-            let chunk = chunk.cast_into::<PyBytes>()?;
-            if chunk.as_bytes().is_empty() {
-                return Ok(data);
-            }
-            data.extend_from_slice(chunk.as_bytes());
-        }
     }
 }
 

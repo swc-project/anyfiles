@@ -4,6 +4,7 @@ import random
 import sys
 import sysconfig
 import threading
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, TypeVar
@@ -246,3 +247,22 @@ def test_import_keeps_the_gil_disabled() -> None:
 def test_detect_works_from_many_threads() -> None:
     expected = anyfiles.detect(PNG)
     assert _call_in_threads(lambda: anyfiles.detect(PNG)) == [expected] * 8
+
+
+def test_zip_directory_from_current_position() -> None:
+    class Writer(io.BytesIO):
+        def seek(self, *args: int) -> int:
+            raise io.UnsupportedOperation
+
+    output = Writer()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("[Content_Types].xml", bytes(4096))
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+    stream = io.BytesIO(b"skip" + output.getvalue())
+    stream.seek(4)
+    for families in (None, ["office"], ["archive"], ["image"]):
+        detected = anyfiles.detect_stream(stream, families=families)
+        assert detected == anyfiles.detect(output.getvalue(), families=families)
+        assert stream.tell() == 4
+    detected = anyfiles.detect_stream(stream)
+    assert detected is not None and detected.format == "xlsx"

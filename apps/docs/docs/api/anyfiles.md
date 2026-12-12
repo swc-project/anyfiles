@@ -303,8 +303,9 @@ with open("upload.bin", "rb") as f:
 With `replay=False` (the default):
 
 `f` must be a seekable binary file object. The function records `f.tell()`,
-reads the bytes that `detect_prefix_len` asks for, and seeks back to the
-recorded position. When `f.seekable()` is false, the function raises
+reads the detection prefix, and checks the ZIP directory if a data descriptor
+stops the header scan. It then seeks back to the recorded position.
+When `f.seekable()` is false, the function raises
 `io.UnsupportedOperation`. For such an object, read a prefix with
 `detect_prefix_len` and call `detect`:
 
