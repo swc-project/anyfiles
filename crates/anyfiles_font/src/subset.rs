@@ -43,6 +43,8 @@ pub struct SubsetOptions {
     pub face: Option<FaceSelector>,
     /// Output wrapper, defaulting to the input wrapper.
     pub format: Option<OutputFormat>,
+    /// Compression effort for WOFF2 output (0 to 11, default 8).
+    pub woff2_quality: Option<u32>,
     /// Character map used for Unicode selection.
     pub cmap: CmapPolicy,
     /// Select Unicode scalars in this text.
@@ -323,6 +325,12 @@ fn instance(font: &mut Font, opts: &SubsetOptions) -> Result<()> {
 impl FontFile {
     /// Build a standalone subset from the union of the supplied selectors.
     pub fn subset(&self, opts: &SubsetOptions) -> Result<Vec<u8>> {
+        let format = opts.format.unwrap_or(match self.format {
+            FontFormat::Woff => OutputFormat::Woff,
+            FontFormat::Woff2 => OutputFormat::Woff2,
+            _ => OutputFormat::Sfnt,
+        });
+        let quality = compression_quality(format, opts.woff2_quality)?;
         let selectors = opts.text.is_some()
             || opts.ranges.is_some()
             || opts.glyph_ids.is_some()
@@ -439,12 +447,7 @@ impl FontFile {
             _ => Error::Parse(e.to_string()),
         })?;
         font.flavor_data = None;
-        let format = opts.format.unwrap_or(match self.format {
-            FontFormat::Woff => OutputFormat::Woff,
-            FontFormat::Woff2 => OutputFormat::Woff2,
-            _ => OutputFormat::Sfnt,
-        });
-        write_font(&mut font, format)
+        write_font(&mut font, format, quality)
     }
 }
 
@@ -523,7 +526,7 @@ mod tests {
         for tag in [b"LTSH", b"JSTF", b"EBSC", b"zzzz"] {
             let mut font = source.load(0).unwrap();
             font.insert(Box::new(DefaultTable::new(Tag::new(tag), vec![0; 8])));
-            let bytes = write_font(&mut font, OutputFormat::Sfnt).unwrap();
+            let bytes = write_font(&mut font, OutputFormat::Sfnt, 8).unwrap();
             let input = FontFile::from_bytes(bytes.into()).unwrap();
             let explicit = SubsetOptions {
                 text: options.text.clone(),

@@ -275,6 +275,18 @@ impl FontFile {
 
     /// Convert a whole font or extract a face as a standalone font.
     pub fn convert(&self, format: OutputFormat, face: Option<&FaceSelector>) -> Result<Vec<u8>> {
+        self.convert_with_quality(format, face, None)
+    }
+
+    /// Convert with an explicit WOFF2 compression effort (0 to 11).
+    /// Passing `None` keeps the default and can reuse an existing WOFF2 collection.
+    pub fn convert_with_quality(
+        &self,
+        format: OutputFormat,
+        face: Option<&FaceSelector>,
+        woff2_quality: Option<u32>,
+    ) -> Result<Vec<u8>> {
+        let quality = compression_quality(format, woff2_quality)?;
         if face.is_none() && self.data.starts_with(b"ttcf") {
             return match format {
                 OutputFormat::Sfnt => {
@@ -284,8 +296,8 @@ impl FontFile {
                     Ok(self.data.to_vec())
                 }
                 OutputFormat::Woff2 => match &self.wrapped_collection {
-                    Some(original) => Ok(original.to_vec()),
-                    None => collection::encode(self),
+                    Some(original) if woff2_quality.is_none() => Ok(original.to_vec()),
+                    _ => collection::encode(self, quality),
                 },
                 OutputFormat::Woff => {
                     Err(Error::Unsupported("select a face for WOFF1 output".into()))
@@ -296,11 +308,22 @@ impl FontFile {
         if face.is_some() {
             font.flavor_data = None;
         }
-        write_font(&mut font, format)
+        write_font(&mut font, format, quality)
     }
 }
 
-fn write_font(font: &mut Font, format: OutputFormat) -> Result<Vec<u8>> {
+fn compression_quality(format: OutputFormat, quality: Option<u32>) -> Result<u32> {
+    match quality {
+        None => Ok(8),
+        Some(_) if format != OutputFormat::Woff2 => {
+            Err(Error::Value("woff2Quality requires WOFF2 output".into()))
+        }
+        Some(q @ 0..=11) => Ok(q),
+        Some(_) => Err(Error::Value("woff2Quality must be from 0 to 11".into())),
+    }
+}
+
+fn write_font(font: &mut Font, format: OutputFormat, quality: u32) -> Result<Vec<u8>> {
     font.remove(Tag::new(b"DSIG"));
     font.flavor = format.flavor();
     if let Some(data) = font.flavor_data.as_mut() {
@@ -313,7 +336,7 @@ fn write_font(font: &mut Font, format: OutputFormat) -> Result<Vec<u8>> {
         font.flavor,
         font.flavor_data.clone(),
     );
-    writer.set_woff2_compression(8, None);
+    writer.set_woff2_compression(quality, None);
     let mut written = BTreeSet::new();
     let mut size = 12 + tags.len() * 16;
     for tag in tags {

@@ -7,7 +7,7 @@ use fontoxide_ttlib::{
 };
 use std::{collections::BTreeMap, io::Write};
 
-pub(super) fn encode(file: &FontFile) -> Result<Vec<u8>> {
+pub(super) fn encode(file: &FontFile, quality: u32) -> Result<Vec<u8>> {
     let mut table_indices = BTreeMap::new();
     let mut directory = Vec::new();
     let mut faces = Vec::new();
@@ -78,7 +78,7 @@ pub(super) fn encode(file: &FontFile) -> Result<Vec<u8>> {
     directory.extend(faces);
     let mut compressed = Vec::new();
     {
-        let mut encoder = brotli::CompressorWriter::new(&mut compressed, 8192, 8, 22);
+        let mut encoder = brotli::CompressorWriter::new(&mut compressed, 8192, quality, 22);
         encoder.write_all(&stream).map_err(Error::Io)?;
     }
     let len = (48 + directory.len() + compressed.len()).next_multiple_of(4);

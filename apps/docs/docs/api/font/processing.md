@@ -33,6 +33,12 @@ Conversion keeps all faces by default. Set `collection: true` in Node.js or
 face 0, or pass `face` instead to select another member. WOFF1 output requires
 a single face.
 
+For WOFF2 output, conversion and subsetting accept `woff2Quality`
+(`woff2_quality` in Python), an integer from 0 to 11. Lower levels favor
+speed, higher levels favor size. The default for new encodings is 8.
+Converting a whole WOFF2 collection to WOFF2 reuses the input bytes unless
+you request an explicit level. Other output formats reject the option.
+
 Before you subset a font or serve it with CSS `@font-face`, check the license
 that came with the input font. The Apache-2.0 license covers anyfiles. Each
 input font has its own license, which determines whether you may modify it

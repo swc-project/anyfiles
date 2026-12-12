@@ -222,12 +222,16 @@ export interface ReadOptions {
   readonly language?: string
 }
 export interface ConvertOptions {
+  /** Compression effort for WOFF2 output, from 0 to 11. Default: 8. */
+  readonly woff2Quality?: number
   /** Keep all faces (the default), or set false to extract face zero. Do not combine with face. */
   readonly collection?: boolean
   readonly format: OutputFormat
   readonly face?: FaceSelector
 }
 export interface SubsetOptions {
+  /** Compression effort for WOFF2 output, from 0 to 11. Default: 8. */
+  readonly woff2Quality?: number
   readonly nameLanguageIds?: readonly number[]
   readonly downgradeCff2?: boolean
   readonly updateInstanceNames?: boolean
