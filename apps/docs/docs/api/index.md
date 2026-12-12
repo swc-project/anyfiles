@@ -15,7 +15,7 @@ and audio families also have the constant `formatSupport`
 | [Font](./font) | Detect formats, inspect faces and glyphs, convert containers, and subset fonts. |
 | [Archive](./archive) | Detect formats and read, create, or extract archives. |
 | [PDF](./pdf) | Detect PDFs, read metadata, and select, merge, split, or rotate pages. |
-| [Office](./office) | Detect office document formats. |
+| [Office](./office) | Detect Office formats and read, edit, scan, and write XLSX workbooks. |
 
 ## Input
 
