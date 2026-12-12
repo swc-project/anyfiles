@@ -613,8 +613,18 @@ impl StyleSheet {
     }
 
     /// Interns a differential format (`<dxf>`) and returns its zero-based index.
-    pub fn intern_dxf(&mut self, style: XlsxStyle) -> XlsxResult<u32> {
+    pub fn intern_dxf(&mut self, mut style: XlsxStyle) -> XlsxResult<u32> {
         validate_style_patch(&style)?;
+        if style.number_format.is_none()
+            && let Some(id) = style.number_format_id
+            && let Some(code) = self
+                .custom_num_fmts
+                .get(&id)
+                .map(String::as_str)
+                .or_else(|| crate::xlsx::numfmt::builtin_number_format(id))
+        {
+            style.number_format = Some(code.to_owned());
+        }
         if let Some(pos) = self.dxfs.iter().position(|d| d == &style) {
             return Ok(pos as u32);
         }
@@ -1779,7 +1789,11 @@ fn build_dxf_element(style: &XlsxStyle, s_ns: &str) -> XmlElement {
             font, s_ns, false, true,
         )));
     }
-    if let Some(code) = &style.number_format {
+    if let Some(code) = style.number_format.as_deref().or_else(|| {
+        style
+            .number_format_id
+            .and_then(crate::xlsx::numfmt::builtin_number_format)
+    }) {
         let mut nf = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "numFmt"));
         nf.set_attr(
             QName::local("numFmtId"),
@@ -2003,5 +2017,32 @@ mod tests {
         assert_eq!(font.outline, Some(false));
         assert_eq!(font.shadow, Some(false));
         assert_eq!(font.underline, Some(false));
+    }
+
+    #[test]
+    fn dxf_serializes_builtin_number_format_id() {
+        let mut sheet = StyleSheet::new_default();
+        let idx = sheet
+            .intern_dxf(XlsxStyle {
+                number_format_id: Some(10),
+                ..XlsxStyle::default()
+            })
+            .unwrap();
+        let dxf = build_dxf_element(&sheet.dxfs[idx as usize], SPREADSHEETML);
+        let xml = dxf.to_self_contained_xml(&[]).unwrap();
+        assert!(xml.contains(r#"numFmtId="10""#));
+        assert!(xml.contains(r#"formatCode="0.00%""#));
+
+        // Direct build_dxf_element with only number_format_id also resolves built-in format.
+        let direct = build_dxf_element(
+            &XlsxStyle {
+                number_format_id: Some(10),
+                ..XlsxStyle::default()
+            },
+            SPREADSHEETML,
+        );
+        let parsed = parse_dxf_element(&direct);
+        assert_eq!(parsed.number_format_id, Some(10));
+        assert_eq!(parsed.number_format.as_deref(), Some("0.00%"));
     }
 }
