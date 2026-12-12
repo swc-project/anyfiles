@@ -73,6 +73,7 @@ pub struct OpaqueTab {
 
 /// Ordered tab entry inside an [`XlsxWorkbook`].
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum WorkbookTab {
     /// Ordinary worksheet.
     Worksheet(Worksheet),
