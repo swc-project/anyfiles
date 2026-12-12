@@ -455,7 +455,8 @@ impl XlsxWorkbook {
                     }
 
                     // Load sheet background image (`<picture r:id="..."/>`)
-                    if let Some(pic_el) = ws_doc.root.child(Some(SPREADSHEETML), "picture")
+                    if !opaque_kinds.contains("image")
+                        && let Some(pic_el) = ws_doc.root.child(Some(SPREADSHEETML), "picture")
                         && let Some(prid) = pic_el.attr_ns(OFFICE_RELS, "id")
                         && let Some(prel) = ws_rels.by_id(prid)
                         && let Ok(mp) = prel.resolve_internal(Some(&part))
@@ -1696,21 +1697,44 @@ impl XlsxWorkbook {
                         any_dynamic_array = true;
                     }
 
-                    // Build worksheet relationships fresh (preserving unknown rels like printerSettings)
+                    // Build worksheet relationships fresh (preserving unknown rels like printerSettings,
+                    // plus opaque table / drawing / background image relationships when skipped on load)
                     let mut ws_rels = if snap.has_part(&ws.part_name) {
                         snap.part_rels(&ws.part_name)?
                     } else {
                         Relationships::new()
                     };
+                    let preserve_opaque_tables = self.opaque_kinds.contains("table");
+                    let preserve_opaque_bg_image = self.opaque_kinds.contains("image");
+                    let preserved_drawing_rel_id = if !ws.preserved_drawing_anchors.is_empty() {
+                        ws_rels
+                            .first_by_type(rel_type::DRAWING)
+                            .map(|r| r.id.clone())
+                    } else {
+                        None
+                    };
                     ws_rels.remove_by_type(rel_type::HYPERLINK);
-                    ws_rels.remove_by_type(rel_type::TABLE);
-                    ws_rels.remove_by_type(rel_type::DRAWING);
+                    if !preserve_opaque_tables {
+                        ws_rels.remove_by_type(rel_type::TABLE);
+                    }
+                    if preserved_drawing_rel_id.is_none() {
+                        ws_rels.remove_by_type(rel_type::DRAWING);
+                    }
                     ws_rels.remove_by_type(rel_type::COMMENTS);
                     ws_rels.remove_by_type(rel_type::VML_DRAWING);
-                    ws_rels.remove_by_type(rel_type::IMAGE);
+                    if !preserve_opaque_bg_image {
+                        ws_rels.remove_by_type(rel_type::IMAGE);
+                    }
 
                     // 1. Tables
-                    let mut table_rids = Vec::new();
+                    let mut table_rids: Vec<String> = if preserve_opaque_tables {
+                        ws_rels
+                            .by_type(rel_type::TABLE)
+                            .map(|r| r.id.clone())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     for obj in &ws.objects {
                         if let XlsxObject::Table(tbl) = obj {
                             let tr = CellRange::parse_a1(&tbl.range)?;
@@ -1732,6 +1756,13 @@ impl XlsxWorkbook {
                                     col.formula = None;
                                     col.total_formula = None;
                                 }
+                            }
+                            while preserve_opaque_tables
+                                && snap.has_part(&PartName::parse(&format!(
+                                    "/xl/tables/table{next_table_id}.xml"
+                                ))?)
+                            {
+                                next_table_id += 1;
                             }
                             let tdoc = build_table_xml(
                                 &tbl_to_write,
@@ -1787,20 +1818,50 @@ impl XlsxWorkbook {
                     }
 
                     // 3. Drawings (charts, floating/inCell images, text boxes) & background image
-                    let mut bg_picture_rid = None;
-                    let mut drawing_anchors: Vec<XmlElement> = Vec::new();
-                    let dpart =
-                        PartName::parse(&format!("/xl/drawings/drawing{next_drawing_num}.xml"))?;
-                    let mut drels = Relationships::new();
+                    let mut bg_picture_rid = if preserve_opaque_bg_image {
+                        ws_rels.first_by_type(rel_type::IMAGE).map(|r| r.id.clone())
+                    } else {
+                        None
+                    };
+                    let mut drawing_anchors: Vec<XmlElement> = ws.preserved_drawing_anchors.clone();
+                    let has_preserved_drawing = !ws.preserved_drawing_anchors.is_empty();
+                    let dpart = if let Some(ref orig_dp) = ws.preserved_drawing_part
+                        && has_preserved_drawing
+                    {
+                        orig_dp.clone()
+                    } else {
+                        while !self.opaque_kinds.is_empty()
+                            && snap.has_part(&PartName::parse(&format!(
+                                "/xl/drawings/drawing{next_drawing_num}.xml"
+                            ))?)
+                        {
+                            next_drawing_num += 1;
+                        }
+                        PartName::parse(&format!("/xl/drawings/drawing{next_drawing_num}.xml"))?
+                    };
+                    let mut drels = if has_preserved_drawing {
+                        ws.preserved_drawing_rels.clone()
+                    } else {
+                        Relationships::new()
+                    };
                     let xdr_ns = ns::uri_for_dialect(SPREADSHEET_DRAWING, self.dialect);
                     let a_ns = ns::uri_for_dialect(DRAWINGML, self.dialect);
                     let c_ns = ns::uri_for_dialect(CHART, self.dialect);
                     let r_ns = ns::uri_for_dialect(OFFICE_RELS, self.dialect);
-                    let mut obj_id = 2u32;
+                    let mut obj_id = 2u32 + drawing_anchors.len() as u32;
+                    let mut added_typed_drawing = false;
 
                     for obj in &ws.objects {
                         match obj {
                             XlsxObject::Chart(ch) => {
+                                added_typed_drawing = true;
+                                while !self.opaque_kinds.is_empty()
+                                    && snap.has_part(&PartName::parse(&format!(
+                                        "/xl/charts/chart{next_chart_num}.xml"
+                                    ))?)
+                                {
+                                    next_chart_num += 1;
+                                }
                                 let cdoc =
                                     build_chart_xml(ch, self.dialect, Some(&resolve_cell_display))?;
                                 let cpart = PartName::parse(&format!(
@@ -1823,6 +1884,13 @@ impl XlsxWorkbook {
                             XlsxObject::Image(img) => {
                                 if img.placement.as_deref() == Some("background") {
                                     let ext = image_extension_for_media_type(&img.media_type);
+                                    while !self.opaque_kinds.is_empty()
+                                        && snap.has_part(&PartName::parse(&format!(
+                                            "/xl/media/image{next_media_num}.{ext}"
+                                        ))?)
+                                    {
+                                        next_media_num += 1;
+                                    }
                                     let mpart = PartName::parse(&format!(
                                         "/xl/media/image{next_media_num}.{ext}"
                                     ))?;
@@ -1842,11 +1910,19 @@ impl XlsxWorkbook {
                                     continue;
                                 }
 
+                                added_typed_drawing = true;
                                 let (blip_rid, svg_rid) = if img.media_type == "image/svg+xml" {
                                     let fallback = img
                                         .fallback_png
                                         .clone()
                                         .unwrap_or_else(|| PLACEHOLDER_PNG_1X1.to_vec());
+                                    while !self.opaque_kinds.is_empty()
+                                        && snap.has_part(&PartName::parse(&format!(
+                                            "/xl/media/image{next_media_num}.png"
+                                        ))?)
+                                    {
+                                        next_media_num += 1;
+                                    }
                                     let png_part = PartName::parse(&format!(
                                         "/xl/media/image{next_media_num}.png"
                                     ))?;
@@ -1856,6 +1932,13 @@ impl XlsxWorkbook {
                                         content_type::PNG,
                                         fallback,
                                     )?;
+                                    while !self.opaque_kinds.is_empty()
+                                        && snap.has_part(&PartName::parse(&format!(
+                                            "/xl/media/image{next_media_num}.svg"
+                                        ))?)
+                                    {
+                                        next_media_num += 1;
+                                    }
                                     let svg_part = PartName::parse(&format!(
                                         "/xl/media/image{next_media_num}.svg"
                                     ))?;
@@ -1880,6 +1963,13 @@ impl XlsxWorkbook {
                                     (b_id, Some(s_id))
                                 } else {
                                     let ext = image_extension_for_media_type(&img.media_type);
+                                    while !self.opaque_kinds.is_empty()
+                                        && snap.has_part(&PartName::parse(&format!(
+                                            "/xl/media/image{next_media_num}.{ext}"
+                                        ))?)
+                                    {
+                                        next_media_num += 1;
+                                    }
                                     let mpart = PartName::parse(&format!(
                                         "/xl/media/image{next_media_num}.{ext}"
                                     ))?;
@@ -1923,6 +2013,7 @@ impl XlsxWorkbook {
                                 )?);
                             }
                             XlsxObject::TextBox(tb) => {
+                                added_typed_drawing = true;
                                 let link_rid = tb.link.as_ref().and_then(|l| {
                                     register_drawing_link(&mut drels, l, self.dialect)
                                 });
@@ -1941,8 +2032,12 @@ impl XlsxWorkbook {
                         }
                     }
 
-                    let drawing_rid = if !drawing_anchors.is_empty() {
-                        next_drawing_num += 1;
+                    let drawing_rid = if has_preserved_drawing && !added_typed_drawing {
+                        preserved_drawing_rel_id
+                    } else if !drawing_anchors.is_empty() {
+                        if !has_preserved_drawing {
+                            next_drawing_num += 1;
+                        }
                         let mut droot =
                             XmlElement::new(QName::new(Some(xdr_ns), Some("xdr"), "wsDr"));
                         droot.ensure_ns_decl(Some("xdr"), xdr_ns);
@@ -1959,12 +2054,16 @@ impl XlsxWorkbook {
                         if !drels.is_empty() {
                             *snap.part_rels_mut(&dpart)? = drels;
                         }
-                        let rt = ns::rel_type_for_dialect(rel_type::DRAWING, self.dialect);
-                        Some(ws_rels.add(
-                            rt,
-                            dpart.relative_to(Some(&ws.part_name)),
-                            TargetMode::Internal,
-                        ))
+                        if let Some(existing_rid) = preserved_drawing_rel_id {
+                            Some(existing_rid)
+                        } else {
+                            let rt = ns::rel_type_for_dialect(rel_type::DRAWING, self.dialect);
+                            Some(ws_rels.add(
+                                rt,
+                                dpart.relative_to(Some(&ws.part_name)),
+                                TargetMode::Internal,
+                            ))
+                        }
                     } else {
                         None
                     };
@@ -2961,6 +3060,7 @@ fn load_drawing_objects(
 ) -> XlsxResult<()> {
     for anc in ddoc.root.child_elements() {
         let anchor = parse_anchor_element(anc);
+        let mut loaded = false;
 
         // Chart frame
         if !opaque_kinds.contains("chart")
@@ -2979,6 +3079,7 @@ fn load_drawing_objects(
                 .to_owned();
             if let Ok(chart) = parse_chart_xml(&cdoc, name, anchor.clone()) {
                 ws.objects.push(XlsxObject::Chart(chart));
+                loaded = true;
             }
         }
 
@@ -3030,6 +3131,7 @@ fn load_drawing_objects(
                         placement: Some("floating".to_owned()),
                         decorative,
                     }));
+                    loaded = true;
                 } else if let Some(brid) = embed_rid
                     && let Some(brel) = drels.by_id(brid)
                     && let Ok(mp) = brel.resolve_internal(Some(drawing_part))
@@ -3052,6 +3154,7 @@ fn load_drawing_objects(
                         placement: Some("floating".to_owned()),
                         decorative,
                     }));
+                    loaded = true;
                 }
             }
         }
@@ -3085,6 +3188,13 @@ fn load_drawing_objects(
                 runs: None,
                 style: None,
             }));
+            loaded = true;
+        }
+
+        if !loaded {
+            ws.preserved_drawing_anchors.push(anc.clone());
+            ws.preserved_drawing_part = Some(drawing_part.clone());
+            ws.preserved_drawing_rels = drels.clone();
         }
     }
     Ok(())

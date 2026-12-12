@@ -129,6 +129,12 @@ pub struct Worksheet {
     pub opaque_kinds: BTreeSet<String>,
     /// Preserved raw XML for opaque subtrees keyed by local element name.
     pub opaque_xml: Vec<XmlElement>,
+    /// Preserved drawing anchor elements skipped on load (e.g. opaque charts/images/textBoxes).
+    pub(crate) preserved_drawing_anchors: Vec<XmlElement>,
+    /// Original drawing part path for `preserved_drawing_anchors`, if any.
+    pub(crate) preserved_drawing_part: Option<PartName>,
+    /// Original drawing relationships for `preserved_drawing_anchors`.
+    pub(crate) preserved_drawing_rels: Relationships,
 }
 
 impl Worksheet {
@@ -153,6 +159,9 @@ impl Worksheet {
             preserved_extra: Vec::new(),
             opaque_kinds: BTreeSet::new(),
             opaque_xml: Vec::new(),
+            preserved_drawing_anchors: Vec::new(),
+            preserved_drawing_part: None,
+            preserved_drawing_rels: Relationships::new(),
         }
     }
 

@@ -1883,3 +1883,152 @@ fn copy_sheet_from_rebases_dates_across_date_systems() {
         ref other => panic!("expected rebased temporal in A1, got {other:?}"),
     }
 }
+
+#[test]
+fn opaque_tables_and_charts_survive_open_save_roundtrip() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Rep", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("K")),
+                    XlsxInputCell::Value(str_val("V")),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("x")),
+                    XlsxInputCell::Value(num(5.0)),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+        ws.put_object(
+            XlsxObject::Table(XlsxTable {
+                name: "OpaqueTbl".to_owned(),
+                range: "A1:B2".to_owned(),
+                columns: vec![
+                    XlsxTableColumn {
+                        name: "K".to_owned(),
+                        formula: None,
+                        total_label: None,
+                        total_function: None,
+                        total_formula: None,
+                        total_cached: None,
+                        filter_button: None,
+                        body_style: None,
+                    },
+                    XlsxTableColumn {
+                        name: "V".to_owned(),
+                        formula: None,
+                        total_label: None,
+                        total_function: None,
+                        total_formula: None,
+                        total_cached: None,
+                        filter_button: None,
+                        body_style: None,
+                    },
+                ],
+                header: Some(true),
+                totals: Some(false),
+                style: None,
+                filter: Some(true),
+                filter_settings: None,
+                stripes: Some(true),
+                row_bands: None,
+                column_bands: None,
+                first_column: None,
+                last_column: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+        let ch = make_chart(
+            "OpaqueChart",
+            "column",
+            XlsxAnchorSpec::Range("D1:H10".to_owned()),
+            vec![make_series("V", "Rep!$B$2:$B$2", Some("Rep!$A$2:$A$2"))],
+        );
+        ws.put_object(XlsxObject::Chart(ch), &mut styles).unwrap();
+        ws.put_object(
+            XlsxObject::Image(XlsxImage {
+                name: "TypedImg".to_owned(),
+                anchor: XlsxAnchorSpec::Range("D12:F16".to_owned()),
+                data: b"\x89PNG\r\n\x1a\nFAKEPNG".to_vec(),
+                media_type: "image/png".to_owned(),
+                fallback_png: None,
+                alt: None,
+                title: None,
+                link: None,
+                placement: None,
+                decorative: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Open with table and chart marked opaque; image remains typed.
+    let wb_opaque = XlsxWorkbook::open(
+        ZipSource::from_bytes(bytes),
+        &XlsxReadOptions {
+            opaque: vec!["table".to_owned(), "chart".to_owned()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let idx_o = wb_opaque
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Rep".to_owned()), false)
+        .unwrap();
+    let ws_o = wb_opaque.worksheet_at(idx_o).unwrap();
+    assert!(
+        !ws_o
+            .objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Table(_)))
+    );
+    assert!(
+        !ws_o
+            .objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Chart(_)))
+    );
+    assert!(
+        ws_o.objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Image(_)))
+    );
+
+    // Save and reopen normally: table, chart, AND image must all survive!
+    let resaved = wb_opaque
+        .save_to_bytes(&XlsxWriteOptions::default())
+        .unwrap();
+    let wb_reopened =
+        XlsxWorkbook::open(ZipSource::from_bytes(resaved), &XlsxReadOptions::default()).unwrap();
+    let idx_r = wb_reopened
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Rep".to_owned()), false)
+        .unwrap();
+    let ws_r = wb_reopened.worksheet_at(idx_r).unwrap();
+    assert!(
+        ws_r.objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Table(t) if t.name == "OpaqueTbl"))
+    );
+    assert!(
+        ws_r.objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Chart(c) if c.name == "OpaqueChart"))
+    );
+    assert!(
+        ws_r.objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Image(i) if i.name == "TypedImg"))
+    );
+}
