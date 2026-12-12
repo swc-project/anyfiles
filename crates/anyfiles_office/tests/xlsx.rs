@@ -2142,3 +2142,54 @@ fn replacing_shared_formula_master_materializes_followers() {
         other => panic!("expected formula in C2, got {other:?}"),
     }
 }
+
+#[test]
+fn what_if_formula_group_materializes_master_and_roundtrips() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("WhatIf", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        // Seed scalar value on master cell before creating whatIf group
+        ws.set(CellCoord::parse_a1("B2").unwrap(), num(42.0), &mut styles)
+            .unwrap();
+        ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            master: "B2".to_owned(),
+            range: "B2:C3".to_owned(),
+            kind: "whatIf".to_owned(),
+            formula: None,
+            input1: Some("A1".to_owned()),
+            input2: Some("A2".to_owned()),
+            row_input: Some(false),
+            two_dimensional: Some(true),
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+    }
+    wb.styles = styles;
+
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws2 = wb2.worksheet_at(0).unwrap();
+    let grp = ws2
+        .formula_groups
+        .get(&CellCoord::parse_a1("B2").unwrap())
+        .expect("whatIf formula group must survive save/reopen");
+    assert_eq!(grp.kind, "whatIf");
+    assert_eq!(grp.range, "B2:C3");
+    assert_eq!(grp.input1.as_deref(), Some("A1"));
+    assert_eq!(grp.input2.as_deref(), Some("A2"));
+    assert_eq!(grp.two_dimensional, Some(true));
+    let sc = ws2
+        .stored_cell(CellCoord::parse_a1("B2").unwrap(), &wb2.styles)
+        .unwrap();
+    match sc.value {
+        XlsxValue::Formula(f) => {
+            assert_eq!(f.cached.as_deref(), Some(&XlsxScalar::Number(42.0)));
+        }
+        other => panic!("expected Formula master for whatIf group, got {other:?}"),
+    }
+}

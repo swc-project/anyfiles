@@ -671,15 +671,22 @@ impl Worksheet {
             "whatIf" => {
                 self.dissolve_formula_group_at(master);
                 let style_id = self.cells.get(&master).and_then(|x| x.style_id);
-                let existing_val = self
-                    .cells
-                    .get(&master)
-                    .map(|c| c.value.clone())
-                    .unwrap_or(XlsxValue::Scalar(XlsxScalar::Null));
+                let existing_cache = self.cells.get(&master).and_then(|cell| match &cell.value {
+                    XlsxValue::Scalar(s) if !matches!(s, XlsxScalar::Null) => {
+                        Some(Box::new(s.clone()))
+                    }
+                    XlsxValue::Formula(f) => f.cached.clone(),
+                    _ => None,
+                });
                 self.cells.insert(
                     master,
                     StoredCellData {
-                        value: existing_val,
+                        value: XlsxValue::Formula(XlsxFormula {
+                            formula: String::new(),
+                            cached: existing_cache,
+                            range: Some(range.to_a1()),
+                            kind: XlsxFormulaKind::Normal,
+                        }),
                         style_id,
                         shared_string_index: None,
                         raw_number_text: None,
@@ -687,6 +694,17 @@ impl Worksheet {
                         formula_group_master: Some(master),
                     },
                 );
+                for r in range.start.row..=range.end.row {
+                    for c in range.start.col..=range.end.col {
+                        let coord = CellCoord { row: r, col: c };
+                        if coord == master {
+                            continue;
+                        }
+                        if let Some(cell) = self.cells.get_mut(&coord) {
+                            cell.formula_group_master = Some(master);
+                        }
+                    }
+                }
             }
             other => {
                 return Err(XlsxError::value(format!(
