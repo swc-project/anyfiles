@@ -3297,6 +3297,7 @@ impl Worksheet {
         // Shared formula templates indexed by `si`
         let mut shared_templates: BTreeMap<u32, (CellCoord, CellRange, String)> = BTreeMap::new();
         let mut visited_cells = 0u64;
+        let mut hyperlink_cells = 0u64;
 
         for child in root.child_elements() {
             if !ns::ns_eq(child.name.namespace.as_deref(), Some(SPREADSHEETML)) {
@@ -3532,6 +3533,15 @@ impl Worksheet {
                         let Ok(range) = CellRange::parse_a1(ref_s) else {
                             continue;
                         };
+                        let rows = u64::from(range.end.row - range.start.row) + 1;
+                        let cols = u64::from(range.end.col - range.start.col) + 1;
+                        hyperlink_cells = hyperlink_cells.saturating_add(rows.saturating_mul(cols));
+                        if hyperlink_cells > max_cells {
+                            return Err(XlsxError::limit(format!(
+                                "hyperlink range expansion ({hyperlink_cells} cells) exceeds limit of {max_cells}"
+                            ))
+                            .with_cell(&name, range.to_a1()));
+                        }
                         let rid = hl.attr_ns(OFFICE_RELS, "id");
                         let target = rid.and_then(|id| rels.by_id(id)).map(|r| r.target.clone());
                         let location = hl.attr("location").map(str::to_owned);

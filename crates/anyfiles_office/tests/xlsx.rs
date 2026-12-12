@@ -2305,3 +2305,39 @@ fn style_patches_inherit_effective_column_and_row_style() {
     assert_eq!(st2.number_format.as_deref(), Some("0.00"));
     assert_eq!(st2.font.as_ref().and_then(|f| f.italic), Some(true));
 }
+
+#[test]
+fn hyperlink_range_expansion_is_bounded_by_max_cells() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("HL", SheetCollision::Error).unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // Inject a compact worksheet hyperlink covering 26,000 empty cells (A1:Z1000)
+    let mut pkg = anyfiles_office::ooxml::Package::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::ooxml::Limits::default(),
+    )
+    .unwrap();
+    let ws_part = anyfiles_office::ooxml::PartName::parse("/xl/worksheets/sheet1.xml").unwrap();
+    let mut xml = String::from_utf8(pkg.read_part_bytes(&ws_part).unwrap()).unwrap();
+    xml = xml.replace(
+        "</worksheet>",
+        "<hyperlinks><hyperlink ref=\"A1:Z1000\" location=\"HL!A1\"/></hyperlinks></worksheet>",
+    );
+    pkg.set_part_bytes(
+        ws_part,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+        xml.into_bytes(),
+    )
+    .unwrap();
+    let crafted = pkg
+        .save_to_bytes(&anyfiles_office::ooxml::ZipWriteOptions::default())
+        .unwrap();
+
+    let mut opts = XlsxReadOptions::default();
+    opts.limits.max_cells = 100;
+    let err = XlsxWorkbook::open(ZipSource::from_bytes(crafted), &opts)
+        .err()
+        .expect("expected limit error for oversized hyperlink range");
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+}
