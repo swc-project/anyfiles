@@ -8,17 +8,13 @@
 
 const binding = require('./binding.js')
 const xlsx = require('./xlsx.js')
-const { fileFunction, fileFunctionSync, streamFunction } = require('@swc/anyfiles-utils')
+const { checkData, fileFunction, fileFunctionSync, streamFunction, wrap } = require('@swc/anyfiles-utils')
 
-// The native function throws for an argument of a wrong type. An
-// asynchronous function always returns a promise, so reject in that case.
-module.exports.detect = async function detect(data) {
-  return binding.detect(data)
-}
-module.exports.detectSync = binding.detectSync
+module.exports.detect = wrap(binding.detect, true, checkData)
+module.exports.detectSync = wrap(binding.detectSync, false, checkData)
 module.exports.detectFile = fileFunction(binding.detectFile, binding)
 module.exports.detectFileSync = fileFunctionSync(binding.detectFileSync, binding)
-module.exports.detectPrefixLenSync = binding.detectPrefixLenSync
+module.exports.detectPrefixLenSync = wrap(binding.detectPrefixLenSync, false, checkData)
 module.exports.detectStream = streamFunction(binding.detectPrefixLenSync, binding.detectSync)
 module.exports.supportedFormats = binding.supportedFormats
 

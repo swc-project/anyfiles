@@ -42,6 +42,9 @@ test('the asynchronous functions copy the input before they return', async () =>
 })
 
 test('the asynchronous functions reject an argument of a wrong type', async () => {
-  await assert.rejects(isPdf('text'))
-  await assert.rejects(detectVersion('text'))
+  const expected = { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE', message: /"data"/ }
+  await assert.rejects(isPdf('text'), expected)
+  await assert.rejects(detectVersion('text'), expected)
+  assert.throws(() => isPdfSync('text'), expected)
+  assert.throws(() => detectVersionSync('text'), expected)
 })

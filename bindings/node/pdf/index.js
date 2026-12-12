@@ -11,6 +11,7 @@ const { resolve } = require('node:path')
 const binding = require('./binding.js')
 const {
   BOOLEAN,
+  checkData,
   NUMBER,
   STRING,
   fileFunction,
@@ -25,18 +26,12 @@ const {
 
 const headerPrefixLen = () => binding.HEADER_PREFIX_LEN
 
-// The native functions throw for an argument of a wrong type. An
-// asynchronous function always returns a promise, so reject in that case.
-module.exports.detectVersion = async function detectVersion(data) {
-  return binding.detectVersion(data)
-}
-module.exports.detectVersionSync = binding.detectVersionSync
+module.exports.detectVersion = wrap(binding.detectVersion, true, checkData)
+module.exports.detectVersionSync = wrap(binding.detectVersionSync, false, checkData)
 module.exports.detectVersionFile = fileFunction(binding.detectVersionFile, binding)
 module.exports.detectVersionFileSync = fileFunctionSync(binding.detectVersionFileSync, binding)
-module.exports.isPdf = async function isPdf(data) {
-  return binding.isPdf(data)
-}
-module.exports.isPdfSync = binding.isPdfSync
+module.exports.isPdf = wrap(binding.isPdf, true, checkData)
+module.exports.isPdfSync = wrap(binding.isPdfSync, false, checkData)
 module.exports.isPdfFile = fileFunction(binding.isPdfFile, binding)
 module.exports.isPdfFileSync = fileFunctionSync(binding.isPdfFileSync, binding)
 module.exports.isPdfStream = streamFunction(headerPrefixLen, binding.isPdfSync)

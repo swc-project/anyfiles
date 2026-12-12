@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import {
   DEFAULT_MAX_TAG_BYTES,
   detect,
-  detectSync,
+  detectPrefixLenSync, detectSync,
   formatSupport,
   readAudioInfo,
   readAudioInfoFile,
@@ -50,10 +50,11 @@ test('detect copies the input before it returns', async () => {
   assert.equal((await promise)?.format, 'flac')
 })
 
-test('detect rejects an argument of a wrong type', async () => {
-  const promise = detect('text')
-  assert.ok(promise instanceof Promise)
-  await assert.rejects(promise)
+test('detection rejects non-byte data consistently', async () => {
+  const expected = { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE', message: /"data"/ }
+  await assert.rejects(detect('text'), expected)
+  assert.throws(() => detectSync('text'), expected)
+  assert.throws(() => detectPrefixLenSync('text'), expected)
 })
 
 test('lists supported formats', () => {
