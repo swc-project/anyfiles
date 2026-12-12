@@ -7,6 +7,23 @@ use pyo3::types::PyTuple;
 use crate::codec::{image_output_from, raw_image_to_py, rect_to_py, with_loaded};
 use crate::py::{TupleArgs, arg, extract_u32, py_bytes, take};
 
+pub(crate) fn resize_dimensions(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+    let mut r = TupleArgs::new(args);
+    let source = anyfiles_image::Dimensions {
+        width: r.u32(0),
+        height: r.u32(1),
+    };
+    let mut options = anyfiles_image::ResizeOptions::new(r.opt_u32(2), r.opt_u32(3));
+    options.fit = r.enum_val(ResizeFit::ALL, 4);
+    r.check()?;
+    let target = anyfiles_image::resize_dimensions(source, &options)
+        .map_err(|error| crate::error::to_py_err(py, error))?;
+    let mut result = crate::py::TupleBuilder::with_capacity(py, 2);
+    result.push_u32(target.width);
+    result.push_u32(target.height);
+    result.finish()
+}
+
 #[inline(never)]
 fn transform_image(
     py: Python<'_>,

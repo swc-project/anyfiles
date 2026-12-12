@@ -11,6 +11,7 @@ from ._common import (
     _OP_ALPHA_BOUNDS,
     _OP_CROP,
     _OP_RESIZE,
+    _OP_RESIZE_DIMENSIONS,
     _RESIZE_FILTERS,
     _RESIZE_FILTER_INDEX,
     _RESIZE_FITS,
@@ -28,6 +29,27 @@ from ._types import (
     _input_native,
     _parse_output_option,
 )
+
+
+def _target_size(width, height, fit):
+    w = None if width is None else _int_in_range("width", width, 1, _MAX_DIMENSION)
+    h = None if height is None else _int_in_range("height", height, 1, _MAX_DIMENSION)
+    fit_code = 0 if fit is None else _parse_name("fit", fit, _RESIZE_FITS, _RESIZE_FIT_INDEX)
+    return w, h, fit_code
+
+
+def resize_dimensions(
+    source_width: int,
+    source_height: int,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+    fit: ResizeFit | None = "fill",
+) -> tuple[int, int]:
+    """Return the resized width and height without allocating pixels."""
+    sw = _int_in_range("source_width", source_width, 1, _MAX_DIMENSION)
+    sh = _int_in_range("source_height", source_height, 1, _MAX_DIMENSION)
+    return _invoke(_OP_RESIZE_DIMENSIONS, (sw, sh, *_target_size(width, height, fit)))
 
 
 def resize(
@@ -48,9 +70,7 @@ def resize(
     its pixels. Returns a `RawImage`, or `bytes` when `output` is encode
     options.
     """
-    w = None if width is None else _int_in_range("width", width, 1, _MAX_DIMENSION)
-    h = None if height is None else _int_in_range("height", height, 1, _MAX_DIMENSION)
-    fit_code = 0 if fit is None else _parse_name("fit", fit, _RESIZE_FITS, _RESIZE_FIT_INDEX)
+    w, h, fit_code = _target_size(width, height, fit)
     filter_code = (
         0 if filter is None else _parse_name("filter", filter, _RESIZE_FILTERS, _RESIZE_FILTER_INDEX)
     )

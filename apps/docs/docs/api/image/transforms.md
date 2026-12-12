@@ -2,6 +2,14 @@
 
 Resize and crop images and find the bounds of visible pixels.
 
+## Plan the output size
+
+`await resizeDimensions(4, 3, { width: 2 })` returns `{ width: 2, height: 2 }`.
+In Python, `resize_dimensions(4, 3, width=2)` returns `(2, 2)`. These functions
+apply the same `fit` and rounding rules as `resize` without decoding an image.
+Use the source dimensions after orientation. The calculation does not enforce
+the decode limit, `DEFAULT_MAX_PIXELS` (268435456 in both packages).
+
 ## `resize`
 
 Resizes an image. The input is a raw image or an encoded file. The result is
