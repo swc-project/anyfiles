@@ -70,7 +70,6 @@ pub struct XlsxRowScanner {
     proj: XlsxProjection,
     metadata: bool,
     for_js: bool,
-    closed: bool,
 }
 
 impl XlsxRowScanner {
@@ -105,13 +104,12 @@ impl XlsxRowScanner {
             proj,
             metadata: options.metadata,
             for_js,
-            closed: false,
         })
     }
 
     /// Pulls the next row, or `Ok(None)` at end of sheet.
     pub fn next_row(&mut self) -> XlsxResult<Option<XlsxRow>> {
-        if self.closed {
+        if self.ctx.reader.is_none() {
             return Ok(None);
         }
         self.cursor
@@ -132,7 +130,7 @@ impl XlsxRowScanner {
 
     /// Closes the scanner and releases underlying resources.
     pub fn close(&mut self) {
-        self.closed = true;
+        self.ctx.reader = None;
         self.cursor.xml = None;
     }
 }
@@ -154,7 +152,6 @@ pub struct XlsxSheetScanner {
     explicit_range: Option<CellRange>,
     metadata: bool,
     for_js: bool,
-    closed: bool,
 }
 
 impl XlsxSheetScanner {
@@ -193,7 +190,6 @@ impl XlsxSheetScanner {
             explicit_range,
             metadata: options.metadata,
             for_js,
-            closed: false,
         })
     }
 
@@ -201,7 +197,7 @@ impl XlsxSheetScanner {
     ///
     /// Returns `(tab, date_system, declared_range)` immediately after parsing the worksheet header.
     pub fn next_sheet(&mut self) -> XlsxResult<Option<(XlsxTab, DateSystem, Option<String>)>> {
-        if self.closed {
+        if self.ctx.reader.is_none() {
             return Ok(None);
         }
         self.records = None;
@@ -375,7 +371,7 @@ impl XlsxSheetScanner {
 
     /// Closes the sheet scanner and drops any open sheet streams.
     pub fn close(&mut self) {
-        self.closed = true;
+        self.ctx.reader = None;
         self.records = None;
         self.current = None;
     }

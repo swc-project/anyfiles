@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import os
 import re
+from contextlib import ExitStack, contextmanager
+from tempfile import TemporaryDirectory
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from fractions import Fraction
@@ -106,25 +108,60 @@ def _resolve_source(
         return ("bytes", data)
     if isinstance(source, (str, PathLike)):
         return ("path", os.fspath(source))
-    if hasattr(source, "read") and callable(source.read):
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = source.read(_STREAM_CHUNK_SIZE)
-            if not chunk:
-                break
-            if not isinstance(chunk, (bytes, bytearray, memoryview)):
-                raise TypeError("source stream must return bytes from read()")
-            b = bytes(chunk)
-            total += len(b)
-            if total > effective_limit:
-                raise XlsxDataError(
-                    f"stream size exceeds max_input_bytes limit of {effective_limit}",
-                    code="ERR_XLSX_LIMIT",
-                )
-            chunks.append(b)
-        return ("bytes", b"".join(chunks))
+    if callable(getattr(source, "read", None)):
+        return ("bytes", b"".join(_input_chunks(source, effective_limit)))
     raise TypeError("source must be bytes, str, PathLike, or a readable binary stream")
+
+
+def _input_chunks(source: Any, limit: int) -> Iterator[bytes]:
+    total = 0
+    while True:
+        chunk = source.read(_STREAM_CHUNK_SIZE)
+        if not isinstance(chunk, (bytes, bytearray, memoryview)):
+            raise TypeError("source stream must return bytes from read()")
+        data = bytes(chunk)
+        if not data:
+            return
+        total += len(data)
+        if total > limit:
+            raise XlsxDataError(
+                f"stream size exceeds max_input_bytes limit of {limit}", code="ERR_XLSX_LIMIT"
+            )
+        yield data
+
+
+@contextmanager
+def _workbook_source(
+    source: XlsxSource, limit: int | None, spool: str = "auto", *, cursor: ExitStack | None = None
+) -> Iterator[tuple[str, Any]]:
+    if spool not in ("auto", "disk", "memory"):
+        raise ValueError("spool must be auto, disk, or memory")
+    if spool == "memory" or isinstance(source, (str, PathLike, bytes, bytearray, memoryview)):
+        yield _resolve_source(source, max_input_bytes=limit)
+        return
+    if not callable(getattr(source, "read", None)):
+        raise TypeError("source must be bytes, str, PathLike, or a readable binary stream")
+    prefix = bytearray()
+    with ExitStack() as cleanup:
+        file = None
+        for chunk in _input_chunks(source, _DEFAULT_MAX_INPUT_BYTES if limit is None else limit):
+            if file is None and (spool == "disk" or len(prefix) + len(chunk) > 4 << 20):
+                # On Windows, remove the directory only after the scanner releases its ZIP.
+                owner = cursor if cursor is not None else cleanup
+                directory = owner.enter_context(TemporaryDirectory(prefix="anyfiles-xlsx-"))
+                path = os.path.join(directory, "input")
+                file = cleanup.enter_context(open(path, "xb"))
+                file.write(prefix)
+                prefix.clear()
+            if file is None:
+                prefix.extend(chunk)
+            else:
+                file.write(chunk)
+        if file is None:
+            yield "bytes", bytes(prefix)
+        else:
+            file.close()
+            yield "path", path
 
 
 def _encode_limits(limits: XlsxLimits | Mapping[str, Any] | None) -> dict[str, Any] | None:

@@ -5,8 +5,7 @@ const {
   typeError,
   resolvePath,
   toUint8ArrayFromSourceSync,
-  immediateSource,
-  resolveAsyncSource,
+  openSource,
   bytesToReadableStream,
 } = require('./xlsx-source.js')
 const {
@@ -260,13 +259,8 @@ function assertWorkbook(book) {
 }
 
 async function readXlsx(source, options) {
-  const resolved = immediateSource(source, 'source') ??
-    await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
   const optsJson = encodeReadOptions(options) || null
-  const native =
-    resolved.kind === 'path'
-      ? await binding.xlsxOpenFile(resolved.path, optsJson)
-      : await binding.xlsxOpenBytes(resolved.bytes, optsJson)
+  const native = await openSource(source, options, optsJson, binding.xlsxOpenFile, binding.xlsxOpenBytes)
   return new XlsxWorkbook(native)
 }
 
@@ -309,13 +303,8 @@ async function writeXlsxStream(book, options) {
 }
 
 async function inspectXlsx(source, options) {
-  const resolved = immediateSource(source, 'source') ??
-    await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
   const optsJson = encodeReadOptions(options) || null
-  const json =
-    resolved.kind === 'path'
-      ? await binding.xlsxInspectFile(resolved.path, optsJson)
-      : await binding.xlsxInspectBytes(resolved.bytes, optsJson)
+  const json = await openSource(source, options, optsJson, binding.xlsxInspectFile, binding.xlsxInspectBytes)
   return decodeInfo(json)
 }
 

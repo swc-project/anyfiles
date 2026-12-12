@@ -299,6 +299,18 @@ does not undo work already done. This also applies to synchronous iterators.
 Opens an editable [`XlsxWorkbook`](#xlsxworkbook) from a file path, `URL`,
 byte buffer, `Blob`, or stream.
 
+For stream inputs to workbook reads, inspection, and scans, `spool` defaults
+to `auto`: the binding keeps up to 4 MiB in memory, then switches to a private
+temporary file. Choose `disk` to write from the first chunk, or `memory` to
+avoid temporary files. Set `limits.maxInputBytes` (`max_input_bytes` in Python)
+to bound the total. Input must finish before the ZIP reader can start. These
+settings do not limit the size of the parsed workbook. Python scanners keep
+any temporary file until the cursor closes. Use `with` to release it when
+stopping a scan early. In Node.js, disk spooling writes Web Stream chunks
+synchronously so a producer can reuse its buffer between pulls. Use an async
+iterable for asynchronous disk writes. In the WebAssembly build, file-backed
+scans run each batch on the calling thread so the ZIP handle stays valid.
+
 #### Node.js
 
 ```ts

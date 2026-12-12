@@ -5,8 +5,7 @@ const {
   SCAN_BATCH_SIZE,
   typeError,
   toUint8ArrayFromSourceSync,
-  immediateSource,
-  resolveAsyncSource,
+  openSource,
   bytesToReadableStream,
   bytesToChunkIterator,
 } = require('./xlsx-source.js')
@@ -22,14 +21,33 @@ const {
   encodeSheetEndResult,
 } = require('./xlsx-codec.js')
 
+// WASI descriptors belong to the instance that opened the file. Async tasks
+// may run on different workers, so keep file scans on the calling instance.
+function fileScanner(open, openSync) {
+  if (binding.__napiBindingTarget !== 'wasm32-wasi') return open
+  return (path, options) => {
+    const scanner = openSync(path, options)
+    const close = () => scanner.close()
+    if (scanner.nextBatchSync) {
+      return { close, nextBatch: size => scanner.nextBatchSync(size) }
+    }
+    return {
+      close,
+      nextSheet: () => scanner.nextSheetSync(),
+      nextRowBatch: size => scanner.nextRowBatchSync(size),
+      collectRecords: opts => scanner.collectRecordsSync(opts),
+      takeMergeRanges: () => scanner.takeMergeRangesSync(),
+    }
+  }
+}
+
+const openSstFile = fileScanner(binding.xlsxScanSstFile, binding.xlsxScanSstFileSync)
+const openRowsFile = fileScanner(binding.xlsxScanRowsFile, binding.xlsxScanRowsFileSync)
+const openSheetsFile = fileScanner(binding.xlsxScanSheetsFile, binding.xlsxScanSheetsFileSync)
+
 async function scanXlsxSharedStrings(source, options) {
-  const resolved = immediateSource(source, 'source') ??
-    await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
   const optsJson = encodeReadOptions(options) || null
-  const scanner =
-    resolved.kind === 'path'
-      ? await binding.xlsxScanSstFile(resolved.path, optsJson)
-      : await binding.xlsxScanSstBytes(resolved.bytes, optsJson)
+  const scanner = await openSource(source, options, optsJson, openSstFile, binding.xlsxScanSstBytes)
   return (async function* () {
     try {
       for (;;) {
@@ -66,14 +84,9 @@ function scanXlsxSharedStringsSync(source, options) {
 }
 
 async function scanXlsxRows(source, options) {
-  const resolved = immediateSource(source, 'source') ??
-    await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
   const optsJson = encodeScanOptions(options) || null
   const local = options?.projection?.dateFields === 'local'
-  const scanner =
-    resolved.kind === 'path'
-      ? await binding.xlsxScanRowsFile(resolved.path, optsJson)
-      : await binding.xlsxScanRowsBytes(resolved.bytes, optsJson)
+  const scanner = await openSource(source, options, optsJson, openRowsFile, binding.xlsxScanRowsBytes)
   return (async function* () {
     try {
       for (;;) {
@@ -150,14 +163,9 @@ function sheetView() {
 }
 
 async function scanXlsxSheets(source, options) {
-  const resolved = immediateSource(source, 'source') ??
-    await resolveAsyncSource(source, options?.limits?.maxInputBytes, 'source')
   const optsJson = encodeScanOptions(options) || null
   const local = options?.projection?.dateFields === 'local'
-  const scanner =
-    resolved.kind === 'path'
-      ? await binding.xlsxScanSheetsFile(resolved.path, optsJson)
-      : await binding.xlsxScanSheetsBytes(resolved.bytes, optsJson)
+  const scanner = await openSource(source, options, optsJson, openSheetsFile, binding.xlsxScanSheetsBytes)
   return (async function* () {
     try {
       for (;;) {

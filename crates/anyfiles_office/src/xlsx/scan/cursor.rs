@@ -25,7 +25,7 @@ use crate::xlsx::workbook::{
 
 /// Shared workbook context loaded once per streaming scan session.
 pub(super) struct ScanWorkbookContext {
-    pub(super) reader: PackageReader,
+    pub(super) reader: Option<PackageReader>,
     pub(super) date_system: DateSystem,
     pub(super) styles: StyleSheet,
     pub(super) sst: SharedStringTable,
@@ -35,6 +35,12 @@ pub(super) struct ScanWorkbookContext {
 }
 
 impl ScanWorkbookContext {
+    pub(super) fn reader(&self) -> XlsxResult<&PackageReader> {
+        self.reader
+            .as_ref()
+            .ok_or_else(|| XlsxError::value("scanner is closed"))
+    }
+
     pub(super) fn open(source: ZipSource, limits: XlsxLimits) -> XlsxResult<Self> {
         limits.validate()?;
         let reader = PackageReader::open(source, limits.to_ooxml_limits())?;
@@ -87,7 +93,7 @@ impl ScanWorkbookContext {
         };
 
         Ok(Self {
-            reader,
+            reader: Some(reader),
             date_system,
             styles,
             sst,
@@ -206,7 +212,8 @@ impl ActiveSheetCursor {
         explicit_range: Option<CellRange>,
         load_metadata: bool,
     ) -> XlsxResult<Self> {
-        let mut xml = ctx.reader.open_xml_part(part)?;
+        let reader = ctx.reader()?;
+        let mut xml = reader.open_xml_part(part)?;
         let mut declared_range = None;
         let mut default_rows_hidden = false;
         let mut hidden_cols = BTreeSet::new();
@@ -264,12 +271,12 @@ impl ActiveSheetCursor {
         let mut notes = BTreeMap::new();
         let mut links = BTreeMap::new();
         if load_metadata {
-            let ws_rels = ctx.reader.read_part_rels(part).ok();
+            let ws_rels = reader.read_part_rels(part).ok();
             if let Some(ref rels) = ws_rels
                 && let Some(crel) = rels.first_by_type(rel_type::COMMENTS)
                 && let Ok(cp) = crel.resolve_internal(Some(part))
-                && ctx.reader.has_part(&cp)
-                && let Ok(cdoc) = ctx.reader.read_xml_part(&cp)
+                && reader.has_part(&cp)
+                && let Ok(cdoc) = reader.read_xml_part(&cp)
                 && let Ok(parsed) = parse_comments_xml(&cdoc)
             {
                 for (coord, note) in parsed {

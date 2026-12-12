@@ -70,7 +70,7 @@ pub(super) fn load_worksheet_hyperlinks(
     ws_rels: Option<&crate::ooxml::Relationships>,
 ) -> XlsxResult<BTreeMap<CellCoord, XlsxLink>> {
     let mut links = BTreeMap::new();
-    let mut xml = ctx.reader.open_xml_part(part)?;
+    let mut xml = ctx.reader()?.open_xml_part(part)?;
     let mut in_worksheet = false;
     loop {
         match xml.next_event()? {
