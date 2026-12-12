@@ -3663,6 +3663,81 @@ fn stream_writer_applies_sheet_ranges_to_formula_groups() {
 }
 
 #[test]
+fn stream_writer_generates_large_shared_formula_group_incrementally() {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    w.declare_sheet(XlsxStreamSheet {
+        name: "Big".to_owned(),
+        visibility: SheetVisibility::Visible,
+        ..Default::default()
+    })
+    .unwrap();
+    w.push_row("Big", row_cells(vec![XlsxInputCell::Value(num(1.0))]))
+        .unwrap();
+    w.push_row(
+        "Big",
+        anyfiles_office::xlsx::XlsxRowWrite {
+            index: Some(10_000),
+            layout: None,
+            values: vec![XlsxInputCell::Value(num(2.0))],
+        },
+    )
+    .unwrap();
+    w.finish_sheet(
+        "Big",
+        XlsxSheetEnd {
+            formula_groups: Some(vec![anyfiles_office::xlsx::XlsxFormulaGroup {
+                kind: "shared".to_owned(),
+                range: "B1:B10000".to_owned(),
+                master: "B1".to_owned(),
+                formula: Some("A1+1".to_owned()),
+                two_dimensional: None,
+                row_input: None,
+                input1: None,
+                input2: None,
+                deleted1: None,
+                deleted2: None,
+            }]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws = wb.worksheet_at(0).unwrap();
+    let proj = XlsxProjection {
+        formulas: anyfiles_office::xlsx::FormulaProjection::Formula,
+        ..Default::default()
+    };
+    match ws
+        .get(
+            CellCoord::parse_a1("B1").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A1+1"),
+        other => panic!("expected B1 formula, got {other:?}"),
+    }
+    match ws
+        .get(
+            CellCoord::parse_a1("B10000").unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A10000+1"),
+        other => panic!("expected B10000 formula, got {other:?}"),
+    }
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

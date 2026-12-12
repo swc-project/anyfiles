@@ -2486,6 +2486,7 @@ fn filter_formula_groups_for_range(
     Ok(out)
 }
 
+#[derive(Clone)]
 struct FormulaGroupCellSpec {
     kind: String,
     expr: Option<String>,
@@ -2500,31 +2501,140 @@ struct FormulaGroupCellSpec {
     deleted2: Option<bool>,
 }
 
-fn collect_formula_group_cells(
-    groups: &[XlsxFormulaGroup],
-) -> XlsxResult<BTreeMap<u32, BTreeMap<u32, FormulaGroupCellSpec>>> {
-    let mut by_row: BTreeMap<u32, BTreeMap<u32, FormulaGroupCellSpec>> = BTreeMap::new();
-    let mut next_si = 0u32;
-    for g in groups {
-        let master = CellCoord::parse_a1(&g.master)?;
-        let range = CellRange::parse_a1(&g.range)?;
-        match g.kind.as_str() {
-            "shared" => {
-                if let Some(expr) = &g.formula {
-                    let expr_clean = expr.strip_prefix('=').unwrap_or(expr);
-                    let si = next_si;
-                    next_si += 1;
-                    for r in range.start.row..=range.end.row {
+enum CompiledFormulaGroup {
+    Shared {
+        master: CellCoord,
+        range: CellRange,
+        range_a1: String,
+        expr: String,
+        si: u32,
+    },
+    Point {
+        coord: CellCoord,
+        spec: FormulaGroupCellSpec,
+    },
+}
+
+/// Compact representation of formula groups that generates per-row cell specs
+/// on demand in O(number of groups) memory instead of materializing every cell upfront.
+struct FormulaGroupPlan {
+    groups: Vec<CompiledFormulaGroup>,
+}
+
+impl FormulaGroupPlan {
+    fn compile(groups: &[XlsxFormulaGroup]) -> XlsxResult<Self> {
+        let mut compiled = Vec::with_capacity(groups.len());
+        let mut next_si = 0u32;
+        for g in groups {
+            let master = CellCoord::parse_a1(&g.master)?;
+            let range = CellRange::parse_a1(&g.range)?;
+            match g.kind.as_str() {
+                "shared" => {
+                    if let Some(expr) = &g.formula {
+                        let expr_clean = expr.strip_prefix('=').unwrap_or(expr).to_owned();
+                        let si = next_si;
+                        next_si += 1;
+                        compiled.push(CompiledFormulaGroup::Shared {
+                            master,
+                            range,
+                            range_a1: range.to_a1(),
+                            expr: expr_clean,
+                            si,
+                        });
+                    }
+                }
+                "array" | "dynamic" => {
+                    if let Some(expr) = &g.formula {
+                        let expr_clean = expr.strip_prefix('=').unwrap_or(expr).to_owned();
+                        compiled.push(CompiledFormulaGroup::Point {
+                            coord: master,
+                            spec: FormulaGroupCellSpec {
+                                kind: "array".to_owned(),
+                                expr: Some(expr_clean),
+                                si: None,
+                                ref_range: Some(range.to_a1()),
+                                is_dynamic: g.kind == "dynamic",
+                                two_dimensional: None,
+                                row_input: None,
+                                input1: None,
+                                input2: None,
+                                deleted1: None,
+                                deleted2: None,
+                            },
+                        });
+                    }
+                }
+                "whatIf" => {
+                    compiled.push(CompiledFormulaGroup::Point {
+                        coord: master,
+                        spec: FormulaGroupCellSpec {
+                            kind: "dataTable".to_owned(),
+                            expr: None,
+                            si: None,
+                            ref_range: Some(range.to_a1()),
+                            is_dynamic: false,
+                            two_dimensional: g.two_dimensional,
+                            row_input: g.row_input,
+                            input1: g.input1.clone(),
+                            input2: g.input2.clone(),
+                            deleted1: g.deleted1,
+                            deleted2: g.deleted2,
+                        },
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(Self { groups: compiled })
+    }
+
+    fn next_row_at_or_after(&self, min_row: u32) -> Option<u32> {
+        let mut best: Option<u32> = None;
+        for g in &self.groups {
+            let cand = match g {
+                CompiledFormulaGroup::Shared { range, .. } => {
+                    if range.end.row >= min_row {
+                        Some(min_row.max(range.start.row))
+                    } else {
+                        None
+                    }
+                }
+                CompiledFormulaGroup::Point { coord, .. } => {
+                    if coord.row >= min_row {
+                        Some(coord.row)
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some(r) = cand {
+                best = Some(best.map_or(r, |b| b.min(r)));
+            }
+        }
+        best
+    }
+
+    fn cells_for_row(&self, row: u32) -> BTreeMap<u32, FormulaGroupCellSpec> {
+        let mut cells = BTreeMap::new();
+        for g in &self.groups {
+            match g {
+                CompiledFormulaGroup::Shared {
+                    master,
+                    range,
+                    range_a1,
+                    expr,
+                    si,
+                } => {
+                    if row >= range.start.row && row <= range.end.row {
                         for c in range.start.col..=range.end.col {
-                            let coord = CellCoord { row: r, col: c };
-                            let is_master = coord == master;
-                            by_row.entry(r).or_default().insert(
+                            let is_master = row == master.row && c == master.col;
+                            cells.insert(
                                 c,
                                 FormulaGroupCellSpec {
                                     kind: "shared".to_owned(),
-                                    expr: is_master.then(|| expr_clean.to_owned()),
-                                    si: Some(si),
-                                    ref_range: is_master.then(|| range.to_a1()),
+                                    expr: is_master.then(|| expr.clone()),
+                                    si: Some(*si),
+                                    ref_range: is_master.then(|| range_a1.clone()),
                                     is_dynamic: false,
                                     two_dimensional: None,
                                     row_input: None,
@@ -2537,50 +2647,15 @@ fn collect_formula_group_cells(
                         }
                     }
                 }
-            }
-            "array" | "dynamic" => {
-                if let Some(expr) = &g.formula {
-                    let expr_clean = expr.strip_prefix('=').unwrap_or(expr);
-                    by_row.entry(master.row).or_default().insert(
-                        master.col,
-                        FormulaGroupCellSpec {
-                            kind: "array".to_owned(),
-                            expr: Some(expr_clean.to_owned()),
-                            si: None,
-                            ref_range: Some(range.to_a1()),
-                            is_dynamic: g.kind == "dynamic",
-                            two_dimensional: None,
-                            row_input: None,
-                            input1: None,
-                            input2: None,
-                            deleted1: None,
-                            deleted2: None,
-                        },
-                    );
+                CompiledFormulaGroup::Point { coord, spec } => {
+                    if coord.row == row {
+                        cells.insert(coord.col, spec.clone());
+                    }
                 }
             }
-            "whatIf" => {
-                by_row.entry(master.row).or_default().insert(
-                    master.col,
-                    FormulaGroupCellSpec {
-                        kind: "dataTable".to_owned(),
-                        expr: None,
-                        si: None,
-                        ref_range: Some(range.to_a1()),
-                        is_dynamic: false,
-                        two_dimensional: g.two_dimensional,
-                        row_input: g.row_input,
-                        input1: g.input1.clone(),
-                        input2: g.input2.clone(),
-                        deleted1: g.deleted1,
-                        deleted2: g.deleted2,
-                    },
-                );
-            }
-            _ => {}
         }
+        cells
     }
-    Ok(by_row)
 }
 
 fn write_formula_group_f_element<W: Write>(
@@ -2660,10 +2735,18 @@ fn write_standalone_formula_groups<W: Write>(
     writer: &mut W,
     groups: &[XlsxFormulaGroup],
 ) -> XlsxResult<()> {
-    let by_row = collect_formula_group_cells(groups)?;
+    let plan = FormulaGroupPlan::compile(groups)?;
     let mut w = XmlWriter::new(writer);
-    for (r, cells) in &by_row {
-        write_formula_group_row(&mut w, *r, cells)?;
+    let mut cur_row = 1u32;
+    while let Some(r) = plan.next_row_at_or_after(cur_row) {
+        let cells = plan.cells_for_row(r);
+        if !cells.is_empty() {
+            write_formula_group_row(&mut w, r, &cells)?;
+        }
+        let Some(next) = r.checked_add(1) else {
+            break;
+        };
+        cur_row = next;
     }
     Ok(())
 }
@@ -2677,7 +2760,7 @@ fn merge_spool_with_formula_groups<R: std::io::Read, W: Write>(
 
     use crate::ooxml::xml::{XmlEvent, XmlReader, XmlReaderOptions};
 
-    let mut by_row = collect_formula_group_cells(groups)?;
+    let plan = FormulaGroupPlan::compile(groups)?;
     let chained = std::io::Cursor::new(&b"<sheetData>"[..])
         .chain(spool_reader)
         .chain(std::io::Cursor::new(&b"</sheetData>"[..]));
@@ -2694,6 +2777,7 @@ fn merge_spool_with_formula_groups<R: std::io::Read, W: Write>(
     }
 
     let mut next_row_idx = 0u32;
+    let mut next_fg_row = 1u32;
     loop {
         match xml.next_event()? {
             XmlEvent::StartElement(se) if se.name.local == "row" => {
@@ -2704,14 +2788,19 @@ fn merge_spool_with_formula_groups<R: std::io::Read, W: Write>(
                 next_row_idx = row_num;
 
                 // Flush any formula-group rows that strictly precede this spooled row.
-                let earlier_rows: Vec<u32> = by_row.range(..row_num).map(|(&r, _)| r).collect();
-                for er in earlier_rows {
-                    if let Some(cells) = by_row.remove(&er) {
+                while let Some(er) = plan.next_row_at_or_after(next_fg_row) {
+                    if er >= row_num {
+                        break;
+                    }
+                    let cells = plan.cells_for_row(er);
+                    if !cells.is_empty() {
                         write_formula_group_row(&mut w, er, &cells)?;
                     }
+                    next_fg_row = er.saturating_add(1);
                 }
 
-                let mut fg_cells = by_row.remove(&row_num).unwrap_or_default();
+                let mut fg_cells = plan.cells_for_row(row_num);
+                next_fg_row = row_num.saturating_add(1);
                 let mut r_el = w.start_element("row")?;
                 for attr in &se.attributes {
                     r_el.attr(&attr.name.local, &attr.value)?;
@@ -2840,8 +2929,15 @@ fn merge_spool_with_formula_groups<R: std::io::Read, W: Write>(
     }
 
     // Flush any remaining formula-group rows after the last spooled row.
-    for (r, cells) in &by_row {
-        write_formula_group_row(&mut w, *r, cells)?;
+    while let Some(r) = plan.next_row_at_or_after(next_fg_row) {
+        let cells = plan.cells_for_row(r);
+        if !cells.is_empty() {
+            write_formula_group_row(&mut w, r, &cells)?;
+        }
+        let Some(next) = r.checked_add(1) else {
+            break;
+        };
+        next_fg_row = next;
     }
     Ok(())
 }
