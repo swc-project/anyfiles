@@ -3465,6 +3465,27 @@ fn stream_writer_serializes_editable_ranges_with_sheet_protection() {
 }
 
 #[test]
+fn stream_writer_serializes_requested_selected_tabs() {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        selected_tabs: Some(vec!["S1".to_owned(), "S3".to_owned()]),
+        ..Default::default()
+    })
+    .unwrap();
+    for name in ["S1", "S2", "S3"] {
+        w.declare_sheet(XlsxStreamSheet {
+            name: name.to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    let bytes = w.finish_into_writer(Vec::new()).unwrap();
+
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(wb.selected_tabs, vec!["S1".to_owned(), "S3".to_owned()]);
+}
+
+#[test]
 fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     let thin = Some(XlsxBorder {
         style: "thin".to_owned(),

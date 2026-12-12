@@ -1024,6 +1024,28 @@ impl StreamWorkbookBuilder {
         let mut next_comment_num = 1u32;
         let mut next_media_num = 1u32;
 
+        let eff_selected_tabs: Vec<String> = if let Some(sel) = &self.options.selected_tabs {
+            let mut out = Vec::with_capacity(sel.len());
+            for name in sel {
+                let Some(tab) = self.tabs.iter().find(|t| sheet_names_eq(t.name(), name)) else {
+                    return Err(XlsxError::lookup(
+                        crate::xlsx::error::RequestedKey::Name(name.clone()),
+                        self.tabs.iter().map(|t| t.name().to_owned()).collect(),
+                        format!("selected tab {name:?} not found"),
+                    ));
+                };
+                out.push(tab.name().to_owned());
+            }
+            out
+        } else if let Some(active) = &self.options.active_tab {
+            vec![active.clone()]
+        } else {
+            self.tabs
+                .first()
+                .map(|t| vec![t.name().to_owned()])
+                .unwrap_or_default()
+        };
+
         // Emit each tab by streaming spooled rows straight into the ZIP entry!
         let tabs = std::mem::take(&mut self.tabs);
         for (tab_idx, tab) in tabs.into_iter().enumerate() {
@@ -1337,7 +1359,10 @@ impl StreamWorkbookBuilder {
 
                     // Build worksheet header (before `<sheetData>`) and trailer (after `</sheetData>`),
                     // then stream `<sheetData>` directly from `ws.rows_spool` into the ZIP entry!
-                    let header_bytes = build_stream_sheet_header(&ws, s_ns, r_ns)?;
+                    let tab_selected = eff_selected_tabs
+                        .iter()
+                        .any(|s| sheet_names_eq(s, &ws.name));
+                    let header_bytes = build_stream_sheet_header(&ws, tab_selected, s_ns, r_ns)?;
                     let trailer_bytes = build_stream_sheet_trailer(
                         &ws,
                         &mut self.styles,
@@ -1422,8 +1447,14 @@ impl StreamWorkbookBuilder {
                         dpart.relative_to(Some(&part_name)),
                         TargetMode::Internal,
                     );
+                    let cs_selected_attr =
+                        if eff_selected_tabs.iter().any(|s| sheet_names_eq(s, &name)) {
+                            r#" tabSelected="1""#
+                        } else {
+                            ""
+                        };
                     let cs_xml = format!(
-                        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><chartsheet xmlns="{s_ns}" xmlns:r="{r_ns}"><sheetViews><sheetView workbookViewId="0"/></sheetViews><drawing r:id="{drid}"/></chartsheet>"#
+                        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><chartsheet xmlns="{s_ns}" xmlns:r="{r_ns}"><sheetViews><sheetView{cs_selected_attr} workbookViewId="0"/></sheetViews><drawing r:id="{drid}"/></chartsheet>"#
                     );
                     pkg.write_part(&part_name, content_type::CHARTSHEET, cs_xml.as_bytes())?;
 
@@ -1830,7 +1861,12 @@ fn patch_stream_layout(base: &mut XlsxLayout, patch: &XlsxLayout) -> XlsxResult<
     Ok(())
 }
 
-fn build_stream_sheet_header(ws: &StreamSheetState, s_ns: &str, r_ns: &str) -> XlsxResult<Vec<u8>> {
+fn build_stream_sheet_header(
+    ws: &StreamSheetState,
+    tab_selected: bool,
+    s_ns: &str,
+    r_ns: &str,
+) -> XlsxResult<Vec<u8>> {
     let mut buf = Vec::new();
     let mut w = XmlWriter::new(&mut buf);
     w.write_xml_decl(Some(true))?;
@@ -1879,6 +1915,9 @@ fn build_stream_sheet_header(ws: &StreamSheetState, s_ns: &str, r_ns: &str) -> X
     // <sheetViews>
     w.start_element("sheetViews")?.finish()?;
     let mut sv = w.start_element("sheetView")?;
+    if tab_selected {
+        sv.attr("tabSelected", "1")?;
+    }
     sv.attr("workbookViewId", "0")?;
     if let Some(gl) = ws.layout.grid_lines {
         sv.attr("showGridLines", if gl { "1" } else { "0" })?;
