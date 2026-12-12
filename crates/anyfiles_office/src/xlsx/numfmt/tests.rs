@@ -1,0 +1,127 @@
+use super::*;
+
+#[test]
+fn fixed_point_uses_excel_half_away_from_zero_rounding() {
+    assert_eq!(
+        format_excel_number(2.5, "0", DateSystem::Epoch1900, None),
+        "3"
+    );
+    assert_eq!(
+        format_excel_number(-2.5, "0", DateSystem::Epoch1900, None),
+        "-3"
+    );
+    assert_eq!(
+        format_excel_number(1.25, "0.0", DateSystem::Epoch1900, None),
+        "1.3"
+    );
+    assert_eq!(
+        format_excel_number(1.005, "0.00", DateSystem::Epoch1900, None),
+        "1.01"
+    );
+    assert_eq!(
+        format_excel_number(9.95, "0.0", DateSystem::Epoch1900, None),
+        "10.0"
+    );
+    assert_eq!(
+        format_excel_number(0.125, "0.0%", DateSystem::Epoch1900, None),
+        "12.5%"
+    );
+    assert_eq!(
+        format_excel_number(0.025, "0%", DateSystem::Epoch1900, None),
+        "3%"
+    );
+}
+
+#[test]
+fn fraction_honors_literal_denominators() {
+    assert_eq!(
+        format_excel_number(0.5, "# ?/8", DateSystem::Epoch1900, None),
+        "4/8"
+    );
+    assert_eq!(
+        format_excel_number(0.3, "# ?/8", DateSystem::Epoch1900, None),
+        "2/8"
+    );
+    assert_eq!(
+        format_excel_number(1.5, "# ?/10", DateSystem::Epoch1900, None),
+        "1 5/10"
+    );
+    assert_eq!(
+        format_excel_number(0.5, "# ?/?", DateSystem::Epoch1900, None),
+        "1/2"
+    );
+}
+
+#[test]
+fn fixed_point_preserves_internal_literals_between_placeholders() {
+    assert_eq!(
+        format_excel_number(123456789.0, "000-00-0000", DateSystem::Epoch1900, None),
+        "123-45-6789"
+    );
+    assert_eq!(
+        format_excel_number(42.0, "000-00-0000", DateSystem::Epoch1900, None),
+        "000-00-0042"
+    );
+    assert_eq!(
+        format_excel_number(5551234567.0, "(000) 000-0000", DateSystem::Epoch1900, None),
+        "(555) 123-4567"
+    );
+    assert_eq!(
+        format_excel_number(12345.0, "00-00", DateSystem::Epoch1900, None),
+        "123-45"
+    );
+    assert_eq!(
+        format_excel_number(1234.5, "#,##0.00", DateSystem::Epoch1900, None),
+        "1,234.50"
+    );
+}
+
+#[test]
+fn elapsed_and_clock_fields_use_consistent_rounding() {
+    assert_eq!(
+        format_excel_number(3599.6 / 86_400.0, "[h]:mm:ss", DateSystem::Epoch1900, None),
+        "1:00:00"
+    );
+    assert_eq!(
+        format_excel_number(
+            3599.6 / 86_400.0,
+            "[h]:mm:ss.0",
+            DateSystem::Epoch1900,
+            None
+        ),
+        "0:59:59.6"
+    );
+    assert_eq!(
+        format_excel_number(
+            3599.96 / 86_400.0,
+            "[h]:mm:ss.0",
+            DateSystem::Epoch1900,
+            None
+        ),
+        "1:00:00.0"
+    );
+    assert_eq!(
+        format_excel_number(59.6 / 86_400.0, "[m]:ss", DateSystem::Epoch1900, None),
+        "1:00"
+    );
+}
+
+#[test]
+fn general_section_recognized_after_stripping_directives() {
+    assert_eq!(
+        format_excel_number(123.0, "[Red]General", DateSystem::Epoch1900, None),
+        "123"
+    );
+    assert_eq!(
+        format_excel_number(-123.0, "[Red]General", DateSystem::Epoch1900, None),
+        "-123"
+    );
+    assert_eq!(
+        format_excel_number(123.0, "[>=100]General;0", DateSystem::Epoch1900, None),
+        "123"
+    );
+    assert_eq!(
+        format_excel_number(-123.0, "0;[Red]General", DateSystem::Epoch1900, None),
+        "123"
+    );
+}
