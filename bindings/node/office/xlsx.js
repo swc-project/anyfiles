@@ -1634,7 +1634,10 @@ async function scanXlsxSheets(source, options) {
             }
           })(),
           records(recOpts) {
-            const rlocal = recOpts?.projection?.dateFields === 'local' || local
+            const rlocal =
+              recOpts?.projection !== undefined
+                ? recOpts.projection?.dateFields === 'local'
+                : local
             let roJson = null
             if (recOpts) {
               const copy = Object.assign({}, recOpts)
@@ -1691,7 +1694,10 @@ function scanXlsxSheetsSync(source, options) {
             }
           })(),
           records(recOpts) {
-            const rlocal = recOpts?.projection?.dateFields === 'local' || local
+            const rlocal =
+              recOpts?.projection !== undefined
+                ? recOpts.projection?.dateFields === 'local'
+                : local
             let roJson = null
             if (recOpts) {
               const copy = Object.assign({}, recOpts)

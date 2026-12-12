@@ -473,3 +473,35 @@ test('local dateFields preserve years below 100 on write and read', async () => 
   assert.equal(gotUtc.getUTCMonth(), 0)
   assert.equal(gotUtc.getUTCDate(), 1)
 })
+
+test('scanXlsxSheets records honors explicit utc dateFields override', async () => {
+  const wb = new XlsxWorkbook()
+  const s = wb.addSheet('Dates')
+  s.writeRows('A1', [['When'], [new Date(Date.UTC(2024, 0, 1))]])
+  const bytes = await writeXlsx(wb)
+
+  for await (const sheet of await scanXlsxSheets(bytes, {
+    projection: { dates: 'native', dateFields: 'local' },
+  })) {
+    const recs = []
+    for await (const rec of sheet.records({
+      projection: { dates: 'native', dateFields: 'utc' },
+    })) {
+      recs.push(rec)
+    }
+    assert.equal(recs.length, 1)
+    assert.ok(recs[0].values.When instanceof Date)
+    assert.equal(recs[0].values.When.toISOString(), '2024-01-01T00:00:00.000Z')
+  }
+
+  for (const sheet of scanXlsxSheetsSync(bytes, {
+    projection: { dates: 'native', dateFields: 'local' },
+  })) {
+    const recs = [...sheet.records({
+      projection: { dates: 'native', dateFields: 'utc' },
+    })]
+    assert.equal(recs.length, 1)
+    assert.ok(recs[0].values.When instanceof Date)
+    assert.equal(recs[0].values.When.toISOString(), '2024-01-01T00:00:00.000Z')
+  }
+})
