@@ -42,9 +42,9 @@ anyfiles_video = { path = "crates/anyfiles_video" }
 
 aes = "0.9.4"
 base64-simd = "0.8.0"
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 encoding_rs = "0.8.44"
-memchr = "2.8.3"
+memchr = "2.8.4"
 rawzip = "0.5.3"
 tar = { version = "0.4.46", default-features = false }
 tempfile = { version = "3.27", default-features = false }
@@ -52,8 +52,8 @@ crc32fast = "1.5.6"
 # CodSpeed measures the benchmarks. Outside of CodSpeed, the compatibility
 # layer runs them as normal Divan benchmarks.
 divan = { package = "codspeed-divan-compat", version = "6.1.0" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 read-fonts = "0.47.0"
 fontoxide-misc = "0.2.0"
 fontoxide-encodings = "0.2.0"
@@ -61,7 +61,7 @@ fontoxide-subset = "0.2.0"
 fontoxide-varlib = "0.2.0"
 fontoxide-ttlib = { version = "0.2.0", default-features = false, features = ["woff"] }
 font-test-data = "0.10.2"
-brotli = { version = "9.1.1", default-features = false, features = ["std"] }
+brotli = { version = "9.1.5", default-features = false, features = ["std"] }
 fearless_simd = "1.3.0"
 # `runtime_detection` enables the `std` feature of zlib-rs. Without it, zlib-rs
 # does not detect CPU features at runtime and uses only the SIMD instructions
@@ -77,9 +77,9 @@ md-5 = "0.11"
 mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.2" }
 jpeg-encoder = { version = "0.7.1", features = ["simd"] }
 libc = { version = "0.2.191", default-features = false }
-napi = { version = "3.16.3", default-features = false, features = ["napi4"] }
+napi = { version = "3.17.0", default-features = false, features = ["napi4"] }
 napi-build = "2.7.0"
-napi-derive = "3.7.2"
+napi-derive = "3.8.0"
 png = "0.18.1"
 pyo3 = { version = "0.30.1", features = ["abi3-py310"] }
 pyo3-build-config = "0.30.1"
