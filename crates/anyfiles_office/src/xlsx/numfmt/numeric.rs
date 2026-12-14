@@ -137,12 +137,20 @@ fn format_scientific_section(
     } else {
         let log10 = abs.log10().floor() as i32;
         // Engineering notation when int_digits > 1 (e.g. ##0.0E+0)
-        let e = if int_digits > 1 {
-            log10.div_euclid(int_digits as i32) * (int_digits as i32)
+        let step = if int_digits > 1 { int_digits as i32 } else { 1 };
+        let mut e = if int_digits > 1 {
+            log10.div_euclid(step) * step
         } else {
             log10
         };
-        let m = abs / 10f64.powi(e);
+        let mut m = abs / 10f64.powi(e);
+        // Rounding the mantissa to the displayed decimals can carry into one more integer digit
+        // (for example 9.96 -> 10.0). Move the carry into the exponent.
+        let (rounded_int, _) = round_half_away_from_zero_decimal(m, frac_digits);
+        if rounded_int.len() > int_digits {
+            e += step;
+            m = abs / 10f64.powi(e);
+        }
         (m, e)
     };
 
@@ -155,7 +163,6 @@ fn format_scientific_section(
     } else {
         ""
     };
-    let _ = frac_digits;
     format!(
         "{sign_prefix}{mant_str}E{exp_sign}{:0width$}",
         exp.abs(),
