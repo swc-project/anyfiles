@@ -104,23 +104,29 @@ impl XlsxWorkbook {
 
         // Clone base package parts into a fresh snapshot Package so `self` stays untouched!
         let mut snap = Package::new(self.dialect);
+        // Source parts that could not be read, and parts that this save removes on purpose.
+        let mut unreadable: Vec<(PartName, crate::ooxml::Error)> = Vec::new();
+        let mut removed_on_purpose: BTreeSet<PartName> = BTreeSet::new();
         // Copy untouched parts from `self.package`
         for part_name in self.package.part_names() {
             if part_name.is_rels_part() {
                 continue;
             }
-            if let Ok(bytes) = self.package.read_part_bytes(&part_name) {
-                let ct = self
-                    .package
-                    .content_types()
-                    .content_type_of(&part_name)
-                    .unwrap_or(content_type::XML)
-                    .to_owned();
-                snap.set_part_bytes(part_name.clone(), &ct, bytes)?;
-                let prels = self.package.part_rels(&part_name)?;
-                if !prels.is_empty() {
-                    *snap.part_rels_mut(&part_name)? = prels;
+            match self.package.read_part_bytes(&part_name) {
+                Ok(bytes) => {
+                    let ct = self
+                        .package
+                        .content_types()
+                        .content_type_of(&part_name)
+                        .unwrap_or(content_type::XML)
+                        .to_owned();
+                    snap.set_part_bytes(part_name.clone(), &ct, bytes)?;
+                    let prels = self.package.part_rels(&part_name)?;
+                    if !prels.is_empty() {
+                        *snap.part_rels_mut(&part_name)? = prels;
+                    }
                 }
+                Err(e) => unreadable.push((part_name, e)),
             }
         }
         *snap.package_rels_mut()? = self.package.package_rels().clone();
@@ -161,6 +167,7 @@ impl XlsxWorkbook {
             for rel in wb_rels.remove_by_type(rel_type::CALC_CHAIN) {
                 if let Ok(p) = rel.resolve_internal(Some(&self.workbook_part)) {
                     snap.remove_part(&p)?;
+                    removed_on_purpose.insert(p);
                 }
             }
         }
@@ -170,6 +177,7 @@ impl XlsxWorkbook {
             for rel in wb_rels.remove_by_type(rel_type::EXTERNAL_LINK) {
                 if let Ok(p) = rel.resolve_internal(Some(&self.workbook_part)) {
                     snap.remove_part(&p)?;
+                    removed_on_purpose.insert(p);
                 }
             }
         }
@@ -907,7 +915,17 @@ impl XlsxWorkbook {
                 if snap.has_part(&part) {
                     let _ = snap.remove_part(&part);
                 }
+                removed_on_purpose.insert(part);
             }
+        }
+
+        // A part that could not be read must not vanish from a successful save, unless this save
+        // removes it on purpose or writes a new version of it.
+        if let Some((part, err)) = unreadable
+            .into_iter()
+            .find(|(part, _)| !snap.has_part(part) && !removed_on_purpose.contains(part))
+        {
+            return Err(err.with_part(part.as_str()).into());
         }
 
         // Write document properties (`core.xml`, `app.xml`, `custom.xml`)
