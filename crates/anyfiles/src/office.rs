@@ -369,6 +369,51 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_workbook_after_many_directory_entries() {
+        use std::io::Write;
+
+        // The first entry has its size in a data descriptor, and does not
+        // identify the format. `parts` entries come before the workbook in
+        // the central directory.
+        for (parts, workbook, expected) in [
+            (3, true, Some(OfficeFormat::Xlsx)),
+            (63, true, Some(OfficeFormat::Xlsx)),
+            (64, true, Some(OfficeFormat::Xlsx)),
+            (200, true, Some(OfficeFormat::Xlsx)),
+            (200, false, None),
+        ] {
+            let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+            let names = std::iter::once("[Content_Types].xml".to_owned())
+                .chain((0..parts).map(|index| format!("parts/sheet{index}.xml")))
+                .chain(workbook.then(|| "xl/workbook.xml".to_owned()));
+            for name in names {
+                let (mut entry, config) = archive.new_file(&name).start().unwrap();
+                let mut writer = config.wrap(&mut entry);
+                writer.write_all(b"<x/>").unwrap();
+                let (_, descriptor) = writer.finish().unwrap();
+                entry.finish(descriptor).unwrap();
+            }
+            let data = archive.finish().unwrap();
+            let archive_format = expected
+                .is_none()
+                .then_some(crate::archive::ArchiveFormat::Zip);
+            assert_eq!(detect(&data), expected, "{parts} {workbook}");
+            assert_eq!(
+                detect_source(&mut data.as_slice()).unwrap(),
+                expected,
+                "{parts} {workbook}"
+            );
+            assert_eq!(crate::archive::detect(&data), archive_format);
+            assert_eq!(
+                crate::detect(&data),
+                expected
+                    .map(crate::Format::Office)
+                    .or(archive_format.map(crate::Format::Archive))
+            );
+        }
+    }
+
+    #[test]
     fn reads_entries_up_to_identifying_entry() {
         let content = vec![b'x'; 10_000];
         let data = zip_archive(&[
