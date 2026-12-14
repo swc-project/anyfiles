@@ -2,6 +2,7 @@
 
 const {
   typeError,
+  checkLimits,
   resolvePath,
   isArrayBufferLike,
   bytesToBase64,
@@ -426,11 +427,13 @@ function encodeWriteOptions(options) {
 
 function encodeReadOptions(options) {
   if (!options) return undefined
+  checkLimits(options.limits)
   return JSON.stringify(options)
 }
 
 function encodeScanOptions(options) {
   if (!options) return undefined
+  checkLimits(options.limits)
   return JSON.stringify(options)
 }
 
