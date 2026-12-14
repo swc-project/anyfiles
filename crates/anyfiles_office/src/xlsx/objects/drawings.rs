@@ -6,7 +6,8 @@ use crate::xlsx::address::{
 use crate::xlsx::error::{XlsxError, XlsxErrorReason, XlsxResult};
 use crate::xlsx::styles::normalize_color_token;
 use crate::xlsx::types::{
-    XlsxAnchor, XlsxAnchorSpec, XlsxImage, XlsxLink, XlsxMarker, XlsxTextBox,
+    XlsxAnchor, XlsxAnchorSpec, XlsxFont, XlsxImage, XlsxLink, XlsxMarker, XlsxRun, XlsxStyle,
+    XlsxTextBox,
 };
 
 /// EMUs per 96-DPI pixel (`914400 / 96 = 9525`).
@@ -722,6 +723,71 @@ pub fn build_textbox_element(
     sp.children.push(XmlNode::Element(tx_body));
 
     Ok(sp)
+}
+
+/// Reads the formatting that [`build_textbox_element`] writes from an `xdr:sp` text box: the
+/// solid fill of the shape and, for unlinked text, the formatted runs.
+///
+/// Runs are returned only when at least one run has formatting, so unformatted text keeps the
+/// plain `text` form.
+pub fn parse_textbox_formatting(sp: &XmlElement) -> (Option<Vec<XlsxRun>>, Option<XlsxStyle>) {
+    let a = Some(ns::DRAWINGML);
+    let color = |el: &XmlElement| {
+        el.child(a, "solidFill")
+            .and_then(crate::xlsx::charts::parse_drawingml_fill_token)
+    };
+    let style = sp
+        .child(Some(SPREADSHEET_DRAWING), "spPr")
+        .and_then(color)
+        .map(|fill| XlsxStyle {
+            fill: Some(fill),
+            ..XlsxStyle::default()
+        });
+
+    let mut runs = None;
+    let paragraphs = sp
+        .child(Some(SPREADSHEET_DRAWING), "txBody")
+        .into_iter()
+        .flat_map(|body| body.children_named(a, "p"));
+    let mut parsed = Vec::new();
+    let mut any_font = false;
+    let mut plain = sp.attr("textlink").is_none_or(str::is_empty);
+    for p in paragraphs {
+        plain &= p.child(a, "fld").is_none();
+        for r in p.children_named(a, "r") {
+            let font = r.child(a, "rPr").map(|rpr| {
+                let flag = |name: &str| match rpr.attr(name) {
+                    Some("1" | "true") => Some(true),
+                    _ => None,
+                };
+                XlsxFont {
+                    name: rpr
+                        .child(a, "latin")
+                        .and_then(|l| l.attr("typeface"))
+                        .map(str::to_owned),
+                    size: rpr
+                        .attr("sz")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .map(|v| v / 100.0),
+                    bold: flag("b"),
+                    italic: flag("i"),
+                    color: color(rpr),
+                    ..XlsxFont::default()
+                }
+            });
+            let font = font.filter(|f| *f != XlsxFont::default());
+            any_font |= font.is_some();
+            let text = r
+                .child(a, "t")
+                .map(XmlElement::text_content)
+                .unwrap_or_default();
+            parsed.push(XlsxRun { text, font });
+        }
+    }
+    if plain && any_font {
+        runs = Some(parsed);
+    }
+    (runs, style)
 }
 
 /// Helper to attach an optional `XlsxLink` to a drawing `.rels` and return its `rId`.

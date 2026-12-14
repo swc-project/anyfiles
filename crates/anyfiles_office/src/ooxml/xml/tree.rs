@@ -447,6 +447,17 @@ impl XmlElement {
         &self,
         inherited_ns: &[(Option<String>, String)],
     ) -> Vec<(Option<String>, String)> {
+        let mut active = self.effective_namespaces_with_undeclared(inherited_ns);
+        active.retain(|(p, u)| !(p.is_none() && u.is_empty()));
+        active
+    }
+
+    /// Like [`Self::effective_namespaces`], but keeps an explicit `xmlns=""` binding so that
+    /// callers can tell an undeclared default namespace from one that was never declared.
+    pub(crate) fn effective_namespaces_with_undeclared(
+        &self,
+        inherited_ns: &[(Option<String>, String)],
+    ) -> Vec<(Option<String>, String)> {
         let mut active = inherited_ns.to_vec();
         for decl in &self.ns_decls {
             if let Some(slot) = active.iter_mut().find(|(p, _)| p == &decl.prefix) {
@@ -455,7 +466,6 @@ impl XmlElement {
                 active.push((decl.prefix.clone(), decl.uri.clone()));
             }
         }
-        active.retain(|(p, u)| !(p.is_none() && u.is_empty()));
         active
     }
 
@@ -477,6 +487,27 @@ impl XmlElement {
         let mut clone = self.clone();
         for (prefix, uri) in needed {
             clone.ns_decls.insert(0, NsDecl { prefix, uri });
+        }
+
+        // An unprefixed element without a namespace sits under an explicit `xmlns=""` in its
+        // source. Keep that undeclaration so the fragment stays in no namespace when it is
+        // parsed under a different default namespace.
+        if self.name.namespace.is_none()
+            && self.name.prefix.is_none()
+            && !self.ns_decls.iter().any(|d| d.prefix.is_none())
+            && inherited_ns
+                .iter()
+                .rev()
+                .find(|(p, _)| p.is_none())
+                .is_some_and(|(_, u)| u.is_empty())
+        {
+            clone.ns_decls.insert(
+                0,
+                NsDecl {
+                    prefix: None,
+                    uri: String::new(),
+                },
+            );
         }
 
         let mut buf = Vec::new();

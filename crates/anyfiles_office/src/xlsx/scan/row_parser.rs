@@ -64,12 +64,16 @@ pub(super) fn parse_cols_metadata(
     Ok(())
 }
 
+/// Loads the per-cell hyperlink map. The cells that the hyperlink ranges cover count toward
+/// `max_cells`, as in the editable worksheet reader.
 pub(super) fn load_worksheet_hyperlinks(
     ctx: &ScanWorkbookContext,
     part: &PartName,
     ws_rels: Option<&crate::ooxml::Relationships>,
+    sheet_name: &str,
 ) -> XlsxResult<BTreeMap<CellCoord, XlsxLink>> {
     let mut links = BTreeMap::new();
+    let mut hyperlink_cells = 0u64;
     let mut xml = ctx.reader()?.open_xml_part(part)?;
     let mut in_worksheet = false;
     loop {
@@ -88,6 +92,17 @@ pub(super) fn load_worksheet_hyperlinks(
                                 if let Some(ref_s) = hl.attr("ref")
                                     && let Ok(range) = CellRange::parse_a1(ref_s)
                                 {
+                                    let rows = u64::from(range.end.row - range.start.row) + 1;
+                                    let cols = u64::from(range.end.col - range.start.col) + 1;
+                                    hyperlink_cells =
+                                        hyperlink_cells.saturating_add(rows.saturating_mul(cols));
+                                    if hyperlink_cells > ctx.max_cells {
+                                        return Err(XlsxError::limit(format!(
+                                            "hyperlink range expansion ({hyperlink_cells} cells) exceeds limit of {}",
+                                            ctx.max_cells
+                                        ))
+                                        .with_cell(sheet_name, range.to_a1()));
+                                    }
                                     let rid = hl.attr_ns(OFFICE_RELS, "id");
                                     let target = rid
                                         .and_then(|id| ws_rels.and_then(|r| r.by_id(id)))
@@ -163,11 +178,19 @@ pub(super) fn scan_excluded_row_shared_masters(
                                 && let Some(si) = fsi
                                 && !trimmed.is_empty()
                             {
+                                // The inferred coordinate of a cell without a valid `r` can lie
+                                // outside the worksheet. Reject it before a follower formats it.
+                                let master = CellCoord::new(coord.row, coord.col).map_err(|e| {
+                                    XlsxError::invalid(
+                                        Some(XlsxErrorReason::InvalidXml),
+                                        e.message.clone(),
+                                    )
+                                })?;
                                 let gr = fref
                                     .as_deref()
                                     .and_then(|r| CellRange::parse_a1(r).ok())
-                                    .unwrap_or_else(|| CellRange::single(coord));
-                                shared_templates.insert(si, (coord, gr, trimmed.to_owned()));
+                                    .unwrap_or_else(|| CellRange::single(master));
+                                shared_templates.insert(si, (master, gr, trimmed.to_owned()));
                             }
                         }
                         XmlEvent::StartElement(_) => {

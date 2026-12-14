@@ -534,6 +534,38 @@ def test_pandas_to_frame_converts_excel_usecols_string() -> None:
         pass
 
 
+def test_pandas_to_frame_rejects_usecols_beyond_the_last_column() -> None:
+    import time
+    from unittest.mock import patch
+
+    import pytest
+
+    wb = XlsxWorkbook()
+    sh = wb.add_sheet("Cols")
+    sh.write_rows("A1", [["A", "B", "C", "D"], [1, 2, 3, 4]])
+    raw = write_xlsx(wb)
+
+    modules, captured = _make_fake_pandas_modules()
+    with patch.dict("sys.modules", modules):
+        # The boundary column XFD is valid, and a range may end there.
+        sh.to_frame(usecols="XFD")
+        assert captured["kwargs"]["usecols"] == [16383]
+        sh.to_frame(usecols="XFC:XFD")
+        assert captured["kwargs"]["usecols"] == [16382, 16383]
+
+        started = time.monotonic()
+        for spec in ("XFE", "A:XFE", "A:ZZZZZZZZZZZZZZZZZZZZZZZZ", "AAAA"):
+            with pytest.raises(ValueError, match="out of bounds"):
+                sh.to_frame(usecols=spec)
+            with scan_xlsx_sheets(raw) as sheets_cur:
+                for scanned in sheets_cur:
+                    with pytest.raises(ValueError, match="out of bounds"):
+                        scanned.to_frame(usecols=spec)
+        assert time.monotonic() - started < 5
+        with pytest.raises(ValueError):
+            sh.to_frame(usecols="C:A")
+
+
 class _FakeIndex:
     def __init__(self, values, names=None, name=None):
         self._values = list(values)
@@ -828,3 +860,22 @@ def test_scanned_records_retain_headers_and_defer_late_errors() -> None:
         with pytest.raises(XlsxDataError) as error:
             list(records)
         assert error.value.code == "ERR_XLSX_LIMIT"
+
+
+def test_write_records_places_column_widths_at_the_start_column() -> None:
+    for start in ("$C$5", "C5", "$C5", "C$5", "c5", (5, 3)):
+        book = XlsxWorkbook()
+        sheet = book.add_sheet("Data")
+        sheet.write_records(
+            [{"name": "Ada", "age": 36}],
+            start=start,
+            header=False,
+            columns=[
+                {"key": "name", "width": 24},
+                {"key": "age", "width": 12},
+            ],
+        )
+        assert sheet.get("C5") == "Ada", start
+        assert sheet.axis("column", 1).get("size") is None, start
+        assert sheet.axis("column", 3)["size"] == 24, start
+        assert sheet.axis("column", 4)["size"] == 12, start
