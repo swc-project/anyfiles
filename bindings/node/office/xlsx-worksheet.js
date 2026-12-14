@@ -413,7 +413,7 @@ class XlsxSheet {
         if (Array.isArray(opts.start)) {
           startCol = opts.start[1]
         } else if (typeof opts.start === 'string') {
-          const m = /^([A-Za-z]+)\d+$/.exec(opts.start.trim())
+          const m = /^\$?([A-Za-z]+)\$?\d+$/.exec(opts.start.trim())
           if (m) {
             let col = 0
             for (const ch of m[1].toUpperCase()) {
