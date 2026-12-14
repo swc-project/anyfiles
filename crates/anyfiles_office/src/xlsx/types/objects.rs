@@ -252,7 +252,7 @@ pub struct XlsxDateGroup {
 }
 
 /// AutoFilter column criterion (`XlsxFilterColumn`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct XlsxFilterColumn {
     /// Zero-based column offset within the filter range.
     pub column: Option<u32>,
