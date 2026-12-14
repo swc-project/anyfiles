@@ -47,13 +47,22 @@ def _import_pandas() -> Any:
     return pd
 
 
+# The last column of a worksheet (`XFD`).
+_MAX_EXCEL_COLUMN = 16_384
+
+
 def _excel_col_to_index(col: str) -> int:
     cleaned = col.strip().upper()
     if not cleaned or not cleaned.isalpha() or not cleaned.isascii():
         raise ValueError(f"invalid Excel column specification: {col!r}")
+    # Check the length first so that a long selector never costs work in proportion to its size.
+    if len(cleaned) > 3:
+        raise ValueError(f"Excel column {col!r} is out of bounds (A..XFD)")
     idx = 0
     for ch in cleaned:
         idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    if idx > _MAX_EXCEL_COLUMN:
+        raise ValueError(f"Excel column {col!r} is out of bounds (A..XFD)")
     return idx - 1
 
 

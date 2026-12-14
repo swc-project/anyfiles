@@ -163,7 +163,14 @@ fn split_path_segments(path: &str) -> Result<Vec<&str>> {
 }
 
 fn parse_step(seg: &str) -> Result<PathStep> {
-    if let Some(bracket) = seg.rfind('[') {
+    // A Clark namespace URI may contain '[' (for example an IPv6 host), so only look for an
+    // occurrence predicate after the closing '}' of the namespace.
+    let name_start = if seg.starts_with('{') {
+        seg.find('}').map_or(0, |end| end + 1)
+    } else {
+        0
+    };
+    if let Some(bracket) = seg[name_start..].rfind('[').map(|i| i + name_start) {
         if !seg.ends_with(']') {
             return Err(Error::value(
                 Some(ErrorReason::InvalidPath),
@@ -333,7 +340,10 @@ pub fn read(
         return Ok(None);
     };
     if let Some(attr_spec) = &parsed.attr {
-        let attr_qname = resolve_path_qname(attr_spec, &scope, dialect, false)?;
+        // `scope` holds the bindings of the parent; the attribute lives on `elem`, which may
+        // declare or rebind prefixes itself.
+        let elem_scope = elem.effective_namespaces(&scope);
+        let attr_qname = resolve_path_qname(attr_spec, &elem_scope, dialect, false)?;
         Ok(elem
             .attributes
             .iter()
@@ -571,7 +581,8 @@ fn find_elements<'a>(
     for step in steps {
         let mut next = Vec::new();
         for (elem, parent_scope) in current {
-            let elem_scope = elem.effective_namespaces(&parent_scope);
+            // Keep an explicit `xmlns=""` in the scope so that `nodes` can preserve it.
+            let elem_scope = elem.effective_namespaces_with_undeclared(&parent_scope);
             let target_qname = resolve_path_qname(&step.name, &elem_scope, dialect, true)?;
             let mut occurrence = 0usize;
             for child in elem.child_elements() {
@@ -731,30 +742,49 @@ fn ensure_attr_ns_declared(
         attr_qname.prefix = Some("xml".to_owned());
         return;
     }
-    // Check if prefix is already bound in scope to this URI.
-    if let Some(pref) = attr_qname.prefix.as_deref() {
-        let already = scope
+    // Reuse a prefix that is already bound to this URI.
+    let bound_to_uri = |pref: &str| {
+        scope
             .iter()
             .rev()
-            .any(|(p, u)| p.as_deref() == Some(pref) && ns::ns_eq(Some(u.as_str()), Some(uri)));
-        if !already {
-            elem.ensure_ns_decl(Some(pref), uri);
-        }
-    } else {
-        // Attribute with a namespace must have a prefix in XML 1.0!
-        let existing_pref = scope
+            .find(|(p, _)| p.as_deref() == Some(pref))
+            .is_some_and(|(_, u)| ns::ns_eq(Some(u.as_str()), Some(uri)))
+    };
+    if let Some(pref) = attr_qname.prefix.as_deref()
+        && bound_to_uri(pref)
+    {
+        return;
+    }
+    // Attribute with a namespace must have a prefix in XML 1.0!
+    let existing_pref = attr_qname.prefix.is_none().then(|| {
+        scope
             .iter()
             .rev()
             .find(|(p, u)| p.is_some() && ns::ns_eq(Some(u.as_str()), Some(uri)))
-            .and_then(|(p, _)| p.clone());
-        if let Some(p) = existing_pref {
-            attr_qname.prefix = Some(p);
-        } else {
-            let p = ns::uri_to_prefix(uri).unwrap_or("ns0").to_owned();
-            elem.ensure_ns_decl(Some(&p), uri);
-            attr_qname.prefix = Some(p);
-        }
+            .and_then(|(p, _)| p.clone())
+    });
+    if let Some(Some(p)) = existing_pref {
+        attr_qname.prefix = Some(p);
+        return;
     }
+    // Declaring a prefix that is already in scope for another URI would rebind it for
+    // every descendant that inherits it, so fall back to a prefix that is still free.
+    let preferred = attr_qname
+        .prefix
+        .clone()
+        .or_else(|| ns::uri_to_prefix(uri).map(str::to_owned))
+        .unwrap_or_else(|| "ns0".to_owned());
+    let in_use = |pref: &str| scope.iter().any(|(p, _)| p.as_deref() == Some(pref));
+    let prefix = if in_use(&preferred) {
+        (0usize..)
+            .map(|n| format!("ns{n}"))
+            .find(|candidate| !in_use(candidate))
+            .expect("an unbounded range yields a free prefix")
+    } else {
+        preferred
+    };
+    elem.ensure_ns_decl(Some(&prefix), uri);
+    attr_qname.prefix = Some(prefix);
 }
 
 fn declare_missing_prefixes(elem: &mut XmlElement, parent_scope: &[(Option<String>, String)]) {

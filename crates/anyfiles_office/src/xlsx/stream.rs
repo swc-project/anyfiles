@@ -28,7 +28,7 @@ use crate::xlsx::types::{
     XlsxStreamSheet, XlsxWriteOptions,
 };
 use crate::xlsx::workbook::make_zip_write_options;
-use crate::xlsx::worksheet::ColAxisData;
+use crate::xlsx::worksheet::{ColAxisData, validate_freeze_panes};
 
 /// State of a single streaming worksheet whose `<row>` XML elements are spooled to disk/memory.
 struct StreamSheetState {
@@ -207,6 +207,11 @@ impl StreamWorkbookBuilder {
                 }
             }
             merges.push(parsed);
+        }
+
+        if let Some(layout) = &settings.layout {
+            validate_freeze_panes(layout.freeze_rows, layout.freeze_columns)
+                .map_err(|e| e.with_sheet(&settings.name))?;
         }
 
         let mut col_axes = BTreeMap::new();
