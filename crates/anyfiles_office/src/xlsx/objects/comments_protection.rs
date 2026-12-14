@@ -182,6 +182,16 @@ pub fn build_comments_xml(notes: &[(CellCoord, &XlsxNote)], dialect: Dialect) ->
     XmlDocument::new(root)
 }
 
+/// Default width of a legacy note box in the saved VML, in points.
+const DEFAULT_NOTE_WIDTH_PT: f64 = 144.0;
+/// Default height of a legacy note box in the saved VML, in points.
+const DEFAULT_NOTE_HEIGHT_PT: f64 = 72.0;
+
+/// Converts 96-DPI pixels to points.
+fn px_to_pt(px: f64) -> f64 {
+    px * 0.75
+}
+
 /// Builds a companion VML drawing XML string (`xl/drawings/vmlDrawingN.vml`) for legacy comments.
 pub fn build_comments_vml(notes: &[(CellCoord, &XlsxNote)]) -> Vec<u8> {
     let mut s = String::from(
@@ -195,16 +205,17 @@ pub fn build_comments_vml(notes: &[(CellCoord, &XlsxNote)]) -> Vec<u8> {
         };
         let row0 = coord.row - 1;
         let col0 = coord.col - 1;
+        // The note box size is in 96-DPI pixels; VML sizes are in points.
         let width = note
             .box_geom
             .as_ref()
             .and_then(|b| b.width)
-            .unwrap_or(144.0);
+            .map_or(DEFAULT_NOTE_WIDTH_PT, px_to_pt);
         let height = note
             .box_geom
             .as_ref()
             .and_then(|b| b.height)
-            .unwrap_or(72.0);
+            .map_or(DEFAULT_NOTE_HEIGHT_PT, px_to_pt);
         let visible_tag = if note.visible == Some(true) {
             "<x:Visible/>"
         } else {
