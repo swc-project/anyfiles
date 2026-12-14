@@ -5,8 +5,9 @@ use anyfiles_office::xlsx::address::CellCoord;
 use anyfiles_office::xlsx::stream::StreamWorkbookBuilder;
 use anyfiles_office::xlsx::types::{
     SheetSelector, SheetVisibility, XlsxBorder, XlsxBorders, XlsxCellWrite, XlsxInputCell,
-    XlsxLayout, XlsxObject, XlsxProjection, XlsxReadOptions, XlsxScalar, XlsxSheetEnd,
-    XlsxStreamSheet, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxValue, XlsxWriteOptions,
+    XlsxLayout, XlsxObject, XlsxPageBreak, XlsxProjection, XlsxReadOptions, XlsxScalar,
+    XlsxSheetEnd, XlsxStreamSheet, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxValue,
+    XlsxWriteOptions,
 };
 use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
 
@@ -831,4 +832,108 @@ fn stream_writer_serializes_headers_and_footers() {
     assert_eq!(hf.first_header.as_deref(), Some("&CCover"));
     assert_eq!(hf.different_first, Some(true));
     assert_eq!(hf.different_odd_even, Some(true));
+}
+
+fn page_break_layout() -> XlsxLayout {
+    XlsxLayout {
+        column_breaks: Some(vec![2]),
+        row_breaks: Some(vec![5]),
+        ..Default::default()
+    }
+}
+
+fn page_break_span_layout() -> XlsxLayout {
+    XlsxLayout {
+        column_break_spans: Some(vec![
+            XlsxPageBreak {
+                after: 2,
+                first: None,
+                last: None,
+            },
+            XlsxPageBreak {
+                after: 3,
+                first: Some(4),
+                last: Some(9),
+            },
+        ]),
+        row_break_spans: Some(vec![
+            XlsxPageBreak {
+                after: 5,
+                first: None,
+                last: None,
+            },
+            XlsxPageBreak {
+                after: 6,
+                first: Some(1),
+                last: Some(7),
+            },
+        ]),
+        ..Default::default()
+    }
+}
+
+/// Reopens `bytes` and returns the row and column page breaks of the first sheet.
+fn reopened_page_breaks(bytes: Vec<u8>) -> (Vec<XlsxPageBreak>, Vec<XlsxPageBreak>) {
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let layout = &wb.worksheet_at(0).unwrap().layout;
+    (
+        layout.row_break_spans.clone().unwrap_or_default(),
+        layout.column_break_spans.clone().unwrap_or_default(),
+    )
+}
+
+fn stream_page_breaks(layout: XlsxLayout) -> (Vec<XlsxPageBreak>, Vec<XlsxPageBreak>) {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    w.declare_sheet(XlsxStreamSheet {
+        name: "Breaks".to_owned(),
+        visibility: SheetVisibility::Visible,
+        layout: Some(layout),
+        ..Default::default()
+    })
+    .unwrap();
+    reopened_page_breaks(w.finish_into_writer(Vec::new()).unwrap())
+}
+
+fn standard_page_breaks(layout: XlsxLayout) -> (Vec<XlsxPageBreak>, Vec<XlsxPageBreak>) {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb
+        .add_sheet(
+            "Breaks",
+            anyfiles_office::xlsx::address::SheetCollision::Error,
+        )
+        .unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .set_layout(&layout)
+        .unwrap();
+    reopened_page_breaks(wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap())
+}
+
+fn assert_default_break_extent(rows_and_cols: (Vec<XlsxPageBreak>, Vec<XlsxPageBreak>)) {
+    let (rows, cols) = rows_and_cols;
+    // A row break crosses the columns: the last zero-based column index is 16,383.
+    assert_eq!(rows[0].last, Some(16_383));
+    // A column break crosses the rows: the last zero-based row index is 1,048,575, so it
+    // still applies below row 16,384.
+    assert_eq!(cols[0].last, Some(1_048_575));
+}
+
+#[test]
+fn column_breaks_without_a_last_row_cover_every_row_in_both_writers() {
+    assert_default_break_extent(standard_page_breaks(page_break_layout()));
+    assert_default_break_extent(stream_page_breaks(page_break_layout()));
+}
+
+#[test]
+fn column_break_spans_without_last_cover_every_row_and_keep_explicit_spans() {
+    for (rows, cols) in [
+        standard_page_breaks(page_break_span_layout()),
+        stream_page_breaks(page_break_span_layout()),
+    ] {
+        assert_eq!(rows[0].last, Some(16_383));
+        assert_eq!(cols[0].last, Some(1_048_575));
+        assert_eq!((cols[1].first, cols[1].last), (Some(4), Some(9)));
+        assert_eq!((rows[1].first, rows[1].last), (Some(1), Some(7)));
+    }
 }
