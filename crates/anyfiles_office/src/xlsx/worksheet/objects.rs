@@ -25,6 +25,12 @@ impl Worksheet {
             }
             XlsxObject::Table(tbl) => {
                 let parsed = CellRange::parse_a1(&tbl.range)?;
+                if tbl.name.chars().any(char::is_whitespace) {
+                    return Err(XlsxError::value(format!(
+                        "table name {:?} must not contain spaces",
+                        tbl.name
+                    )));
+                }
                 if tbl.columns.len() != parsed.width() as usize {
                     return Err(XlsxError::value(format!(
                         "table {:?} column count ({}) does not match range width ({})",

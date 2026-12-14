@@ -10,7 +10,8 @@ use anyfiles_office::xlsx::types::{
     SheetSelector, SheetVisibility, XlsxAnchorSpec, XlsxAxisLayout, XlsxBorder, XlsxBorders,
     XlsxCellWrite, XlsxCoercion, XlsxFormula, XlsxFormulaKind, XlsxInputCell, XlsxLayout, XlsxLink,
     XlsxProjection, XlsxReadOptions, XlsxRowWrite, XlsxScalar, XlsxScanOptions, XlsxSheetEnd,
-    XlsxStreamChartSheet, XlsxStreamSheet, XlsxStyle, XlsxValue, XlsxWriteOptions,
+    XlsxStreamChartSheet, XlsxStreamSheet, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxValue,
+    XlsxWriteOptions,
 };
 use anyfiles_office::xlsx::workbook::XlsxWorkbook;
 
@@ -735,4 +736,114 @@ fn bridge_shared_string_scanner_close_releases_and_stops_iteration() {
     assert!(first.contains("alpha"));
     scanner.close();
     assert_eq!(scanner.next_batch(10).unwrap(), "[]");
+}
+
+fn name_column(name: &str) -> XlsxTableColumn {
+    XlsxTableColumn {
+        name: name.to_owned(),
+        formula: None,
+        total_function: None,
+        total_label: None,
+        total_formula: None,
+        total_cached: None,
+        filter_button: None,
+        body_style: None,
+    }
+}
+
+fn name_table(name: &str, range: &str, columns: Vec<XlsxTableColumn>) -> XlsxTable {
+    XlsxTable {
+        name: name.to_owned(),
+        range: range.to_owned(),
+        columns,
+        header: Some(true),
+        totals: None,
+        style: None,
+        filter: None,
+        filter_settings: None,
+        stripes: None,
+        row_bands: None,
+        column_bands: None,
+        first_column: None,
+        last_column: None,
+    }
+}
+
+#[test]
+fn bridge_put_object_rejects_table_names_with_spaces() {
+    use anyfiles_office::xlsx::bridge::BridgeWorkbook;
+    use anyfiles_office::xlsx::types::XlsxObject;
+
+    let table = |name: &str| {
+        serde_json::json!({
+            "kind": "table",
+            "name": name,
+            "range": "A1:A2",
+            "columns": [{ "name": "Amount" }],
+        })
+        .to_string()
+    };
+    let mut wb = BridgeWorkbook::new();
+    let sid = wb.add_sheet("Data", None).unwrap();
+    for bad in ["Sales Data", " Sales", "Sales ", "Sales\tData"] {
+        let err = wb.sheet_put_object(sid, &table(bad), None).unwrap_err();
+        assert!(err.to_string().contains("spaces"), "{bad:?}: {err}");
+    }
+    let idx = wb.inner.resolve_worksheet_by_id(sid).unwrap();
+    assert!(wb.inner.worksheet_at(idx).unwrap().objects.is_empty());
+    let bytes = wb.save_to_bytes(None).unwrap();
+    let reopened = XlsxWorkbook::open(
+        ZipSource::from_bytes(bytes.clone()),
+        &XlsxReadOptions::default(),
+    )
+    .unwrap();
+    let idx = reopened.resolve_worksheet_by_id(sid).unwrap();
+    assert!(reopened.worksheet_at(idx).unwrap().objects.is_empty());
+
+    wb.sheet_put_object(sid, &table("Sales_Tax"), None).unwrap();
+    let bytes = wb.save_to_bytes(None).unwrap();
+    let reopened =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = reopened.resolve_worksheet_by_id(sid).unwrap();
+    let names: Vec<String> = reopened
+        .worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            XlsxObject::Table(t) => Some(t.name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, vec!["Sales_Tax"]);
+}
+
+#[test]
+fn put_object_keeps_range_and_width_validation_for_valid_table_names() {
+    use anyfiles_office::xlsx::types::XlsxObject;
+
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    assert!(
+        ws.put_object(
+            XlsxObject::Table(name_table("Wide", "A1:B2", vec![name_column("A")])),
+            &mut styles,
+        )
+        .is_err()
+    );
+    ws.put_object(
+        XlsxObject::Table(name_table("First", "A1:A2", vec![name_column("A")])),
+        &mut styles,
+    )
+    .unwrap();
+    assert!(
+        ws.put_object(
+            XlsxObject::Table(name_table("Second", "A2:A3", vec![name_column("A")])),
+            &mut styles,
+        )
+        .is_err()
+    );
 }
