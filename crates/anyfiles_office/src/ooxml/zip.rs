@@ -132,7 +132,8 @@ impl ZipSource {
     }
 
     fn read_prefix(&self, max_len: usize) -> Result<Vec<u8>> {
-        let n = (self.len as usize).min(max_len);
+        // A length beyond the address space is longer than any `max_len`.
+        let n = usize::try_from(self.len).map_or(max_len, |len| len.min(max_len));
         let mut buf = vec![0u8; n];
         if n > 0 {
             self.reader

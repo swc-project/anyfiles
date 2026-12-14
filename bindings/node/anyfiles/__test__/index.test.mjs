@@ -18,6 +18,47 @@ import {
 
 const encoder = new TextEncoder()
 
+// A ZIP archive whose entries store their sizes in data descriptors. A scan
+// of the local headers stops at the first entry, so the central directory
+// at the end names the workbook.
+function descriptorZip(entries) {
+  const parts = []
+  const directory = []
+  let offset = 0
+  for (const [name, content] of entries) {
+    const header = Buffer.alloc(30)
+    header.write('PK\x03\x04', 0, 'latin1')
+    header.writeUInt16LE(20, 4)
+    header.writeUInt16LE(8, 6)
+    header.writeUInt16LE(name.length, 26)
+    const descriptor = Buffer.alloc(16)
+    descriptor.write('PK\x07\x08', 0, 'latin1')
+    descriptor.writeUInt32LE(content.length, 8)
+    descriptor.writeUInt32LE(content.length, 12)
+    const local = Buffer.concat([header, Buffer.from(name, 'latin1'), content, descriptor])
+    const entry = Buffer.alloc(46)
+    entry.write('PK\x01\x02', 0, 'latin1')
+    entry.writeUInt16LE(20, 4)
+    entry.writeUInt16LE(20, 6)
+    entry.writeUInt16LE(8, 8)
+    entry.writeUInt32LE(content.length, 20)
+    entry.writeUInt32LE(content.length, 24)
+    entry.writeUInt16LE(name.length, 28)
+    entry.writeUInt32LE(offset, 42)
+    directory.push(entry, Buffer.from(name, 'latin1'))
+    parts.push(local)
+    offset += local.length
+  }
+  const central = Buffer.concat(directory)
+  const end = Buffer.alloc(22)
+  end.write('PK\x05\x06', 0, 'latin1')
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(central.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...parts, central, end])
+}
+
 const PNG = Buffer.from('\x89PNG\r\n\x1a\n\0\0\0\rIHDR', 'latin1')
 const M4A = Buffer.from('\0\0\0\x18ftypM4A \0\0\0\0M4A mp42', 'latin1')
 const MP4 = Buffer.from('\0\0\0\x18ftypisom\0\0\x02\0isomiso2', 'latin1')
@@ -392,4 +433,21 @@ test('complete detection preserves family filters and replays the input', async 
   assert.equal(complete, true)
   assert.equal(result, null)
   assert.deepEqual(await readAll(stream), Buffer.from(PNG))
+})
+
+test('detect finds a workbook whose ZIP entries use data descriptors', async () => {
+  const filler = Buffer.alloc(8192, 'x')
+  const workbook = descriptorZip([['[Content_Types].xml', filler], ['xl/workbook.xml', filler]])
+  const other = descriptorZip([['[Content_Types].xml', filler], ['other.xml', filler]])
+  for (const options of [undefined, { families: ['office'] }]) {
+    assert.equal(detectSync(workbook, options)?.format, 'xlsx')
+    const promise = detect(workbook, options)
+    assert.ok(promise instanceof Promise)
+    const copy = Buffer.from(workbook)
+    const pending = detect(copy, options)
+    copy.fill(0)
+    assert.equal((await promise)?.format, 'xlsx')
+    assert.equal((await pending)?.format, 'xlsx')
+    assert.deepEqual(await detect(other, options), detectSync(other, options))
+  }
 })

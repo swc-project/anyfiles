@@ -247,7 +247,9 @@ fn percentage_attr(el: &XmlElement) -> Option<f64> {
     value.is_finite().then_some(value / 100_000.0)
 }
 
-pub(super) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
+/// Reads a DrawingML `a:solidFill` color as a color token, keeping the opacity of an `srgbClr`
+/// and the tint of a theme color that [`build_drawingml_color`] writes.
+pub(crate) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
     if let Some(srgb) = sf.child(Some(DRAWINGML), "srgbClr")
         && let Some(val) = srgb.attr("val")
     {
