@@ -428,7 +428,15 @@ fn expand(text: &Text, page_count: usize) -> Result<Vec<usize>> {
                 return Err(selection_too_long(page_count));
             }
             // Each page is in `1..=page_count`.
-            if first <= last {
+            if step == 1 {
+                // Without `:odd` or `:even`, a plain range keeps the iterator
+                // exact in size, so `extend` reserves once and copies.
+                if first <= last {
+                    pages.extend((first..=last).map(|page| (page - 1) as usize));
+                } else {
+                    pages.extend((last..=first).rev().map(|page| (page - 1) as usize));
+                }
+            } else if first <= last {
                 pages.extend(
                     (first..=last)
                         .skip(skip)
