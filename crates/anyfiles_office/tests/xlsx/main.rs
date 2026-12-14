@@ -1,5 +1,6 @@
 //! Comprehensive integration tests for the clean-room XLSX engine (`anyfiles_office::xlsx`).
 
+mod cf_integer_attrs;
 mod formulas_and_dates;
 mod objects_and_export;
 mod scanning_and_bridge;
