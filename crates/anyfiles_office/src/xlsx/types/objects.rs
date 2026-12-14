@@ -430,9 +430,9 @@ pub struct XlsxCondition {
     pub axis_color: Option<String>,
     /// Data bar gradient fill flag.
     pub gradient: Option<bool>,
-    /// Data bar minimum length percentage.
+    /// Data bar minimum length percentage (an integer from 0 to 4294967295).
     pub min_length: Option<f64>,
-    /// Data bar maximum length percentage.
+    /// Data bar maximum length percentage (an integer from 0 to 4294967295).
     pub max_length: Option<f64>,
     /// Data bar direction (`context`, `leftToRight`, `rightToLeft`).
     pub direction: Option<String>,
@@ -442,7 +442,7 @@ pub struct XlsxCondition {
     pub border_color: Option<String>,
     /// Data bar axis position (`automatic`, `middle`, `none`).
     pub axis_position: Option<String>,
-    /// Top-N rank value.
+    /// Top-N rank value (an integer from 0 to 4294967295).
     pub rank: Option<f64>,
     /// Top-N percent flag.
     pub percent: Option<bool>,
@@ -456,7 +456,7 @@ pub struct XlsxCondition {
     pub above_average: Option<bool>,
     /// Equal average flag.
     pub equal_average: Option<bool>,
-    /// Standard deviations offset.
+    /// Standard deviations offset (an integer from -2147483648 to 2147483647).
     pub std_dev: Option<f64>,
 }
 
