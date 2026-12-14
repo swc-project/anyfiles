@@ -3,6 +3,7 @@
 mod formulas_and_dates;
 mod objects_and_export;
 mod scanning_and_bridge;
+mod shared_formula_group_budget;
 mod stream_writer;
 mod workbook;
 mod worksheet_layout_and_splice;

@@ -1,7 +1,7 @@
 use super::{StoredCellData, Worksheet};
 use crate::xlsx::address::{CellCoord, CellRange, apply_long_text_policy};
 use crate::xlsx::dates::{DateSystem, TemporalKind};
-use crate::xlsx::error::{XlsxError, XlsxResult};
+use crate::xlsx::error::{XlsxError, XlsxLimits, XlsxResult};
 use crate::xlsx::formula::{formula_references, translate_formula};
 use crate::xlsx::numfmt::{classify_temporal_format, default_format_for_temporal};
 use crate::xlsx::projection::{ProjectCellContext, project_cell_value};
@@ -312,7 +312,20 @@ impl Worksheet {
     }
 
     /// Sets a formula group (`shared`, `array`, `dynamic`, or `whatIf`) atomically.
+    ///
+    /// A `shared` group stores one formula cell for each coordinate of its range. The range may
+    /// not exceed [`XlsxLimits::default`]`.max_cells` coordinates.
     pub fn set_formula_group(&mut self, group: XlsxFormulaGroup) -> XlsxResult<()> {
+        self.set_formula_group_with_cell_budget(group, XlsxLimits::default().max_cells)
+    }
+
+    /// Like [`Worksheet::set_formula_group`], but a `shared` group may cover at most `max_cells`
+    /// coordinates. A larger group returns a limit error and leaves the worksheet unchanged.
+    pub fn set_formula_group_with_cell_budget(
+        &mut self,
+        group: XlsxFormulaGroup,
+        max_cells: u64,
+    ) -> XlsxResult<()> {
         let master = CellCoord::parse_a1(&group.master)?;
         let range = CellRange::parse_a1(&group.range)?;
         if !range.contains(master) {
@@ -350,6 +363,14 @@ impl Worksheet {
                     XlsxError::value("shared formulaGroup requires a formula expression")
                 })?;
                 let expr = expr.strip_prefix('=').unwrap_or(expr);
+                let area = u64::from(range.height()) * u64::from(range.width());
+                if area > max_cells {
+                    return Err(XlsxError::limit(format!(
+                        "shared formulaGroup range {} covers {area} cells, which exceeds the limit of {max_cells}",
+                        normalized.range
+                    ))
+                    .with_sheet(&self.name));
+                }
                 self.dissolve_formula_group_at(master);
                 for r in range.start.row..=range.end.row {
                     for c in range.start.col..=range.end.col {
