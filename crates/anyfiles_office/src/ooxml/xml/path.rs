@@ -581,7 +581,8 @@ fn find_elements<'a>(
     for step in steps {
         let mut next = Vec::new();
         for (elem, parent_scope) in current {
-            let elem_scope = elem.effective_namespaces(&parent_scope);
+            // Keep an explicit `xmlns=""` in the scope so that `nodes` can preserve it.
+            let elem_scope = elem.effective_namespaces_with_undeclared(&parent_scope);
             let target_qname = resolve_path_qname(&step.name, &elem_scope, dialect, true)?;
             let mut occurrence = 0usize;
             for child in elem.child_elements() {
