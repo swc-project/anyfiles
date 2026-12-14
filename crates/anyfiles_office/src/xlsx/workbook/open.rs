@@ -15,6 +15,7 @@ use crate::xlsx::dates::DateSystem;
 use crate::xlsx::error::{XlsxError, XlsxErrorReason, XlsxLimits, XlsxResult};
 use crate::xlsx::objects::{
     apply_comments_vml, parse_anchor_element, parse_comments_xml, parse_table_xml,
+    parse_textbox_formatting,
 };
 use crate::xlsx::shared_strings::SharedStringTable;
 use crate::xlsx::styles::StyleSheet;
@@ -173,7 +174,7 @@ impl XlsxWorkbook {
                 let id = s_el
                     .attr("sheetId")
                     .and_then(|s| s.parse::<u32>().ok())
-                    .unwrap_or(max_sheet_id + 1);
+                    .unwrap_or(max_sheet_id.saturating_add(1));
                 max_sheet_id = max_sheet_id.max(id);
                 let visibility = match s_el.attr("state") {
                     Some("hidden") => SheetVisibility::Hidden,
@@ -421,7 +422,7 @@ impl XlsxWorkbook {
             date_system,
             styles,
             tabs,
-            next_sheet_id: max_sheet_id + 1,
+            next_sheet_id: max_sheet_id.saturating_add(1),
             active_tab,
             selected_tabs,
             view,
@@ -729,14 +730,15 @@ fn load_drawing_objects(
                 .child(Some(SPREADSHEET_DRAWING), "txBody")
                 .map(XmlElement::text_content)
                 .unwrap_or_default();
+            let (runs, style) = parse_textbox_formatting(sp);
             ws.objects.push(XlsxObject::TextBox(XlsxTextBox {
                 name,
                 anchor: anchor.clone(),
                 text,
                 text_ref,
                 link,
-                runs: None,
-                style: None,
+                runs,
+                style,
             }));
             loaded = true;
         }

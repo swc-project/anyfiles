@@ -16,7 +16,8 @@ pub use comments_protection::{
 pub use drawings::{
     EMU_PER_PIXEL, PLACEHOLDER_PNG_1X1, build_chart_frame_element, build_picture_element,
     build_textbox_element, image_extension_for_media_type, intrinsic_image_dimensions,
-    marker_to_emu, parse_anchor_element, register_drawing_link, wrap_in_anchor,
+    marker_to_emu, parse_anchor_element, parse_textbox_formatting, register_drawing_link,
+    wrap_in_anchor,
 };
 pub use rules::{
     build_conditional_formattings, build_data_validations, build_sparklines_ext,
