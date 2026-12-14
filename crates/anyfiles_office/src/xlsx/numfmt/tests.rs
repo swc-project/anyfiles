@@ -156,3 +156,37 @@ fn ascii_prefix_checks_stay_case_insensitive() {
         "12:00 PM"
     );
 }
+
+#[test]
+fn fraction_keeps_the_magnitude_of_large_values() {
+    let fmt = |v: f64, code: &str| format_excel_number(v, code, DateSystem::Epoch1900, None);
+    // 2^64 does not fit in a `u64` whole part.
+    assert_eq!(fmt(18446744073709551616.0, "# ?/?"), "18446744073709551616");
+    assert_eq!(
+        fmt(-18446744073709551616.0, "# ?/?"),
+        "-18446744073709551616"
+    );
+    assert_eq!(fmt(1e20, "# ?/8"), "100000000000000000000");
+    // Without a whole-part placeholder the numerator carries the magnitude.
+    assert_eq!(fmt(1e20, "?/?"), "100000000000000000000/1");
+}
+
+#[test]
+fn fraction_carry_adds_one_to_the_whole_part() {
+    let fmt = |v: f64, code: &str| format_excel_number(v, code, DateSystem::Epoch1900, None);
+    assert_eq!(fmt(1.96, "# ?/8"), "2");
+    assert_eq!(fmt(999999999999.96, "# ?/8"), "1000000000000");
+    assert_eq!(fmt(-999999999999.96, "# ?/8"), "-1000000000000");
+}
+
+#[test]
+fn ordinary_fractions_are_unchanged() {
+    let fmt = |v: f64, code: &str| format_excel_number(v, code, DateSystem::Epoch1900, None);
+    assert_eq!(fmt(0.5, "# ?/?"), "1/2");
+    assert_eq!(fmt(3.25, "# ?/?"), "3 1/4");
+    assert_eq!(fmt(-3.25, "# ?/?"), "-3 1/4");
+    assert_eq!(fmt(2.0, "# ?/?"), "2");
+    assert_eq!(fmt(0.5, "# ?/8"), "4/8");
+    assert_eq!(fmt(1.5, "?/?"), "3/2");
+    assert_eq!(fmt(1234.5, "General"), "1234.5");
+}

@@ -133,9 +133,10 @@ export declare class NativeXlsxWorkbook {
 }
 
 /**
- * Identifies the office document format of `data`. Copies the prefix for
- * the thread pool. Checks the XLSX central directory before returning
- * when a ZIP data descriptor stops prefix detection.///
+ * Identifies the office document format of `data`. Copies the prefix for the thread
+ * pool. When a ZIP data descriptor stops prefix detection, copies the whole
+ * input, so that the thread pool can check the central directory.
+ *
  * Returns `null` when the format is not recognized.
  */
 export declare function detect(data: Uint8Array): Promise<DetectedFormat | null>

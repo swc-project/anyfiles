@@ -676,6 +676,71 @@ fn renames_fields_that_cannot_join() {
     assert!(renamed.has(b"Subtype"));
 }
 
+/// One page with the parent field `group` and one text field for each of
+/// `names`, in order. The value of a kid is `tag` and its name.
+fn wide_form(names: &[String], tag: &str) -> Vec<u8> {
+    let annots: Vec<String> = (0..names.len())
+        .map(|n| format!("{} 0 R", 11 + n))
+        .collect();
+    let annots = annots.join(" ");
+    let mut builder = PdfBuilder::new("1.7")
+        .object(
+            1,
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [10 0 R] >> >>",
+        )
+        .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+        .object(
+            3,
+            &format!("<< /Type /Page /Parent 2 0 R /Annots [{annots}] >>"),
+        )
+        .object(10, &format!("<< /T (group) /Kids [{annots}] >>"));
+    for (n, name) in names.iter().enumerate() {
+        builder = builder.object(
+            11 + n as u32,
+            &format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T ({name}) /V ({tag}-{name}) \
+                 /Parent 10 0 R /P 3 0 R >>"
+            ),
+        );
+    }
+    builder.build("/Root 1 0 R")
+}
+
+#[test]
+fn joins_the_kids_of_wide_forms_by_name() {
+    // The second form has the kids of the first in the opposite order, and
+    // a kid that the first form does not have.
+    const WIDTH: usize = 400;
+    let names: Vec<String> = (0..WIDTH).map(|n| format!("k{n}")).collect();
+    let mut reversed: Vec<String> = names.iter().rev().cloned().collect();
+    reversed.push("extra".to_owned());
+    let first = wide_form(&names, "first");
+    let second = wide_form(&reversed, "second");
+    let out = join(&[&first, &second], &[part(0, &[0]), part(1, &[0])], None);
+    let output = Output::new(&out);
+    let joined = terminals(&output);
+    // Every name once, in the order of the first form, then the new kid.
+    assert_eq!(joined.len(), WIDTH + 1);
+    for (n, terminal) in joined.iter().take(WIDTH).enumerate() {
+        assert_eq!(terminal.name, format!("group.k{n}"));
+        // The first value stays, and the widgets of both forms are there.
+        assert_eq!(terminal.value, text(&format!("first-k{n}")));
+        assert_eq!(terminal.pages, [0, 1]);
+    }
+    assert_eq!(joined[WIDTH].name, "group.extra");
+    assert_eq!(joined[WIDTH].value, text("second-extra"));
+    assert_eq!(joined[WIDTH].pages, [1]);
+    // The default mode keeps the fields apart.
+    let out = merge(&[&first, &second], &[part(0, &[0]), part(1, &[0])], None);
+    let output = Output::new(&out);
+    let names: Vec<String> = terminals(&output)
+        .into_iter()
+        .map(|terminal| terminal.name)
+        .collect();
+    assert_eq!(names.len(), 2 * WIDTH + 1);
+    assert!(names.iter().any(|name| name == "group_2.k0"));
+}
+
 #[test]
 fn moves_new_kids_into_the_first_field() {
     // `group` of the first source has the kid `a`; the second has `a`
