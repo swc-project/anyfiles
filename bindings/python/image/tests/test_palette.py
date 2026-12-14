@@ -683,6 +683,30 @@ def test_apply_palette_clears_transparent_pixels() -> None:
     assert ai.apply_palette(hidden, palette, clear_transparent=False).data == bytes([0])
 
 
+def test_apply_palette_limits_the_riemersma_queue_size() -> None:
+    image = pixels((200, 200, 200, 255))
+    palette = [(0, 0, 0), (255, 255, 255)]
+    # A queue over the limit fails before it allocates, whatever the image.
+    for queue_size in (1048577, 2**32 - 1):
+        with pytest.raises(ValueError):
+            ai.apply_palette(image, palette, dither=ai.DitherOptions("riemersma", queue_size=queue_size))
+    for queue_size in (16, 1048576):
+        result = ai.apply_palette(image, palette, dither=ai.DitherOptions("riemersma", queue_size=queue_size))
+        assert result.data == bytes([1])
+
+
+def test_quantize_uses_one_color_when_it_reaches_the_quality_target() -> None:
+    near = pixels((100, 100, 100, 255), (104, 104, 104, 255))
+    result = ai.quantize(near, algorithm="wu", colors=2, quality_target=80, alpha=True, dither="none")
+    assert len(result.palette) == 1
+    assert result.quality is not None and result.quality >= 80
+    # One color does not reach the target for black and white.
+    far = pixels((0, 0, 0, 255), (255, 255, 255, 255))
+    result = ai.quantize(far, algorithm="wu", colors=2, quality_target=80, alpha=True, dither="none")
+    assert len(result.palette) == 2
+    assert result.quality is not None and result.quality >= 80
+
+
 def test_apply_palette_outputs_and_dithering() -> None:
     image = image_of(8, 24, 16, "photo")
     gray = [(v, v, v) for v in range(0, 256, 85)]
@@ -725,6 +749,7 @@ def test_dither_options_reject_options_that_do_not_apply() -> None:
         ("floyd-steinberg", {"propagation": 0.5}),
         ("floyd-steinberg", {"strength": 2}),
         ("riemersma", {"queue_size": 1}),
+        ("riemersma", {"propagation": float("inf")}),
         ("riemersma", {"serpentine": False}),
         ("none", {"serpentine": False}),
         ("other", {}),

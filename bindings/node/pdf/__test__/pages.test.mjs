@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -412,6 +421,36 @@ test('mergePdfs copies parts with rotation, outlines, and separate copies', asyn
   assert.equal(occurrences(outline([{ data: doc, outline: 'Part one' }, other]), '(Part one)'), 1)
 })
 
+test('mergePdfs reads the file that a path names through a symbolic link', { skip: process.platform === 'win32' }, async () => {
+  const wasi = ['true', 'error'].includes(process.env.NAPI_RS_FORCE_WASI)
+  // `link/../input.pdf` is `destination/input.pdf`, not `input.pdf`.
+  const root = join(dir, 'symlink')
+  mkdirSync(join(root, 'destination', 'nested'), { recursive: true })
+  symlinkSync(join(root, 'destination', 'nested'), join(root, 'link'))
+  writeFileSync(join(root, 'destination', 'input.pdf'), makePdf(2))
+  writeFileSync(join(root, 'input.pdf'), makePdf(3))
+  await inDirectory(root, async () => {
+    // The WebAssembly runtime removes `..` before it follows a link, so the
+    // native code reads `input.pdf` for both names.
+    if (!wasi) {
+      const inputs = ['link/../input.pdf', 'input.pdf']
+      assert.deepEqual(pagesOf(mergePdfsSync(inputs)), [0, 1, 0, 1, 2])
+      assert.deepEqual(pagesOf(await mergePdfs(inputs)), [0, 1, 0, 1, 2])
+    }
+    // The same rule holds for absolute paths, which the WebAssembly build
+    // passes on unchanged: `join` would remove the `..` segment, so the
+    // path is joined by hand.
+    const absolute = [`${root}/link/../input.pdf`, join(root, 'destination', 'input.pdf')]
+    const absolutePages = wasi ? [0, 1, 2, 0, 1] : [0, 1, 0, 1]
+    assert.deepEqual(pagesOf(mergePdfsSync(absolute)), absolutePages)
+    assert.deepEqual(pagesOf(await mergePdfs(absolute)), absolutePages)
+    // The same file under two names is still one source.
+    const same = ['input.pdf', './input.pdf', 'destination/../input.pdf']
+    assert.deepEqual(pagesOf(mergePdfsSync(same)), [0, 1, 2, 0, 1, 2, 0, 1, 2])
+    assert.deepEqual(pagesOf(await mergePdfs(same)), [0, 1, 2, 0, 1, 2, 0, 1, 2])
+  })
+})
+
 test('mergePdfs reads the source of each input once', async () => {
   // Parts of the same buffer object are one source: two different passwords
   // for it fail. Equal bytes in another object are another source.
@@ -595,6 +634,18 @@ test('mergePdfs checks its inputs and names the input of an error', async () => 
   const missing = join(dir, 'missing.pdf')
   await fail([doc, missing, { data: missing, pages: 0 }], { code: 'ENOENT', path: missing, input: 1 })
   await fail([doc, pathToFileURL(missing)], { code: 'ENOENT', path: missing, input: 1 })
+  // A file over the read budget (1 GiB) fails before it is read. The file is
+  // sparse, so it uses no disk space. Windows writes the zeros of a sparse file.
+  if (process.platform !== 'win32') {
+    const huge = join(dir, 'huge.pdf')
+    writeFileSync(huge, '')
+    truncateSync(huge, 2 ** 30 + 1)
+    await fail([doc, huge], { code: 'EFBIG', path: huge, input: 1 })
+    await assert.rejects(selectPages(huge, 0), { code: 'EFBIG', path: huge })
+    assert.throws(() => selectPagesSync(huge, 0), { code: 'EFBIG', path: huge })
+    // A regular input keeps its result.
+    assert.ok((await selectPages(doc, 0)).length > 0)
+  }
 })
 
 test('mergePdfs checks its options', async () => {

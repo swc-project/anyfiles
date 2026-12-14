@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{StoredCellData, Worksheet};
 use crate::xlsx::address::{CellCoord, CellRange, MAX_COL, MAX_ROW};
@@ -268,7 +268,16 @@ impl Worksheet {
             rows_with_fmt.push((row.index, row.values, formatted));
         }
 
-        build_records_from_rows(rows_with_fmt, col_start, opts)
+        let hidden_cols: BTreeSet<u32> = if proj.visible_only {
+            self.col_axes
+                .iter()
+                .filter(|(_, ax)| ax.hidden == Some(true))
+                .map(|(&col, _)| col)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        build_records_from_rows(rows_with_fmt, col_start, &hidden_cols, opts)
     }
 
     /// Returns `A1=expression` lines in row-major order (`formulaList`).

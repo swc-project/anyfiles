@@ -12,8 +12,11 @@ use crate::ooxml::{Package, PackageReader, ZipSource};
 use crate::xlsx::address::{CellRange, split_sheet_qualified_ref};
 use crate::xlsx::charts::{extract_chart_caches, parse_chart_xml};
 use crate::xlsx::dates::DateSystem;
-use crate::xlsx::error::{XlsxError, XlsxErrorReason, XlsxLimits, XlsxResult};
-use crate::xlsx::objects::{parse_anchor_element, parse_comments_xml, parse_table_xml};
+use crate::xlsx::error::{XlsxError, XlsxErrorCode, XlsxErrorReason, XlsxLimits, XlsxResult};
+use crate::xlsx::objects::{
+    apply_comments_vml, parse_anchor_element, parse_comments_xml, parse_table_xml,
+    parse_textbox_formatting,
+};
 use crate::xlsx::shared_strings::SharedStringTable;
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
@@ -171,7 +174,7 @@ impl XlsxWorkbook {
                 let id = s_el
                     .attr("sheetId")
                     .and_then(|s| s.parse::<u32>().ok())
-                    .unwrap_or(max_sheet_id + 1);
+                    .unwrap_or(max_sheet_id.saturating_add(1));
                 max_sheet_id = max_sheet_id.max(id);
                 let visibility = match s_el.attr("state") {
                     Some("hidden") => SheetVisibility::Hidden,
@@ -237,6 +240,16 @@ impl XlsxWorkbook {
                         && let Ok(cdoc) = reader.read_xml_part(&cp)
                         && let Ok(parsed_notes) = parse_comments_xml(&cdoc)
                     {
+                        let mut parsed_notes = parsed_notes;
+                        // Recover the visibility and size of the note boxes from the VML.
+                        for vrel in ws_rels.by_type(rel_type::VML_DRAWING) {
+                            if let Ok(vp) = vrel.resolve_internal(Some(&part))
+                                && reader.has_part(&vp)
+                                && let Ok(vdoc) = reader.read_xml_part(&vp)
+                            {
+                                apply_comments_vml(&vdoc, &mut parsed_notes);
+                            }
+                        }
                         for (coord, note) in parsed_notes {
                             ws.notes.insert(coord, note);
                         }
@@ -295,7 +308,7 @@ impl XlsxWorkbook {
                             && reader.has_part(&cp)
                         {
                             let cdoc = reader.read_xml_part(&cp)?;
-                            cache = extract_chart_caches(&cdoc);
+                            cache = extract_chart_caches(&cdoc)?;
                             chart_opt = Some(parse_chart_xml(
                                 &cdoc,
                                 name.clone(),
@@ -409,7 +422,7 @@ impl XlsxWorkbook {
             date_system,
             styles,
             tabs,
-            next_sheet_id: max_sheet_id + 1,
+            next_sheet_id: max_sheet_id.saturating_add(1),
             active_tab,
             selected_tabs,
             view,
@@ -597,7 +610,7 @@ fn load_drawing_objects(
     opaque_kinds: &BTreeSet<String>,
 ) -> XlsxResult<()> {
     for anc in ddoc.root.child_elements() {
-        let anchor = parse_anchor_element(anc);
+        let anchor = parse_anchor_element(anc)?;
         let mut loaded = false;
 
         // Chart frame
@@ -615,9 +628,14 @@ fn load_drawing_objects(
                 .and_then(|c| c.attr("name"))
                 .unwrap_or("Chart")
                 .to_owned();
-            if let Ok(chart) = parse_chart_xml(&cdoc, name, anchor.clone()) {
-                ws.objects.push(XlsxObject::Chart(chart));
-                loaded = true;
+            match parse_chart_xml(&cdoc, name, anchor.clone()) {
+                Ok(chart) => {
+                    ws.objects.push(XlsxObject::Chart(chart));
+                    loaded = true;
+                }
+                // A limit error is not a malformed chart: do not fall back to the opaque path.
+                Err(err) if err.code == XlsxErrorCode::Limit => return Err(err),
+                Err(_) => {}
             }
         }
 
@@ -717,14 +735,15 @@ fn load_drawing_objects(
                 .child(Some(SPREADSHEET_DRAWING), "txBody")
                 .map(XmlElement::text_content)
                 .unwrap_or_default();
+            let (runs, style) = parse_textbox_formatting(sp);
             ws.objects.push(XlsxObject::TextBox(XlsxTextBox {
                 name,
                 anchor: anchor.clone(),
                 text,
                 text_ref,
                 link,
-                runs: None,
-                style: None,
+                runs,
+                style,
             }));
             loaded = true;
         }

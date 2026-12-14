@@ -12,9 +12,15 @@ pub(crate) const LOCAL_FILE_HEADER_SIGNATURE: &[u8] = b"PK\x03\x04";
 const LOCAL_FILE_HEADER_SIZE: usize = 30;
 const FLAG_DATA_DESCRIPTOR: u16 = 1 << 3;
 const METHOD_STORED: u16 = 0;
+/// The 32-bit size field of an entry whose size is in the ZIP64 extra field.
+const ZIP64_SIZE_SENTINEL: u32 = 0xffff_ffff;
+const ZIP64_EXTRA_FIELD_ID: u16 = 1;
 /// Stops a scan of a large archive whose identifying entry is not near the
 /// start.
 const MAX_ENTRIES: usize = 64;
+/// Stops a scan of the central directory. A ZIP archive without ZIP64 has at
+/// most 65,535 entries.
+const MAX_DIRECTORY_ENTRIES: usize = 1 << 16;
 
 /// The name of the entry whose contents identify an OpenDocument file.
 pub(crate) const MIMETYPE: &[u8] = b"mimetype";
@@ -37,7 +43,7 @@ pub(crate) fn detect_prefix_len(data: &[u8], is_identifying: impl Fn(&[u8]) -> b
         };
         // The header is complete, so these reads succeed.
         let flags = read_u16_le(header, 6).unwrap_or(0);
-        let compressed_size = read_u32_le(header, 18).unwrap_or(0) as usize;
+        let size_field = read_u32_le(header, 18).unwrap_or(0);
         let name_len = usize::from(read_u16_le(header, 26).unwrap_or(0));
         let extra_len = usize::from(read_u16_le(header, 28).unwrap_or(0));
 
@@ -46,20 +52,51 @@ pub(crate) fn detect_prefix_len(data: &[u8], is_identifying: impl Fn(&[u8]) -> b
         let Some(name) = data.get(name_start..name_end) else {
             return name_end;
         };
-        let data_end = name_end
-            .saturating_add(extra_len)
-            .saturating_add(compressed_size);
+        let extra_end = name_end.saturating_add(extra_len);
+        let mut compressed_size = u64::from(size_field);
+        if flags & FLAG_DATA_DESCRIPTOR == 0 && size_field == ZIP64_SIZE_SENTINEL {
+            // The size is in the ZIP64 extra field.
+            let Some(extra) = data.get(name_end..extra_end) else {
+                return extra_end;
+            };
+            compressed_size = zip64_compressed_size(header, extra).unwrap_or(compressed_size);
+        }
+        let data_end =
+            extra_end.saturating_add(usize::try_from(compressed_size).unwrap_or(usize::MAX));
         if name == MIMETYPE {
             return data_end;
         }
         let has_size =
-            flags & FLAG_DATA_DESCRIPTOR == 0 || !matches!(compressed_size, 0 | 0xffff_ffff);
+            flags & FLAG_DATA_DESCRIPTOR == 0 || !matches!(size_field, 0 | ZIP64_SIZE_SENTINEL);
         if is_identifying(name) || !has_size {
             return name_end;
         }
         offset = data_end;
     }
     offset
+}
+
+/// Reads the compressed size of an entry from the ZIP64 extra field of its
+/// local file header. `header` is the local file header of the entry. The
+/// field holds the uncompressed size, if the header has no size for it, and
+/// then the compressed size.
+fn zip64_compressed_size(header: &[u8], extra: &[u8]) -> Option<u64> {
+    let mut fields = extra;
+    while let Some((&[id_lo, id_hi, len_lo, len_hi], rest)) = fields.split_first_chunk::<4>() {
+        let (body, rest) =
+            rest.split_at_checked(usize::from(u16::from_le_bytes([len_lo, len_hi])))?;
+        if u16::from_le_bytes([id_lo, id_hi]) == ZIP64_EXTRA_FIELD_ID {
+            let skip = if read_u32_le(header, 22)? == ZIP64_SIZE_SENTINEL {
+                8
+            } else {
+                0
+            };
+            let size = body.get(skip..skip + 8)?;
+            return Some(u64::from_le_bytes(size.try_into().ok()?));
+        }
+        fields = rest;
+    }
+    None
 }
 
 /// An entry read from a local file header.
@@ -101,18 +138,25 @@ impl<'a> LocalEntries<'a> {
         }
         let flags = read_u16_le(header, 6)?;
         let method = read_u16_le(header, 8)?;
-        let compressed_size = read_u32_le(header, 18)? as usize;
+        let size_field = read_u32_le(header, 18)?;
         let name_len = usize::from(read_u16_le(header, 26)?);
         let extra_len = usize::from(read_u16_le(header, 28)?);
         let name = body.get(..name_len)?;
 
         let size_in_descriptor =
-            flags & FLAG_DATA_DESCRIPTOR != 0 && matches!(compressed_size, 0 | 0xffff_ffff);
+            flags & FLAG_DATA_DESCRIPTOR != 0 && matches!(size_field, 0 | ZIP64_SIZE_SENTINEL);
         let payload = if size_in_descriptor {
             None
         } else {
-            body.get(name_len + extra_len..)
-                .and_then(|payload| payload.split_at_checked(compressed_size))
+            let mut compressed_size = u64::from(size_field);
+            if flags & FLAG_DATA_DESCRIPTOR == 0 && size_field == ZIP64_SIZE_SENTINEL {
+                // The size is in the ZIP64 extra field.
+                let extra = body.get(name_len..name_len + extra_len).unwrap_or_default();
+                compressed_size = zip64_compressed_size(header, extra).unwrap_or(compressed_size);
+            }
+            body.get(name_len + extra_len..).and_then(|payload| {
+                payload.split_at_checked(usize::try_from(compressed_size).ok()?)
+            })
         };
         // A local name can identify an entry before its payload is available.
         let (contents, rest) = payload.unwrap_or_default();
@@ -189,7 +233,7 @@ pub(crate) fn directory_format<S: ByteSource + ?Sized>(source: &mut S) -> io::Re
         Err((_, error)) => return directory_error(error),
     };
     let mut entries = archive.entries(&mut buffer);
-    for _ in 0..MAX_ENTRIES {
+    for _ in 0..MAX_DIRECTORY_ENTRIES {
         let entry = match entries.next_entry() {
             Ok(Some(entry)) => entry,
             Ok(None) => return Ok(Directory::NoFormat),

@@ -500,6 +500,91 @@ mod tests {
         }
     }
 
+    /// Returns a local file header and the stored data of an entry with the
+    /// sizes in a ZIP64 extra field, as Python writes it for `force_zip64`.
+    fn zip64_entry(name: &[u8], content: &[u8]) -> Vec<u8> {
+        let mut out = b"PK\x03\x04".to_vec();
+        out.extend_from_slice(&[45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend_from_slice(&[0xff; 8]);
+        out.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(name);
+        out.extend_from_slice(&[1, 0, 16, 0]);
+        let size = u64::try_from(content.len()).unwrap().to_le_bytes();
+        out.extend_from_slice(&size);
+        out.extend_from_slice(&size);
+        out.extend_from_slice(content);
+        out
+    }
+
+    #[test]
+    fn detects_a_workbook_after_zip64_entries() {
+        let mut data = zip64_entry(b"[Content_Types].xml", &[b'x'; 300]);
+        data.extend(zip_archive(&[
+            (b"_rels/.rels", &[b'r'; 40]),
+            (b"xl/workbook.xml", b"<workbook/>"),
+        ]));
+        // The same archive with ordinary sizes.
+        let control = zip_archive(&[
+            (b"[Content_Types].xml", &[b'x'; 300]),
+            (b"_rels/.rels", &[b'r'; 40]),
+            (b"xl/workbook.xml", b"<workbook/>"),
+        ]);
+        assert_eq!(detect(&control), Some(OfficeFormat::Xlsx));
+
+        assert_eq!(detect(&data), Some(OfficeFormat::Xlsx));
+        assert_eq!(
+            crate::detect(&data),
+            Some(crate::Format::Office(OfficeFormat::Xlsx))
+        );
+        assert_eq!(crate::archive::detect(&data), None);
+        let name_end = data
+            .windows(15)
+            .position(|w| w == b"xl/workbook.xml")
+            .unwrap()
+            + 15;
+        assert_eq!(detect_prefix_len(&data), name_end);
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(
+            detect_source(&mut source).unwrap(),
+            Some(OfficeFormat::Xlsx)
+        );
+        assert_eq!(source.end(), name_end as u64);
+        assert_eq!(
+            crate::detect_source(&mut data.as_slice()).unwrap(),
+            Some(crate::Format::Office(OfficeFormat::Xlsx))
+        );
+
+        let path =
+            std::env::temp_dir().join(format!("anyfiles-office-zip64-{}.zip", std::process::id()));
+        std::fs::write(&path, &data).unwrap();
+        let office = detect_file(&path);
+        let any = crate::detect_file(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(office.unwrap(), Some(OfficeFormat::Xlsx));
+        assert_eq!(
+            any.unwrap(),
+            Some(crate::Format::Office(OfficeFormat::Xlsx))
+        );
+    }
+
+    #[test]
+    fn keeps_a_zip64_archive_without_office_entries_as_zip() {
+        let mut data = zip64_entry(b"readme.txt", b"hello");
+        data.extend(zip_archive(&[(b"other.txt", b"world")]));
+        assert_eq!(detect(&data), None);
+        assert_eq!(
+            crate::detect(&data),
+            Some(crate::Format::Archive(crate::archive::ArchiveFormat::Zip))
+        );
+        // A ZIP64 size field without the extra field is not a valid size.
+        let mut data = zip64_entry(b"readme.txt", b"hello");
+        data[28..30].copy_from_slice(&0u16.to_le_bytes());
+        data.drain(30 + 10..30 + 10 + 20);
+        data.extend(zip_archive(&[(b"xl/workbook.xml", b"")]));
+        assert_eq!(detect(&data), None);
+    }
+
     #[test]
     fn detects_formats() {
         for (data, format) in detect_cases() {
@@ -599,6 +684,51 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_workbook_after_many_directory_entries() {
+        use std::io::Write;
+
+        // The first entry has its size in a data descriptor, and does not
+        // identify the format. `parts` entries come before the workbook in
+        // the central directory.
+        for (parts, workbook, expected) in [
+            (3, true, Some(OfficeFormat::Xlsx)),
+            (63, true, Some(OfficeFormat::Xlsx)),
+            (64, true, Some(OfficeFormat::Xlsx)),
+            (200, true, Some(OfficeFormat::Xlsx)),
+            (200, false, None),
+        ] {
+            let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+            let names = std::iter::once("[Content_Types].xml".to_owned())
+                .chain((0..parts).map(|index| format!("parts/sheet{index}.xml")))
+                .chain(workbook.then(|| "xl/workbook.xml".to_owned()));
+            for name in names {
+                let (mut entry, config) = archive.new_file(&name).start().unwrap();
+                let mut writer = config.wrap(&mut entry);
+                writer.write_all(b"<x/>").unwrap();
+                let (_, descriptor) = writer.finish().unwrap();
+                entry.finish(descriptor).unwrap();
+            }
+            let data = archive.finish().unwrap();
+            let archive_format = expected
+                .is_none()
+                .then_some(crate::archive::ArchiveFormat::Zip);
+            assert_eq!(detect(&data), expected, "{parts} {workbook}");
+            assert_eq!(
+                detect_source(&mut data.as_slice()).unwrap(),
+                expected,
+                "{parts} {workbook}"
+            );
+            assert_eq!(crate::archive::detect(&data), archive_format);
+            assert_eq!(
+                crate::detect(&data),
+                expected
+                    .map(crate::Format::Office)
+                    .or(archive_format.map(crate::Format::Archive))
+            );
+        }
+    }
+
+    #[test]
     fn reads_entries_up_to_identifying_entry() {
         let content = vec![b'x'; 10_000];
         let data = zip_archive(&[
@@ -652,6 +782,11 @@ mod tests {
                 (b"content.xml", b"<x/>"),
             ]),
             zip_archive(&[(b"readme.txt", b"hello"), (b"other.txt", &[b'o'; 80])]),
+            [
+                zip64_entry(b"[Content_Types].xml", &[b'x'; 100]),
+                zip_archive(&[(b"xl/workbook.xml", b"<workbook/>")]),
+            ]
+            .concat(),
         ];
         for archive in &archives {
             for len in 0..=archive.len() {

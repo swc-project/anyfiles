@@ -53,8 +53,8 @@ await detect(await readFile('report.docx'))
 ```
 
 `detect` copies the prefix for the libuv thread pool. When a ZIP data
-descriptor stops prefix detection, it checks the central directory before
-returning. You can change `data` after the call. `detectSync` blocks the event loop.
+descriptor stops prefix detection, it copies all of `data`, and the thread
+pool checks the central directory. You can change `data` after the call. `detectSync` blocks the event loop.
 
 ### Python
 

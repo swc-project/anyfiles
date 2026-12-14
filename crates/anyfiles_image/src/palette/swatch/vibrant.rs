@@ -4,7 +4,7 @@
 
 //! The default swatch generator of node-vibrant 4.0.4.
 
-use super::{Swatch, SwatchSource, SwatchTargets, Swatches};
+use super::{PopulationTotal, Swatch, SwatchSource, SwatchTargets, Swatches};
 use crate::error::{Float, ImageError};
 
 /// The default targets of node-vibrant 4.
@@ -97,9 +97,7 @@ pub(crate) fn select(
     }
     generate_empty_swatches(&mut roles, targets);
 
-    let total = palette
-        .iter()
-        .fold(0.0_f64, |sum, source| sum + source.population);
+    let total = PopulationTotal::new(palette);
     Ok(roles.map(|role| role.map(|entry| to_swatch(&entry, total))))
 }
 
@@ -359,7 +357,7 @@ fn generate_empty_swatches(roles: &mut [Option<Entry>; 6], t: &SwatchTargets) {
 }
 
 /// Builds the public swatch of an entry.
-fn to_swatch(entry: &Entry, total: f64) -> Swatch {
+fn to_swatch(entry: &Entry, total: PopulationTotal) -> Swatch {
     let [r, g, b] = entry.rgb;
     let [h, s, l] = entry.hsl;
     // The YIQ of `Swatch.getYiq`, from the unrounded channels.
@@ -372,11 +370,7 @@ fn to_swatch(entry: &Entry, total: f64) -> Swatch {
         b: to_u8((TWO_24 + b).trunc() - TWO_24),
         hsl: [h * 360.0, s, l],
         population: entry.population,
-        proportion: if total == 0.0 {
-            0.0
-        } else {
-            entry.population / total
-        },
+        proportion: total.proportion(entry.population),
         title_text_color: if yiq < 200.0 { "#fff" } else { "#000" },
         body_text_color: if yiq < 150.0 { "#fff" } else { "#000" },
         derived: entry.derived,

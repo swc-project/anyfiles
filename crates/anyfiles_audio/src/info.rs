@@ -207,9 +207,10 @@ pub struct ReadInfoOptions {
     /// How to find a duration that the file does not store.
     pub duration: DurationMode,
     /// The maximum size of a tag block or a picture that the function reads
-    /// into memory. The same limit applies separately to decoded text and
-    /// normalized genre storage in each ID3v2 tag. Exceeding a limit
-    /// returns [`AudioError::Limit`].
+    /// into memory. The same limit applies separately to decoded text,
+    /// normalized genre storage, and picture data, each for all the ID3v2
+    /// tags of a file together, and to the text values of an APE tag.
+    /// Exceeding a limit returns [`AudioError::Limit`].
     pub max_tag_bytes: u64,
 }
 
@@ -369,6 +370,10 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         format,
         guess,
         blocks: Vec::new(),
+        id3v2_budget: None,
+        picture_bytes: 0,
+        leading_blocks: 0,
+        leading_unread: guess,
     };
     if guess && format == AudioFormat::M4a && !crate::mp4::has_only_audio(&mut cx, id3_len)? {
         return unknown();
@@ -386,6 +391,8 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
     };
     if guess {
         let trailing = cx.blocks.len();
+        cx.leading_blocks = trailing;
+        cx.leading_unread = false;
         for &(offset, len) in &id3_tags {
             cx.read_id3v2(offset, len)?;
         }
@@ -458,6 +465,19 @@ pub(crate) struct Context<'i, 'a> {
     pub(crate) guess: bool,
     /// The parsed tag blocks, in the order of the file.
     pub(crate) blocks: Vec<ParsedBlock>,
+    /// The budget that all the ID3v2 tags of the file share.
+    pub(crate) id3v2_budget: Option<id3v2::Budget>,
+    /// The size of the picture data that the ID3v2 tags kept.
+    pub(crate) picture_bytes: u64,
+    /// The index in `blocks` of the first block that is in the order of the
+    /// file without a rotation: the ID3v2 blocks that a guessed format
+    /// reads after its stream come first in the file.
+    pub(crate) leading_blocks: usize,
+    /// A guessed format has not read the ID3v2 tags at the start of the file
+    /// yet, or an MP3 has not read the APE tag before an appended ID3v2 tag
+    /// yet, so the file-order index of a picture in a tag that it read from
+    /// the stream is not known.
+    pub(crate) leading_unread: bool,
 }
 
 impl Context<'_, '_> {
@@ -547,9 +567,39 @@ impl Context<'_, '_> {
             Some(id3v2::Skipped::TooLarge(size)) => return self.check_limit(size),
             None => self.read_tag(offset, len)?,
         };
-        match id3v2::parse(&data, self.id3v2_options()) {
+        let options = self.id3v2_options();
+        let budget = self
+            .id3v2_budget
+            .get_or_insert_with(|| id3v2::Budget::new(options.max_tag_bytes));
+        match id3v2::parse_with_budget(&data, options, budget) {
             Ok(Some(mut parsed)) => {
+                // A tag that is read before the tags that precede it in the
+                // file keeps its picture data and does not charge it, because
+                // the index of its pictures is not known yet. `read_info` drops
+                // the data of the unselected pictures. The size of the tag
+                // limits the data.
+                let deferred = self.leading_unread && self.options.picture_index.is_some();
+                if let Some(index) = self.options.picture_index.filter(|_| !deferred) {
+                    // Keep the data of a picture only when it can be the
+                    // selected one, so that the other pictures do not use
+                    // the limit.
+                    let before: usize = self.blocks[self.leading_blocks..]
+                        .iter()
+                        .map(|block| block.pictures.len())
+                        .sum();
+                    for (i, picture) in parsed.pictures.iter_mut().enumerate() {
+                        if (before + i) as u64 != u64::from(index) {
+                            picture.data = None;
+                        }
+                    }
+                }
                 parsed.pictures.extend(pictures);
+                // The tags of a file can each have picture data.
+                for picture in parsed.pictures.iter().filter(|_| !deferred) {
+                    let kept = picture.data.as_ref().map_or(0, Vec::len);
+                    self.picture_bytes = self.picture_bytes.saturating_add(kept as u64);
+                }
+                self.check_limit(self.picture_bytes)?;
                 self.blocks.push(parsed);
             }
             Ok(None) => {}

@@ -361,7 +361,13 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
     }
     // An ID3v2.4 tag with a footer can be appended after the audio, before
     // or after an APE tag.
-    let appended_id3 = read_appended_id3v2(cx, start, &mut audio_end, &mut trailing)?;
+    // An APE tag before this tag is read after it, so the file-order index of
+    // the pictures of this tag is not known yet: keep their data until
+    // `read_info` selects the picture.
+    let leading_unread = std::mem::replace(&mut cx.leading_unread, true);
+    let appended_id3 = read_appended_id3v2(cx, start, &mut audio_end, &mut trailing);
+    cx.leading_unread = leading_unread;
+    let appended_id3 = appended_id3?;
     if audio_end >= start + ape::FOOTER_LEN {
         let data = cx
             .input
@@ -369,7 +375,11 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         if let Some(footer) = ape::footer(data, audio_end).filter(|f| f.start >= start) {
             if cx.tags() {
                 let items = cx.read_tag(footer.items_start, footer.items_len)?;
-                trailing.insert(0, ape::parse(&footer, &items, cx.pictures()));
+                let max = cx.options.max_tag_bytes;
+                match ape::parse(&footer, &items, cx.pictures(), max) {
+                    Ok(parsed) => trailing.insert(0, parsed),
+                    Err(ape::TooLarge(size)) => cx.check_limit(size)?,
+                }
             }
             audio_end = footer.start;
         }

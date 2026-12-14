@@ -69,7 +69,8 @@ values are `null` or `None`, including rotation for nonstandard matrices.
 Identifies the video format of `data` from its leading bytes. Returns `null` in
 Node.js and `None` in Python when the format is not recognized.
 
-The detector requests 581 bytes initially and can request more for a long `ftyp` box. An MPEG
+The detector requests 581 bytes initially and can request more for a long `ftyp` box or
+a long EBML header (WebM and Matroska). An MPEG
 transport stream needs at least two packets: 377 bytes for 188-byte packets,
 and 389 bytes for the 192-byte packets of M2TS, which start with a 4-byte
 timestamp. `detect` checks the sync byte of up to four packets.

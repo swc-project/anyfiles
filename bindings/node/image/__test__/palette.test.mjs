@@ -464,6 +464,39 @@ test('selectSwatchesSync accepts fractional channels', () => {
   assertCode(() => selectSwatchesSync('x'), 'ERR_INVALID_ARG_TYPE')
 })
 
+test('selectSwatchesSync keeps the proportions when the population sum overflows', () => {
+  const palette = [
+    { r: 255, g: 0, b: 0, population: Number.MAX_VALUE },
+    { r: 128, g: 128, b: 128, population: Number.MAX_VALUE },
+  ]
+  for (const options of [undefined, { generator: 'colorthief3' }]) {
+    const swatches = selectSwatchesSync(palette, options)
+    for (const role of ['Vibrant', 'Muted']) {
+      assert.equal(swatches[role].population, Number.MAX_VALUE, role)
+      assert.equal(swatches[role].proportion, 0.5, role)
+    }
+    // Ordinary totals.
+    const small = selectSwatchesSync(
+      [{ ...palette[0], population: 3 }, { ...palette[1], population: 1 }],
+      options,
+    )
+    const selected = Object.values(small).filter((swatch) => swatch !== null && !swatch.derived)
+    assert.ok(selected.length >= 2)
+    for (const swatch of selected) assert.equal(swatch.proportion, swatch.population / 4)
+  }
+})
+
+test('quantize uses one color when it reaches the quality target', () => {
+  const image = row([[100, 100, 100, 255], [104, 104, 104, 255]])
+  const wu = quantizeSync(image, { algorithm: 'wu', colors: 2, alpha: true, quality: { target: 80 }, dither: 'none' })
+  assert.equal(wu.palette.length, 1)
+  assert.ok(wu.quality >= 80, String(wu.quality))
+  // One color does not reach the target for black and white.
+  const far = quantizeSync(row([[0, 0, 0, 255], [255, 255, 255, 255]]), { algorithm: 'wu', colors: 2, alpha: true, quality: { target: 80 }, dither: 'none' })
+  assert.equal(far.palette.length, 2)
+  assert.ok(far.quality >= 80, String(far.quality))
+})
+
 // nearestColorSync
 
 test('nearestColorSync finds the nearest color', () => {
@@ -553,6 +586,26 @@ test('applyPalette dithers', () => {
   value({ kernel: 'riemersma', queueSize: 1 })
   value('ordered')
   assertCode(() => applyPaletteSync(image, palette, { dither: { strength: 1 } }), 'ERR_INVALID_ARG_TYPE')
+})
+
+test('applyPalette limits the Riemersma queue size', () => {
+  const image = solid(1, 1, [200, 200, 200, 255])
+  const palette = [[0, 0, 0], [255, 255, 255]]
+  const queue = (queueSize) => ({ dither: { kernel: 'riemersma', queueSize }, output: 'raw' })
+  // A queue over the limit fails before it allocates, whatever the image.
+  assertCode(() => applyPaletteSync(image, palette, queue(1048577)), 'ERR_INVALID_ARG_VALUE')
+  assertCode(() => applyPaletteSync(image, palette, queue(2 ** 32 - 1)), 'ERR_INVALID_ARG_VALUE')
+  assert.deepEqual([...applyPaletteSync(image, palette, queue(1048576)).data], [255, 255, 255, 255])
+  assert.deepEqual([...applyPaletteSync(image, palette, queue(16)).data], [255, 255, 255, 255])
+})
+
+test('applyPalette rejects an infinite Riemersma propagation', () => {
+  const image = solid(1, 1, [255, 0, 0, 255])
+  const palette = [[0, 0, 0], [255, 0, 0]]
+  const dither = (propagation) => ({ dither: { kernel: 'riemersma', queueSize: 2, propagation } })
+  assertCode(() => applyPaletteSync(image, palette, dither(Infinity)), 'ERR_INVALID_ARG_VALUE')
+  const finite = applyPaletteSync(image, palette, { ...dither(1), output: 'raw' })
+  assert.deepEqual([...finite.data], [255, 0, 0, 255])
 })
 
 test('applyPalette checks the palette', () => {

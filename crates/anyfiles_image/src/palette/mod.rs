@@ -30,7 +30,7 @@ pub use color::{Color, PaletteColor, WEB_PALETTE, hsl, proportions};
 pub use distance::ColorDistance;
 pub use indexed::{IndexedImage, remap_palette};
 pub use quality::{mse_from_quality, quality_from_mse};
-pub use remap::{DitherKernel, DitherOptions, RemapOptions, nearest_color};
+pub use remap::{DitherKernel, DitherOptions, MAX_QUEUE_SIZE, RemapOptions, nearest_color};
 pub use sample::{FractionRect, Posterize, Region, Sample, SampleOptions};
 pub use swatch::{
     Swatch, SwatchGenerator, SwatchRole, SwatchSource, SwatchTargets, Swatches, select_swatches,

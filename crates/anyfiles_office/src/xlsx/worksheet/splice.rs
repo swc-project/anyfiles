@@ -9,7 +9,8 @@ use crate::xlsx::formula::{
 };
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
-    XlsxCoercion, XlsxFormulaGroup, XlsxInputCell, XlsxRowWrite, XlsxScalar, XlsxValue,
+    XlsxCoercion, XlsxFormula, XlsxFormulaGroup, XlsxInputCell, XlsxObject, XlsxRowWrite,
+    XlsxScalar, XlsxTable, XlsxValue,
 };
 
 impl Worksheet {
@@ -240,7 +241,8 @@ impl Worksheet {
         // Snapshot style/axis source for inherit: 'before' | 'after' BEFORE mutating
         let inherit_source_idx: Option<u32> = match inherit {
             "before" if first > 1 => Some(first - 1),
-            "after" => Some(first + delete_count),
+            // `del_end` saturates, so a source past the grid finds no axis or styled cell.
+            "after" => Some(del_end),
             "none" | "before" => None,
             other => {
                 return Err(XlsxError::value(format!(
@@ -360,12 +362,26 @@ impl Worksheet {
                     );
                 }
                 if let XlsxValue::Formula(f) = &mut cloned.value
-                    && let Some(ref range_str) = f.range
-                    && let Ok(fr) = CellRange::parse_a1(range_str)
-                    && let (Ok(Some(ns)), Ok(Some(ne))) =
-                        (shift_coord(fr.start), shift_coord(fr.end))
+                    && let Some(range_str) = &f.range
                 {
-                    f.range = Some(CellRange { start: ns, end: ne }.to_a1());
+                    // A group that the splice intersects no longer owns its other cells, so
+                    // its surviving master keeps only its own cell in the range. This also
+                    // applies when an endpoint of the range does not survive the shift.
+                    let intersected = group_master_remap
+                        .get(&coord)
+                        .is_some_and(|remapped| remapped.is_none());
+                    let shifted = match CellRange::parse_a1(range_str) {
+                        Ok(fr) if !intersected => {
+                            match (shift_coord(fr.start), shift_coord(fr.end)) {
+                                (Ok(Some(ns)), Ok(Some(ne))) => {
+                                    Some(CellRange { start: ns, end: ne })
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    f.range = Some(shifted.unwrap_or(CellRange { start: nc, end: nc }).to_a1());
                 }
                 new_cells.insert(nc, cloned);
             }
@@ -440,6 +456,13 @@ impl Worksheet {
             }
         }
 
+        // Keep table ranges on the cells that they covered before the splice. A table that the
+        // splice cannot keep fails here, before any axis map changes.
+        let new_objects = self.splice_table_objects(is_row, first, delete_count, insert_count)?;
+
+        // Inserted axes past the last row or column are cut at the bound.
+        let inserted_in_bounds = insert_count.min(max - first + 1);
+
         // Shift row/column axes
         if is_row {
             let mut next_axes = BTreeMap::new();
@@ -447,11 +470,15 @@ impl Worksheet {
                 if r < first {
                     next_axes.insert(r, ax.clone());
                 } else if r >= del_end {
-                    next_axes.insert((i64::from(r) + delta) as u32, ax.clone());
+                    // Metadata shifted past the last row falls off the grid.
+                    let shifted = i64::from(r) + delta;
+                    if shifted <= i64::from(max) {
+                        next_axes.insert(shifted as u32, ax.clone());
+                    }
                 }
             }
             if let Some(inh) = inherited_row_axis {
-                for offset in 0..insert_count {
+                for offset in 0..inserted_in_bounds {
                     next_axes.insert(first + offset, inh.clone());
                 }
             }
@@ -462,11 +489,15 @@ impl Worksheet {
                 if c < first {
                     next_axes.insert(c, ax.clone());
                 } else if c >= del_end {
-                    next_axes.insert((i64::from(c) + delta) as u32, ax.clone());
+                    // Metadata shifted past the last column falls off the grid.
+                    let shifted = i64::from(c) + delta;
+                    if shifted <= i64::from(max) {
+                        next_axes.insert(shifted as u32, ax.clone());
+                    }
                 }
             }
             if let Some(inh) = inherited_col_axis {
-                for offset in 0..insert_count {
+                for offset in 0..inserted_in_bounds {
                     next_axes.insert(first + offset, inh.clone());
                 }
             }
@@ -475,7 +506,7 @@ impl Worksheet {
 
         // Apply inherited styled blank cells onto inserted rows/columns
         if !inherited_cell_styles.is_empty() && insert_count > 0 {
-            for offset in 0..insert_count {
+            for offset in 0..inserted_in_bounds {
                 let new_i = first + offset;
                 for &(orth, sid) in &inherited_cell_styles {
                     let coord = if is_row {
@@ -506,7 +537,254 @@ impl Worksheet {
         self.links = new_links;
         self.notes = new_notes;
         self.merges = new_merges;
+        self.objects = new_objects;
         self.dirty = true;
+        Ok(())
+    }
+
+    /// Returns the stored cells of `range` in row-major order without visiting blank positions.
+    fn cells_in_range(
+        &self,
+        range: CellRange,
+    ) -> impl Iterator<Item = (CellCoord, &StoredCellData)> {
+        self.cells
+            .range(row_band(range))
+            .filter(move |(c, _)| range.contains(**c))
+            .map(|(&c, d)| (c, d))
+    }
+
+    /// Removes the stored cells, links, and notes of `range` and dissolves the formula groups
+    /// that lose a member or master, visiting only stored positions.
+    fn clear_stored_range(&mut self, range: CellRange) {
+        let mut coords: Vec<CellCoord> = self
+            .cells
+            .range(row_band(range))
+            .map(|(&c, _)| c)
+            .chain(self.links.range(row_band(range)).map(|(&c, _)| c))
+            .chain(self.notes.range(row_band(range)).map(|(&c, _)| c))
+            .chain(self.formula_groups.range(row_band(range)).map(|(&c, _)| c))
+            .filter(|c| range.contains(*c))
+            .collect();
+        coords.sort_unstable();
+        coords.dedup();
+        for coord in coords {
+            self.dissolve_formula_group_at(coord);
+            self.cells.remove(&coord);
+            self.links.remove(&coord);
+            self.notes.remove(&coord);
+        }
+    }
+
+    /// Returns the objects of this worksheet with table ranges that follow a whole row or
+    /// column splice.
+    ///
+    /// A splice before a table shifts the table. A row splice inside a table grows or shrinks
+    /// it. A table that the splice removes completely is dropped. A column splice inside a table
+    /// leaves the table unchanged, because the table columns are not part of the splice.
+    fn splice_table_objects(
+        &self,
+        is_row: bool,
+        first: u32,
+        delete_count: u32,
+        insert_count: u32,
+    ) -> XlsxResult<Vec<XlsxObject>> {
+        let max = if is_row { MAX_ROW } else { MAX_COL };
+        let mut objects = Vec::with_capacity(self.objects.len());
+        for obj in &self.objects {
+            let XlsxObject::Table(table) = obj else {
+                objects.push(obj.clone());
+                continue;
+            };
+            let Ok(range) = CellRange::parse_a1(&table.range) else {
+                objects.push(obj.clone());
+                continue;
+            };
+            let (s, e) = if is_row {
+                (range.start.row, range.end.row)
+            } else {
+                (range.start.col, range.end.col)
+            };
+            let del_end = first.saturating_add(delete_count);
+            let remap = |s: u32, e: u32| -> XlsxResult<SpanRemap> {
+                remap_span(s, e, first, del_end, insert_count, max)
+            };
+            let span = match remap(s, e)? {
+                SpanRemap::Removed => continue,
+                SpanRemap::Cut if !is_row => {
+                    objects.push(obj.clone());
+                    continue;
+                }
+                SpanRemap::Cut if table.header == Some(false) => {
+                    // A table without a header row survives with the body rows that the
+                    // splice does not delete.
+                    let new_s = i64::from(first) + i64::from(insert_count);
+                    let new_e = i64::from(e) - i64::from(del_end) + new_s;
+                    if new_e > i64::from(max) {
+                        return Err(XlsxError::value("splice shifts cells out of Excel bounds"));
+                    }
+                    (new_s as u32, new_e as u32)
+                }
+                SpanRemap::Cut => {
+                    return Err(XlsxError::value(format!(
+                        "splice would remove the header row of table {:?} without removing the table",
+                        table.name
+                    ))
+                    .with_sheet(&self.name));
+                }
+                SpanRemap::Kept(span) => span,
+            };
+            if span == (s, e) {
+                objects.push(obj.clone());
+                continue;
+            }
+            if !is_row && (first <= e && del_end > s) {
+                // The splice crosses the table columns; keep the table as it is.
+                objects.push(obj.clone());
+                continue;
+            }
+            let to_range = |(ns, ne): (u32, u32)| -> CellRange {
+                if is_row {
+                    CellRange {
+                        start: CellCoord {
+                            row: ns,
+                            col: range.start.col,
+                        },
+                        end: CellCoord {
+                            row: ne,
+                            col: range.end.col,
+                        },
+                    }
+                } else {
+                    CellRange {
+                        start: CellCoord {
+                            row: range.start.row,
+                            col: ns,
+                        },
+                        end: CellCoord {
+                            row: range.end.row,
+                            col: ne,
+                        },
+                    }
+                }
+            };
+            let mut table: XlsxTable = table.clone();
+            let has_header = table.header.unwrap_or(true);
+            let mut has_totals = table.totals.unwrap_or(false);
+            if is_row && has_totals && e >= first && e < del_end {
+                // The splice deletes the totals row; the table keeps its body rows.
+                has_totals = false;
+                table.totals = Some(false);
+                for col in &mut table.columns {
+                    col.total_function = None;
+                    col.total_label = None;
+                    col.total_formula = None;
+                    col.total_cached = None;
+                }
+            }
+            let min_rows = u32::from(has_header) + u32::from(has_totals) + 1;
+            if is_row && span.1 - span.0 + 1 < min_rows {
+                return Err(XlsxError::value(format!(
+                    "splice would remove every body row of table {:?} without removing the table",
+                    table.name
+                ))
+                .with_sheet(&self.name));
+            }
+            table.range = to_range(span).to_a1();
+            if let Some(fs) = &mut table.filter_settings {
+                let filter_span = CellRange::parse_a1(&fs.range).ok().and_then(|fr| {
+                    let (fs_s, fs_e) = if is_row {
+                        (fr.start.row, fr.end.row)
+                    } else {
+                        (fr.start.col, fr.end.col)
+                    };
+                    match remap(fs_s, fs_e) {
+                        Ok(SpanRemap::Kept((ns, mut ne))) => {
+                            // Rows inserted right before the totals row join the body, so a
+                            // filter that ended on the last body row grows with them.
+                            if is_row
+                                && has_totals
+                                && insert_count > 0
+                                && first == e
+                                && fs_e + 1 == e
+                            {
+                                ne = span.1 - 1;
+                            }
+                            Some((fr, (ns, ne)))
+                        }
+                        _ => None,
+                    }
+                });
+                fs.range = match filter_span {
+                    Some((fr, (ns, ne))) => if is_row {
+                        CellRange {
+                            start: CellCoord {
+                                row: ns,
+                                col: fr.start.col,
+                            },
+                            end: CellCoord {
+                                row: ne,
+                                col: fr.end.col,
+                            },
+                        }
+                    } else {
+                        CellRange {
+                            start: CellCoord {
+                                row: fr.start.row,
+                                col: ns,
+                            },
+                            end: CellCoord {
+                                row: fr.end.row,
+                                col: ne,
+                            },
+                        }
+                    }
+                    .to_a1(),
+                    None => {
+                        let (a_s, a_e) = (span.0, span.1 - u32::from(has_totals && is_row));
+                        to_range((a_s, a_e.max(a_s))).to_a1()
+                    }
+                };
+            }
+            objects.push(XlsxObject::Table(table));
+        }
+        self.reject_new_table_overlaps(&objects)?;
+        Ok(objects)
+    }
+
+    /// Rejects a splice that makes two tables overlap. A column splice that crosses one table
+    /// keeps that table as it is while a later table shifts, so the two can meet.
+    fn reject_new_table_overlaps(&self, objects: &[XlsxObject]) -> XlsxResult<()> {
+        let tables_with_ranges = |objs: &[XlsxObject]| -> Vec<(String, CellRange)> {
+            objs.iter()
+                .filter_map(|o| match o {
+                    XlsxObject::Table(t) => CellRange::parse_a1(&t.range)
+                        .ok()
+                        .map(|r| (t.name.clone(), r)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let before = tables_with_ranges(&self.objects);
+        let after = tables_with_ranges(objects);
+        for (i, (name_a, range_a)) in after.iter().enumerate() {
+            for (name_b, range_b) in &after[i + 1..] {
+                if !range_a.intersects(*range_b) {
+                    continue;
+                }
+                // Tables that already overlapped before the splice are not this splice's doing.
+                let overlapped_before = before
+                    .iter()
+                    .find(|(n, _)| n == name_a)
+                    .zip(before.iter().find(|(n, _)| n == name_b))
+                    .is_some_and(|((_, a), (_, b))| a.intersects(*b));
+                if !overlapped_before {
+                    return Err(XlsxError::value(format!(
+                        "splice would make table {name_a:?} overlap table {name_b:?}"
+                    ))
+                    .with_sheet(&self.name));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -529,36 +807,33 @@ impl Worksheet {
             end: dest_end,
         };
 
-        // Snapshot source cells, links, notes, merges
+        // Snapshot the stored source cells, links, and notes. Blank source positions have no
+        // snapshot entry; clearing the destination range handles them.
         let mut snap_cells = Vec::new();
-        let mut snap_links = Vec::new();
-        let mut snap_notes = Vec::new();
-        for r in src.start.row..=src.end.row {
-            for c in src.start.col..=src.end.col {
-                let sc = CellCoord { row: r, col: c };
-                let dc = CellCoord {
-                    row: (i64::from(r) + drow) as u32,
-                    col: (i64::from(c) + dcol) as u32,
-                };
-                if let Some(cell) = self.cells.get(&sc) {
-                    let mut cloned = cell.clone();
-                    cloned.shared_string_index = None;
-                    cloned.formula_group_master = None;
-                    if translate_formulas && let XlsxValue::Formula(f) = &mut cloned.value {
-                        f.formula = translate_formula(&f.formula, drow, dcol);
-                    }
-                    snap_cells.push((dc, Some(cloned)));
-                } else {
-                    snap_cells.push((dc, None));
-                }
-                if let Some(l) = self.links.get(&sc) {
-                    snap_links.push((dc, l.clone()));
-                }
-                if let Some(n) = self.notes.get(&sc) {
-                    snap_notes.push((dc, n.clone()));
+        for (sc, cell) in self.cells_in_range(src) {
+            let mut cloned = cell.clone();
+            cloned.shared_string_index = None;
+            cloned.formula_group_master = None;
+            if let XlsxValue::Formula(f) = &mut cloned.value {
+                shift_array_range(f, src, drow, dcol);
+                if translate_formulas {
+                    f.formula = translate_formula(&f.formula, drow, dcol);
                 }
             }
+            snap_cells.push((shift_coord_by(sc, drow, dcol), cloned));
         }
+        let snap_links: Vec<_> = self
+            .links
+            .range(row_band(src))
+            .filter(|(c, _)| src.contains(**c))
+            .map(|(&c, l)| (shift_coord_by(c, drow, dcol), l.clone()))
+            .collect();
+        let snap_notes: Vec<_> = self
+            .notes
+            .range(row_band(src))
+            .filter(|(c, _)| src.contains(**c))
+            .map(|(&c, n)| (shift_coord_by(c, drow, dcol), n.clone()))
+            .collect();
 
         // Check merge intersections in destination
         let mut new_merges = Vec::new();
@@ -585,18 +860,9 @@ impl Worksheet {
 
         // Clear destination and apply snapshot
         self.merges.retain(|m| !dest.contains_range(*m));
-        for (dc, opt) in snap_cells {
-            self.dissolve_formula_group_at(dc);
-            match opt {
-                Some(cell) => {
-                    self.cells.insert(dc, cell);
-                }
-                None => {
-                    self.cells.remove(&dc);
-                }
-            }
-            self.links.remove(&dc);
-            self.notes.remove(&dc);
+        self.clear_stored_range(dest);
+        for (dc, cell) in snap_cells {
+            self.cells.insert(dc, cell);
         }
         for (dc, l) in snap_links {
             self.links.insert(dc, l);
@@ -645,35 +911,31 @@ impl Worksheet {
             }
         }
 
-        // Snapshot source block
+        // Snapshot the stored source cells, links, and notes.
         let mut snap_cells = Vec::new();
-        let mut snap_links = Vec::new();
-        let mut snap_notes = Vec::new();
-        for r in src.start.row..=src.end.row {
-            for c in src.start.col..=src.end.col {
-                let sc = CellCoord { row: r, col: c };
-                let dc = CellCoord {
-                    row: (i64::from(r) + drow) as u32,
-                    col: (i64::from(c) + dcol) as u32,
-                };
-                if let Some(cell) = self.cells.get(&sc) {
-                    let mut cloned = cell.clone();
-                    cloned.formula_group_master = None;
-                    if translate_moved && let XlsxValue::Formula(f) = &mut cloned.value {
-                        f.formula = translate_formula(&f.formula, drow, dcol);
-                    }
-                    snap_cells.push((dc, Some(cloned)));
-                } else {
-                    snap_cells.push((dc, None));
-                }
-                if let Some(l) = self.links.get(&sc) {
-                    snap_links.push((dc, l.clone()));
-                }
-                if let Some(n) = self.notes.get(&sc) {
-                    snap_notes.push((dc, n.clone()));
+        for (sc, cell) in self.cells_in_range(src) {
+            let mut cloned = cell.clone();
+            cloned.formula_group_master = None;
+            if let XlsxValue::Formula(f) = &mut cloned.value {
+                shift_array_range(f, src, drow, dcol);
+                if translate_moved {
+                    f.formula = translate_formula(&f.formula, drow, dcol);
                 }
             }
+            snap_cells.push((shift_coord_by(sc, drow, dcol), cloned));
         }
+        let snap_links: Vec<_> = self
+            .links
+            .range(row_band(src))
+            .filter(|(c, _)| src.contains(**c))
+            .map(|(&c, l)| (shift_coord_by(c, drow, dcol), l.clone()))
+            .collect();
+        let snap_notes: Vec<_> = self
+            .notes
+            .range(row_band(src))
+            .filter(|(c, _)| src.contains(**c))
+            .map(|(&c, n)| (shift_coord_by(c, drow, dcol), n.clone()))
+            .collect();
 
         let moved_merges: Vec<CellRange> = self
             .merges
@@ -696,27 +958,10 @@ impl Worksheet {
             .retain(|m| !src.contains_range(*m) && !dest.contains_range(*m));
 
         // Clear vacated source cells & destination cells
-        for r in src.start.row..=src.end.row {
-            for c in src.start.col..=src.end.col {
-                let sc = CellCoord { row: r, col: c };
-                self.dissolve_formula_group_at(sc);
-                self.cells.remove(&sc);
-                self.links.remove(&sc);
-                self.notes.remove(&sc);
-            }
-        }
-        for (dc, opt) in snap_cells {
-            self.dissolve_formula_group_at(dc);
-            match opt {
-                Some(cell) => {
-                    self.cells.insert(dc, cell);
-                }
-                None => {
-                    self.cells.remove(&dc);
-                }
-            }
-            self.links.remove(&dc);
-            self.notes.remove(&dc);
+        self.clear_stored_range(src);
+        self.clear_stored_range(dest);
+        for (dc, cell) in snap_cells {
+            self.cells.insert(dc, cell);
         }
         for (dc, l) in snap_links {
             self.links.insert(dc, l);
@@ -747,4 +992,92 @@ impl Worksheet {
         self.dirty = true;
         Ok((src, target))
     }
+}
+
+/// Key range that covers every cell of the rows of `range`.
+fn row_band(range: CellRange) -> std::ops::RangeInclusive<CellCoord> {
+    CellCoord {
+        row: range.start.row,
+        col: 1,
+    }..=CellCoord {
+        row: range.end.row,
+        col: MAX_COL,
+    }
+}
+
+/// Moves a coordinate by a row and column offset that the caller has checked.
+fn shift_coord_by(c: CellCoord, drow: i64, dcol: i64) -> CellCoord {
+    CellCoord {
+        row: (i64::from(c.row) + drow) as u32,
+        col: (i64::from(c.col) + dcol) as u32,
+    }
+}
+
+/// Result of mapping the extent of a table on one axis through a whole row or column splice.
+enum SpanRemap {
+    /// The splice leaves the first line of the extent in place or moves it; the new extent.
+    Kept((u32, u32)),
+    /// The splice deletes the first line of the extent but not the whole extent.
+    Cut,
+    /// The splice deletes the whole extent.
+    Removed,
+}
+
+/// Maps the 1-based extent `s..=e` through a splice that deletes `first..del_end` and then
+/// inserts `insert_count` lines at `first`.
+fn remap_span(
+    s: u32,
+    e: u32,
+    first: u32,
+    del_end: u32,
+    insert_count: u32,
+    max: u32,
+) -> XlsxResult<SpanRemap> {
+    let delta = i64::from(insert_count) - i64::from(del_end - first);
+    let shift = |v: u32| -> XlsxResult<u32> {
+        let nv = i64::from(v) + delta;
+        if nv < 1 || nv > i64::from(max) {
+            return Err(XlsxError::value("splice shifts cells out of Excel bounds"));
+        }
+        Ok(nv as u32)
+    };
+    if first > e {
+        return Ok(SpanRemap::Kept((s, e)));
+    }
+    if del_end <= s {
+        return Ok(SpanRemap::Kept((shift(s)?, shift(e)?)));
+    }
+    if first <= s {
+        // The deleted lines include the first line of the extent.
+        return Ok(if del_end > e {
+            SpanRemap::Removed
+        } else {
+            SpanRemap::Cut
+        });
+    }
+    // The splice starts inside the extent after its first line.
+    let ne = if e < del_end { first - 1 } else { shift(e)? };
+    Ok(SpanRemap::Kept((s, ne)))
+}
+
+/// Moves the array or dynamic-array range of a copied or moved formula with its cell.
+///
+/// Only the part of the range inside the source block travels, so the new range stays inside
+/// the destination block.
+fn shift_array_range(f: &mut XlsxFormula, src: CellRange, drow: i64, dcol: i64) {
+    let Some(range) = f
+        .range
+        .as_deref()
+        .and_then(|r| CellRange::parse_a1(r).ok())
+        .and_then(|r| r.intersection(src))
+    else {
+        return;
+    };
+    f.range = Some(
+        CellRange {
+            start: shift_coord_by(range.start, drow, dcol),
+            end: shift_coord_by(range.end, drow, dcol),
+        }
+        .to_a1(),
+    );
 }

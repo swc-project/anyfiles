@@ -77,6 +77,47 @@ def test_detect_stream_reads_a_whole_id3v2_tag() -> None:
     assert f.tell() == 0
 
 
+def _mp3_with_large_tag(frame: bytes = b"\xff\xfb\x90\x64") -> bytes:
+    """An MP3 file with an ID3v2 tag larger than the 16 MiB prefix limit."""
+    size = (16 << 20) + 1000
+    header = b"ID3\x04\0\0" + bytes((size >> (7 * i)) & 0x7F for i in (3, 2, 1, 0))
+    return header + bytes(size) + frame + bytes(4096)
+
+
+def test_detects_files_with_tags_larger_than_the_prefix_limit(tmp_path: Path) -> None:
+    data = _mp3_with_large_tag()
+    assert MODULE.detect_prefix_len(data[:10]) == 16 << 20
+    expected = MODULE.detect(data)
+    assert expected is not None
+    assert expected.format == "mp3"
+
+    path = tmp_path / "large-tag.mp3"
+    path.write_bytes(data)
+    assert MODULE.detect_file(path) == expected
+
+    f = io.BytesIO(b"junk" + data)
+    f.seek(4)
+    assert MODULE.detect_stream(f) == expected
+    assert f.tell() == 4
+    with path.open("rb") as file:
+        assert MODULE.detect_stream(file) == expected
+        assert file.tell() == 0
+
+    # Another stream after the tag, and no stream.
+    flac = _mp3_with_large_tag(b"fLaC\0\0\0\x22")
+    result = MODULE.detect_stream(io.BytesIO(flac))
+    assert result is not None
+    assert result.format == "flac"
+    assert MODULE.detect_stream(io.BytesIO(_mp3_with_large_tag(b"\xff\xd8\xff\xe0"))) is None
+
+
+def test_detect_stream_rejects_an_incomplete_large_tag() -> None:
+    # The header declares a tag of 20 MiB, but the file ends in it.
+    data = b"ID3\x04\0\0\x0a\0\0\0" + bytes(1 << 20) + b"\xff\xfb\x90\x64"
+    assert MODULE.detect(data) is None
+    assert MODULE.detect_stream(io.BytesIO(data)) is None
+
+
 class _CountingReader(io.BytesIO):
     """A binary file object that counts the bytes that `read` returns."""
 

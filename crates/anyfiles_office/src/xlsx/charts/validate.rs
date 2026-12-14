@@ -3,7 +3,7 @@ use crate::ooxml::xml::{QName, XmlElement, XmlNode};
 use crate::xlsx::address::parse_internal_single_cell_ref;
 use crate::xlsx::error::{XlsxError, XlsxResult};
 use crate::xlsx::styles::DEFAULT_INDEXED_COLORS;
-use crate::xlsx::types::{XlsxCategoryCache, XlsxChart, XlsxPointLabel};
+use crate::xlsx::types::{XlsxCategoryCache, XlsxChart, XlsxChartAxis, XlsxPointLabel};
 
 /// Validates an [`XlsxChart`] specification before writing.
 pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
@@ -53,6 +53,17 @@ pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
     }
     if let Some(tr) = &chart.y_title_ref {
         validate_cell_ref_label(tr, "yTitleRef")?;
+    }
+
+    for (axis, label) in [
+        (&chart.x_axis, "xAxis"),
+        (&chart.y_axis, "yAxis"),
+        (&chart.secondary_x_axis, "secondaryXAxis"),
+        (&chart.secondary_y_axis, "secondaryYAxis"),
+    ] {
+        if let Some(axis) = axis {
+            validate_axis_numbers(axis, label)?;
+        }
     }
 
     let is_surface = matches!(chart.chart_type.as_str(), "surface3D" | "contour");
@@ -129,6 +140,27 @@ pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
                     ));
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// Rejects non-finite axis numbers: Rust spells infinity `inf`, which is not an XML Schema
+/// `double`, so such a value cannot be written to the chart part.
+fn validate_axis_numbers(axis: &XlsxChartAxis, label: &str) -> XlsxResult<()> {
+    for (value, field) in [
+        (axis.min, "min"),
+        (axis.max, "max"),
+        (axis.major_unit, "majorUnit"),
+        (axis.minor_unit, "minorUnit"),
+        (axis.log_base, "logBase"),
+    ] {
+        if let Some(v) = value
+            && !v.is_finite()
+        {
+            return Err(XlsxError::value(format!(
+                "chart {label}.{field} {v} must be finite"
+            )));
         }
     }
     Ok(())
@@ -218,6 +250,16 @@ pub(crate) fn build_drawingml_color(token: &str, a_ns: &str) -> XlsxResult<XmlEl
         let rgb = &hex[hex.len() - 6..];
         let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "srgbClr"));
         clr.set_attr(QName::local("val"), rgb.to_ascii_uppercase());
+        if hex.len() == 8 {
+            // `AARRGGBB`: DrawingML expresses the opacity as an `alpha` transform.
+            let alpha = u8::from_str_radix(&hex[..2], 16).unwrap_or(u8::MAX);
+            if alpha != u8::MAX {
+                let mut a = XmlElement::new(QName::new(Some(a_ns), Some("a"), "alpha"));
+                let thousandths = (f64::from(alpha) / 255.0 * 100_000.0).round() as u32;
+                a.set_attr(QName::local("val"), thousandths.to_string());
+                clr.children.push(XmlNode::Element(a));
+            }
+        }
         return Ok(clr);
     }
 
@@ -226,19 +268,68 @@ pub(crate) fn build_drawingml_color(token: &str, a_ns: &str) -> XlsxResult<XmlEl
     )))
 }
 
-pub(super) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
+/// Reads a DrawingML percentage attribute (`60000` or `60%`) as a fraction in thousandths of a
+/// percent, so `60000` is `0.6`.
+fn percentage_attr(el: &XmlElement) -> Option<f64> {
+    let raw = el.attr("val")?.trim();
+    let value = match raw.strip_suffix('%') {
+        Some(pct) => pct.trim().parse::<f64>().ok()? * 1000.0,
+        None => raw.parse::<f64>().ok()?,
+    };
+    value.is_finite().then_some(value / 100_000.0)
+}
+
+/// Reads a DrawingML `a:solidFill` color as a color token, keeping the opacity of an `srgbClr`
+/// and the tint of a theme color that [`build_drawingml_color`] writes.
+pub(crate) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
     if let Some(srgb) = sf.child(Some(DRAWINGML), "srgbClr")
         && let Some(val) = srgb.attr("val")
     {
-        return Some(val.to_owned());
+        return Some(match srgb_alpha(srgb) {
+            Some(alpha) if val.len() == 6 && val.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                format!("{alpha:02X}{}", val.to_ascii_uppercase())
+            }
+            _ => val.to_owned(),
+        });
     }
     if let Some(scheme) = sf.child(Some(DRAWINGML), "schemeClr")
         && let Some(val) = scheme.attr("val")
         && let Some(idx) = THEME_SCHEME_NAMES.iter().position(|&n| n == val)
     {
-        return Some(format!("theme:{idx}"));
+        return Some(match scheme_tint(scheme) {
+            Some(tint) => format!("theme:{idx}:{tint}"),
+            None => format!("theme:{idx}"),
+        });
     }
     None
+}
+
+/// Returns the `AA` byte of a non-opaque `alpha` transform, or `None` when the color is opaque.
+fn srgb_alpha(srgb: &XmlElement) -> Option<u8> {
+    let opacity = srgb
+        .child(Some(DRAWINGML), "alpha")
+        .and_then(percentage_attr)?;
+    let byte = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+    (byte != u8::MAX).then_some(byte)
+}
+
+/// Converts the `lumMod`/`lumOff` transforms of a scheme color back to the tint that
+/// [`build_drawingml_color`] writes: `lumMod = 1 - tint, lumOff = tint` for a lighter color and
+/// `lumMod = 1 + tint` for a darker one.
+fn scheme_tint(scheme: &XmlElement) -> Option<f64> {
+    let lum_mod = scheme
+        .child(Some(DRAWINGML), "lumMod")
+        .and_then(percentage_attr);
+    let lum_off = scheme
+        .child(Some(DRAWINGML), "lumOff")
+        .and_then(percentage_attr);
+    let tint = match (lum_mod, lum_off) {
+        (_, Some(off)) if off > 0.0 => off,
+        (Some(m), _) if m < 1.0 => m - 1.0,
+        _ => return None,
+    };
+    let tint = (tint.clamp(-1.0, 1.0) * 100_000.0).round() / 100_000.0;
+    (tint != 0.0).then_some(tint)
 }
 
 pub(super) fn c_elem(local: &str, c_ns: &str) -> XmlElement {

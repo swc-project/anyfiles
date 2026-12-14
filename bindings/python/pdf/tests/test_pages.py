@@ -1,5 +1,6 @@
 """Tests of the page functions of anyfiles_pdf."""
 
+import errno
 import hashlib
 import io
 import mmap
@@ -596,6 +597,51 @@ def test_page_index_errors() -> None:
         anyfiles_pdf.remove_pages(DOC, 3)
 
 
+class Index:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __index__(self) -> int:
+        return self.value
+
+
+def test_page_index_errors_keep_indices_outside_int64() -> None:
+    one = make_pdf(((612, 792),))
+    huge = 1 << 100
+    for value in (huge, -huge, (1 << 63), -(1 << 63) - 1, (1 << 63) - 1, -(1 << 63)):
+        for pages in (value, [value], Index(value), [Index(value)]):
+            with pytest.raises(PageIndexError) as error:
+                anyfiles_pdf.select_pages(one, pages)  # type: ignore[arg-type]
+            assert error.value.page == value
+            assert error.value.page_count == 1
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.remove_pages(one, [value])
+        assert error.value.page == value
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.split_pdf(one, ranges=[[0], [value]])
+        assert error.value.page == value
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.rotate_pages(one, 90, pages=[value])
+        assert error.value.page == value
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.rotate_pages(one, {value: 90})
+        assert error.value.page == value
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.merge_pdfs([one, PdfPart(one, pages=[0, value])])
+        assert error.value.page == value
+    # The first index that fails is the one that the error reports.
+    with pytest.raises(PageIndexError) as error:
+        anyfiles_pdf.select_pages(one, [0, 1 << 101, 1 << 100])
+    assert error.value.page == 1 << 101
+    with pytest.raises(PageIndexError) as error:
+        anyfiles_pdf.select_pages(one, [5, 1 << 100])
+    assert error.value.page == 5
+    # Valid selections and slices with out-of-range bounds still work.
+    assert anyfiles_pdf.read_pdf_info(anyfiles_pdf.select_pages(one, [0])).pages
+    anyfiles_pdf.select_pages(one, slice(0, 1 << 100))
+    anyfiles_pdf.select_pages(one, slice(-(1 << 100), 1))
+
+
 def test_selections_that_select_no_pages() -> None:
     with pytest.raises(PdfError):
         anyfiles_pdf.select_pages(DOC, [])
@@ -632,6 +678,25 @@ def test_parse_page_ranges_without_page_count() -> None:
     assert parse("1-z:odd") == [slice(None, None, 2)]
     assert parse("1-10,x3-4") == [slice(0, 2), slice(4, 10)]
     assert parse("r1-z:even") == []
+
+
+def test_parse_page_ranges_bounds_repeated_groups() -> None:
+    parse = anyfiles_pdf.parse_page_ranges
+    assert parse("all,all", page_count=3) == [0, 1, 2, 0, 1, 2]
+    with pytest.raises(ValueError):
+        parse(",".join(["all"] * 5000), page_count=2**20)
+    with pytest.raises(ValueError):
+        parse(",".join(["all"] * 5), page_count=2**20)
+    # A small selection still works in the same process.
+    assert parse("2,all", page_count=3) == [1, 0, 1, 2]
+    with pytest.raises(PageIndexError):
+        parse("all,all,13", page_count=12)
+
+
+def test_select_pages_bounds_a_repeated_selection() -> None:
+    assert page_count(anyfiles_pdf.select_pages(DOC, [slice(None)] * 3)) == 9
+    with pytest.raises(ValueError):
+        anyfiles_pdf.select_pages(DOC, [slice(None)] * 1_500_000)
 
 
 def test_parse_page_ranges_with_page_count() -> None:
@@ -843,6 +908,30 @@ def test_merge_pdfs_file_errors_have_the_input(tmp_path: Path) -> None:
     assert getattr(error.value, "input", None) == 2
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows writes the zeros of a sparse file")
+def test_a_path_over_the_read_budget_fails(tmp_path: Path) -> None:
+    # The file is sparse and 1 GiB + 1 byte long: it fails before it is read.
+    huge = tmp_path / "huge.pdf"
+    with open(huge, "wb") as file:
+        file.truncate(2**30 + 1)
+    with pytest.raises(OSError) as error:
+        anyfiles_pdf.select_pages(huge, 0)
+    assert error.value.errno == errno.EFBIG
+    assert error.value.filename == huge
+    with pytest.raises(OSError) as error:
+        anyfiles_pdf.read_pdf_info(str(huge))
+    assert error.value.errno == errno.EFBIG
+    path = tmp_path / "in.pdf"
+    path.write_bytes(DOC)
+    with pytest.raises(OSError) as error:
+        anyfiles_pdf.merge_pdfs([path, DOC, huge])
+    assert error.value.errno == errno.EFBIG
+    assert error.value.filename == huge
+    assert getattr(error.value, "input", None) == 2
+    # Regular inputs keep their results.
+    assert page_count(anyfiles_pdf.merge_pdfs([path, DOC])) == 6
+
+
 def test_password_of_a_source_is_given_once() -> None:
     encrypted = encrypted_pdf()
     out = anyfiles_pdf.merge_pdfs([PdfPart(encrypted, pages=0), PdfPart(encrypted, pages=1, password="user")])
@@ -896,6 +985,22 @@ def test_source_identity_by_absolute_path(tmp_path: Path, monkeypatch: pytest.Mo
     )
     assert page_count(out) == 5
     assert count_streams(out, "path") == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_source_identity_follows_symbolic_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "destination" / "nested").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "destination" / "nested", target_is_directory=True)
+    (tmp_path / "destination" / "input.pdf").write_bytes(make_pdf(((100, 200),)))
+    (tmp_path / "input.pdf").write_bytes(make_pdf(((300, 400),)))
+    # `link/../input.pdf` is `destination/input.pdf`, not `input.pdf`.
+    out = anyfiles_pdf.merge_pdfs(["link/../input.pdf", "input.pdf"], object_streams=False)
+    info = anyfiles_pdf.read_pdf_info(out)
+    assert [page.width for page in info.pages] == [100, 300]
+    # The same file under two names is still one source.
+    out = anyfiles_pdf.merge_pdfs(["input.pdf", "./input.pdf", "destination/../input.pdf"], object_streams=False)
+    assert [page.width for page in anyfiles_pdf.read_pdf_info(out).pages] == [300, 300, 300]
 
 
 def test_separate_parts() -> None:

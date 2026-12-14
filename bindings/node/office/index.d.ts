@@ -9,9 +9,9 @@ export { detectPrefixLenSync, detectSync, supportedFormats } from './binding.js'
 export type { DetectedFormat } from './binding.js'
 
 /**
- * Identifies the office document format of `data`. Copies the prefix for the
- * thread pool. Checks the XLSX central directory before returning when a
- * ZIP data descriptor stops prefix detection.
+ * Identifies the office document format of `data`. Copies the prefix for the thread
+ * pool. When a ZIP data descriptor stops prefix detection, copies the whole
+ * input, so that the thread pool can check the central directory.
  *
  * Returns `null` when the format is not recognized.
  */
@@ -62,6 +62,11 @@ export type XlsxPath = string | URL
 /** Async reads snapshot the supplied bytes before the call returns. */
 export type XlsxSource = ArrayBufferLike | ArrayBufferView | XlsxPath
 export type XlsxStream = AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>
+/**
+ * Each limit must be a non-negative integer below 2 ** 64. A function that
+ * reads the input rejects any other value, for example `Infinity` or `NaN`,
+ * before it reads the source.
+ */
 export interface XlsxLimits { maxInputBytes?: number; maxExpandedBytes?: number; maxCells?: number }
 /** Open an editable workbook. Stream input can spool to disk. */
 export declare function readXlsx(source: XlsxSource | Blob | XlsxStream, options?: XlsxReadOptions): Promise<XlsxWorkbook>
@@ -174,6 +179,7 @@ export interface XlsxImage {
   link?: XlsxLink
   placement?: string
   decorative?: boolean
+  fallbackPng?: Uint8Array
    kind: 'image'; name: string; anchor: string | XlsxAnchor; data: Uint8Array; mediaType: string; alt?: string }
 export interface XlsxRule {
   promptTitle?: string

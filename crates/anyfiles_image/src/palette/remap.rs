@@ -90,6 +90,11 @@ impl DitherKernel {
     }
 }
 
+/// The largest `queue_size` of 'riemersma'. The queue and the weights take
+/// 40 bytes for each entry whatever the size of the image, so a larger queue
+/// could use all the memory of the process.
+pub const MAX_QUEUE_SIZE: u32 = 1 << 20;
+
 /// The dithering and its options.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DitherOptions {
@@ -104,9 +109,9 @@ pub struct DitherOptions {
     pub min_distance: f64,
     /// Compute the error as GIMP does (error diffusion kernels).
     pub gimp_error: bool,
-    /// The queue size of 'riemersma', from 2.
+    /// The queue size of 'riemersma', from 2 to [`MAX_QUEUE_SIZE`].
     pub queue_size: u32,
-    /// The error propagation of 'riemersma', 0 or more.
+    /// The error propagation of 'riemersma', a finite number of 0 or more.
     pub propagation: f64,
 }
 
@@ -176,9 +181,12 @@ pub fn nearest_color(palette: &[Color], color: Color, distance: ColorDistance) -
 ///
 /// Fails with [`ImageError::InvalidArgument`] when `palette` is empty,
 /// `strength` or `min_distance` is not from 0 to 1, `queue_size` is less
-/// than 2, or `propagation` is negative or NaN. Fails with
+/// than 2, or `propagation` is negative, NaN, or infinite. Fails with
 /// [`ImageError::InvalidImage`] when the number of pixels is not
 /// `width * height`.
+///
+/// Fails with [`ImageError::InvalidArgument`] too when `queue_size` is more
+/// than [`MAX_QUEUE_SIZE`].
 pub(crate) fn remap(
     image: &Sample,
     palette: &[Color],
@@ -257,15 +265,16 @@ fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError>
             Float(dither.min_distance)
         )));
     }
-    if dither.queue_size < 2 {
+    if !(2..=MAX_QUEUE_SIZE).contains(&dither.queue_size) {
         return Err(ImageError::invalid_argument(format!(
-            "queueSize must be 2 or more, not {}",
+            "queueSize must be from 2 to {MAX_QUEUE_SIZE}, not {}",
             dither.queue_size
         )));
     }
-    if dither.propagation.is_nan() || dither.propagation < 0.0 {
+    // An infinite weight turns the zero errors of the queue into NaN.
+    if !(dither.propagation >= 0.0 && dither.propagation.is_finite()) {
         return Err(ImageError::invalid_argument(format!(
-            "propagation must be 0 or more, not {}",
+            "propagation must be a finite number of 0 or more, not {}",
             Float(dither.propagation)
         )));
     }

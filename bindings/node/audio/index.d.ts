@@ -286,8 +286,8 @@ export declare function readAudioInfoFileSync(path: string | URL, options?: Read
 
 /**
  * Identifies the audio format of `data` from its leading bytes, on the
- * thread pool. Copies only the leading bytes that `detectPrefixLenSync` asks
- * for, so the caller can change `data` after the call.
+ * thread pool. Copies only the bytes that it needs, so the caller can change
+ * `data` after the call.
  *
  * Returns `null` when the format is not recognized.
  */

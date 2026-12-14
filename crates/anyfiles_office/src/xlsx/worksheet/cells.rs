@@ -1,7 +1,7 @@
 use super::{StoredCellData, Worksheet};
 use crate::xlsx::address::{CellCoord, CellRange, apply_long_text_policy};
 use crate::xlsx::dates::{DateSystem, TemporalKind};
-use crate::xlsx::error::{XlsxError, XlsxResult};
+use crate::xlsx::error::{XlsxError, XlsxLimits, XlsxResult};
 use crate::xlsx::formula::{formula_references, translate_formula};
 use crate::xlsx::numfmt::{classify_temporal_format, default_format_for_temporal};
 use crate::xlsx::projection::{ProjectCellContext, project_cell_value};
@@ -86,10 +86,10 @@ impl Worksheet {
             .with_cell(&self.name, coord.to_a1()));
         }
         validate_direct_value(&value, &self.name, coord)?;
-        self.dissolve_formula_group_at(coord);
 
         // If setting a Null on a cell with no style/link/note, remove physical cell.
         if value.is_null() {
+            self.dissolve_formula_group_at(coord);
             if let Some(existing) = self.cells.get_mut(&coord) {
                 if existing.style_id.is_none()
                     && !self.links.contains_key(&coord)
@@ -150,6 +150,9 @@ impl Worksheet {
             existing_sid
         };
 
+        // Dissolve only after every fallible step, so an error leaves the group intact.
+        self.dissolve_formula_group_at(coord);
+        self.shrink_array_group_around(coord);
         self.cells.insert(
             coord,
             StoredCellData {
@@ -237,7 +240,6 @@ impl Worksheet {
 
         if let Some(val) = &w.value {
             validate_direct_value(val, &self.name, coord)?;
-            self.dissolve_formula_group_at(coord);
             if let XlsxValue::Scalar(XlsxScalar::NumberToken(tok)) = val {
                 cell.value =
                     XlsxValue::Scalar(XlsxScalar::Number(tok.number_text.parse().unwrap_or(0.0)));
@@ -256,6 +258,13 @@ impl Worksheet {
         if let Some(st) = &w.style {
             let base_sid = cell.style_id.or_else(|| self.effective_style_id(coord));
             cell.style_id = Some(styles.patch_xf(base_sid, st)?);
+        }
+        // Dissolve only after every fallible step, so an error leaves the group intact.
+        if let Some(value) = &w.value {
+            self.dissolve_formula_group_at(coord);
+            if !value.is_null() {
+                self.shrink_array_group_around(coord);
+            }
         }
         if let Some(link) = &w.link {
             self.links.insert(coord, link.clone());
@@ -311,8 +320,68 @@ impl Worksheet {
         }
     }
 
+    /// Shrinks an `array` or `dynamic` group to its master cell when a non-blank value is
+    /// written at another coordinate inside the group range.
+    ///
+    /// A blank coordinate of such a range has no follower tag, so the write would keep the
+    /// declared range while the cell holds an independent value. The master keeps its formula
+    /// and its group. Both then cover the master cell only, and the other cells of the old range
+    /// become independent cells.
+    pub(super) fn shrink_array_group_around(&mut self, coord: CellCoord) {
+        let Some(master) = self
+            .formula_groups
+            .iter()
+            .find(|(master, group)| {
+                **master != coord
+                    && matches!(group.kind.as_str(), "array" | "dynamic")
+                    && CellRange::parse_a1(&group.range).is_ok_and(|r| r.contains(coord))
+            })
+            .map(|(master, _)| *master)
+        else {
+            return;
+        };
+        let single = master.to_a1();
+        if let Some(group) = self.formula_groups.get_mut(&master) {
+            group.range = single.clone();
+        }
+        for (&at, cell) in &mut self.cells {
+            if at == master {
+                if let XlsxValue::Formula(f) = &mut cell.value {
+                    f.range = Some(single.clone());
+                }
+            } else if cell.formula_group_master == Some(master) {
+                cell.formula_group_master = None;
+            }
+        }
+    }
+
+    /// Tags the stored cells of `range`, except the master, as members of the group.
+    ///
+    /// Walks only the stored cells in the row band of `range`, so the cost does not depend on
+    /// the number of blank coordinates in a large sparse range.
+    fn tag_group_followers(&mut self, master: CellCoord, range: CellRange) {
+        for (&coord, cell) in self.cells.range_mut(range.start..=range.end) {
+            if coord != master && range.contains(coord) {
+                cell.formula_group_master = Some(master);
+            }
+        }
+    }
+
     /// Sets a formula group (`shared`, `array`, `dynamic`, or `whatIf`) atomically.
+    ///
+    /// A `shared` group stores one formula cell for each coordinate of its range. The range may
+    /// not exceed [`XlsxLimits::default`]`.max_cells` coordinates.
     pub fn set_formula_group(&mut self, group: XlsxFormulaGroup) -> XlsxResult<()> {
+        self.set_formula_group_with_cell_budget(group, XlsxLimits::default().max_cells)
+    }
+
+    /// Like [`Worksheet::set_formula_group`], but a `shared` group may cover at most `max_cells`
+    /// coordinates. A larger group returns a limit error and leaves the worksheet unchanged.
+    pub fn set_formula_group_with_cell_budget(
+        &mut self,
+        group: XlsxFormulaGroup,
+        max_cells: u64,
+    ) -> XlsxResult<()> {
         let master = CellCoord::parse_a1(&group.master)?;
         let range = CellRange::parse_a1(&group.range)?;
         if !range.contains(master) {
@@ -350,6 +419,14 @@ impl Worksheet {
                     XlsxError::value("shared formulaGroup requires a formula expression")
                 })?;
                 let expr = expr.strip_prefix('=').unwrap_or(expr);
+                let area = u64::from(range.height()) * u64::from(range.width());
+                if area > max_cells {
+                    return Err(XlsxError::limit(format!(
+                        "shared formulaGroup range {} covers {area} cells, which exceeds the limit of {max_cells}",
+                        normalized.range
+                    ))
+                    .with_sheet(&self.name));
+                }
                 self.dissolve_formula_group_at(master);
                 for r in range.start.row..=range.end.row {
                     for c in range.start.col..=range.end.col {
@@ -423,18 +500,7 @@ impl Worksheet {
                         formula_group_master: Some(master),
                     },
                 );
-                // Tag follower cells in group
-                for r in range.start.row..=range.end.row {
-                    for c in range.start.col..=range.end.col {
-                        let coord = CellCoord { row: r, col: c };
-                        if coord == master {
-                            continue;
-                        }
-                        if let Some(cell) = self.cells.get_mut(&coord) {
-                            cell.formula_group_master = Some(master);
-                        }
-                    }
-                }
+                self.tag_group_followers(master, range);
             }
             "whatIf" => {
                 self.dissolve_formula_group_at(master);
@@ -462,17 +528,7 @@ impl Worksheet {
                         formula_group_master: Some(master),
                     },
                 );
-                for r in range.start.row..=range.end.row {
-                    for c in range.start.col..=range.end.col {
-                        let coord = CellCoord { row: r, col: c };
-                        if coord == master {
-                            continue;
-                        }
-                        if let Some(cell) = self.cells.get_mut(&coord) {
-                            cell.formula_group_master = Some(master);
-                        }
-                    }
-                }
+                self.tag_group_followers(master, range);
             }
             other => {
                 return Err(XlsxError::value(format!(
@@ -546,6 +602,8 @@ pub(super) fn validate_direct_value(
     sheet_name: &str,
     coord: CellCoord,
 ) -> XlsxResult<()> {
+    crate::xlsx::projection::validate_formula_cache_finite(val)
+        .map_err(|e| e.with_cell(sheet_name, coord.to_a1()))?;
     match val {
         XlsxValue::Scalar(XlsxScalar::InvalidNativeDate) => {
             return Err(XlsxError::value("cannot write invalid native Date(NaN)")
