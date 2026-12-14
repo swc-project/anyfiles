@@ -3,9 +3,12 @@ use crate::xlsx::address::{CellCoord, CellRange, MAX_COL, MAX_ROW};
 use crate::xlsx::error::{RequestedKey, XlsxError, XlsxErrorReason, XlsxResult};
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
-    XlsxCoercion, XlsxFormula, XlsxFormulaKind, XlsxInputCell, XlsxObject, XlsxScalar,
-    XlsxTableEdit, XlsxValue,
+    XlsxCoercion, XlsxFormula, XlsxFormulaKind, XlsxInputCell, XlsxLink, XlsxNote, XlsxObject,
+    XlsxScalar, XlsxTableEdit, XlsxValue,
 };
+
+/// Hyperlinks and notes that a table edit takes out of a block of cells.
+type CellMetadata = (Vec<(CellCoord, XlsxLink)>, Vec<(CellCoord, XlsxNote)>);
 
 impl Worksheet {
     /// Upserts a report object by `(kind, name)` (`putObject`).
@@ -25,6 +28,12 @@ impl Worksheet {
             }
             XlsxObject::Table(tbl) => {
                 let parsed = CellRange::parse_a1(&tbl.range)?;
+                if tbl.name.chars().any(char::is_whitespace) {
+                    return Err(XlsxError::value(format!(
+                        "table name {:?} must not contain spaces",
+                        tbl.name
+                    )));
+                }
                 if tbl.columns.len() != parsed.width() as usize {
                     return Err(XlsxError::value(format!(
                         "table {:?} column count ({}) does not match range width ({})",
@@ -35,6 +44,16 @@ impl Worksheet {
                 }
                 // Check overlap with other tables on this sheet
                 for other in &self.objects {
+                    // Table names are unique case-insensitively, so only the exact name is an upsert.
+                    if let XlsxObject::Table(ot) = other
+                        && ot.name != tbl.name
+                        && ot.name.eq_ignore_ascii_case(&tbl.name)
+                    {
+                        return Err(XlsxError::value(format!(
+                            "table name {:?} conflicts with existing table {:?} on sheet {:?}",
+                            tbl.name, ot.name, self.name
+                        )));
+                    }
                     if let XlsxObject::Table(ot) = other
                         && ot.name != tbl.name
                         && let Ok(or) = CellRange::parse_a1(&ot.range)
@@ -46,7 +65,9 @@ impl Worksheet {
                         )));
                     }
                 }
-                // Write table header, body formulas, and totals row into corresponding cells.
+                // Collect the table header, body formulas, and totals row cells first, so that
+                // a cell that cannot be written does not leave earlier cells overwritten.
+                let mut writes: Vec<(CellCoord, XlsxValue)> = Vec::new();
                 let has_header = tbl.header.unwrap_or(true);
                 let has_totals = tbl.totals.unwrap_or(false);
                 if has_header {
@@ -55,11 +76,10 @@ impl Worksheet {
                             row: parsed.start.row,
                             col: parsed.start.col + i as u32,
                         };
-                        self.set(
+                        writes.push((
                             coord,
                             XlsxValue::Scalar(XlsxScalar::String(col.name.clone())),
-                            styles,
-                        )?;
+                        ));
                     }
                 }
                 let body_start = parsed.start.row + u32::from(has_header);
@@ -80,7 +100,7 @@ impl Worksheet {
                                     XlsxValue::Formula(ef) => ef.cached.clone(),
                                     _ => None,
                                 });
-                            self.set(
+                            writes.push((
                                 coord,
                                 XlsxValue::Formula(XlsxFormula {
                                     formula: expr.to_owned(),
@@ -88,8 +108,7 @@ impl Worksheet {
                                     range: None,
                                     kind: XlsxFormulaKind::Normal,
                                 }),
-                                styles,
-                            )?;
+                            ));
                         }
                     }
                 }
@@ -101,7 +120,7 @@ impl Worksheet {
                         };
                         if let Some(tf) = &col.total_formula {
                             let expr = tf.strip_prefix('=').unwrap_or(tf);
-                            self.set(
+                            writes.push((
                                 coord,
                                 XlsxValue::Formula(XlsxFormula {
                                     formula: expr.to_owned(),
@@ -109,8 +128,7 @@ impl Worksheet {
                                     range: None,
                                     kind: XlsxFormulaKind::Normal,
                                 }),
-                                styles,
-                            )?;
+                            ));
                         } else if let Some(func) = &col.total_function
                             && func != "none"
                             && func != "custom"
@@ -128,7 +146,7 @@ impl Worksheet {
                             };
                             let expr =
                                 format!("SUBTOTAL({subtotal_code},{}[{}])", tbl.name, col.name);
-                            self.set(
+                            writes.push((
                                 coord,
                                 XlsxValue::Formula(XlsxFormula {
                                     formula: expr,
@@ -136,16 +154,26 @@ impl Worksheet {
                                     range: None,
                                     kind: XlsxFormulaKind::Normal,
                                 }),
-                                styles,
-                            )?;
+                            ));
                         } else if let Some(lbl) = &col.total_label {
-                            self.set(
-                                coord,
-                                XlsxValue::Scalar(XlsxScalar::String(lbl.clone())),
-                                styles,
-                            )?;
+                            writes
+                                .push((coord, XlsxValue::Scalar(XlsxScalar::String(lbl.clone()))));
                         }
                     }
+                }
+
+                for (coord, value) in &writes {
+                    if self.is_subordinate_merge_cell(*coord) {
+                        return Err(XlsxError::value(format!(
+                            "cannot write to subordinate merged cell {}",
+                            coord.to_a1()
+                        ))
+                        .with_cell(&self.name, coord.to_a1()));
+                    }
+                    super::cells::validate_direct_value(value, &self.name, *coord)?;
+                }
+                for (coord, value) in writes {
+                    self.set(coord, value, styles)?;
                 }
             }
             XlsxObject::Rule(r) => {
@@ -240,6 +268,36 @@ impl Worksheet {
         self.objects.remove(pos);
         self.dirty = true;
         Ok(())
+    }
+
+    /// Removes the hyperlinks and notes of the cells in `range` and returns them.
+    fn take_cell_metadata(&mut self, range: CellRange) -> CellMetadata {
+        let inside = |c: &CellCoord| range.contains(*c);
+        let link_keys: Vec<CellCoord> = self.links.keys().copied().filter(inside).collect();
+        let note_keys: Vec<CellCoord> = self.notes.keys().copied().filter(inside).collect();
+        let links = link_keys
+            .into_iter()
+            .filter_map(|c| self.links.remove(&c).map(|l| (c, l)))
+            .collect();
+        let notes = note_keys
+            .into_iter()
+            .filter_map(|c| self.notes.remove(&c).map(|n| (c, n)))
+            .collect();
+        (links, notes)
+    }
+
+    /// Stores hyperlinks and notes that `take_cell_metadata` returned, moved by `map`.
+    fn restore_cell_metadata(
+        &mut self,
+        metadata: CellMetadata,
+        map: impl Fn(CellCoord) -> CellCoord,
+    ) {
+        for (c, l) in metadata.0 {
+            self.links.insert(map(c), l);
+        }
+        for (c, n) in metadata.1 {
+            self.notes.insert(map(c), n);
+        }
     }
 
     /// Splices body rows or columns of an Excel table (`editTable`).
@@ -369,6 +427,13 @@ impl Worksheet {
 
             // Snapshot trailing body rows + totals row
             let tail_start_row = body_start + insert_idx + del_count;
+            let tail_metadata = self.take_cell_metadata(CellRange {
+                start: CellCoord {
+                    row: tail_start_row,
+                    col: range.start.col,
+                },
+                end: range.end,
+            });
             let mut tail_cells: Vec<(u32, u32, StoredCellData)> = Vec::new();
             for r in tail_start_row..=range.end.row {
                 for c in range.start.col..=range.end.col {
@@ -382,6 +447,19 @@ impl Worksheet {
                 for c in range.start.col..=range.end.col {
                     self.cells.remove(&CellCoord { row: r, col: c });
                 }
+            }
+            if tail_start_row > body_start + insert_idx {
+                // Hyperlinks and notes of deleted cells go with the cells.
+                self.take_cell_metadata(CellRange {
+                    start: CellCoord {
+                        row: body_start + insert_idx,
+                        col: range.start.col,
+                    },
+                    end: CellCoord {
+                        row: tail_start_row - 1,
+                        col: range.end.col,
+                    },
+                });
             }
             // Write inserted rows
             if !new_rows.is_empty() {
@@ -406,6 +484,10 @@ impl Worksheet {
                     cell,
                 );
             }
+            self.restore_cell_metadata(tail_metadata, |c| CellCoord {
+                row: new_tail_start + (c.row - tail_start_row),
+                col: c.col,
+            });
 
             let new_range = CellRange {
                 start: range.start,
@@ -467,6 +549,13 @@ impl Worksheet {
             }
 
             let tail_start_col = range.start.col + insert_idx + del_count;
+            let tail_metadata = self.take_cell_metadata(CellRange {
+                start: CellCoord {
+                    row: range.start.row,
+                    col: tail_start_col,
+                },
+                end: range.end,
+            });
             let mut tail_cells: Vec<(u32, u32, StoredCellData)> = Vec::new();
             for r in range.start.row..=range.end.row {
                 for c in tail_start_col..=range.end.col {
@@ -480,6 +569,19 @@ impl Worksheet {
                     self.cells.remove(&CellCoord { row: r, col: c });
                 }
             }
+            if tail_start_col > range.start.col + insert_idx {
+                // Hyperlinks and notes of deleted cells go with the cells.
+                self.take_cell_metadata(CellRange {
+                    start: CellCoord {
+                        row: range.start.row,
+                        col: range.start.col + insert_idx,
+                    },
+                    end: CellCoord {
+                        row: range.end.row,
+                        col: tail_start_col - 1,
+                    },
+                });
+            }
             let new_tail_start = range.start.col + insert_idx + ins_count;
             for (r, dc, cell) in tail_cells {
                 self.cells.insert(
@@ -490,6 +592,10 @@ impl Worksheet {
                     cell,
                 );
             }
+            self.restore_cell_metadata(tail_metadata, |c| CellCoord {
+                row: c.row,
+                col: new_tail_start + (c.col - tail_start_col),
+            });
 
             table.columns.splice(
                 (insert_idx as usize)..((insert_idx + del_count) as usize),

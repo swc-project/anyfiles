@@ -3,7 +3,7 @@ use crate::ooxml::xml::{QName, XmlElement, XmlNode};
 use crate::xlsx::address::parse_internal_single_cell_ref;
 use crate::xlsx::error::{XlsxError, XlsxResult};
 use crate::xlsx::styles::DEFAULT_INDEXED_COLORS;
-use crate::xlsx::types::{XlsxCategoryCache, XlsxChart, XlsxPointLabel};
+use crate::xlsx::types::{XlsxCategoryCache, XlsxChart, XlsxChartAxis, XlsxPointLabel};
 
 /// Validates an [`XlsxChart`] specification before writing.
 pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
@@ -53,6 +53,17 @@ pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
     }
     if let Some(tr) = &chart.y_title_ref {
         validate_cell_ref_label(tr, "yTitleRef")?;
+    }
+
+    for (axis, label) in [
+        (&chart.x_axis, "xAxis"),
+        (&chart.y_axis, "yAxis"),
+        (&chart.secondary_x_axis, "secondaryXAxis"),
+        (&chart.secondary_y_axis, "secondaryYAxis"),
+    ] {
+        if let Some(axis) = axis {
+            validate_axis_numbers(axis, label)?;
+        }
     }
 
     let is_surface = matches!(chart.chart_type.as_str(), "surface3D" | "contour");
@@ -129,6 +140,27 @@ pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
                     ));
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// Rejects non-finite axis numbers: Rust spells infinity `inf`, which is not an XML Schema
+/// `double`, so such a value cannot be written to the chart part.
+fn validate_axis_numbers(axis: &XlsxChartAxis, label: &str) -> XlsxResult<()> {
+    for (value, field) in [
+        (axis.min, "min"),
+        (axis.max, "max"),
+        (axis.major_unit, "majorUnit"),
+        (axis.minor_unit, "minorUnit"),
+        (axis.log_base, "logBase"),
+    ] {
+        if let Some(v) = value
+            && !v.is_finite()
+        {
+            return Err(XlsxError::value(format!(
+                "chart {label}.{field} {v} must be finite"
+            )));
         }
     }
     Ok(())
@@ -239,6 +271,28 @@ pub(super) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
         return Some(format!("theme:{idx}"));
     }
     None
+}
+
+/// Reads a DrawingML `a:solidFill` color as a color token, keeping the tint of a theme color that
+/// [`build_drawingml_color`] writes as `lumMod` and `lumOff`.
+pub(crate) fn parse_drawingml_fill_token(sf: &XmlElement) -> Option<String> {
+    let token = parse_solid_fill_color(sf)?;
+    let Some(scheme) = sf.child(Some(DRAWINGML), "schemeClr") else {
+        return Some(token);
+    };
+    let val = |name: &str| {
+        scheme
+            .child(Some(DRAWINGML), name)
+            .and_then(|e| e.attr("val"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v / 100_000.0)
+    };
+    let tint = match (val("lumMod"), val("lumOff")) {
+        (Some(_), Some(off)) if off > 0.0 => off,
+        (Some(m), None) if m < 1.0 => m - 1.0,
+        _ => return Some(token),
+    };
+    Some(format!("{token}:{}", (tint * 1e5).round() / 1e5))
 }
 
 pub(super) fn c_elem(local: &str, c_ns: &str) -> XmlElement {

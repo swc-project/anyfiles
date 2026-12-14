@@ -564,3 +564,45 @@ test('record batches retain headers and defer failures in later rows', async () 
     break
   }
 })
+
+test('custom properties keep names that are special on plain objects', () => {
+  const names = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'Ordinary']
+  const input = JSON.parse(
+    `{${names.map((n, i) => `${JSON.stringify(n)}: ${JSON.stringify(`value-${i}`)}`).join(',')}}`,
+  )
+  assert.ok(Object.prototype.hasOwnProperty.call(input, '__proto__'))
+
+  const wb = new XlsxWorkbook()
+  wb.addSheet('Props')
+  wb.customProperties = input
+  const direct = wb.customProperties
+  assert.deepEqual(Object.keys(direct).sort(), [...names].sort())
+  assert.equal(Object.getPrototypeOf(direct), Object.prototype)
+
+  const saved = readXlsxSync(writeXlsxSync(wb)).customProperties
+  assert.deepEqual(Object.keys(saved).sort(), [...names].sort())
+  for (const [i, name] of names.entries()) {
+    assert.equal(Object.getOwnPropertyDescriptor(saved, name).value, `value-${i}`, name)
+  }
+})
+
+test('writeRecords places column widths at the start column of every address form', () => {
+  const starts = ['$C$5', 'C5', '$C5', 'C$5', 'c5', [5, 3]]
+  for (const start of starts) {
+    const wb = new XlsxWorkbook()
+    const sh = wb.addSheet('Data')
+    sh.writeRecords([{ name: 'Ada', age: 36 }], {
+      start,
+      header: false,
+      columns: [
+        { key: 'name', width: 24 },
+        { key: 'age', width: 12 },
+      ],
+    })
+    const label = JSON.stringify(start)
+    assert.equal(sh.get('C5'), 'Ada', label)
+    assert.equal(sh.axis('column', 1).size, undefined, label)
+    assert.equal(sh.axis('column', 3).size, 24, label)
+    assert.equal(sh.axis('column', 4).size, 12, label)
+  }
+})

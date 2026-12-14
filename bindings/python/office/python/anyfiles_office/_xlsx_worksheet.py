@@ -420,8 +420,13 @@ class XlsxSheet:
             for rec in rec_list:
                 row_vals = []
                 for k in raw_keys:
-                    if isinstance(rec, Mapping) and k in rec:
-                        row_vals.append(rec[k])
+                    if isinstance(rec, Mapping):
+                        if k in rec:
+                            row_vals.append(rec[k])
+                        else:
+                            row_vals.append({"skip": True})
+                    elif isinstance(k, str) and hasattr(rec, k):
+                        row_vals.append(getattr(rec, k))
                     else:
                         row_vals.append({"skip": True})
                 out_rows.append(row_vals)
@@ -437,7 +442,7 @@ class XlsxSheet:
             if isinstance(start, tuple):
                 start_col = start[1]
             elif isinstance(start, str):
-                m = re.match(r"^\s*([A-Za-z]+)\d+\s*$", start)
+                m = re.match(r"^\s*\$?([A-Za-z]+)\$?\d+\s*$", start)
                 if m:
                     c_idx = 0
                     for ch in m.group(1).upper():

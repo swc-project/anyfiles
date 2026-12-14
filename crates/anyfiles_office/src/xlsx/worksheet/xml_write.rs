@@ -5,7 +5,7 @@ use super::{ColAxisData, Worksheet, s_elem};
 use crate::ooxml::ns::{self, Dialect, OFFICE_RELS, SPREADSHEETML};
 use crate::ooxml::relationships::Relationships;
 use crate::ooxml::xml::{QName, XmlDocument, XmlElement, XmlNode};
-use crate::xlsx::address::{CellCoord, CellRange, MAX_COL};
+use crate::xlsx::address::{CellCoord, CellRange, MAX_COL, default_page_break_max};
 use crate::xlsx::dates::DateSystem;
 use crate::xlsx::error::{XlsxError, XlsxResult};
 use crate::xlsx::objects::{
@@ -764,11 +764,13 @@ fn build_page_breaks(tag: &str, spans: &[XlsxPageBreak], s_ns: &str) -> XmlEleme
         if let Some(f) = sp.first {
             brk.set_attr(QName::local("min"), f.to_string());
         }
-        if let Some(l) = sp.last {
-            brk.set_attr(QName::local("max"), l.to_string());
-        } else {
-            brk.set_attr(QName::local("max"), "16383");
-        }
+        brk.set_attr(
+            QName::local("max"),
+            sp.last.map_or_else(
+                || default_page_break_max(tag).to_string(),
+                |l| l.to_string(),
+            ),
+        );
         brk.set_attr(QName::local("man"), "1");
         el.children.push(XmlNode::Element(brk));
     }

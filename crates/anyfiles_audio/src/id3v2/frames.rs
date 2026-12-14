@@ -97,11 +97,26 @@ fn bounded_text_values(
 ) -> std::result::Result<Vec<String>, TooLarge> {
     let mut values = Vec::new();
     for value in text_values(encoding, data) {
-        let size = value.capacity() as u64 + size_of::<String>() as u64;
-        budget.charge_text(size.saturating_mul(copies))?;
+        charge_value(budget, &value, copies)?;
         values.push(value);
     }
     Ok(values)
+}
+
+/// Charges for `copies` of the bytes and the String slot of `value`.
+fn charge_value(
+    budget: &mut Budget,
+    value: &String,
+    copies: u64,
+) -> std::result::Result<(), TooLarge> {
+    let size = value.capacity() as u64 + size_of::<String>() as u64;
+    budget.charge_text(size.saturating_mul(copies))
+}
+
+/// Charges for the key of a native entry. The entry and its lookup index
+/// both own the key.
+fn charge_key(budget: &mut Budget, key: &str) -> std::result::Result<(), TooLarge> {
+    budget.charge_text(2 * (key.len() as u64 + size_of::<String>() as u64))
 }
 
 /// The frames that need the other frames of the tag.
@@ -142,14 +157,16 @@ impl State {
                 let values = bounded_text_values(encoding, value, 1, budget)?;
                 if !values.is_empty() {
                     let key = format!("{native}:{}", decode(encoding, description));
-                    // The native entry and its lookup index both own the key.
-                    budget.charge_text(2 * (key.capacity() as u64 + size_of::<String>() as u64))?;
+                    charge_key(budget, &key)?;
                     parsed.push_entry(&key, values);
                 }
             }
             "TCON" => {
                 let mut values = Vec::new();
                 for value in text_values(encoding, rest) {
+                    // The decoded value and its native entry each own the
+                    // text. The normalized genres have their own budget.
+                    charge_value(budget, &value, 2)?;
                     visit_id3_genres(&value, |name| add_genre(parsed, budget, name))?;
                     values.push(value);
                 }
@@ -175,6 +192,12 @@ impl State {
                 } else {
                     format!("{native}:{description}")
                 };
+                if !trim_end(&text).is_empty() {
+                    charge_key(budget, &key)?;
+                    // The native block, normalized block and merged tags can
+                    // each own the value.
+                    charge_value(budget, &text, 3)?;
+                }
                 if id == "USLT" {
                     push(&mut parsed.tags, TagKey::Lyrics, &text);
                 } else if !description.starts_with("iTun") {
@@ -185,10 +208,22 @@ impl State {
             "WXXX" => {
                 let (description, url) = split_terminated(encoding, rest);
                 let key = format!("{native}:{}", decode(encoding, description));
-                parsed.push_entry(&key, [latin1(split_terminated(0, url).0)]);
+                let url = latin1(split_terminated(0, url).0);
+                if !trim_end(&url).is_empty() {
+                    charge_key(budget, &key)?;
+                    // The decoded value and its native entry each own the
+                    // text.
+                    charge_value(budget, &url, 2)?;
+                }
+                parsed.push_entry(&key, [url]);
             }
             _ if id.starts_with('W') => {
-                parsed.push_entry(native, [latin1(split_terminated(0, data).0)]);
+                let url = latin1(split_terminated(0, data).0);
+                if !trim_end(&url).is_empty() {
+                    charge_key(budget, native)?;
+                    charge_value(budget, &url, 2)?;
+                }
+                parsed.push_entry(native, [url]);
             }
             "APIC" if pictures != PictureMode::None => {
                 if let Some(picture) = picture(encoding, rest, self.major > 2, pictures) {

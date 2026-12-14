@@ -125,3 +125,68 @@ fn general_section_recognized_after_stripping_directives() {
         "123"
     );
 }
+
+#[test]
+fn scientific_mantissa_carry_moves_the_exponent() {
+    let fmt = |v: f64| format_excel_number(v, "0.0E+0", DateSystem::Epoch1900, None);
+    assert_eq!(fmt(9.94), "9.9E+0");
+    assert_eq!(fmt(9.96), "1.0E+1");
+    assert_eq!(fmt(10.0), "1.0E+1");
+    assert_eq!(fmt(99.96), "1.0E+2");
+    assert_eq!(fmt(-9.96), "-1.0E+1");
+    assert_eq!(fmt(0.0), "0.0E+0");
+    assert_eq!(fmt(0.99996), "1.0E+0");
+    assert_eq!(
+        format_excel_number(9.96, "0.0E+00", DateSystem::Epoch1900, None),
+        "1.0E+01"
+    );
+    assert_eq!(
+        format_excel_number(9.996, "0.00E+00", DateSystem::Epoch1900, None),
+        "1.00E+01"
+    );
+    assert_eq!(
+        format_excel_number(9.95, "0.0", DateSystem::Epoch1900, None),
+        "10.0"
+    );
+}
+
+#[test]
+fn engineering_scientific_carry_keeps_exponent_multiple() {
+    let fmt = |v: f64| format_excel_number(v, "##0.0E+0", DateSystem::Epoch1900, None);
+    assert_eq!(fmt(999.96), "1.0E+3");
+    assert_eq!(fmt(99.96), "100.0E+0");
+}
+
+#[test]
+fn fraction_keeps_the_magnitude_of_large_values() {
+    let fmt = |v: f64, code: &str| format_excel_number(v, code, DateSystem::Epoch1900, None);
+    // 2^64 does not fit in a `u64` whole part.
+    assert_eq!(fmt(18446744073709551616.0, "# ?/?"), "18446744073709551616");
+    assert_eq!(
+        fmt(-18446744073709551616.0, "# ?/?"),
+        "-18446744073709551616"
+    );
+    assert_eq!(fmt(1e20, "# ?/8"), "100000000000000000000");
+    // Without a whole-part placeholder the numerator carries the magnitude.
+    assert_eq!(fmt(1e20, "?/?"), "100000000000000000000/1");
+}
+
+#[test]
+fn fraction_carry_adds_one_to_the_whole_part() {
+    let fmt = |v: f64, code: &str| format_excel_number(v, code, DateSystem::Epoch1900, None);
+    assert_eq!(fmt(1.96, "# ?/8"), "2");
+    assert_eq!(fmt(999999999999.96, "# ?/8"), "1000000000000");
+    assert_eq!(fmt(-999999999999.96, "# ?/8"), "-1000000000000");
+}
+
+#[test]
+fn ordinary_fractions_are_unchanged() {
+    let fmt = |v: f64, code: &str| format_excel_number(v, code, DateSystem::Epoch1900, None);
+    assert_eq!(fmt(0.5, "# ?/?"), "1/2");
+    assert_eq!(fmt(3.25, "# ?/?"), "3 1/4");
+    assert_eq!(fmt(-3.25, "# ?/?"), "-3 1/4");
+    assert_eq!(fmt(2.0, "# ?/?"), "2");
+    assert_eq!(fmt(0.5, "# ?/8"), "4/8");
+    assert_eq!(fmt(1.5, "?/?"), "3/2");
+    assert_eq!(fmt(1234.5, "General"), "1234.5");
+}
