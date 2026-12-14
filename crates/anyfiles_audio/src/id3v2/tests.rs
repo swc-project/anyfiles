@@ -73,22 +73,50 @@ fn removes_only_the_zero_immediately_after_each_ff() {
 
 #[test]
 fn bounds_genre_normalization_across_frames() {
+    // Each reference expands to a genre name, so the normalized genres use
+    // more storage than the decoded values.
+    let refs = "(17)(13)".repeat(4);
     let data = tag(
         4,
         &[
-            text_frame(4, "TCON", "(17)(13)"),
+            text_frame(4, "TCON", &refs),
             text_frame(4, "TCON", "(4)Eurodisco"),
         ],
         0,
     );
-    let size = (3 * size_of::<String>() + "RockPopEurodisco".len()) as u64;
+    let genres = ["Rock", "Pop"].repeat(4).into_iter().chain(["Eurodisco"]);
+    let genres: Vec<_> = genres.collect();
+    let size = (genres.len() * size_of::<String>()
+        + genres.iter().map(|genre| genre.len()).sum::<usize>()) as u64;
     let options = ParseOptions {
         max_tag_bytes: size,
         ..OPTIONS
     };
     let block = parse(&data, options).unwrap().unwrap();
-    assert_eq!(block.tags[&TagKey::Genre], ["Rock", "Pop", "Eurodisco"]);
-    assert_eq!(block.block.entries[0].values, ["(17)(13)", "(4)Eurodisco"]);
+    assert_eq!(block.tags[&TagKey::Genre], genres);
+    assert_eq!(
+        block.block.entries[0].values,
+        [refs.as_str(), "(4)Eurodisco"]
+    );
+    let options = ParseOptions {
+        max_tag_bytes: size - 1,
+        ..options
+    };
+    assert_eq!(parse(&data, options).unwrap_err(), TooLarge(size));
+}
+
+#[test]
+fn bounds_decoded_tcon_values() {
+    let data = tag(4, &[text_frame(4, "TCON", "Shoegaze")], 0);
+    // The decoded value and its native entry each own the text.
+    let size = (2 * (size_of::<String>() + "Shoegaze".len())) as u64;
+    let options = ParseOptions {
+        max_tag_bytes: size,
+        ..OPTIONS
+    };
+    let block = parse(&data, options).unwrap().unwrap();
+    assert_eq!(block.tags[&TagKey::Genre], ["Shoegaze"]);
+    assert_eq!(block.block.entries[0].values, ["Shoegaze"]);
     let options = ParseOptions {
         max_tag_bytes: size - 1,
         ..options

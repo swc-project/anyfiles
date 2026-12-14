@@ -887,3 +887,145 @@ fn secondary_first_combination_chart_keeps_axes_through_workbook_save() {
             .unwrap();
     }
 }
+
+fn formula_table(columns: Vec<XlsxTableColumn>, range: &str, totals: bool) -> XlsxTable {
+    XlsxTable {
+        name: "Calc".to_owned(),
+        range: range.to_owned(),
+        columns,
+        header: Some(true),
+        totals: Some(totals),
+        style: None,
+        filter: None,
+        filter_settings: None,
+        stripes: None,
+        row_bands: None,
+        column_bands: None,
+        first_column: None,
+        last_column: None,
+    }
+}
+
+fn formula_column(name: &str, formula: Option<&str>, total: Option<&str>) -> XlsxTableColumn {
+    XlsxTableColumn {
+        name: name.to_owned(),
+        formula: formula.map(str::to_owned),
+        total_function: None,
+        total_label: None,
+        total_formula: total.map(str::to_owned),
+        total_cached: None,
+        filter_button: None,
+        body_style: None,
+    }
+}
+
+fn workbook_with_table_formulas() -> (XlsxWorkbook, u32) {
+    let mut wb = XlsxWorkbook::new();
+    let data_id = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let report_id = wb.add_sheet("Report", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(report_id).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .put_object(
+            XlsxObject::Table(formula_table(
+                vec![
+                    formula_column("Rate", Some("Data!$A$1*2"), Some("SUM(Data!$A$1:$A$3)")),
+                    formula_column("Plain", Some("1+1"), None),
+                ],
+                "A1:B4",
+                true,
+            )),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    (wb, data_id)
+}
+
+fn saved_table_formulas(wb: &XlsxWorkbook, sheet: &str) -> Vec<Option<String>> {
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let reopened =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = reopened
+        .resolve_worksheet_tab_index(&SheetSelector::Name(sheet.to_owned()), false)
+        .unwrap();
+    let XlsxObject::Table(t) = &reopened.worksheet_at(idx).unwrap().objects[0] else {
+        panic!("expected a table");
+    };
+    t.columns
+        .iter()
+        .flat_map(|c| [c.formula.clone(), c.total_formula.clone()])
+        .collect()
+}
+
+#[test]
+fn rename_sheet_rewrites_table_column_formulas() {
+    let (wb, _) = workbook_with_table_formulas();
+    // Reopen the workbook so that the sheet with the table is not marked as edited.
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let mut wb =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    // Leave the table metadata as the only place that names the sheet.
+    let report = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Report".to_owned()), false)
+        .unwrap();
+    let ws = wb.worksheet_at_mut(report).unwrap();
+    ws.cells
+        .retain(|_, c| !matches!(c.value, XlsxValue::Formula(_)));
+    ws.dirty = false;
+    let data_id = wb
+        .tabs
+        .iter()
+        .find(|t| t.name() == "Data")
+        .map(|t| t.id())
+        .unwrap();
+    wb.rename_sheet(data_id, "Input Data").unwrap();
+    let formulas = saved_table_formulas(&wb, "Report");
+    let formulas: Vec<String> = formulas.into_iter().flatten().collect();
+    assert_eq!(
+        formulas,
+        vec![
+            "'Input Data'!$A$1*2".to_owned(),
+            "SUM('Input Data'!$A$1:$A$3)".to_owned(),
+            "1+1".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn remove_sheet_rejects_a_reference_kept_only_in_table_formulas() {
+    let (mut wb, _) = workbook_with_table_formulas();
+    // Leave the table metadata as the only place that names the sheet.
+    let report = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Report".to_owned()), false)
+        .unwrap();
+    wb.worksheet_at_mut(report)
+        .unwrap()
+        .cells
+        .retain(|_, c| !matches!(c.value, XlsxValue::Formula(_)));
+    let err = wb.remove_sheet("Data").unwrap_err();
+    assert!(err.to_string().contains("Report"), "{err}");
+    assert!(wb.tabs.iter().any(|t| t.name() == "Data"));
+
+    // A table without a reference to the sheet does not block its removal.
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let report_id = wb.add_sheet("Report", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(report_id).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .put_object(
+            XlsxObject::Table(formula_table(
+                vec![formula_column("Plain", Some("1+1"), None)],
+                "A1:A3",
+                false,
+            )),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    wb.remove_sheet("Data").unwrap();
+    assert!(!wb.tabs.iter().any(|t| t.name() == "Data"));
+}

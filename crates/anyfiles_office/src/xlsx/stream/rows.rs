@@ -65,10 +65,14 @@ impl StreamWorkbookBuilder {
                 }
             }
         }
-        for (gap_r, cols) in materialized_gap_rows {
-            if ws
-                .selected_range
-                .is_none_or(|sr| gap_r >= sr.start.row && gap_r <= sr.end.row)
+        for (gap_r, mut cols) in materialized_gap_rows {
+            if let Some(sr) = ws.selected_range {
+                cols.retain(|&(c, _)| c >= sr.start.col && c <= sr.end.col);
+            }
+            if !cols.is_empty()
+                && ws
+                    .selected_range
+                    .is_none_or(|sr| gap_r >= sr.start.row && gap_r <= sr.end.row)
             {
                 let mut w = XmlWriter::new(&mut ws.rows_spool);
                 let mut r_el = w.start_element("row")?;
