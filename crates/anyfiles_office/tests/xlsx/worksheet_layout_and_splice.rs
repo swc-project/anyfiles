@@ -791,6 +791,29 @@ fn styling_stored_cells_passes_when_other_edits_exceeded_the_budget() {
 }
 
 #[test]
+fn style_budget_counts_only_the_stored_cells_inside_the_range() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("St", SheetCollision::Error).unwrap();
+    let mut wb = reopen_with_max_cells(&wb, 100);
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(0).unwrap();
+    // Fill the budget with cells on rows 1 to 10, columns A to J.
+    ws.set_style("A1:J10", &bold(), &mut styles).unwrap();
+
+    // Cells beside the range do not count as stored inside it: the first range holds 3 stored
+    // cells in each of 2 rows (6 stored), and the second holds none.
+    ws.set_style("C1:E2", &bold(), &mut styles).unwrap();
+    let err = ws.set_style("K1:M2", &bold(), &mut styles).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    // A range that mixes stored and new cells counts only the new ones.
+    let err = ws.set_style("J10:K10", &bold(), &mut styles).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    assert_eq!(ws.cells.len(), 100);
+    // Single stored cells in a full sheet still pass.
+    ws.set_style("J10", &bold(), &mut styles).unwrap();
+}
+
+#[test]
 fn full_grid_style_edits_return_a_limit_error() {
     let mut wb = XlsxWorkbook::new();
     let sid = wb.add_sheet("St", SheetCollision::Error).unwrap();

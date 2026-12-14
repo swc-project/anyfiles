@@ -12,12 +12,30 @@ use crate::xlsx::types::{
 };
 
 impl Worksheet {
-    /// Fails with a limit error when styling `range` would store more than `max_cells` cells.
-    /// Only the cells that the range adds count, so a range that adds none always passes.
-    fn check_style_range_budget(&self, range: CellRange) -> XlsxResult<()> {
-        let area = u64::from(range.height()) * u64::from(range.width());
-        let stored_in_range = self
-            .cells
+    /// Counts the stored cells inside `range` without visiting the empty coordinates of the range
+    /// or the stored cells beside it. `cells` is ordered by `(row, col)`.
+    fn stored_cells_in(&self, range: CellRange) -> u64 {
+        let rows = u64::from(range.height());
+        if rows <= self.cells.len() as u64 {
+            // Few rows: one bounded lookup per row visits only the cells inside the range.
+            return (range.start.row..=range.end.row)
+                .map(|row| {
+                    self.cells
+                        .range(
+                            CellCoord {
+                                row,
+                                col: range.start.col,
+                            }..=CellCoord {
+                                row,
+                                col: range.end.col,
+                            },
+                        )
+                        .count() as u64
+                })
+                .sum();
+        }
+        // More rows than stored cells: walk the stored cells of the row span once.
+        self.cells
             .range(
                 CellCoord {
                     row: range.start.row,
@@ -28,7 +46,18 @@ impl Worksheet {
                 },
             )
             .filter(|(coord, _)| coord.col >= range.start.col && coord.col <= range.end.col)
-            .count() as u64;
+            .count() as u64
+    }
+
+    /// Fails with a limit error when styling `range` would store more than `max_cells` cells.
+    /// Only the cells that the range adds count, so a range that adds none always passes.
+    fn check_style_range_budget(&self, range: CellRange) -> XlsxResult<()> {
+        let area = u64::from(range.height()) * u64::from(range.width());
+        if (self.cells.len() as u64) + area <= self.max_cells {
+            // Even if every cell of the range were new, the sheet stays within its budget.
+            return Ok(());
+        }
+        let stored_in_range = self.stored_cells_in(range);
         let added = area - stored_in_range;
         if added == 0 {
             // No new entry: restyling stored cells stays allowed even when other edits already
