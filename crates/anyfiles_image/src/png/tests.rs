@@ -642,12 +642,15 @@ fn header_only_png(width: u32, height: u32) -> Vec<u8> {
     data
 }
 
+#[cfg(target_pointer_width = "64")]
 #[test]
 fn reports_a_frame_buffer_that_cannot_be_allocated() {
-    // The pixel limit allows the image, but its frame (about 1 TiB) is more
-    // than the memory of any machine that runs the tests. The allocation
-    // fails instead of aborting the process.
-    let data = header_only_png(1 << 19, 1 << 19);
+    // The pixel limit allows the image, and the rows are small enough for the
+    // PNG decoder. The frame (about 64 PiB) is more than the 128 TiB of
+    // virtual address space that a process gets on the supported 64-bit hosts,
+    // so the allocation fails whatever the memory overcommit policy of the
+    // host is. It fails with an error instead of aborting the process.
+    let data = header_only_png(1 << 23, i32::MAX as u32);
     let options = DecodeOptions {
         max_pixels: u64::MAX,
         ..DecodeOptions::default()
