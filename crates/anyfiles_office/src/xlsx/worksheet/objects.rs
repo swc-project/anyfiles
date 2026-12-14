@@ -46,7 +46,9 @@ impl Worksheet {
                         )));
                     }
                 }
-                // Write table header, body formulas, and totals row into corresponding cells.
+                // Collect the table header, body formulas, and totals row cells first, so that
+                // a cell that cannot be written does not leave earlier cells overwritten.
+                let mut writes: Vec<(CellCoord, XlsxValue)> = Vec::new();
                 let has_header = tbl.header.unwrap_or(true);
                 let has_totals = tbl.totals.unwrap_or(false);
                 if has_header {
@@ -55,11 +57,10 @@ impl Worksheet {
                             row: parsed.start.row,
                             col: parsed.start.col + i as u32,
                         };
-                        self.set(
+                        writes.push((
                             coord,
                             XlsxValue::Scalar(XlsxScalar::String(col.name.clone())),
-                            styles,
-                        )?;
+                        ));
                     }
                 }
                 let body_start = parsed.start.row + u32::from(has_header);
@@ -80,7 +81,7 @@ impl Worksheet {
                                     XlsxValue::Formula(ef) => ef.cached.clone(),
                                     _ => None,
                                 });
-                            self.set(
+                            writes.push((
                                 coord,
                                 XlsxValue::Formula(XlsxFormula {
                                     formula: expr.to_owned(),
@@ -88,8 +89,7 @@ impl Worksheet {
                                     range: None,
                                     kind: XlsxFormulaKind::Normal,
                                 }),
-                                styles,
-                            )?;
+                            ));
                         }
                     }
                 }
@@ -101,7 +101,7 @@ impl Worksheet {
                         };
                         if let Some(tf) = &col.total_formula {
                             let expr = tf.strip_prefix('=').unwrap_or(tf);
-                            self.set(
+                            writes.push((
                                 coord,
                                 XlsxValue::Formula(XlsxFormula {
                                     formula: expr.to_owned(),
@@ -109,8 +109,7 @@ impl Worksheet {
                                     range: None,
                                     kind: XlsxFormulaKind::Normal,
                                 }),
-                                styles,
-                            )?;
+                            ));
                         } else if let Some(func) = &col.total_function
                             && func != "none"
                             && func != "custom"
@@ -128,7 +127,7 @@ impl Worksheet {
                             };
                             let expr =
                                 format!("SUBTOTAL({subtotal_code},{}[{}])", tbl.name, col.name);
-                            self.set(
+                            writes.push((
                                 coord,
                                 XlsxValue::Formula(XlsxFormula {
                                     formula: expr,
@@ -136,16 +135,26 @@ impl Worksheet {
                                     range: None,
                                     kind: XlsxFormulaKind::Normal,
                                 }),
-                                styles,
-                            )?;
+                            ));
                         } else if let Some(lbl) = &col.total_label {
-                            self.set(
-                                coord,
-                                XlsxValue::Scalar(XlsxScalar::String(lbl.clone())),
-                                styles,
-                            )?;
+                            writes
+                                .push((coord, XlsxValue::Scalar(XlsxScalar::String(lbl.clone()))));
                         }
                     }
+                }
+
+                for (coord, value) in &writes {
+                    if self.is_subordinate_merge_cell(*coord) {
+                        return Err(XlsxError::value(format!(
+                            "cannot write to subordinate merged cell {}",
+                            coord.to_a1()
+                        ))
+                        .with_cell(&self.name, coord.to_a1()));
+                    }
+                    super::cells::validate_direct_value(value, &self.name, *coord)?;
+                }
+                for (coord, value) in writes {
+                    self.set(coord, value, styles)?;
                 }
             }
             XlsxObject::Rule(r) => {
