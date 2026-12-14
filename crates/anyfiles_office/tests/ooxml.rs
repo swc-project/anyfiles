@@ -15,7 +15,7 @@ use anyfiles_office::ooxml::xml::chars::{
     unescape_excel_xstring,
 };
 use anyfiles_office::ooxml::xml::{
-    QName, XmlDocument, XmlElement, XmlEvent, XmlReader, XmlReaderOptions, XmlWriter, path,
+    QName, XmlDocument, XmlElement, XmlEvent, XmlNode, XmlReader, XmlReaderOptions, XmlWriter, path,
 };
 use anyfiles_office::ooxml::{
     ErrorKind, ErrorReason, Limits, Package, PackageBuilder, PackageReader, PartName, Spool,
@@ -61,6 +61,121 @@ fn part_name_normalization_and_relative_resolution() {
     assert!(PartName::parse("/xl//sheet1.xml").is_err());
     assert!(PartName::parse("/xl/sheet1.").is_err());
     assert!(PartName::from_zip_entry("xl/").is_err());
+}
+
+/// A sink that counts bytes and keeps only the first bytes and a bounded tail.
+struct HeadTailSink {
+    len: u64,
+    head: Vec<u8>,
+    tail: Vec<u8>,
+}
+
+impl Write for HeadTailSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        const HEAD: usize = 256;
+        const TAIL: usize = 4096;
+        if self.head.len() < HEAD {
+            let n = (HEAD - self.head.len()).min(buf.len());
+            self.head.extend_from_slice(&buf[..n]);
+        }
+        self.tail
+            .extend_from_slice(&buf[buf.len().saturating_sub(TAIL)..]);
+        if self.tail.len() > 2 * TAIL {
+            self.tail.drain(..self.tail.len() - TAIL);
+        }
+        self.len += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+#[test]
+fn auto_zip64_publishes_streamed_parts_that_reach_the_classic_size_limit() {
+    // A stored entry of exactly 4 GiB starts at a small offset and has no known size up front.
+    let opts = ZipWriteOptions {
+        compression: 0,
+        zip64: Zip64Mode::Auto,
+        ..Default::default()
+    };
+    let sink = HeadTailSink {
+        len: 0,
+        head: Vec::new(),
+        tail: Vec::new(),
+    };
+    let mut builder = PackageBuilder::new(sink, Dialect::Transitional, opts).unwrap();
+    let big = PartName::parse("/xl/big.bin").unwrap();
+    let chunk = vec![0u8; 1 << 20];
+    {
+        let mut entry = builder.begin_part(&big, content_type::XML).unwrap();
+        for _ in 0..4096 {
+            entry.write_all(&chunk).unwrap();
+        }
+        entry.finish().unwrap();
+    }
+    let sink = builder.finish().unwrap();
+    assert!(sink.len > 1 << 32);
+    // The local header is the ZIP64 form (version 45) and the central directory has sizes.
+    assert_eq!(&sink.head[..4], b"PK\x03\x04");
+    assert_eq!(u16::from_le_bytes([sink.head[4], sink.head[5]]), 45);
+    assert!(
+        find(&sink.tail, b"PK\x06\x06").is_some(),
+        "missing ZIP64 end of central directory"
+    );
+}
+
+#[test]
+fn auto_zip64_keeps_small_streamed_parts_in_classic_form() {
+    let part = PartName::parse("/xl/small.xml").unwrap();
+    let payload: Vec<u8> = (0..200_000u32).flat_map(|i| i.to_le_bytes()).collect();
+    for compression in [0, 6] {
+        let opts = ZipWriteOptions {
+            compression,
+            zip64: Zip64Mode::Auto,
+            ..Default::default()
+        };
+        let mut builder =
+            PackageBuilder::new(Vec::new(), Dialect::Transitional, opts.clone()).unwrap();
+        // The entry ends before Auto must commit to a header, so it stays classic.
+        builder
+            .copy_part(&part, content_type::XML, &mut &payload[..])
+            .unwrap();
+        let bytes = builder.finish().unwrap();
+        assert!(find(&bytes, b"PK\x06\x06").is_none());
+        assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 20);
+        let reopened = Package::open(ZipSource::from_bytes(bytes), Limits::default()).unwrap();
+        assert_eq!(reopened.read_part_bytes(&part).unwrap(), payload);
+    }
+}
+
+#[test]
+fn auto_zip64_streams_parts_larger_than_the_probe_and_reads_them_back() {
+    let part = PartName::parse("/xl/medium.xml").unwrap();
+    let payload: Vec<u8> = (0..1_000_000u32).flat_map(|i| i.to_le_bytes()).collect();
+    for compression in [0, 6] {
+        let opts = ZipWriteOptions {
+            compression,
+            zip64: Zip64Mode::Auto,
+            ..Default::default()
+        };
+        let mut builder = PackageBuilder::new(Vec::new(), Dialect::Transitional, opts).unwrap();
+        {
+            let mut entry = builder.begin_part(&part, content_type::XML).unwrap();
+            for piece in payload.chunks(10_007) {
+                entry.write_all(piece).unwrap();
+            }
+            entry.finish().unwrap();
+        }
+        let bytes = builder.finish().unwrap();
+        let reopened = Package::open(ZipSource::from_bytes(bytes), Limits::default()).unwrap();
+        assert_eq!(reopened.read_part_bytes(&part).unwrap(), payload);
+    }
 }
 
 /// Builds a minimal package whose workbook relationships entry has the given file name.
@@ -1042,6 +1157,117 @@ fn zip_stored_mode_crc_verification_and_stream_source() {
     let err = corrupted_reader.read_part_bytes(&part).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Invalid);
     assert_eq!(err.reason, Some(ErrorReason::InvalidZip));
+}
+
+fn first_pi(xml: &str) -> (String, Option<String>) {
+    let doc = XmlDocument::parse_slice(xml.as_bytes()).expect(xml);
+    doc.root
+        .children
+        .iter()
+        .find_map(|node| match node {
+            XmlNode::ProcessingInstruction { target, data } => Some((target.clone(), data.clone())),
+            _ => None,
+        })
+        .expect("processing instruction child")
+}
+
+#[test]
+fn xml_reader_accepts_name_grammar_pi_targets() {
+    // XML 1.0 PITarget is a `Name`, so ':' is allowed.
+    assert_eq!(
+        first_pi("<root><?vendor:instruction data?></root>"),
+        ("vendor:instruction".to_owned(), Some("data".to_owned()))
+    );
+    // Non-ASCII name characters whose low byte equals an XML whitespace byte
+    // (U+0120 and U+0420 both end in 0x20) stay inside the target.
+    assert_eq!(
+        first_pi("<root><?\u{120} payload?></root>"),
+        ("\u{120}".to_owned(), Some("payload".to_owned()))
+    );
+    assert_eq!(
+        first_pi("<root><?alpha\u{420}beta payload?></root>"),
+        ("alpha\u{420}beta".to_owned(), Some("payload".to_owned()))
+    );
+    assert_eq!(
+        first_pi("<root><?alpha beta?></root>"),
+        ("alpha".to_owned(), Some("beta".to_owned()))
+    );
+    assert_eq!(
+        first_pi("<root><?alpha?></root>"),
+        ("alpha".to_owned(), None)
+    );
+
+    // The XML declaration and reserved targets keep their behavior.
+    let doc = XmlDocument::parse_slice(b"<?xml version=\"1.0\"?><a:r xmlns:a=\"urn:t\"/>").unwrap();
+    assert!(doc.decl.is_some());
+    for xml in [
+        "<root><?xml data?></root>",
+        "<root><?XML data?></root>",
+        "<root><?1bad data?></root>",
+        "<root><? data?></root>",
+    ] {
+        assert!(
+            XmlDocument::parse_slice(xml.as_bytes()).is_err(),
+            "xml={xml}"
+        );
+    }
+}
+
+#[test]
+fn xml_pi_targets_round_trip_through_writer() {
+    for (target, data) in [
+        ("vendor:instruction", "data"),
+        ("alpha\u{120}beta", "payload"),
+        ("\u{420}", "payload"),
+        ("target", "data"),
+    ] {
+        let mut out = Vec::new();
+        XmlWriter::new(&mut out)
+            .write_pi(target, Some(data))
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.clone()).unwrap(),
+            format!("<?{target} {data}?>")
+        );
+
+        let xml = format!("<root>{}</root>", String::from_utf8(out).unwrap());
+        assert_eq!(
+            first_pi(&xml),
+            (target.to_owned(), Some(data.to_owned())),
+            "xml={xml}"
+        );
+        let doc = XmlDocument::parse_slice(xml.as_bytes()).unwrap();
+        let again = doc.to_bytes().unwrap();
+        assert_eq!(again, xml.as_bytes(), "xml={xml}");
+    }
+}
+
+#[test]
+fn xml_writer_rejects_invalid_pi_parts() {
+    let cases: [(&str, Option<&str>); 8] = [
+        ("1invalid", None),
+        ("", None),
+        ("has space", None),
+        ("xml", Some("data")),
+        ("XmL", None),
+        ("target\u{1}", None),
+        ("target", Some("bad \u{1} data")),
+        ("target", Some("a ?> b")),
+    ];
+    for (target, data) in cases {
+        let mut out = Vec::new();
+        let err = XmlWriter::new(&mut out)
+            .write_pi(target, data)
+            .expect_err(target);
+        assert_eq!(err.kind, ErrorKind::Invalid, "target={target:?}");
+        assert!(out.is_empty(), "no partial output for target={target:?}");
+    }
+
+    let mut out = Vec::new();
+    XmlWriter::new(&mut out)
+        .write_pi("target", Some("data"))
+        .unwrap();
+    assert_eq!(out, b"<?target data?>");
 }
 
 /// A `Read` that returns at most one byte per call.

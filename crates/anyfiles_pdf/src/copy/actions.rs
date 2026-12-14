@@ -214,15 +214,36 @@ impl Targets<'_, '_> {
     }
 
     /// The actions of a `/Next` entry without the dead GoTo actions: each
-    /// dead action is replaced by the actions of its own `/Next`. `None`
-    /// when no action is dead.
+    /// dead action is replaced by the actions of its own `/Next`, once for
+    /// each place that refers to it. `None` when no action is dead.
+    ///
+    /// A chain that comes back to an array or action that it is inside of
+    /// stops there. The walk stops after [`MAX_NEXT_VISITS`] objects, live
+    /// actions included, so that shared arrays cannot make the work or the
+    /// output grow without a limit.
     fn next(&self, next: &Object) -> Option<Vec<Object>> {
+        enum Step<'a> {
+            Visit(&'a Object),
+            // The walk has left the object, so a later sibling can use it.
+            Leave(ObjectId),
+        }
+
         let doc = self.source.doc;
         let mut changed = false;
-        let mut seen = HashSet::new();
+        // The first object is the `/Next` entry itself.
+        let mut visits = 1usize;
+        // The arrays and actions that the walk is inside of.
+        let mut inside = HashSet::new();
         let mut live = Vec::new();
-        let mut stack = vec![next];
-        while let Some(object) = stack.pop() {
+        let mut stack = vec![Step::Visit(next)];
+        while let Some(step) = stack.pop() {
+            let object = match step {
+                Step::Leave(id) => {
+                    inside.remove(&id);
+                    continue;
+                }
+                Step::Visit(object) => object,
+            };
             let (id, resolved) = resolve(doc, object);
             let expand = match resolved {
                 Object::Array(items) => Some(items.iter().rev().collect::<Vec<_>>()),
@@ -232,16 +253,34 @@ impl Targets<'_, '_> {
                 }
                 _ => None,
             };
-            match expand {
-                // A chain that meets an object a second time stops there.
-                Some(_) if id.is_some_and(|id| !seen.insert(id)) => changed = true,
-                Some(items) => stack.extend(items),
-                None => live.push(object.clone()),
+            let Some(items) = expand else {
+                live.push(object.clone());
+                continue;
+            };
+            if id.is_some_and(|id| inside.contains(&id)) {
+                changed = true;
+                continue;
             }
+            // Each object that the walk will reach uses the budget, also a
+            // live action that it only keeps, so that a wide array that many
+            // places share cannot make the walk copy its items without a limit.
+            visits += items.len();
+            if visits > MAX_NEXT_VISITS {
+                changed = true;
+                continue;
+            }
+            if let Some(id) = id {
+                inside.insert(id);
+                stack.push(Step::Leave(id));
+            }
+            stack.extend(items.into_iter().map(Step::Visit));
         }
         changed.then_some(live)
     }
 }
+
+/// The most objects that [`Targets::next`] reaches for one `/Next` entry.
+const MAX_NEXT_VISITS: usize = 1 << 16;
 
 #[cfg(test)]
 mod tests {
@@ -262,6 +301,7 @@ mod tests {
             .object(8, "[5 0 R 7 0 R]")
             .object(9, "<< /S /GoTo /D [4 0 R /Fit] /Next 9 0 R >>")
             .object(10, "[3 0 R /XYZ 0 0 0]")
+            .object(11, "<< /S /GoTo /D [4 0 R /Fit] /Next 7 0 R >>")
             .build("/Root 1 0 R")
     }
 
@@ -352,6 +392,64 @@ mod tests {
     }
 
     #[test]
+    fn limits_the_work_for_shared_arrays() {
+        // Each array in the chain lists the next one twice.
+        let mut builder = PdfBuilder::new("1.7")
+            .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .object(2, "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R >>")
+            .object(4, "<< /S /GoTo /D [5 0 R /Fit] >>")
+            .object(5, "<< /Type /Page /Parent 2 0 R >>");
+        for number in 10..60 {
+            builder = builder.object(number, &format!("[{} 0 R {} 0 R]", number + 1, number + 1));
+        }
+        let data = builder.object(60, "[4 0 R]").build("/Root 1 0 R");
+        let loaded = load(&data, None).unwrap();
+        let source = Source::new(&loaded);
+        let pages = HashMap::from([((3, 0), (100, 0))]);
+        let targets = Targets {
+            source: &source,
+            pages: &pages,
+            renames: &HashMap::new(),
+        };
+        let mut action = dict("<< /S /URI /URI (a) /Next 10 0 R >>");
+        targets.apply(&mut action);
+        assert!(!action.has(b"Next"));
+    }
+
+    #[test]
+    fn counts_live_actions_against_the_walk_limit() {
+        // One wide array of live actions that a longer array lists many times.
+        let wide = format!("[{}]", "7 0 R ".repeat(1000));
+        let top = format!("[{}]", "10 0 R ".repeat(5000));
+        let data = PdfBuilder::new("1.7")
+            .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .object(2, "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R >>")
+            .object(4, "<< /S /GoTo /D [5 0 R /Fit] >>")
+            .object(5, "<< /Type /Page /Parent 2 0 R >>")
+            .object(7, "<< /S /URI /URI (u) >>")
+            .object(10, &wide)
+            .object(11, &top)
+            .object(12, "<< /S /URI /URI (a) /Next [4 0 R 11 0 R] >>")
+            .build("/Root 1 0 R");
+        let loaded = load(&data, None).unwrap();
+        let source = Source::new(&loaded);
+        let pages = HashMap::from([((3, 0), (100, 0))]);
+        let targets = Targets {
+            source: &source,
+            pages: &pages,
+            renames: &HashMap::new(),
+        };
+        let mut action = loaded.document.get_dictionary((12, 0)).unwrap().clone();
+        targets.apply(&mut action);
+        let Object::Array(items) = action.get(b"Next").unwrap() else {
+            panic!("the live actions stay");
+        };
+        assert!(items.len() <= MAX_NEXT_VISITS);
+    }
+
+    #[test]
     fn removes_dead_actions_from_chains() {
         with_targets(|targets| {
             // The dead action 5 at the end of the chain goes.
@@ -376,6 +474,20 @@ mod tests {
             let mut action = dict("<< /S /URI /URI (a) /Next 9 0 R >>");
             targets.apply(&mut action);
             assert!(!action.has(b"Next"));
+            // Each occurrence of a dead action keeps its continuation.
+            let mut action = dict("<< /S /URI /URI (a) /Next [11 0 R 11 0 R] >>");
+            targets.apply(&mut action);
+            assert_eq!(
+                action.get(b"Next").unwrap(),
+                &Object::Array(vec![reference(7), reference(7)])
+            );
+            // So does each occurrence of a shared array of actions.
+            let mut action = dict("<< /S /URI /URI (a) /Next [8 0 R 5 0 R 8 0 R] >>");
+            targets.apply(&mut action);
+            assert_eq!(
+                action.get(b"Next").unwrap(),
+                &Object::Array(vec![reference(7), reference(7)])
+            );
             // A live chain does not change.
             let mut action = dict("<< /S /URI /URI (a) /Next [6 0 R 7 0 R] >>");
             let before = action.clone();
