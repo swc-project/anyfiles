@@ -9,8 +9,8 @@ use crate::xlsx::formula::{
 };
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
-    XlsxCoercion, XlsxFormulaGroup, XlsxInputCell, XlsxObject, XlsxRowWrite, XlsxScalar, XlsxTable,
-    XlsxValue,
+    XlsxCoercion, XlsxFormula, XlsxFormulaGroup, XlsxInputCell, XlsxObject, XlsxRowWrite,
+    XlsxScalar, XlsxTable, XlsxValue,
 };
 
 impl Worksheet {
@@ -241,7 +241,8 @@ impl Worksheet {
         // Snapshot style/axis source for inherit: 'before' | 'after' BEFORE mutating
         let inherit_source_idx: Option<u32> = match inherit {
             "before" if first > 1 => Some(first - 1),
-            "after" => Some(first + delete_count),
+            // `del_end` saturates, so a source past the grid finds no axis or styled cell.
+            "after" => Some(del_end),
             "none" | "before" => None,
             other => {
                 return Err(XlsxError::value(format!(
@@ -361,12 +362,26 @@ impl Worksheet {
                     );
                 }
                 if let XlsxValue::Formula(f) = &mut cloned.value
-                    && let Some(ref range_str) = f.range
-                    && let Ok(fr) = CellRange::parse_a1(range_str)
-                    && let (Ok(Some(ns)), Ok(Some(ne))) =
-                        (shift_coord(fr.start), shift_coord(fr.end))
+                    && let Some(range_str) = &f.range
                 {
-                    f.range = Some(CellRange { start: ns, end: ne }.to_a1());
+                    // A group that the splice intersects no longer owns its other cells, so
+                    // its surviving master keeps only its own cell in the range. This also
+                    // applies when an endpoint of the range does not survive the shift.
+                    let intersected = group_master_remap
+                        .get(&coord)
+                        .is_some_and(|remapped| remapped.is_none());
+                    let shifted = match CellRange::parse_a1(range_str) {
+                        Ok(fr) if !intersected => {
+                            match (shift_coord(fr.start), shift_coord(fr.end)) {
+                                (Ok(Some(ns)), Ok(Some(ne))) => {
+                                    Some(CellRange { start: ns, end: ne })
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    f.range = Some(shifted.unwrap_or(CellRange { start: nc, end: nc }).to_a1());
                 }
                 new_cells.insert(nc, cloned);
             }
@@ -441,6 +456,9 @@ impl Worksheet {
             }
         }
 
+        // Inserted axes past the last row or column are cut at the bound.
+        let inserted_in_bounds = insert_count.min(max - first + 1);
+
         // Shift row/column axes
         if is_row {
             let mut next_axes = BTreeMap::new();
@@ -448,11 +466,15 @@ impl Worksheet {
                 if r < first {
                     next_axes.insert(r, ax.clone());
                 } else if r >= del_end {
-                    next_axes.insert((i64::from(r) + delta) as u32, ax.clone());
+                    // Metadata shifted past the last row falls off the grid.
+                    let shifted = i64::from(r) + delta;
+                    if shifted <= i64::from(max) {
+                        next_axes.insert(shifted as u32, ax.clone());
+                    }
                 }
             }
             if let Some(inh) = inherited_row_axis {
-                for offset in 0..insert_count {
+                for offset in 0..inserted_in_bounds {
                     next_axes.insert(first + offset, inh.clone());
                 }
             }
@@ -463,11 +485,15 @@ impl Worksheet {
                 if c < first {
                     next_axes.insert(c, ax.clone());
                 } else if c >= del_end {
-                    next_axes.insert((i64::from(c) + delta) as u32, ax.clone());
+                    // Metadata shifted past the last column falls off the grid.
+                    let shifted = i64::from(c) + delta;
+                    if shifted <= i64::from(max) {
+                        next_axes.insert(shifted as u32, ax.clone());
+                    }
                 }
             }
             if let Some(inh) = inherited_col_axis {
-                for offset in 0..insert_count {
+                for offset in 0..inserted_in_bounds {
                     next_axes.insert(first + offset, inh.clone());
                 }
             }
@@ -476,7 +502,7 @@ impl Worksheet {
 
         // Apply inherited styled blank cells onto inserted rows/columns
         if !inherited_cell_styles.is_empty() && insert_count > 0 {
-            for offset in 0..insert_count {
+            for offset in 0..inserted_in_bounds {
                 let new_i = first + offset;
                 for &(orth, sid) in &inherited_cell_styles {
                     let coord = if is_row {
@@ -702,8 +728,11 @@ impl Worksheet {
                     let mut cloned = cell.clone();
                     cloned.shared_string_index = None;
                     cloned.formula_group_master = None;
-                    if translate_formulas && let XlsxValue::Formula(f) = &mut cloned.value {
-                        f.formula = translate_formula(&f.formula, drow, dcol);
+                    if let XlsxValue::Formula(f) = &mut cloned.value {
+                        shift_array_range(f, src, drow, dcol);
+                        if translate_formulas {
+                            f.formula = translate_formula(&f.formula, drow, dcol);
+                        }
                     }
                     snap_cells.push((dc, Some(cloned)));
                 } else {
@@ -817,8 +846,11 @@ impl Worksheet {
                 if let Some(cell) = self.cells.get(&sc) {
                     let mut cloned = cell.clone();
                     cloned.formula_group_master = None;
-                    if translate_moved && let XlsxValue::Formula(f) = &mut cloned.value {
-                        f.formula = translate_formula(&f.formula, drow, dcol);
+                    if let XlsxValue::Formula(f) = &mut cloned.value {
+                        shift_array_range(f, src, drow, dcol);
+                        if translate_moved {
+                            f.formula = translate_formula(&f.formula, drow, dcol);
+                        }
                     }
                     snap_cells.push((dc, Some(cloned)));
                 } else {
@@ -952,4 +984,30 @@ fn remap_span(
     // The splice starts inside the extent after its first line.
     let ne = if e < del_end { first - 1 } else { shift(e)? };
     Ok(SpanRemap::Kept((s, ne)))
+}
+
+/// Moves the array or dynamic-array range of a copied or moved formula with its cell.
+///
+/// Only the part of the range inside the source block travels, so the new range stays inside
+/// the destination block.
+fn shift_array_range(f: &mut XlsxFormula, src: CellRange, drow: i64, dcol: i64) {
+    let Some(range) = f
+        .range
+        .as_deref()
+        .and_then(|r| CellRange::parse_a1(r).ok())
+        .and_then(|r| r.intersection(src))
+    else {
+        return;
+    };
+    let shift = |c: CellCoord| CellCoord {
+        row: (i64::from(c.row) + drow) as u32,
+        col: (i64::from(c.col) + dcol) as u32,
+    };
+    f.range = Some(
+        CellRange {
+            start: shift(range.start),
+            end: shift(range.end),
+        }
+        .to_a1(),
+    );
 }

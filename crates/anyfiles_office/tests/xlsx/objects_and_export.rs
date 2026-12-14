@@ -5,9 +5,9 @@ use anyfiles_office::xlsx::address::{CellCoord, SheetCollision};
 use anyfiles_office::xlsx::types::{
     ExternalLinksMode, HeaderMode, SheetSelector, XlsxAnchor, XlsxAnchorSpec, XlsxChartAxis,
     XlsxChartDataTable, XlsxCoercion, XlsxCondition, XlsxCustomPropValue, XlsxDefinedName,
-    XlsxImage, XlsxInputCell, XlsxMarker, XlsxObject, XlsxProjection, XlsxReadOptions,
-    XlsxRecordOptions, XlsxRowWrite, XlsxRule, XlsxScalar, XlsxSparkline, XlsxTable,
-    XlsxTableColumn, XlsxTextBox, XlsxThreshold, XlsxValue, XlsxWriteOptions,
+    XlsxImage, XlsxInputCell, XlsxLink, XlsxMarker, XlsxNote, XlsxObject, XlsxProjection,
+    XlsxReadOptions, XlsxRecordOptions, XlsxRowWrite, XlsxRule, XlsxScalar, XlsxSparkline,
+    XlsxTable, XlsxTableColumn, XlsxTextBox, XlsxThreshold, XlsxValue, XlsxWriteOptions,
 };
 use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
 
@@ -694,4 +694,266 @@ fn sheet_ranges_export_materializes_partial_shared_formula_group() {
         XlsxValue::Formula(f) => assert_eq!(f.formula, "A3*2"),
         other => panic!("expected standalone formula in B3, got {other:?}"),
     }
+}
+
+fn table_column(name: &str) -> XlsxTableColumn {
+    XlsxTableColumn {
+        name: name.to_owned(),
+        formula: None,
+        total_label: None,
+        total_function: None,
+        total_formula: None,
+        total_cached: None,
+        filter_button: None,
+        body_style: None,
+    }
+}
+
+/// Builds a sheet `Data` with a table `T` at `A1` that has one header row and `body_rows`
+/// body rows. The cell at body row `r` and column `c` holds the text `r{r}c{c}`.
+fn workbook_with_text_table(columns: u32, body_rows: u32) -> (XlsxWorkbook, usize) {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        let mut rows = vec![row_cells(
+            (1..=columns)
+                .map(|c| XlsxInputCell::Value(str_val(&format!("h{c}"))))
+                .collect(),
+        )];
+        for r in 1..=body_rows {
+            rows.push(row_cells(
+                (1..=columns)
+                    .map(|c| XlsxInputCell::Value(str_val(&format!("r{r}c{c}"))))
+                    .collect(),
+            ));
+        }
+        ws.write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &rows,
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+        let end = CellCoord {
+            row: body_rows + 1,
+            col: columns,
+        };
+        ws.put_object(
+            XlsxObject::Table(XlsxTable {
+                name: "T".to_owned(),
+                range: format!("A1:{}", end.to_a1()),
+                columns: (1..=columns)
+                    .map(|c| table_column(&format!("h{c}")))
+                    .collect(),
+                header: None,
+                totals: None,
+                filter: None,
+                filter_settings: None,
+                style: None,
+                stripes: None,
+                row_bands: None,
+                column_bands: None,
+                first_column: None,
+                last_column: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    (wb, idx)
+}
+
+fn tag_cell(wb: &mut XlsxWorkbook, idx: usize, a1: &str) {
+    let coord = CellCoord::parse_a1(a1).unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    ws.links.insert(
+        coord,
+        XlsxLink {
+            target: Some(format!("https://example.com/{a1}")),
+            location: None,
+            tooltip: None,
+        },
+    );
+    ws.notes.insert(
+        coord,
+        XlsxNote {
+            author: "A".to_owned(),
+            text: format!("note {a1}"),
+            runs: None,
+            visible: None,
+            box_geom: None,
+            entries: None,
+        },
+    );
+}
+
+/// Saves and reopens `wb` and returns the text, hyperlink target, and note text of every cell
+/// of the sheet `Data` that has a value, a hyperlink, or a note, keyed by A1 address.
+fn saved_cell_metadata(
+    wb: &XlsxWorkbook,
+) -> BTreeMap<String, (String, Option<String>, Option<String>)> {
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let ws = wb2.worksheet_at(idx).unwrap();
+    let proj = XlsxProjection::default();
+    let mut coords: Vec<CellCoord> = ws.cells.keys().copied().collect();
+    coords.extend(ws.links.keys().copied());
+    coords.extend(ws.notes.keys().copied());
+    coords.sort();
+    coords.dedup();
+    coords
+        .into_iter()
+        .map(|c| {
+            let text = match ws
+                .get(c, &proj, wb2.date_system, &wb2.styles, false)
+                .unwrap()
+            {
+                XlsxValue::Scalar(XlsxScalar::String(t)) => t,
+                _ => String::new(),
+            };
+            (
+                c.to_a1(),
+                (
+                    text,
+                    ws.links.get(&c).and_then(|l| l.target.clone()),
+                    ws.notes.get(&c).map(|n| n.text.clone()),
+                ),
+            )
+        })
+        .collect()
+}
+
+fn cell_meta(
+    metadata: &BTreeMap<String, (String, Option<String>, Option<String>)>,
+    a1: &str,
+) -> (String, Option<String>, Option<String>) {
+    metadata.get(a1).cloned().unwrap_or_default()
+}
+
+fn tagged(text: &str, a1: &str) -> (String, Option<String>, Option<String>) {
+    (
+        text.to_owned(),
+        Some(format!("https://example.com/{a1}")),
+        Some(format!("note {a1}")),
+    )
+}
+
+#[test]
+fn edit_table_row_insert_keeps_links_and_notes_with_their_cells() {
+    let (mut wb, idx) = workbook_with_text_table(2, 3);
+    tag_cell(&mut wb, idx, "B4");
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .edit_table(
+            "T",
+            true,
+            &anyfiles_office::xlsx::XlsxTableEdit {
+                index: Some(1),
+                rows: Some(vec![row_cells(vec![
+                    XlsxInputCell::Value(str_val("new-a")),
+                    XlsxInputCell::Value(str_val("new-b")),
+                ])]),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    let meta = saved_cell_metadata(&wb);
+    assert_eq!(cell_meta(&meta, "B5"), tagged("r3c2", "B4"));
+    assert_eq!(cell_meta(&meta, "B3"), ("new-b".to_owned(), None, None));
+    assert_eq!(cell_meta(&meta, "B4"), ("r2c2".to_owned(), None, None));
+    assert_eq!(meta.values().filter(|m| m.1.is_some()).count(), 1);
+    assert_eq!(meta.values().filter(|m| m.2.is_some()).count(), 1);
+}
+
+#[test]
+fn edit_table_row_delete_drops_metadata_of_deleted_cells() {
+    let (mut wb, idx) = workbook_with_text_table(2, 3);
+    tag_cell(&mut wb, idx, "B2");
+    tag_cell(&mut wb, idx, "B4");
+    tag_cell(&mut wb, idx, "D1");
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .edit_table(
+            "T",
+            true,
+            &anyfiles_office::xlsx::XlsxTableEdit {
+                index: Some(0),
+                delete_count: Some(1),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    let meta = saved_cell_metadata(&wb);
+    assert_eq!(cell_meta(&meta, "B3"), tagged("r3c2", "B4"));
+    assert_eq!(cell_meta(&meta, "B2"), ("r2c2".to_owned(), None, None));
+    // Metadata outside the table does not move.
+    assert_eq!(
+        cell_meta(&meta, "D1"),
+        (String::new(), tagged("", "D1").1, tagged("", "D1").2)
+    );
+    assert_eq!(meta.values().filter(|m| m.1.is_some()).count(), 2);
+    assert_eq!(meta.values().filter(|m| m.2.is_some()).count(), 2);
+}
+
+#[test]
+fn edit_table_column_edits_keep_links_and_notes_with_their_cells() {
+    let (mut wb, idx) = workbook_with_text_table(3, 2);
+    tag_cell(&mut wb, idx, "B2");
+    tag_cell(&mut wb, idx, "C3");
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    // Insert a column before the rightmost one.
+    ws.edit_table(
+        "T",
+        false,
+        &anyfiles_office::xlsx::XlsxTableEdit {
+            index: Some(2),
+            columns: Some(vec![table_column("new")]),
+            ..Default::default()
+        },
+        &mut styles,
+    )
+    .unwrap();
+    {
+        wb.styles = styles.clone();
+        let meta = saved_cell_metadata(&wb);
+        assert_eq!(cell_meta(&meta, "D3"), tagged("r2c3", "C3"));
+        assert_eq!(cell_meta(&meta, "B2"), tagged("r1c2", "B2"));
+        assert_eq!(cell_meta(&meta, "C3").1, None);
+        assert_eq!(cell_meta(&meta, "C3").2, None);
+    }
+    // Delete the second column: metadata of later columns follows the shifted values and
+    // metadata of the deleted column goes away.
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .edit_table(
+            "T",
+            false,
+            &anyfiles_office::xlsx::XlsxTableEdit {
+                index: Some(1),
+                delete_count: Some(1),
+                ..Default::default()
+            },
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    let meta = saved_cell_metadata(&wb);
+    assert_eq!(cell_meta(&meta, "C3"), tagged("r2c3", "C3"));
+    assert_eq!(meta.values().filter(|m| m.1.is_some()).count(), 1);
+    assert_eq!(meta.values().filter(|m| m.2.is_some()).count(), 1);
 }
