@@ -216,6 +216,43 @@ fn writers_reject_ordinary_parts_with_reserved_manifest_names() {
 }
 
 #[test]
+fn properties_round_trip_subsecond_timestamps_without_losing_precision() {
+    for text in [
+        "2026-06-15T12:30:00.123456789Z",
+        "2026-06-15T12:30:00.123456Z",
+        "2026-06-15T12:30:00.000000001Z",
+        "2026-06-15T12:30:00.12Z",
+        "2026-06-15T12:30:00Z",
+    ] {
+        let ts = chrono::DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .with_timezone(&Utc);
+        let core = CoreProperties {
+            created: Some(ts),
+            modified: Some(ts),
+            last_printed: Some(ts),
+            ..Default::default()
+        };
+        let core2 = CoreProperties::parse(&core.to_bytes().unwrap()[..], 64).unwrap();
+        for read_back in [core2.created, core2.modified, core2.last_printed] {
+            let read_back = read_back.unwrap();
+            assert_eq!(read_back, ts, "{text}");
+            assert_eq!(
+                read_back.timestamp_subsec_nanos(),
+                ts.timestamp_subsec_nanos(),
+                "{text}"
+            );
+        }
+
+        let mut custom = CustomProperties::new();
+        custom.set("When", CustomPropertyValue::DateTime(ts), None);
+        let bytes = custom.to_bytes(Dialect::Transitional).unwrap();
+        let custom2 = CustomProperties::parse(&bytes[..], 64).unwrap();
+        assert_eq!(custom2, custom, "{text}");
+    }
+}
+
+#[test]
 fn xml_reader_rejects_dtd_entities_and_malformed_input() {
     let cases = [
         // DTD / XXE
