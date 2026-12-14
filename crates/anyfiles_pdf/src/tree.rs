@@ -281,6 +281,8 @@ pub(crate) fn walk(document: &mut Document) -> Result<PageTree> {
                 .get_dictionary_mut(catalog_id)
                 .map_err(|_| Error::parse("the PDF file cannot be read"))?
                 .set("Pages", Object::Reference(id));
+            // The catalog must refer to the page tree root indirectly.
+            tree.repaired = true;
             Some(id)
         }
         Some(pages) => match resolve(document, pages) {
