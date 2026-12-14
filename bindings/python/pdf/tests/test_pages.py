@@ -898,6 +898,22 @@ def test_source_identity_by_absolute_path(tmp_path: Path, monkeypatch: pytest.Mo
     assert count_streams(out, "path") == 1
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_source_identity_follows_symbolic_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "destination" / "nested").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "destination" / "nested", target_is_directory=True)
+    (tmp_path / "destination" / "input.pdf").write_bytes(make_pdf(((100, 200),)))
+    (tmp_path / "input.pdf").write_bytes(make_pdf(((300, 400),)))
+    # `link/../input.pdf` is `destination/input.pdf`, not `input.pdf`.
+    out = anyfiles_pdf.merge_pdfs(["link/../input.pdf", "input.pdf"], object_streams=False)
+    info = anyfiles_pdf.read_pdf_info(out)
+    assert [page.width for page in info.pages] == [100, 300]
+    # The same file under two names is still one source.
+    out = anyfiles_pdf.merge_pdfs(["input.pdf", "./input.pdf", "destination/../input.pdf"], object_streams=False)
+    assert [page.width for page in anyfiles_pdf.read_pdf_info(out).pages] == [300, 300, 300]
+
+
 def test_separate_parts() -> None:
     data = outlined_pdf()
     shared = anyfiles_pdf.merge_pdfs([data, data], object_streams=False)

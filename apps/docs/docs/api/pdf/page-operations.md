@@ -466,11 +466,14 @@ out = anyfiles_pdf.merge_pdfs([PdfPart(data, pages=[]), other, PdfPart(data, pag
 
 The functions read and parse each source once. Two parts have the same
 source when their `data` is the same object (Node.js: the same `Uint8Array`
-or `ArrayBuffer`; Python: `is`), or the same path after it is made absolute.
-The `.` and `..` segments are removed, as `path.resolve` and
-`os.path.abspath` do, but symbolic links are not resolved, so `in.pdf`,
-`./in.pdf`, and `dir/../in.pdf` are the same source. Different buffer
-objects are different sources, also when their bytes are equal.
+or `ArrayBuffer`; Python: `is`), or the same file after its path is resolved
+(`fs.realpathSync.native` in Node.js, `realpath` in Python). The `.` and
+`..` segments and symbolic links are resolved as the operating system does,
+so `in.pdf`, `./in.pdf`, and `dir/../in.pdf` are the same source, but
+`link/../in.pdf` is another source when `link` is a symbolic link to a
+directory somewhere else. A path that does not exist is not resolved, and
+reading it fails. Different buffer objects are different sources, also when
+their bytes are equal.
 
 The copies of the pages of one source share their content streams and
 resources in the output.

@@ -6,6 +6,7 @@
 // exports of the generated binding that are the public API. Optional feature
 // packages will connect to the public API here.
 
+const { realpathSync } = require('node:fs')
 const { resolve } = require('node:path')
 
 const binding = require('./binding.js')
@@ -98,8 +99,18 @@ const NOT_A_PATH = [
 
 // Checks a source and returns it for the native code (a Uint8Array or a
 // path string) with the key of its identity: the same Uint8Array or
-// ArrayBuffer object, or the same path after `path.resolve`. Symbolic links
-// are not resolved.
+// ArrayBuffer object, or the same file after `fs.realpathSync.native`, which
+// resolves symbolic links as the operating system does (the JavaScript
+// `fs.realpathSync` removes `..` segments before it follows a link). A path
+// that does not exist is keyed by `path.resolve`.
+function pathKey(path) {
+  try {
+    return `path:${realpathSync.native(path)}`
+  } catch {
+    return `path:${resolve(path)}`
+  }
+}
+
 function normalizeSource(value, name) {
   if (isUint8Array(value)) return { native: value, key: value }
   if (isArrayBuffer(value)) return { native: new Uint8Array(value), key: value }
@@ -120,7 +131,7 @@ function normalizeSource(value, name) {
   // another URL, and makes a relative path absolute for the WebAssembly
   // build.
   const path = toPath(value, binding)
-  return { native: path, key: `path:${resolve(path)}` }
+  return { native: path, key: pathKey(path) }
 }
 
 // The value types of the options. See the schemas of `wrap` in
