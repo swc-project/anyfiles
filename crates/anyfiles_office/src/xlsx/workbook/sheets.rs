@@ -17,13 +17,26 @@ use crate::xlsx::types::{
 use crate::xlsx::worksheet::Worksheet;
 
 impl XlsxWorkbook {
+    /// Returns an unused `sheetId`. After the largest ID, it reuses the smallest free ID.
+    fn allocate_sheet_id(&mut self) -> XlsxResult<u32> {
+        let used: BTreeSet<u32> = self.tabs.iter().map(WorkbookTab::id).collect();
+        let id = if self.next_sheet_id != 0 && !used.contains(&self.next_sheet_id) {
+            self.next_sheet_id
+        } else {
+            (1..=u32::MAX)
+                .find(|candidate| !used.contains(candidate))
+                .ok_or_else(|| XlsxError::limit("no free worksheet ID is left"))?
+        };
+        self.next_sheet_id = id.saturating_add(1);
+        Ok(id)
+    }
+
     /// Adds a new worksheet with optional name collision resolution, returning its `sheetId`.
     pub fn add_sheet(&mut self, name: &str, collision: SheetCollision) -> XlsxResult<u32> {
         self.package.ensure_writable()?;
         let existing: Vec<String> = self.tabs.iter().map(|t| t.name().to_owned()).collect();
         let final_name = resolve_sheet_name(name, &existing, collision)?;
-        let id = self.next_sheet_id;
-        self.next_sheet_id += 1;
+        let id = self.allocate_sheet_id()?;
         let part = self.allocate_worksheet_part();
         let ws = Worksheet::new(id, final_name.clone(), part);
         self.tabs.push(WorkbookTab::Worksheet(ws));
@@ -48,8 +61,7 @@ impl XlsxWorkbook {
         if chart.name.is_empty() {
             chart.name = name.to_owned();
         }
-        let id = self.next_sheet_id;
-        self.next_sheet_id += 1;
+        let id = self.allocate_sheet_id()?;
         let part = self.allocate_chartsheet_part();
         self.tabs.push(WorkbookTab::ChartSheet(ChartSheet {
             id,
@@ -156,6 +168,12 @@ impl XlsxWorkbook {
                                 .sources
                                 .iter()
                                 .any(|s| formula_references_sheet(s, &exact_name)),
+                            XlsxObject::Table(tb) => tb.columns.iter().any(|c| {
+                                [&c.formula, &c.total_formula]
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|f| formula_references_sheet(f, &exact_name))
+                            }),
                             _ => false,
                         };
                         if referenced {
@@ -353,8 +371,7 @@ impl XlsxWorkbook {
             )));
         }
 
-        let id = self.next_sheet_id;
-        self.next_sheet_id += 1;
+        let id = self.allocate_sheet_id()?;
         let part = self.allocate_worksheet_part();
         let mut cloned = source_ws.clone();
         cloned.id = id;
@@ -698,6 +715,16 @@ fn rewrite_object_on_rename(obj: &mut XlsxObject, old_name: &str, new_name: &str
         XlsxObject::Rule(r) => {
             for f in &mut r.formulas {
                 *f = rewrite_formula_on_sheet_rename(f, old_name, new_name);
+            }
+        }
+        XlsxObject::Table(tb) => {
+            for col in &mut tb.columns {
+                for f in [&mut col.formula, &mut col.total_formula]
+                    .into_iter()
+                    .flatten()
+                {
+                    *f = rewrite_formula_on_sheet_rename(f, old_name, new_name);
+                }
             }
         }
         _ => {}
