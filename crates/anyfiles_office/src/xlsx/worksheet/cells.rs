@@ -152,6 +152,7 @@ impl Worksheet {
 
         // Dissolve only after every fallible step, so an error leaves the group intact.
         self.dissolve_formula_group_at(coord);
+        self.shrink_array_group_around(coord);
         self.cells.insert(
             coord,
             StoredCellData {
@@ -259,8 +260,11 @@ impl Worksheet {
             cell.style_id = Some(styles.patch_xf(base_sid, st)?);
         }
         // Dissolve only after every fallible step, so an error leaves the group intact.
-        if w.value.is_some() {
+        if let Some(value) = &w.value {
             self.dissolve_formula_group_at(coord);
+            if !value.is_null() {
+                self.shrink_array_group_around(coord);
+            }
         }
         if let Some(link) = &w.link {
             self.links.insert(coord, link.clone());
@@ -311,6 +315,41 @@ impl Worksheet {
         self.formula_groups.remove(&master);
         for cell in self.cells.values_mut() {
             if cell.formula_group_master == Some(master) {
+                cell.formula_group_master = None;
+            }
+        }
+    }
+
+    /// Shrinks an `array` or `dynamic` group to its master cell when a non-blank value is
+    /// written at another coordinate inside the group range.
+    ///
+    /// A blank coordinate of such a range has no follower tag, so the write would keep the
+    /// declared range while the cell holds an independent value. The master keeps its formula
+    /// and its group. Both then cover the master cell only, and the other cells of the old range
+    /// become independent cells.
+    pub(super) fn shrink_array_group_around(&mut self, coord: CellCoord) {
+        let Some(master) = self
+            .formula_groups
+            .iter()
+            .find(|(master, group)| {
+                **master != coord
+                    && matches!(group.kind.as_str(), "array" | "dynamic")
+                    && CellRange::parse_a1(&group.range).is_ok_and(|r| r.contains(coord))
+            })
+            .map(|(master, _)| *master)
+        else {
+            return;
+        };
+        let single = master.to_a1();
+        if let Some(group) = self.formula_groups.get_mut(&master) {
+            group.range = single.clone();
+        }
+        for (&at, cell) in &mut self.cells {
+            if at == master {
+                if let XlsxValue::Formula(f) = &mut cell.value {
+                    f.range = Some(single.clone());
+                }
+            } else if cell.formula_group_master == Some(master) {
                 cell.formula_group_master = None;
             }
         }
