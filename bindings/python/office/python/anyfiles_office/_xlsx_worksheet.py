@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Literal, Mapping, Sequence
 
@@ -524,21 +525,7 @@ class XlsxSheet:
         self._book._native.sheet_put_object(self._id, json.dumps(payload), binary)
 
     def put_image(self, image: XlsxImage, *, source: XlsxSource | None = None) -> None:
-        img = (
-            XlsxImage(
-                name=image.name,
-                anchor=image.anchor,
-                data=source if source is not None else image.data,
-                media_type=image.media_type,
-                alt=image.alt,
-                title=image.title,
-                link=image.link,
-                placement=image.placement,
-                decorative=image.decorative,
-            )
-            if source is not None
-            else image
-        )
+        img = image if source is None else replace(image, data=source)
         self.put_object(img)
 
     def remove_object(self, kind: str, name: str) -> None:
