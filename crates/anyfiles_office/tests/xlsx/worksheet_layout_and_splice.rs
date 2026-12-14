@@ -1137,6 +1137,40 @@ fn row_splice_deleting_the_first_row_of_a_headerless_table_keeps_the_rest() {
 }
 
 #[test]
+fn row_splice_before_the_totals_row_extends_the_table_filter() {
+    use anyfiles_office::xlsx::types::XlsxFilter;
+
+    let mut wb = workbook_with_table();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    // The table covers `A2:B5`; its last row is the totals row and the filter ends above it.
+    for obj in &mut ws.objects {
+        if let XlsxObject::Table(t) = obj {
+            t.range = "A2:B5".to_owned();
+            t.totals = Some(true);
+            t.filter_settings = Some(XlsxFilter {
+                range: "A2:B4".to_owned(),
+                columns: None,
+                sort: None,
+            });
+        }
+    }
+    ws.splice_axis(true, 5, 0, 1, "none", true).unwrap();
+    let table = ws
+        .objects
+        .iter()
+        .find_map(|o| match o {
+            XlsxObject::Table(t) => Some(t),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(table.range, "A2:B6");
+    assert_eq!(table.filter_settings.as_ref().unwrap().range, "A2:B5");
+}
+
+#[test]
 fn rejected_table_splice_keeps_the_axis_layouts() {
     use anyfiles_office::xlsx::worksheet::RowAxisData;
 

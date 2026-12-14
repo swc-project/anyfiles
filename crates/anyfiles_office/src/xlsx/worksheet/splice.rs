@@ -665,7 +665,19 @@ impl Worksheet {
                         (fr.start.col, fr.end.col)
                     };
                     match remap(fs_s, fs_e) {
-                        Ok(SpanRemap::Kept(sp)) => Some((fr, sp)),
+                        Ok(SpanRemap::Kept((ns, mut ne))) => {
+                            // Rows inserted right before the totals row join the body, so a
+                            // filter that ended on the last body row grows with them.
+                            if is_row
+                                && has_totals
+                                && insert_count > 0
+                                && first == e
+                                && fs_e + 1 == e
+                            {
+                                ne = span.1 - 1;
+                            }
+                            Some((fr, (ns, ne)))
+                        }
                         _ => None,
                     }
                 });
