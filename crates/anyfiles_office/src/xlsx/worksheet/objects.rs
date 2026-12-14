@@ -35,6 +35,16 @@ impl Worksheet {
                 }
                 // Check overlap with other tables on this sheet
                 for other in &self.objects {
+                    // Table names are unique case-insensitively, so only the exact name is an upsert.
+                    if let XlsxObject::Table(ot) = other
+                        && ot.name != tbl.name
+                        && ot.name.eq_ignore_ascii_case(&tbl.name)
+                    {
+                        return Err(XlsxError::value(format!(
+                            "table name {:?} conflicts with existing table {:?} on sheet {:?}",
+                            tbl.name, ot.name, self.name
+                        )));
+                    }
                     if let XlsxObject::Table(ot) = other
                         && ot.name != tbl.name
                         && let Ok(or) = CellRange::parse_a1(&ot.range)
