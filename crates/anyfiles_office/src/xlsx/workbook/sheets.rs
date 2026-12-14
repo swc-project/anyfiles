@@ -156,6 +156,12 @@ impl XlsxWorkbook {
                                 .sources
                                 .iter()
                                 .any(|s| formula_references_sheet(s, &exact_name)),
+                            XlsxObject::Table(tb) => tb.columns.iter().any(|c| {
+                                [&c.formula, &c.total_formula]
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|f| formula_references_sheet(f, &exact_name))
+                            }),
                             _ => false,
                         };
                         if referenced {
@@ -698,6 +704,16 @@ fn rewrite_object_on_rename(obj: &mut XlsxObject, old_name: &str, new_name: &str
         XlsxObject::Rule(r) => {
             for f in &mut r.formulas {
                 *f = rewrite_formula_on_sheet_rename(f, old_name, new_name);
+            }
+        }
+        XlsxObject::Table(tb) => {
+            for col in &mut tb.columns {
+                for f in [&mut col.formula, &mut col.total_formula]
+                    .into_iter()
+                    .flatten()
+                {
+                    *f = rewrite_formula_on_sheet_rename(f, old_name, new_name);
+                }
             }
         }
         _ => {}
