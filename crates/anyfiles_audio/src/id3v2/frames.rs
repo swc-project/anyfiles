@@ -164,6 +164,9 @@ impl State {
             "TCON" => {
                 let mut values = Vec::new();
                 for value in text_values(encoding, rest) {
+                    // The decoded value and its native entry each own the
+                    // text. The normalized genres have their own budget.
+                    charge_value(budget, &value, 2)?;
                     visit_id3_genres(&value, |name| add_genre(parsed, budget, name))?;
                     values.push(value);
                 }

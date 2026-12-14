@@ -64,12 +64,9 @@ pub fn detect_sync(data: &[u8], families: Option<Vec<String>>) -> Result<Option<
     Ok(anyfiles::detect_in(data, &families).map(DetectedFile::from))
 }
 
-pub enum DetectTask {
-    Prefix {
-        data: Vec<u8>,
-        families: Vec<Family>,
-    },
-    Detected(Option<Format>),
+pub struct DetectTask {
+    data: Vec<u8>,
+    families: Vec<Family>,
 }
 
 impl Task for DetectTask {
@@ -77,10 +74,7 @@ impl Task for DetectTask {
     type JsValue = Option<DetectedFile>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(match self {
-            Self::Prefix { data, families } => anyfiles::detect_in(data, families),
-            Self::Detected(format) => *format,
-        })
+        Ok(anyfiles::detect_in(&self.data, &self.families))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -88,17 +82,10 @@ impl Task for DetectTask {
     }
 }
 
-/// Identifies the format of `data` from its leading bytes, on the thread
-/// pool. Tries the families in the order image, video, audio, font, archive,
-/// pdf, office, and returns the first match. Copies the prefix for the
-/// thread pool. Checks the XLSX central directory before returning when
-/// a ZIP data descriptor stops prefix detection.
-///
-/// `families` limits the detection to these families. Returns `null` when
-/// the format is not recognized.
-#[napi(catch_unwind, ts_return_type = "Promise<DetectedFile | null>")]
-pub fn detect(data: &[u8], families: Option<Vec<String>>) -> Result<AsyncTask<PanicSafe>> {
-    let families = parse_families(families)?;
+/// Makes the task of `detect`. Copies the bytes that the thread pool needs.
+/// The task does the whole detection, including a check of the ZIP central
+/// directory, so that no detection work runs on the calling thread.
+fn detect_task(data: &[u8], families: Vec<Family>) -> DetectTask {
     let len = families
         .iter()
         .map(|family| family.detect_prefix_len(data))
@@ -106,17 +93,27 @@ pub fn detect(data: &[u8], families: Option<Vec<String>>) -> Result<AsyncTask<Pa
         .unwrap_or(0)
         .min(data.len());
     let prefix = &data[..len];
-    let task = if len < data.len()
+    let needs_directory = len < data.len()
         && (families.contains(&Family::Office) || families.contains(&Family::Archive))
-        && anyfiles::office::needs_zip_directory(prefix)
-    {
-        DetectTask::Detected(anyfiles::detect_in(data, &families))
-    } else {
-        DetectTask::Prefix {
-            data: prefix.to_vec(),
-            families,
-        }
-    };
+        && anyfiles::office::needs_zip_directory(prefix);
+    DetectTask {
+        data: if needs_directory { data } else { prefix }.to_vec(),
+        families,
+    }
+}
+
+/// Identifies the format of `data` from its leading bytes, on the thread
+/// pool. Tries the families in the order image, video, audio, font, archive,
+/// pdf, office, and returns the first match. Copies the prefix for the
+/// thread pool. When a ZIP data descriptor stops prefix detection, copies the
+/// whole input, so that the thread pool can check the central directory.
+///
+/// `families` limits the detection to these families. Returns `null` when
+/// the format is not recognized.
+#[napi(catch_unwind, ts_return_type = "Promise<DetectedFile | null>")]
+pub fn detect(data: &[u8], families: Option<Vec<String>>) -> Result<AsyncTask<PanicSafe>> {
+    let families = parse_families(families)?;
+    let task = detect_task(data, families);
     Ok(async_task(task))
 }
 

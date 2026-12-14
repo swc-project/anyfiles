@@ -173,6 +173,28 @@ fn keeps_comment_lyrics_and_url_values_within_the_limit() {
 }
 
 #[test]
+fn limits_decoded_tcon_values() {
+    let mut data = id3::tag(4, &[id3::text_frame(4, "TCON", "Shoegaze")], 0);
+    assert_eq!(data.len(), 29);
+    data.extend(frames(2));
+    // The encoded tag and the normalized genre fit, but the decoded value
+    // and its native entry do not.
+    let options = ReadInfoOptions {
+        max_tag_bytes: 40,
+        ..ReadInfoOptions::default()
+    };
+    assert!(matches!(
+        read_info(&data, &options),
+        Err(crate::AudioError::Limit { .. })
+    ));
+
+    let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+    assert_eq!(info.tags[&TagKey::Genre], ["Shoegaze"]);
+    assert_eq!(info.tag_blocks[0].entries[0].key, "TCON");
+    assert_eq!(info.tag_blocks[0].entries[0].values, ["Shoegaze"]);
+}
+
+#[test]
 fn reads_data_between_the_tag_and_the_first_frame() {
     let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Song")], 0);
     let tag_len = data.len();

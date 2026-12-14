@@ -596,6 +596,51 @@ def test_page_index_errors() -> None:
         anyfiles_pdf.remove_pages(DOC, 3)
 
 
+class Index:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __index__(self) -> int:
+        return self.value
+
+
+def test_page_index_errors_keep_indices_outside_int64() -> None:
+    one = make_pdf(((612, 792),))
+    huge = 1 << 100
+    for value in (huge, -huge, (1 << 63), -(1 << 63) - 1, (1 << 63) - 1, -(1 << 63)):
+        for pages in (value, [value], Index(value), [Index(value)]):
+            with pytest.raises(PageIndexError) as error:
+                anyfiles_pdf.select_pages(one, pages)  # type: ignore[arg-type]
+            assert error.value.page == value
+            assert error.value.page_count == 1
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.remove_pages(one, [value])
+        assert error.value.page == value
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.split_pdf(one, ranges=[[0], [value]])
+        assert error.value.page == value
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.rotate_pages(one, 90, pages=[value])
+        assert error.value.page == value
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.rotate_pages(one, {value: 90})
+        assert error.value.page == value
+        with pytest.raises(PageIndexError) as error:
+            anyfiles_pdf.merge_pdfs([one, PdfPart(one, pages=[0, value])])
+        assert error.value.page == value
+    # The first index that fails is the one that the error reports.
+    with pytest.raises(PageIndexError) as error:
+        anyfiles_pdf.select_pages(one, [0, 1 << 101, 1 << 100])
+    assert error.value.page == 1 << 101
+    with pytest.raises(PageIndexError) as error:
+        anyfiles_pdf.select_pages(one, [5, 1 << 100])
+    assert error.value.page == 5
+    # Valid selections and slices with out-of-range bounds still work.
+    assert anyfiles_pdf.read_pdf_info(anyfiles_pdf.select_pages(one, [0])).pages
+    anyfiles_pdf.select_pages(one, slice(0, 1 << 100))
+    anyfiles_pdf.select_pages(one, slice(-(1 << 100), 1))
+
+
 def test_selections_that_select_no_pages() -> None:
     with pytest.raises(PdfError):
         anyfiles_pdf.select_pages(DOC, [])

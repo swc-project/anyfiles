@@ -11,7 +11,7 @@ use pyo3::types::{
     PyBool, PyByteArray, PyBytes, PyInt, PyList, PySlice, PyString, PyTuple, PyType,
 };
 
-use crate::error::pdf_error;
+use crate::error::{page_index_error_type, pdf_error};
 
 static OPERATOR_INDEX: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 static MAPPING: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -53,6 +53,57 @@ pub(crate) fn clamped(int: &Bound<'_, PyInt>) -> PyResult<i64> {
     match int.extract::<i64>() {
         Ok(value) => Ok(value),
         Err(_) => Ok(if int.lt(0)? { i64::MIN } else { i64::MAX }),
+    }
+}
+
+/// The Python ints that [`clamped`] replaced with the limit of `i64`, or
+/// that equal a limit, in the order of the arguments. A page index error
+/// reports the index as the caller gave it, so the error conversion looks
+/// the original up here.
+#[derive(Default)]
+pub(crate) struct Originals(Vec<(i64, Py<PyInt>)>);
+
+impl Originals {
+    /// Converts a page index like [`clamped`] and keeps the original int
+    /// when the result is a limit of `i64`.
+    fn index(&mut self, int: &Bound<'_, PyInt>) -> PyResult<i64> {
+        let value = clamped(int)?;
+        if value == i64::MAX || value == i64::MIN {
+            self.0.push((value, int.clone().unbind()));
+        }
+        Ok(value)
+    }
+
+    /// Appends the originals of `other`.
+    pub(crate) fn extend_from(&mut self, py: Python<'_>, other: &Self) {
+        self.0.extend(
+            other
+                .0
+                .iter()
+                .map(|(value, int)| (*value, int.clone_ref(py))),
+        );
+    }
+
+    /// Puts the original index in the `page` of a `PageIndexError` whose
+    /// page is a limit of `i64`. The error comes from the first argument
+    /// that has this value, because an index of that size is outside every
+    /// document and the page functions stop at the first index that fails.
+    pub(crate) fn restore(&self, py: Python<'_>, error: PyErr) -> PyErr {
+        let restore = || -> PyResult<()> {
+            if self.0.is_empty() || !error.is_instance(py, page_index_error_type(py)?) {
+                return Ok(());
+            }
+            let value = error.value(py);
+            let page = value.getattr("page")?.extract::<i64>()?;
+            if let Some((_, int)) = self.0.iter().find(|(limit, _)| *limit == page) {
+                value.setattr("page", int.bind(py))?;
+            }
+            Ok(())
+        };
+        match restore() {
+            Ok(()) => error,
+            Err(other) => other,
+        }
     }
 }
 
@@ -190,7 +241,10 @@ fn slice_bound(value: &Bound<'_, PyAny>) -> PyResult<Option<i64>> {
 
 /// Reads a selection item that is a slice, a tuple (an error), or an `int`.
 /// Returns `None` for another object.
-fn direct_item(value: &Bound<'_, PyAny>) -> PyResult<Option<SelectionItem>> {
+fn direct_item(
+    value: &Bound<'_, PyAny>,
+    originals: &mut Originals,
+) -> PyResult<Option<SelectionItem>> {
     if let Ok(slice) = value.cast::<PySlice>() {
         return Ok(Some(SelectionItem::Range(PageRange {
             start: slice_bound(&slice.getattr("start")?)?,
@@ -202,17 +256,17 @@ fn direct_item(value: &Bound<'_, PyAny>) -> PyResult<Option<SelectionItem>> {
         return Err(tuple_error("a page selection"));
     }
     if let Ok(int) = value.cast::<PyInt>() {
-        return Ok(Some(SelectionItem::Index(clamped(int)?)));
+        return Ok(Some(SelectionItem::Index(originals.index(int)?)));
     }
     Ok(None)
 }
 
-fn selection_item(value: &Bound<'_, PyAny>) -> PyResult<SelectionItem> {
-    if let Some(item) = direct_item(value)? {
+fn selection_item(value: &Bound<'_, PyAny>, originals: &mut Originals) -> PyResult<SelectionItem> {
+    if let Some(item) = direct_item(value, originals)? {
         return Ok(item);
     }
     match index_of(value)? {
-        Some(int) => Ok(SelectionItem::Index(clamped(&int)?)),
+        Some(int) => Ok(SelectionItem::Index(originals.index(&int)?)),
         None => Err(PyTypeError::new_err(format!(
             "an item of a page selection must be an int or a slice, not {}",
             type_name(value)
@@ -222,8 +276,11 @@ fn selection_item(value: &Bound<'_, PyAny>) -> PyResult<SelectionItem> {
 
 /// Reads a page selection: an index, a slice, or an iterable of them. A
 /// generator is read once.
-pub(crate) fn selection(value: &Bound<'_, PyAny>) -> PyResult<Vec<SelectionItem>> {
-    if let Some(item) = direct_item(value)? {
+pub(crate) fn selection(
+    value: &Bound<'_, PyAny>,
+    originals: &mut Originals,
+) -> PyResult<Vec<SelectionItem>> {
+    if let Some(item) = direct_item(value, originals)? {
         return Ok(vec![item]);
     }
     if value.is_instance_of::<PyString>() {
@@ -240,10 +297,10 @@ pub(crate) fn selection(value: &Bound<'_, PyAny>) -> PyResult<Vec<SelectionItem>
     let py = value.py();
     match value.try_iter() {
         Ok(iter) => iter
-            .map(|item| selection_item(&item?))
+            .map(|item| selection_item(&item?, originals))
             .collect::<PyResult<Vec<_>>>(),
         Err(error) if error.is_instance_of::<PyTypeError>(py) => match index_of(value)? {
-            Some(int) => Ok(vec![SelectionItem::Index(clamped(&int)?)]),
+            Some(int) => Ok(vec![SelectionItem::Index(originals.index(&int)?)]),
             None => Err(PyTypeError::new_err(format!(
                 "a page selection must be an int, a slice, or an iterable of them, not {}",
                 type_name(value)
@@ -292,17 +349,18 @@ pub(crate) fn angle(value: &Bound<'_, PyAny>) -> PyResult<i64> {
 pub(crate) fn page_angles(
     angles: &Bound<'_, PyAny>,
     pages: Option<&Bound<'_, PyAny>>,
+    originals: &mut Originals,
 ) -> PyResult<PageAngles> {
     let py = angles.py();
     let pages = given(pages);
-    let uniform = |angle: i64| -> PyResult<PageAngles> {
+    let uniform = |angle: i64, originals: &mut Originals| -> PyResult<PageAngles> {
         Ok(PageAngles::Uniform {
             angle,
-            pages: pages.map(selection).transpose()?,
+            pages: pages.map(|pages| selection(pages, originals)).transpose()?,
         })
     };
     if angles.is_instance_of::<PyInt>() {
-        return uniform(angle(angles)?);
+        return uniform(angle(angles)?, originals);
     }
     let no_pages = || -> PyResult<()> {
         match pages {
@@ -323,7 +381,7 @@ pub(crate) fn page_angles(
                     type_name(&key)
                 )));
             };
-            map.push((clamped(&index)?, angle(&value)?));
+            map.push((originals.index(&index)?, angle(&value)?));
         }
         return Ok(PageAngles::Map(map));
     }
@@ -350,7 +408,7 @@ pub(crate) fn page_angles(
         }
         Err(error) if error.is_instance_of::<PyTypeError>(py) => {
             if index_of(angles)?.is_some() {
-                uniform(angle(angles)?)
+                uniform(angle(angles)?, originals)
             } else {
                 Err(angles_type_error(angles))
             }
