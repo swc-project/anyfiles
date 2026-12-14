@@ -145,25 +145,26 @@ impl<R: Read> DecodedSource<R> {
         self.utf8_buf.clear();
         self.utf8_pos = 0;
 
-        if self.raw_eof {
-            return Ok(&[]);
-        }
-
-        let chunk = self.reader.fill_buf()?;
-        if chunk.is_empty() {
-            self.raw_eof = true;
-            if self.decoder.is_some() {
-                self.decode_raw_chunk(&[], true)?;
+        // A short read can end in the middle of a multi-byte code unit, so the decoder may
+        // consume input without producing output. Keep reading until there is output or the
+        // underlying reader reaches EOF; an empty result must mean EOF.
+        while self.utf8_buf.is_empty() && !self.raw_eof {
+            let chunk = self.reader.fill_buf()?;
+            if chunk.is_empty() {
+                self.raw_eof = true;
+                if self.decoder.is_some() {
+                    self.decode_raw_chunk(&[], true)?;
+                }
+                break;
             }
-            return Ok(&self.utf8_buf[self.utf8_pos..]);
-        }
 
-        let copy = chunk.to_vec();
-        self.reader.consume(copy.len());
-        if self.decoder.is_some() {
-            self.decode_raw_chunk(&copy, false)?;
-        } else {
-            self.utf8_buf = copy;
+            let copy = chunk.to_vec();
+            self.reader.consume(copy.len());
+            if self.decoder.is_some() {
+                self.decode_raw_chunk(&copy, false)?;
+            } else {
+                self.utf8_buf = copy;
+            }
         }
         Ok(&self.utf8_buf[self.utf8_pos..])
     }

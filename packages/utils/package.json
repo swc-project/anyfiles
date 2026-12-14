@@ -17,6 +17,9 @@
     "index.d.ts",
     "input.js"
   ],
+  "scripts": {
+    "test": "node --test"
+  },
   "engines": {
     "node": ">= 18"
   },
