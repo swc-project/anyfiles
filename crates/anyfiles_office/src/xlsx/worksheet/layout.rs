@@ -124,15 +124,23 @@ impl Worksheet {
                 }
             }
             "discard" => {
-                for (_, cell) in self
+                // Collect the covered keys first: dissolving a group changes other cells.
+                let covered_coords: Vec<CellCoord> = self
                     .cells
-                    .range_mut(key_span)
-                    .filter(|(coord, _)| in_range(coord))
-                {
-                    cell.value = XlsxValue::Scalar(XlsxScalar::Null);
-                    cell.shared_string_index = None;
-                    cell.raw_number_text = None;
-                    cell.raw_iso_text = None;
+                    .range(key_span)
+                    .map(|(coord, _)| *coord)
+                    .filter(|coord| in_range(coord))
+                    .collect();
+                for coord in covered_coords {
+                    // Surviving members of a shared formula group must not depend on a
+                    // master that this merge discards.
+                    self.dissolve_formula_group_at(coord);
+                    if let Some(cell) = self.cells.get_mut(&coord) {
+                        cell.value = XlsxValue::Scalar(XlsxScalar::Null);
+                        cell.shared_string_index = None;
+                        cell.raw_number_text = None;
+                        cell.raw_iso_text = None;
+                    }
                 }
             }
             "preserve" => {}
