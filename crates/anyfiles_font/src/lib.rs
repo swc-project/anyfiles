@@ -36,6 +36,30 @@ pub const MAX_INPUT: usize = 256 << 20;
 /// Maximum expanded table data or output size.
 pub const MAX_OUTPUT: usize = 512 << 20;
 
+/// Bytes that the allocator may add to each small heap allocation.
+const ALLOC_OVERHEAD: usize = 16;
+
+/// The bytes that a result may still retain.
+struct Budget(usize);
+
+impl Budget {
+    /// A budget of `limit` bytes.
+    fn new(limit: usize) -> Self {
+        Self(limit)
+    }
+
+    /// Reserve `bytes`, or fail with [`Error::Limit`] when too few remain.
+    fn charge(&mut self, bytes: usize) -> Result<()> {
+        self.0 = self.0.checked_sub(bytes).ok_or(Error::Limit)?;
+        Ok(())
+    }
+
+    /// Reserve a heap allocation that holds `bytes`.
+    fn charge_heap(&mut self, bytes: usize) -> Result<()> {
+        self.charge(bytes.saturating_add(ALLOC_OVERHEAD))
+    }
+}
+
 /// Failure reported by a font operation.
 #[derive(Debug)]
 pub enum Error {

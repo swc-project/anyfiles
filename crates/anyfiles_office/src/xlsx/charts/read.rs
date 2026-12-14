@@ -146,6 +146,7 @@ pub(crate) fn parse_chart_xml_with_budget(
         Option<XlsxPointLabel>,
     );
     let mut axes_by_id: Vec<ParsedAxisEntry> = Vec::new();
+    let mut secondary_looking_axes: Vec<u32> = Vec::new();
     for ch in plot_area.child_elements() {
         let ax_kind = match ch.name.local.as_str() {
             "catAx" => "category",
@@ -161,6 +162,9 @@ pub(crate) fn parse_chart_xml_with_budget(
         else {
             continue;
         };
+        if axis_looks_secondary(ch) {
+            secondary_looking_axes.push(ax_id);
+        }
         let (ax_cfg, ax_t, ax_tr) = parse_axis_element(ch, ax_kind);
         axes_by_id.push((ax_id, ax_kind.to_owned(), ax_cfg, ax_t, ax_tr));
     }
@@ -170,8 +174,7 @@ pub(crate) fn parse_chart_xml_with_budget(
     let mut wireframe = None;
     let mut hole_size = None;
     let mut series_list = Vec::new();
-    let mut first_ax_ids: Vec<u32> = Vec::new();
-    let mut second_ax_ids: Vec<u32> = Vec::new();
+    let (first_ax_ids, second_ax_ids) = split_axis_groups(plot_area, &secondary_looking_axes);
 
     for ch in plot_area.child_elements() {
         let mapped_type = match ch.name.local.as_str() {
@@ -217,22 +220,8 @@ pub(crate) fn parse_chart_xml_with_budget(
                 .and_then(|s| s.parse::<u32>().ok());
         }
 
-        let grp_ax_ids: Vec<u32> = ch
-            .children_named(Some(CHART), "axId")
-            .filter_map(|e| e.attr("val").and_then(|s| s.parse::<u32>().ok()))
-            .collect();
-
-        let is_secondary = if first_ax_ids.is_empty() {
-            first_ax_ids = grp_ax_ids;
-            false
-        } else if grp_ax_ids != first_ax_ids && !grp_ax_ids.is_empty() {
-            if second_ax_ids.is_empty() {
-                second_ax_ids = grp_ax_ids;
-            }
-            true
-        } else {
-            false
-        };
+        let grp_ax_ids = group_axis_ids(ch);
+        let is_secondary = !grp_ax_ids.is_empty() && grp_ax_ids != first_ax_ids;
 
         for ser_el in ch.children_named(Some(CHART), "ser") {
             let mut s = parse_series_element(ser_el, budget)?;
@@ -308,6 +297,58 @@ pub(crate) fn parse_chart_xml_with_budget(
         secondary_x_axis,
         secondary_y_axis,
     })
+}
+
+fn group_axis_ids(group: &XmlElement) -> Vec<u32> {
+    group
+        .children_named(Some(CHART), "axId")
+        .filter_map(|e| e.attr("val").and_then(|s| s.parse::<u32>().ok()))
+        .collect()
+}
+
+/// Returns true when an axis sits on the top or right edge or crosses at the maximum, as the
+/// secondary axes of a combination chart do.
+fn axis_looks_secondary(axis: &XmlElement) -> bool {
+    let pos = axis.child(Some(CHART), "axPos").and_then(|e| e.attr("val"));
+    let crosses = axis
+        .child(Some(CHART), "crosses")
+        .and_then(|e| e.attr("val"));
+    matches!(pos, Some("t" | "r")) || crosses == Some("max")
+}
+
+/// Splits the chart groups of a plot area into the primary and the secondary axis ID lists.
+///
+/// The first group's axes are primary, unless that group uses axes that look secondary and a
+/// later group uses axes that do not: writers may emit a secondary-axis group first.
+fn split_axis_groups(plot_area: &XmlElement, secondary_looking: &[u32]) -> (Vec<u32>, Vec<u32>) {
+    let mut distinct: Vec<Vec<u32>> = Vec::new();
+    for group in plot_area.child_elements() {
+        if !group.name.local.ends_with("Chart") {
+            continue;
+        }
+        let ids = group_axis_ids(group);
+        if !ids.is_empty() && !distinct.contains(&ids) {
+            distinct.push(ids);
+        }
+    }
+    let looks_secondary =
+        |ids: &[u32]| !ids.is_empty() && ids.iter().all(|id| secondary_looking.contains(id));
+    let looks_primary = |ids: &[u32]| !ids.iter().any(|id| secondary_looking.contains(id));
+    let primary_pos = if distinct.first().is_some_and(|ids| looks_secondary(ids)) {
+        distinct
+            .iter()
+            .skip(1)
+            .position(|ids| looks_primary(ids))
+            .map_or(0, |pos| pos + 1)
+    } else {
+        0
+    };
+    if distinct.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let primary = distinct.remove(primary_pos);
+    let secondary = distinct.into_iter().next().unwrap_or_default();
+    (primary, secondary)
 }
 
 /// Extracts cached category/value/x-value arrays from each series of a `<c:chartSpace>` document.

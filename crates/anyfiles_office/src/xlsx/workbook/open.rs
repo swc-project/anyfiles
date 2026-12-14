@@ -14,7 +14,8 @@ use crate::xlsx::charts::{extract_chart_caches, parse_chart_xml};
 use crate::xlsx::dates::DateSystem;
 use crate::xlsx::error::{XlsxError, XlsxErrorCode, XlsxErrorReason, XlsxLimits, XlsxResult};
 use crate::xlsx::objects::{
-    parse_anchor_element, parse_comments_xml, parse_table_xml, parse_textbox_formatting,
+    apply_comments_vml, parse_anchor_element, parse_comments_xml, parse_table_xml,
+    parse_textbox_formatting,
 };
 use crate::xlsx::shared_strings::SharedStringTable;
 use crate::xlsx::styles::StyleSheet;
@@ -239,6 +240,16 @@ impl XlsxWorkbook {
                         && let Ok(cdoc) = reader.read_xml_part(&cp)
                         && let Ok(parsed_notes) = parse_comments_xml(&cdoc)
                     {
+                        let mut parsed_notes = parsed_notes;
+                        // Recover the visibility and size of the note boxes from the VML.
+                        for vrel in ws_rels.by_type(rel_type::VML_DRAWING) {
+                            if let Ok(vp) = vrel.resolve_internal(Some(&part))
+                                && reader.has_part(&vp)
+                                && let Ok(vdoc) = reader.read_xml_part(&vp)
+                            {
+                                apply_comments_vml(&vdoc, &mut parsed_notes);
+                            }
+                        }
                         for (coord, note) in parsed_notes {
                             ws.notes.insert(coord, note);
                         }
