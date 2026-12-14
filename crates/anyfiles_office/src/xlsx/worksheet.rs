@@ -26,6 +26,7 @@ use crate::xlsx::types::{
 };
 
 pub(crate) use cells::native_temporal_to_xlsx_temporal;
+pub(crate) use layout::validate_freeze_panes;
 
 /// Internal storage for a single physical cell in an editable worksheet.
 #[derive(Clone, Debug)]

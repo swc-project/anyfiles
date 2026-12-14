@@ -126,39 +126,44 @@ impl Worksheet {
             }
         }
 
+        // Visit only stored cells: a sparse sheet must not pay for the empty coordinates of a
+        // range. `cells` is ordered by `(row, col)`, so the rows of the range form one key span.
+        let key_span = CellCoord {
+            row: range.start.row,
+            col: 0,
+        }..=CellCoord {
+            row: range.end.row,
+            col: u32::MAX,
+        };
+        let in_range = |coord: &CellCoord| {
+            *coord != range.start && coord.col >= range.start.col && coord.col <= range.end.col
+        };
+
         match covered {
             "reject" => {
-                for r in range.start.row..=range.end.row {
-                    for c in range.start.col..=range.end.col {
-                        let coord = CellCoord { row: r, col: c };
-                        if coord == range.start {
-                            continue;
-                        }
-                        if self.cells.get(&coord).is_some_and(|x| !x.value.is_null()) {
-                            return Err(XlsxError::value(format!(
-                                "merge {} would lose nonblank subordinate cell {}",
-                                range.to_a1(),
-                                coord.to_a1()
-                            ))
-                            .with_cell(&self.name, coord.to_a1()));
-                        }
-                    }
+                if let Some((coord, _)) = self
+                    .cells
+                    .range(key_span)
+                    .find(|(coord, cell)| in_range(coord) && !cell.value.is_null())
+                {
+                    return Err(XlsxError::value(format!(
+                        "merge {} would lose nonblank subordinate cell {}",
+                        range.to_a1(),
+                        coord.to_a1()
+                    ))
+                    .with_cell(&self.name, coord.to_a1()));
                 }
             }
             "discard" => {
-                for r in range.start.row..=range.end.row {
-                    for c in range.start.col..=range.end.col {
-                        let coord = CellCoord { row: r, col: c };
-                        if coord == range.start {
-                            continue;
-                        }
-                        if let Some(cell) = self.cells.get_mut(&coord) {
-                            cell.value = XlsxValue::Scalar(XlsxScalar::Null);
-                            cell.shared_string_index = None;
-                            cell.raw_number_text = None;
-                            cell.raw_iso_text = None;
-                        }
-                    }
+                for (_, cell) in self
+                    .cells
+                    .range_mut(key_span)
+                    .filter(|(coord, _)| in_range(coord))
+                {
+                    cell.value = XlsxValue::Scalar(XlsxScalar::Null);
+                    cell.shared_string_index = None;
+                    cell.raw_number_text = None;
+                    cell.raw_iso_text = None;
                 }
             }
             "preserve" => {}
@@ -340,6 +345,8 @@ impl Worksheet {
                 "print scale {sc} must be in 10..=400"
             )));
         }
+        validate_freeze_panes(patch.freeze_rows, patch.freeze_columns)
+            .map_err(|e| e.with_sheet(&self.name))?;
         if let Some(dpi) = patch.horizontal_dpi
             && dpi == 0
         {
@@ -629,4 +636,29 @@ impl Worksheet {
         self.dirty = true;
         Ok(())
     }
+}
+
+/// Checks that the cell after the frozen rows and columns, which is the top-left cell of the
+/// pane, stays inside the worksheet grid.
+pub(crate) fn validate_freeze_panes(
+    freeze_rows: Option<u32>,
+    freeze_columns: Option<u32>,
+) -> XlsxResult<()> {
+    if let Some(fr) = freeze_rows
+        && fr >= MAX_ROW
+    {
+        return Err(XlsxError::value(format!(
+            "freezeRows {fr} must be in 0..={}",
+            MAX_ROW - 1
+        )));
+    }
+    if let Some(fc) = freeze_columns
+        && fc >= MAX_COL
+    {
+        return Err(XlsxError::value(format!(
+            "freezeColumns {fc} must be in 0..={}",
+            MAX_COL - 1
+        )));
+    }
+    Ok(())
 }
