@@ -88,6 +88,46 @@ fn save_may_skip_an_unreadable_part_that_it_removes_on_purpose() {
     assert!(wb.save_to_bytes(&XlsxWriteOptions::default()).is_err());
 }
 
+/// The ZIP entry and the relationship that targets it can spell the part name with different
+/// letter casing; the intentional removal must still match.
+#[test]
+fn save_matches_a_removed_part_whose_relationship_differs_in_letter_casing() {
+    let bytes = workbook_with_part(
+        false,
+        "/xl/externalLinks/ExternalLink1.xml",
+        rel_type::EXTERNAL_LINK,
+    );
+    // Retarget the relationship to a spelling that differs from the ZIP entry name.
+    let mut pkg = Package::open(ZipSource::from_bytes(bytes), Limits::default()).unwrap();
+    let workbook = PartName::parse("/xl/workbook.xml").unwrap();
+    let rels = pkg.part_rels_mut(&workbook).unwrap();
+    let id = rels
+        .by_type(rel_type::EXTERNAL_LINK)
+        .next()
+        .unwrap()
+        .id
+        .clone();
+    rels.by_id_mut(&id).unwrap().target = "externalLinks/externalLink1.xml".to_owned();
+    let mut bytes = pkg
+        .save_to_bytes(&ZipWriteOptions {
+            compression: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let pos = bytes
+        .windows(PAYLOAD.len())
+        .position(|w| w == PAYLOAD)
+        .expect("stored payload present verbatim");
+    bytes[pos + 20] ^= 0xFF;
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+
+    let options = XlsxWriteOptions {
+        external_links: ExternalLinksMode::Remove,
+        ..Default::default()
+    };
+    wb.save_to_bytes(&options).unwrap();
+}
+
 /// Opening reads the whole package once, so a budget that just fits the open leaves nothing for
 /// the second read that the save makes of every untouched part.
 #[test]

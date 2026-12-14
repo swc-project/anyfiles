@@ -11,7 +11,7 @@ use crate::ooxml::ns::{
     self, CHART, CHART_DRAWING, DRAWINGML, OFFICE_RELS, SPREADSHEET_DRAWING, SPREADSHEETML,
     content_type, rel_type,
 };
-use crate::ooxml::part_name::PartName;
+use crate::ooxml::part_name::{PartKey, PartName};
 use crate::ooxml::relationships::{Relationships, TargetMode};
 use crate::ooxml::xml::{QName, XmlDocument, XmlElement, XmlNode};
 use crate::ooxml::{Package, ZipSource, ZipWriteOptions};
@@ -105,8 +105,10 @@ impl XlsxWorkbook {
         // Clone base package parts into a fresh snapshot Package so `self` stays untouched!
         let mut snap = Package::new(self.dialect);
         // Source parts that could not be read, and parts that this save removes on purpose.
+        // The set holds case-insensitive keys, because a ZIP entry and the relationship that
+        // targets it can spell the same OPC part name with different letter casing.
         let mut unreadable: Vec<(PartName, crate::ooxml::Error)> = Vec::new();
-        let mut removed_on_purpose: BTreeSet<PartName> = BTreeSet::new();
+        let mut removed_on_purpose: BTreeSet<PartKey> = BTreeSet::new();
         // Copy untouched parts from `self.package`
         for part_name in self.package.part_names() {
             if part_name.is_rels_part() {
@@ -167,7 +169,7 @@ impl XlsxWorkbook {
             for rel in wb_rels.remove_by_type(rel_type::CALC_CHAIN) {
                 if let Ok(p) = rel.resolve_internal(Some(&self.workbook_part)) {
                     snap.remove_part(&p)?;
-                    removed_on_purpose.insert(p);
+                    removed_on_purpose.insert(p.key());
                 }
             }
         }
@@ -177,7 +179,7 @@ impl XlsxWorkbook {
             for rel in wb_rels.remove_by_type(rel_type::EXTERNAL_LINK) {
                 if let Ok(p) = rel.resolve_internal(Some(&self.workbook_part)) {
                     snap.remove_part(&p)?;
-                    removed_on_purpose.insert(p);
+                    removed_on_purpose.insert(p.key());
                 }
             }
         }
@@ -915,7 +917,7 @@ impl XlsxWorkbook {
                 if snap.has_part(&part) {
                     let _ = snap.remove_part(&part);
                 }
-                removed_on_purpose.insert(part);
+                removed_on_purpose.insert(part.key());
             }
         }
 
@@ -944,7 +946,7 @@ impl XlsxWorkbook {
                 .first_by_type(rel_type::CUSTOM_PROPERTIES)
             && let Ok(target) = rel.resolve_internal(None)
         {
-            removed_on_purpose.insert(target);
+            removed_on_purpose.insert(target.key());
         }
         snap.set_custom_properties(&cp)?;
 
@@ -953,7 +955,7 @@ impl XlsxWorkbook {
         // written above, so the check runs after them.
         if let Some((part, err)) = unreadable
             .into_iter()
-            .find(|(part, _)| !snap.has_part(part) && !removed_on_purpose.contains(part))
+            .find(|(part, _)| !snap.has_part(part) && !removed_on_purpose.contains(&part.key()))
         {
             return Err(err.with_part(part.as_str()).into());
         }
