@@ -29,7 +29,7 @@
 //!   removed. Nested arrays deeper than [`MAX_ORDER_DEPTH`] and arrays that
 //!   contain themselves are removed. An array that two positions share keeps
 //!   its groups at both positions; the walk stops after [`MAX_ORDER_VISITS`]
-//!   arrays.
+//!   arrays and items.
 
 use std::collections::HashSet;
 
@@ -42,9 +42,9 @@ use crate::tree::{get, resolve};
 /// The deepest nesting of `/Order` arrays that the engine copies.
 const MAX_ORDER_DEPTH: usize = 64;
 
-/// The most arrays that [`filter_order`] visits for one `/Order`, so that
-/// arrays that many positions share cannot make the walk grow without a
-/// limit.
+/// The most arrays and items that [`filter_order`] visits for one `/Order`,
+/// so that arrays that many positions share cannot make the walk grow
+/// without a limit.
 const MAX_ORDER_VISITS: usize = 1 << 16;
 
 /// The state of [`filter_order`].
@@ -414,6 +414,12 @@ fn filter_order(
     let mut index = 0;
     while let Some(item) = items.get(index) {
         index += 1;
+        // Each item uses the budget, so that a wide array that many
+        // positions share cannot make the walk copy its items without a limit.
+        walk.visits += 1;
+        if walk.visits > MAX_ORDER_VISITS {
+            break;
+        }
         match item {
             Object::Reference(group) if all.contains(group) => {
                 // The children of the group follow it in an array.
@@ -716,6 +722,16 @@ mod tests {
         let data = ordered(&extra);
         let out = merge(&[&data], &[part(0, &[0])], None);
         assert!(Output::new(&out).catalog_entry(b"OCProperties").is_some());
+    }
+
+    #[test]
+    fn counts_the_items_of_shared_order_arrays() {
+        // One wide array of groups that a longer array lists many times.
+        let wide = format!("[{}]", "10 0 R ".repeat(1000));
+        let top = format!("[{}]", "30 0 R ".repeat(5000));
+        let data = ordered(&[(20, top), (30, wide)]);
+        let order = order(&data);
+        assert!(order.matches('G').count() <= MAX_ORDER_VISITS);
     }
 
     #[test]
