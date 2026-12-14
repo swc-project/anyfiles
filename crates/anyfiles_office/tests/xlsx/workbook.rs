@@ -1391,3 +1391,60 @@ fn chart_sheet_resave_with_opaque_option_does_not_accumulate_parts() {
         "Data!$B$2:$B$4"
     );
 }
+
+#[test]
+fn chart_added_to_a_worksheet_before_a_chart_sheet_survives_the_save() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    wb.add_chart_sheet(
+        "ChartTab",
+        make_chart(
+            "OnSheet",
+            "line",
+            XlsxAnchorSpec::Range("A1".to_owned()),
+            vec![make_series("Sheet", "Data!$B$2:$B$4", None)],
+        ),
+    )
+    .unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut opened =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = opened
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let mut styles = std::mem::take(&mut opened.styles);
+    opened
+        .worksheet_at_mut(idx)
+        .unwrap()
+        .put_object(
+            XlsxObject::Chart(make_chart(
+                "Embedded",
+                "column",
+                XlsxAnchorSpec::Range("D1:H10".to_owned()),
+                vec![make_series("Embedded", "Data!$C$2:$C$4", None)],
+            )),
+            &mut styles,
+        )
+        .unwrap();
+    opened.styles = styles;
+    let resaved = opened.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let reopened =
+        XlsxWorkbook::open(ZipSource::from_bytes(resaved), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(
+        reopened.chart_sheet("ChartTab").unwrap().chart.series[0].values,
+        "Data!$B$2:$B$4"
+    );
+    let idx = reopened
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let embedded: Vec<_> = reopened
+        .worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .filter(|o| matches!(o, XlsxObject::Chart(_)))
+        .collect();
+    assert_eq!(embedded.len(), 1);
+}
