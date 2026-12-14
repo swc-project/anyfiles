@@ -1,7 +1,9 @@
 use crate::ooxml::ns::{self, ASVG, Dialect, SPREADSHEET_DRAWING};
 use crate::ooxml::xml::{QName, XmlElement, XmlNode};
-use crate::xlsx::address::{CellCoord, CellRange, parse_internal_single_cell_ref};
-use crate::xlsx::error::{XlsxError, XlsxResult};
+use crate::xlsx::address::{
+    CellCoord, CellRange, MAX_COL, MAX_ROW, parse_internal_single_cell_ref,
+};
+use crate::xlsx::error::{XlsxError, XlsxErrorReason, XlsxResult};
 use crate::xlsx::styles::normalize_color_token;
 use crate::xlsx::types::{
     XlsxAnchor, XlsxAnchorSpec, XlsxFont, XlsxImage, XlsxLink, XlsxMarker, XlsxRun, XlsxStyle,
@@ -297,45 +299,81 @@ pub fn wrap_in_anchor(
     }
 }
 
-/// Parses an anchor element (`twoCellAnchor`, `oneCellAnchor`, `absoluteAnchor`) into [`XlsxAnchorSpec`].
-pub fn parse_anchor_element(anchor_el: &XmlElement) -> XlsxAnchorSpec {
-    let parse_marker = |el: &XmlElement| -> XlsxMarker {
-        let col = el
-            .child(Some(SPREADSHEET_DRAWING), "col")
-            .and_then(|e| e.text_content().trim().parse::<u32>().ok())
-            .unwrap_or(0);
-        let row = el
-            .child(Some(SPREADSHEET_DRAWING), "row")
-            .and_then(|e| e.text_content().trim().parse::<u32>().ok())
-            .unwrap_or(0);
-        let col_off = el
-            .child(Some(SPREADSHEET_DRAWING), "colOff")
-            .and_then(|e| e.text_content().trim().parse::<i64>().ok())
-            .unwrap_or(0);
-        let row_off = el
-            .child(Some(SPREADSHEET_DRAWING), "rowOff")
-            .and_then(|e| e.text_content().trim().parse::<i64>().ok())
-            .unwrap_or(0);
-        let coord = CellCoord {
-            row: row + 1,
-            col: col + 1,
+/// A drawing marker as stored in `xdr:from` / `xdr:to`, before bounds checks.
+struct RawMarker {
+    /// Zero-based column index.
+    col: i128,
+    /// Zero-based row index.
+    row: i128,
+    col_off: i64,
+    row_off: i64,
+}
+
+impl RawMarker {
+    fn read(el: &XmlElement) -> Self {
+        let int = |name: &str| -> i128 {
+            el.child(Some(SPREADSHEET_DRAWING), name)
+                .and_then(|e| e.text_content().trim().parse::<i128>().ok())
+                .unwrap_or(0)
         };
-        XlsxMarker {
+        Self {
+            col: int("col"),
+            row: int("row"),
+            col_off: int("colOff").clamp(i64::MIN.into(), i64::MAX.into()) as i64,
+            row_off: int("rowOff").clamp(i64::MIN.into(), i64::MAX.into()) as i64,
+        }
+    }
+
+    /// Checks the indexes against the Excel grid. `slack` allows that many indexes past the last
+    /// row and column, for the exclusive end marker of a range that ends at the grid edge.
+    fn check(&self, slack: i128) -> XlsxResult<()> {
+        let in_grid = |idx: i128, max: u32| (0..i128::from(max) + slack).contains(&idx);
+        if in_grid(self.col, MAX_COL) && in_grid(self.row, MAX_ROW) {
+            return Ok(());
+        }
+        Err(XlsxError::invalid(
+            Some(XlsxErrorReason::InvalidXml),
+            format!(
+                "drawing anchor marker (column {}, row {}) is outside the Excel grid",
+                self.col, self.row
+            ),
+        ))
+    }
+
+    /// Converts a checked marker to the public form.
+    fn into_marker(self) -> XlsxResult<XlsxMarker> {
+        self.check(0)?;
+        let coord = CellCoord {
+            row: self.row as u32 + 1,
+            col: self.col as u32 + 1,
+        };
+        Ok(XlsxMarker {
             cell: Some(coord.to_a1()),
-            x: if col_off != 0 {
-                Some(col_off as f64 / EMU_PER_PIXEL)
+            x: if self.col_off != 0 {
+                Some(self.col_off as f64 / EMU_PER_PIXEL)
             } else {
                 None
             },
-            y: if row_off != 0 {
-                Some(row_off as f64 / EMU_PER_PIXEL)
+            y: if self.row_off != 0 {
+                Some(self.row_off as f64 / EMU_PER_PIXEL)
             } else {
                 None
             },
             fraction_x: None,
             fraction_y: None,
             fraction_metric: None,
-        }
+        })
+    }
+}
+
+/// Parses an anchor element (`twoCellAnchor`, `oneCellAnchor`, `absoluteAnchor`) into [`XlsxAnchorSpec`].
+///
+/// Returns an error when a marker lies outside the Excel grid.
+pub fn parse_anchor_element(anchor_el: &XmlElement) -> XlsxResult<XlsxAnchorSpec> {
+    let marker_el = |name: &str| {
+        anchor_el
+            .child(Some(SPREADSHEET_DRAWING), name)
+            .map(RawMarker::read)
     };
 
     let positioning = match anchor_el.attr("editAs") {
@@ -347,40 +385,46 @@ pub fn parse_anchor_element(anchor_el: &XmlElement) -> XlsxAnchorSpec {
 
     match anchor_el.name.local.as_str() {
         "twoCellAnchor" => {
-            let from = anchor_el
-                .child(Some(SPREADSHEET_DRAWING), "from")
-                .map(parse_marker);
-            let to = anchor_el
-                .child(Some(SPREADSHEET_DRAWING), "to")
-                .map(parse_marker);
-            if let (Some(f), Some(t)) = (&from, &to)
-                && f.x.is_none()
-                && f.y.is_none()
-                && t.x.is_none()
-                && t.y.is_none()
-                && positioning.is_none()
-                && let (Some(fc), Some(tc)) = (f.cell.as_deref(), t.cell.as_deref())
-                && let (Ok(c1), Ok(c2)) = (CellCoord::parse_a1(fc), CellCoord::parse_a1(tc))
-                && c2.row > c1.row
-                && c2.col > c1.col
-            {
-                let end = CellCoord {
-                    row: c2.row - 1,
-                    col: c2.col - 1,
-                };
-                return XlsxAnchorSpec::Range(CellRange::from_corners(c1, end).to_a1());
+            let from = marker_el("from");
+            let to = marker_el("to");
+            if let Some(f) = &from {
+                f.check(0)?;
             }
-            XlsxAnchorSpec::Anchor(Box::new(XlsxAnchor {
-                from,
-                to,
+            if let Some(t) = &to {
+                t.check(1)?;
+            }
+            // The `to` marker is exclusive, so a range that ends at the last row or column
+            // stores an index one past the grid.
+            if let (Some(f), Some(t)) = (&from, &to)
+                && f.col_off == 0
+                && f.row_off == 0
+                && t.col_off == 0
+                && t.row_off == 0
+                && positioning.is_none()
+                && t.row > f.row
+                && t.col > f.col
+            {
+                let start = CellCoord {
+                    row: f.row as u32 + 1,
+                    col: f.col as u32 + 1,
+                };
+                let end = CellCoord {
+                    row: t.row as u32,
+                    col: t.col as u32,
+                };
+                return Ok(XlsxAnchorSpec::Range(
+                    CellRange::from_corners(start, end).to_a1(),
+                ));
+            }
+            Ok(XlsxAnchorSpec::Anchor(Box::new(XlsxAnchor {
+                from: from.map(RawMarker::into_marker).transpose()?,
+                to: to.map(RawMarker::into_marker).transpose()?,
                 positioning,
                 ..XlsxAnchor::default()
-            }))
+            })))
         }
         "oneCellAnchor" => {
-            let from = anchor_el
-                .child(Some(SPREADSHEET_DRAWING), "from")
-                .map(parse_marker);
+            let from = marker_el("from").map(RawMarker::into_marker).transpose()?;
             let ext = anchor_el.child(Some(SPREADSHEET_DRAWING), "ext");
             let width = ext
                 .and_then(|e| e.attr("cx"))
@@ -390,18 +434,18 @@ pub fn parse_anchor_element(anchor_el: &XmlElement) -> XlsxAnchorSpec {
                 .and_then(|e| e.attr("cy"))
                 .and_then(|s| s.parse::<f64>().ok())
                 .map(|v| v / EMU_PER_PIXEL);
-            XlsxAnchorSpec::Anchor(Box::new(XlsxAnchor {
+            Ok(XlsxAnchorSpec::Anchor(Box::new(XlsxAnchor {
                 from,
                 width,
                 height,
                 positioning,
                 ..XlsxAnchor::default()
-            }))
+            })))
         }
         _ => {
             let pos = anchor_el.child(Some(SPREADSHEET_DRAWING), "pos");
             let ext = anchor_el.child(Some(SPREADSHEET_DRAWING), "ext");
-            XlsxAnchorSpec::Anchor(Box::new(XlsxAnchor {
+            Ok(XlsxAnchorSpec::Anchor(Box::new(XlsxAnchor {
                 x: pos
                     .and_then(|p| p.attr("x"))
                     .and_then(|s| s.parse::<f64>().ok())
@@ -420,7 +464,7 @@ pub fn parse_anchor_element(anchor_el: &XmlElement) -> XlsxAnchorSpec {
                     .map(|v| v / EMU_PER_PIXEL),
                 positioning,
                 ..XlsxAnchor::default()
-            }))
+            })))
         }
     }
 }
@@ -703,7 +747,7 @@ pub fn parse_textbox_formatting(sp: &XmlElement) -> (Option<Vec<XlsxRun>>, Optio
     let a = Some(ns::DRAWINGML);
     let color = |el: &XmlElement| {
         el.child(a, "solidFill")
-            .and_then(crate::xlsx::charts::parse_drawingml_fill_token)
+            .and_then(crate::xlsx::charts::parse_solid_fill_color)
     };
     let style = sp
         .child(Some(SPREADSHEET_DRAWING), "spPr")

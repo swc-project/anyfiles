@@ -14,5 +14,5 @@ mod write_parts;
 
 pub use read::{extract_chart_caches, parse_chart_xml};
 pub use validate::validate_chart;
-pub(crate) use validate::{build_drawingml_color, parse_drawingml_fill_token};
+pub(crate) use validate::{build_drawingml_color, parse_solid_fill_color};
 pub use write::{CellDisplayResolver, build_chart_xml};
