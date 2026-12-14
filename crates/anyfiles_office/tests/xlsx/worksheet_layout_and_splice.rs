@@ -1117,6 +1117,33 @@ fn row_splice_removes_or_rejects_a_table_that_loses_its_header_or_body() {
 }
 
 #[test]
+fn rejected_table_splice_keeps_the_axis_layouts() {
+    use anyfiles_office::xlsx::worksheet::RowAxisData;
+
+    let mut wb = workbook_with_table();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    for row in [2, 4] {
+        ws.row_axes.insert(
+            row,
+            RowAxisData {
+                hidden: Some(true),
+                ..RowAxisData::default()
+            },
+        );
+    }
+    let before = ws.row_axes.keys().copied().collect::<Vec<_>>();
+    // Deleting the header row fails, and row 4 must not shift to row 3.
+    assert!(ws.splice_axis(true, 2, 1, 0, "none", true).is_err());
+    assert_eq!(ws.row_axes.keys().copied().collect::<Vec<_>>(), before);
+    // Deleting every body row fails too.
+    assert!(ws.splice_axis(true, 3, 2, 0, "none", true).is_err());
+    assert_eq!(ws.row_axes.keys().copied().collect::<Vec<_>>(), before);
+}
+
+#[test]
 fn column_splice_before_a_table_moves_the_table() {
     let mut wb = workbook_with_table();
     let idx = wb

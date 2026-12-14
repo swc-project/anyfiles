@@ -456,6 +456,10 @@ impl Worksheet {
             }
         }
 
+        // Keep table ranges on the cells that they covered before the splice. A table that the
+        // splice cannot keep fails here, before any axis map changes.
+        let new_objects = self.splice_table_objects(is_row, first, delete_count, insert_count)?;
+
         // Inserted axes past the last row or column are cut at the bound.
         let inserted_in_bounds = insert_count.min(max - first + 1);
 
@@ -527,9 +531,6 @@ impl Worksheet {
                 }
             }
         }
-
-        // Keep table ranges on the cells that they covered before the splice.
-        let new_objects = self.splice_table_objects(is_row, first, delete_count, insert_count)?;
 
         self.cells = new_cells;
         self.formula_groups = new_formula_groups;
