@@ -160,3 +160,31 @@ fn unprotected_sheet_stays_unprotected() {
     assert!(!xml.contains("sheetProtection"), "{xml}");
     assert!(!xml.contains("protectedRange"), "{xml}");
 }
+
+#[test]
+fn password_attributes_survive_a_changed_range_reference() {
+    let bytes = workbook_bytes_with(
+        r#"<sheetProtection sheet="1"/><protectedRanges><protectedRange name="Locked" sqref="A1:A2" algorithmName="SHA-512" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="100000"/></protectedRanges>"#,
+    );
+    let mut wb =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let ws = wb.worksheet_at_mut(0).unwrap();
+    let prot = ws.layout.protection.as_mut().unwrap().as_mut().unwrap();
+    prot.editable_ranges.as_mut().unwrap()[0].range = "C3:C9".to_owned();
+    let saved = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let pkg = Package::open(ZipSource::from_bytes(saved), Limits::default()).unwrap();
+    let part = PartName::parse(SHEET_PART).unwrap();
+    let xml = String::from_utf8(pkg.read_part_bytes(&part).unwrap()).unwrap();
+
+    assert!(xml.contains(r#"sqref="C3:C9""#), "{xml}");
+    assert!(!xml.contains("A1:A2"), "{xml}");
+    for needle in [
+        r#"name="Locked""#,
+        r#"algorithmName="SHA-512""#,
+        r#"hashValue="aGFzaA==""#,
+        r#"saltValue="c2FsdA==""#,
+        r#"spinCount="100000""#,
+    ] {
+        assert!(xml.contains(needle), "missing {needle}: {xml}");
+    }
+}
