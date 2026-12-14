@@ -9,7 +9,7 @@ use crate::xlsx::formula::{
 };
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
-    XlsxCoercion, XlsxFormulaGroup, XlsxInputCell, XlsxRowWrite, XlsxScalar, XlsxValue,
+    XlsxCoercion, XlsxFormula, XlsxFormulaGroup, XlsxInputCell, XlsxRowWrite, XlsxScalar, XlsxValue,
 };
 
 impl Worksheet {
@@ -544,8 +544,11 @@ impl Worksheet {
                     let mut cloned = cell.clone();
                     cloned.shared_string_index = None;
                     cloned.formula_group_master = None;
-                    if translate_formulas && let XlsxValue::Formula(f) = &mut cloned.value {
-                        f.formula = translate_formula(&f.formula, drow, dcol);
+                    if let XlsxValue::Formula(f) = &mut cloned.value {
+                        shift_array_range(f, src, drow, dcol);
+                        if translate_formulas {
+                            f.formula = translate_formula(&f.formula, drow, dcol);
+                        }
                     }
                     snap_cells.push((dc, Some(cloned)));
                 } else {
@@ -659,8 +662,11 @@ impl Worksheet {
                 if let Some(cell) = self.cells.get(&sc) {
                     let mut cloned = cell.clone();
                     cloned.formula_group_master = None;
-                    if translate_moved && let XlsxValue::Formula(f) = &mut cloned.value {
-                        f.formula = translate_formula(&f.formula, drow, dcol);
+                    if let XlsxValue::Formula(f) = &mut cloned.value {
+                        shift_array_range(f, src, drow, dcol);
+                        if translate_moved {
+                            f.formula = translate_formula(&f.formula, drow, dcol);
+                        }
                     }
                     snap_cells.push((dc, Some(cloned)));
                 } else {
@@ -747,4 +753,30 @@ impl Worksheet {
         self.dirty = true;
         Ok((src, target))
     }
+}
+
+/// Moves the array or dynamic-array range of a copied or moved formula with its cell.
+///
+/// Only the part of the range inside the source block travels, so the new range stays inside
+/// the destination block.
+fn shift_array_range(f: &mut XlsxFormula, src: CellRange, drow: i64, dcol: i64) {
+    let Some(range) = f
+        .range
+        .as_deref()
+        .and_then(|r| CellRange::parse_a1(r).ok())
+        .and_then(|r| r.intersection(src))
+    else {
+        return;
+    };
+    let shift = |c: CellCoord| CellCoord {
+        row: (i64::from(c.row) + drow) as u32,
+        col: (i64::from(c.col) + dcol) as u32,
+    };
+    f.range = Some(
+        CellRange {
+            start: shift(range.start),
+            end: shift(range.end),
+        }
+        .to_a1(),
+    );
 }

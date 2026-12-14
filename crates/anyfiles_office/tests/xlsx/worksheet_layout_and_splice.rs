@@ -276,6 +276,95 @@ fn wide_col_span_preserves_all_covered_columns_across_roundtrip() {
     assert_eq!(ws3.col_axes.get(&16384).and_then(|c| c.hidden), Some(true));
 }
 
+fn array_group_workbook(kind: &str, formula: &str) -> XlsxWorkbook {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            kind: kind.to_owned(),
+            range: "B2:C3".to_owned(),
+            master: "B2".to_owned(),
+            formula: Some(formula.to_owned()),
+            two_dimensional: None,
+            row_input: None,
+            input1: None,
+            input2: None,
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+    wb
+}
+
+fn reopened_formula(wb: &mut XlsxWorkbook, cell: &str) -> Option<XlsxFormula> {
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    match wb2
+        .worksheet_at(idx)
+        .unwrap()
+        .get(
+            CellCoord::parse_a1(cell).unwrap(),
+            &XlsxProjection::default(),
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => Some(f),
+        _ => None,
+    }
+}
+
+#[test]
+fn copy_and_move_range_shift_array_and_dynamic_formula_ranges() {
+    for (kind, formula, expected_kind, moved_formula) in [
+        ("array", "D1:E2+1", XlsxFormulaKind::Array, "G4:H5+1"),
+        (
+            "dynamic",
+            "SEQUENCE(2,2)",
+            XlsxFormulaKind::Dynamic,
+            "SEQUENCE(2,2)",
+        ),
+    ] {
+        let target = CellCoord::parse_a1("E5").unwrap();
+
+        // Copy: the destination follows the destination range; the source keeps its own.
+        let mut wb = array_group_workbook(kind, formula);
+        let idx = wb.resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false);
+        wb.worksheet_at_mut(idx.unwrap())
+            .unwrap()
+            .copy_range("B2:C3", target, true)
+            .unwrap();
+        let src = reopened_formula(&mut wb, "B2").unwrap();
+        assert_eq!(src.range.as_deref(), Some("B2:C3"));
+        assert_eq!(src.formula, formula);
+        let dst = reopened_formula(&mut wb, "E5").unwrap();
+        assert_eq!(dst.kind, expected_kind);
+        assert_eq!(dst.range.as_deref(), Some("E5:F6"));
+        assert_eq!(dst.formula, moved_formula);
+
+        // Move: no source group is left behind.
+        let mut wb = array_group_workbook(kind, formula);
+        let idx = wb.resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false);
+        wb.worksheet_at_mut(idx.unwrap())
+            .unwrap()
+            .move_range("B2:C3", target, true, true)
+            .unwrap();
+        assert!(reopened_formula(&mut wb, "B2").is_none());
+        let dst = reopened_formula(&mut wb, "E5").unwrap();
+        assert_eq!(dst.kind, expected_kind);
+        assert_eq!(dst.range.as_deref(), Some("E5:F6"));
+        assert_eq!(dst.formula, moved_formula);
+    }
+}
+
 #[test]
 fn get_resolves_inherited_row_and_column_axis_styles_for_projection() {
     use anyfiles_office::xlsx::{DisplayFormatMode, XlsxAxisLayout};
