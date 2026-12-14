@@ -1,7 +1,7 @@
 //! Requests shared by the Node.js and Python bindings.
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 /// Input owned by an operation, safe to move to a worker.
 pub enum Source {
@@ -100,10 +100,41 @@ pub enum Response {
     Records(String),
 }
 
+/// A writer that stops at a byte limit.
+struct Bounded {
+    buffer: Vec<u8>,
+    limit: usize,
+}
+
+impl io::Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.limit - self.buffer.len() {
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        self.buffer.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Serialize records, failing with [`Error::Limit`] when the text exceeds `limit` bytes.
+fn encode(value: &impl Serialize, limit: usize) -> Result<String> {
+    let mut out = Bounded {
+        buffer: Vec::new(),
+        limit,
+    };
+    match serde_json::to_writer(&mut out, value) {
+        Ok(()) => String::from_utf8(out.buffer).map_err(|e| Error::Value(e.to_string())),
+        Err(e) if e.is_io() => Err(Error::Limit),
+        Err(e) => Err(Error::Value(e.to_string())),
+    }
+}
+
 fn records(value: &impl Serialize) -> Result<Response> {
-    serde_json::to_string(value)
-        .map(Response::Records)
-        .map_err(|e| Error::Value(e.to_string()))
+    encode(value, MAX_OUTPUT).map(Response::Records)
 }
 
 impl Request {
@@ -135,5 +166,18 @@ impl Request {
                 .map(Response::Bytes),
             Self::Subset(options) => file.subset(&options).map(Response::Bytes),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoded_records_stop_at_the_limit() {
+        let value = vec!["alpha", "beta"];
+        let text = serde_json::to_string(&value).unwrap();
+        assert_eq!(encode(&value, text.len()).unwrap(), text);
+        assert!(matches!(encode(&value, text.len() - 1), Err(Error::Limit)));
     }
 }
