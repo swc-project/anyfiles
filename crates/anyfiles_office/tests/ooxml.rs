@@ -811,3 +811,49 @@ fn zip_stored_mode_crc_verification_and_stream_source() {
     assert_eq!(err.kind, ErrorKind::Invalid);
     assert_eq!(err.reason, Some(ErrorReason::InvalidZip));
 }
+
+/// A `Read` that returns at most one byte per call.
+struct OneByteReader<'a>(&'a [u8]);
+
+impl std::io::Read for OneByteReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let Some((&first, rest)) = self.0.split_first() else {
+            return Ok(0);
+        };
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        buf[0] = first;
+        self.0 = rest;
+        Ok(1)
+    }
+}
+
+#[test]
+fn xml_utf16_parses_across_short_reads() {
+    let text = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><r>hello \u{3a9} \u{1f600}</r>";
+    let mut le = vec![0xFF, 0xFE];
+    let mut be = vec![0xFE, 0xFF];
+    let mut le_no_bom = Vec::new();
+    for unit in text.encode_utf16() {
+        le.extend_from_slice(&unit.to_le_bytes());
+        be.extend_from_slice(&unit.to_be_bytes());
+        le_no_bom.extend_from_slice(&unit.to_le_bytes());
+    }
+
+    for bytes in [&le, &be, &le_no_bom] {
+        let whole = XmlDocument::parse_slice(bytes).unwrap();
+        let short = XmlDocument::parse(OneByteReader(bytes), 256).unwrap();
+        assert_eq!(whole.to_bytes().unwrap(), short.to_bytes().unwrap());
+        assert!(
+            String::from_utf8(short.to_bytes().unwrap())
+                .unwrap()
+                .contains("<r>hello \u{3a9} \u{1f600}</r>")
+        );
+
+        // A truncated final code unit is still an error at real EOF.
+        let truncated = &bytes[..bytes.len() - 1];
+        assert!(XmlDocument::parse_slice(truncated).is_err());
+        assert!(XmlDocument::parse(OneByteReader(truncated), 256).is_err());
+    }
+}
