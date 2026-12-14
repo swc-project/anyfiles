@@ -102,6 +102,7 @@ pub fn parse_autofilter_element(el: &XmlElement) -> Option<XlsxFilter> {
                 blank: None,
                 top: t10.attr("top").map(parse_xml_bool),
                 percent: t10.attr("percent").map(parse_xml_bool),
+                ..Default::default()
             });
         } else if let Some(dynf) = fc.child(Some(SPREADSHEETML), "dynamicFilter") {
             columns.push(XlsxFilterColumn {
@@ -129,6 +130,14 @@ pub fn parse_autofilter_element(el: &XmlElement) -> Option<XlsxFilter> {
                 second_value: None,
                 join: None,
                 blank: None,
+                ..Default::default()
+            });
+        } else if let Some(icon) = fc.child(Some(SPREADSHEETML), "iconFilter") {
+            columns.push(XlsxFilterColumn {
+                column: col_id,
+                filter_type: Some("icon".to_owned()),
+                icon_set: icon.attr("iconSet").map(str::to_owned),
+                icon_id: icon.attr("iconId").and_then(|s| s.parse::<u32>().ok()),
                 ..Default::default()
             });
         }
@@ -235,6 +244,17 @@ pub fn build_autofilter_element(filter: &XlsxFilter, s_ns: &str) -> XlsxResult<X
                         cf.set_attr(QName::local("dxfId"), v);
                     }
                     fc_el.children.push(XmlNode::Element(cf));
+                }
+                "icon" => {
+                    let mut icon =
+                        XmlElement::new(QName::new(Some(s_ns), None::<&str>, "iconFilter"));
+                    if let Some(set) = &fc.icon_set {
+                        icon.set_attr(QName::local("iconSet"), set);
+                    }
+                    if let Some(id) = fc.icon_id {
+                        icon.set_attr(QName::local("iconId"), id.to_string());
+                    }
+                    fc_el.children.push(XmlNode::Element(icon));
                 }
                 _ => {
                     let mut fs = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "filters"));

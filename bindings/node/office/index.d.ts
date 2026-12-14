@@ -450,6 +450,8 @@ export interface XlsxFilterColumn {
   blank?: boolean
   top?: boolean
   percent?: boolean
+  iconSet?: string
+  iconId?: number
 }
 export interface XlsxSortKey {
   column?: number

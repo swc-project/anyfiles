@@ -47,6 +47,13 @@ fn criteria() -> Vec<XlsxFilterColumn> {
             value: Some("3".to_owned()),
             ..Default::default()
         },
+        XlsxFilterColumn {
+            column: Some(3),
+            filter_type: Some("icon".to_owned()),
+            icon_set: Some("3Arrows".to_owned()),
+            icon_id: Some(1),
+            ..Default::default()
+        },
     ]
 }
 
@@ -62,6 +69,11 @@ fn assert_criteria_xml(xml: &str) {
         "{xml}"
     );
     assert!(xml.contains("<top10 val=\"3\""), "{xml}");
+    assert!(
+        xml.contains("<iconFilter iconSet=\"3Arrows\" iconId=\"1\"")
+            || xml.contains("<iconFilter iconId=\"1\" iconSet=\"3Arrows\""),
+        "{xml}"
+    );
     assert!(xml.contains("ref=\"A1:D101\""), "{xml}");
 }
 
@@ -87,7 +99,7 @@ fn reopen_edit_save(bytes: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
-fn worksheet_filter_keeps_top10_criteria_after_an_edit() {
+fn worksheet_filter_keeps_top10_and_icon_criteria_after_an_edit() {
     let mut wb = XlsxWorkbook::new();
     let sid = wb.add_sheet("S", SheetCollision::Error).unwrap();
     let idx = wb.resolve_worksheet_by_id(sid).unwrap();
@@ -110,7 +122,7 @@ fn worksheet_filter_keeps_top10_criteria_after_an_edit() {
 }
 
 #[test]
-fn table_filter_keeps_top10_criteria_after_an_edit() {
+fn table_filter_keeps_top10_and_icon_criteria_after_an_edit() {
     let column = |name: &str| XlsxTableColumn {
         name: name.to_owned(),
         formula: None,
@@ -155,7 +167,7 @@ fn table_filter_keeps_top10_criteria_after_an_edit() {
 }
 
 #[test]
-fn bridge_codec_carries_top10_fields() {
+fn bridge_codec_carries_top10_and_icon_fields() {
     let column = |name: &str| XlsxTableColumn {
         name: name.to_owned(),
         formula: None,
@@ -185,6 +197,8 @@ fn bridge_codec_carries_top10_fields() {
     let columns = &json["filterSettings"]["columns"];
     assert_eq!(columns[0]["top"], false);
     assert_eq!(columns[0]["percent"], true);
+    assert_eq!(columns[3]["iconSet"], "3Arrows");
+    assert_eq!(columns[3]["iconId"], 1);
     let decoded = anyfiles_office::xlsx::bridge_codec::decode_object(&json, None).unwrap();
     assert_eq!(decoded, table);
 }

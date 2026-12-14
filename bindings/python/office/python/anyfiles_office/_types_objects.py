@@ -169,6 +169,8 @@ class XlsxFilterColumn(TypedDict, total=False):
     blank: bool
     top: bool
     percent: bool
+    icon_set: str
+    icon_id: int
     date_groups: Sequence[XlsxDateGroup]
 
 
