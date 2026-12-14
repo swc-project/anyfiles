@@ -714,7 +714,45 @@ impl Worksheet {
             }
             objects.push(XlsxObject::Table(table));
         }
+        self.reject_new_table_overlaps(&objects)?;
         Ok(objects)
+    }
+
+    /// Rejects a splice that makes two tables overlap. A column splice that crosses one table
+    /// keeps that table as it is while a later table shifts, so the two can meet.
+    fn reject_new_table_overlaps(&self, objects: &[XlsxObject]) -> XlsxResult<()> {
+        let tables_with_ranges = |objs: &[XlsxObject]| -> Vec<(String, CellRange)> {
+            objs.iter()
+                .filter_map(|o| match o {
+                    XlsxObject::Table(t) => CellRange::parse_a1(&t.range)
+                        .ok()
+                        .map(|r| (t.name.clone(), r)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let before = tables_with_ranges(&self.objects);
+        let after = tables_with_ranges(objects);
+        for (i, (name_a, range_a)) in after.iter().enumerate() {
+            for (name_b, range_b) in &after[i + 1..] {
+                if !range_a.intersects(*range_b) {
+                    continue;
+                }
+                // Tables that already overlapped before the splice are not this splice's doing.
+                let overlapped_before = before
+                    .iter()
+                    .find(|(n, _)| n == name_a)
+                    .zip(before.iter().find(|(n, _)| n == name_b))
+                    .is_some_and(|((_, a), (_, b))| a.intersects(*b));
+                if !overlapped_before {
+                    return Err(XlsxError::value(format!(
+                        "splice would make table {name_a:?} overlap table {name_b:?}"
+                    ))
+                    .with_sheet(&self.name));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Copies a rectangular block to `target` top-left (`copyRange`).

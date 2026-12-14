@@ -1486,6 +1486,51 @@ fn column_splice_before_a_table_moves_the_table() {
     assert_eq!(reopened_table_range(&wb).as_deref(), Some("B2:C4"));
 }
 
+fn table_ranges(wb: &XlsxWorkbook, idx: usize) -> Vec<String> {
+    wb.worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            XlsxObject::Table(t) => Some(t.range.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn column_splice_that_would_make_two_tables_overlap_is_rejected() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    for (name, range) in [("T1", "B2:C4"), ("T2", "E2:F4")] {
+        ws.put_object(
+            XlsxObject::Table(atomic_table(
+                name,
+                range,
+                vec![
+                    atomic_column(&format!("{name}a")),
+                    atomic_column(&format!("{name}b")),
+                ],
+            )),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    // Deleting columns C:D crosses T1, which keeps its range, while T2 shifts onto column C.
+    assert!(ws.splice_axis(false, 3, 2, 0, "none", true).is_err());
+    assert_eq!(table_ranges(&wb, idx), vec!["B2:C4", "E2:F4"]);
+
+    // A splice that keeps the tables apart still succeeds.
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .splice_axis(false, 4, 1, 0, "none", true)
+        .unwrap();
+    assert_eq!(table_ranges(&wb, idx), vec!["B2:C4", "D2:E4"]);
+}
+
 fn frozen_sheet_xml(freeze_rows: Option<u32>, freeze_columns: Option<u32>) -> String {
     let mut wb = XlsxWorkbook::new();
     let sid = wb.add_sheet("S", SheetCollision::Error).unwrap();
