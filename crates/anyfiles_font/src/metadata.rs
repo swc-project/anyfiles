@@ -121,7 +121,7 @@ fn face_names(records: &[NameRecord], index: usize, language: &str) -> FontFace 
     }
 }
 
-fn palettes(font: &mut Font) -> Result<Vec<FontPalette>> {
+fn palettes(font: &mut Font, budget: &mut Budget) -> Result<Vec<FontPalette>> {
     if !font.contains(Tag::new(b"CPAL")) {
         return Ok(Vec::new());
     }
@@ -131,9 +131,9 @@ fn palettes(font: &mut Font) -> Result<Vec<FontPalette>> {
         .ok_or_else(|| Error::Parse("truncated CPAL header".into()))?;
     let entries = u64::from(u16::from_be_bytes([counts[0], counts[1]]));
     let palettes = u64::from(u16::from_be_bytes([counts[2], counts[3]]));
-    if entries * palettes * 8 > MAX_OUTPUT as u64 {
-        return Err(Error::Limit);
-    }
+    // Each entry keeps a packed color and an optional label.
+    let size = entries * palettes * 8;
+    budget.charge(usize::try_from(size).map_err(|_| Error::Limit)?)?;
     let Some(cpal) = font.get::<Cpal>()? else {
         return Ok(Vec::new());
     };
@@ -316,7 +316,7 @@ impl FontFile {
             design_languages,
             supported_languages,
             palettes: if options.include_palettes {
-                palettes(&mut font)?
+                palettes(&mut font, &mut budget)?
             } else {
                 vec![]
             },
@@ -435,6 +435,33 @@ mod tests {
         assert_eq!(info.supported_languages, ["Latn", "Cyrl"]);
         let info = with_languages(None, None);
         assert!(info.design_languages.is_empty() && info.supported_languages.is_empty());
+    }
+
+    #[test]
+    fn palette_records_keep_values_and_stop_at_the_budget() {
+        let file = FontFile::from_bytes(font_test_data::NOTO_COLOR_EMOJI_FLAGS.into()).unwrap();
+        let info = file
+            .info(&FontInfoOptions {
+                include_palettes: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let entries: usize = info.palettes.iter().map(|p| p.colors.len()).sum();
+        assert!(entries > 0);
+        assert!(
+            info.palettes
+                .iter()
+                .all(|p| p.entry_name_ids.len() == p.colors.len())
+        );
+        let mut font = file.load(0).unwrap();
+        let mut budget = Budget::new(MAX_OUTPUT);
+        palettes(&mut font, &mut budget).unwrap();
+        let used = MAX_OUTPUT - budget.0;
+        assert!(palettes(&mut font, &mut Budget::new(used)).is_ok());
+        assert!(matches!(
+            palettes(&mut font, &mut Budget::new(used - 1)),
+            Err(Error::Limit)
+        ));
     }
 
     #[test]

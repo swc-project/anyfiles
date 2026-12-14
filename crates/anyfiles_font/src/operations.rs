@@ -180,4 +180,18 @@ mod tests {
         assert_eq!(encode(&value, text.len()).unwrap(), text);
         assert!(matches!(encode(&value, text.len() - 1), Err(Error::Limit)));
     }
+
+    #[test]
+    fn palette_text_can_exceed_its_memory_estimate() {
+        let palette = FontPalette {
+            index: 0,
+            flags: 0,
+            name_id: Some(u16::MAX - 1),
+            colors: vec![u32::MAX; 16],
+            entry_name_ids: vec![Some(u16::MAX - 1); 16],
+        };
+        let estimate = 16 * 8;
+        assert!(matches!(encode(&palette, estimate), Err(Error::Limit)));
+        assert!(encode(&palette, MAX_OUTPUT).unwrap().len() > estimate);
+    }
 }
