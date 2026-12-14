@@ -647,3 +647,30 @@ fn remap_timing() {
         );
     }
 }
+
+#[test]
+fn the_queue_size_has_an_upper_limit() {
+    let palette = [Color::rgb(0, 0, 0), Color::rgb(255, 255, 255)];
+    let image = Sample::row(vec![Color::rgb(200, 200, 200)]);
+    let with_size =
+        |queue_size| options_with(DitherKernel::Riemersma, |d| d.queue_size = queue_size);
+    // The limit does not depend on the image. A larger queue fails before
+    // it allocates anything.
+    for queue_size in [MAX_QUEUE_SIZE + 1, u32::MAX] {
+        for kernel in DitherKernel::ALL {
+            let mut options = with_size(queue_size);
+            options.dither.kernel = *kernel;
+            assert!(
+                matches!(
+                    remap(&image, &palette, &options),
+                    Err(ImageError::InvalidArgument { .. })
+                ),
+                "{kernel:?} {queue_size}"
+            );
+        }
+    }
+    assert_eq!(
+        remap(&image, &palette, &with_size(MAX_QUEUE_SIZE)).unwrap(),
+        [1]
+    );
+}

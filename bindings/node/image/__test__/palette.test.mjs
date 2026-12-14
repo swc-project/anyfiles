@@ -555,6 +555,17 @@ test('applyPalette dithers', () => {
   assertCode(() => applyPaletteSync(image, palette, { dither: { strength: 1 } }), 'ERR_INVALID_ARG_TYPE')
 })
 
+test('applyPalette limits the Riemersma queue size', () => {
+  const image = solid(1, 1, [200, 200, 200, 255])
+  const palette = [[0, 0, 0], [255, 255, 255]]
+  const queue = (queueSize) => ({ dither: { kernel: 'riemersma', queueSize }, output: 'raw' })
+  // A queue over the limit fails before it allocates, whatever the image.
+  assertCode(() => applyPaletteSync(image, palette, queue(1048577)), 'ERR_INVALID_ARG_VALUE')
+  assertCode(() => applyPaletteSync(image, palette, queue(2 ** 32 - 1)), 'ERR_INVALID_ARG_VALUE')
+  assert.deepEqual([...applyPaletteSync(image, palette, queue(1048576)).data], [255, 255, 255, 255])
+  assert.deepEqual([...applyPaletteSync(image, palette, queue(16)).data], [255, 255, 255, 255])
+})
+
 test('applyPalette checks the palette', () => {
   const image = solid(2, 2, [0, 0, 0, 255])
   const many = Array.from({ length: 300 }, (_, i) => [i % 256, Math.floor(i / 256), 0])

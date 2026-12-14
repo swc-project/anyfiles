@@ -683,6 +683,18 @@ def test_apply_palette_clears_transparent_pixels() -> None:
     assert ai.apply_palette(hidden, palette, clear_transparent=False).data == bytes([0])
 
 
+def test_apply_palette_limits_the_riemersma_queue_size() -> None:
+    image = pixels((200, 200, 200, 255))
+    palette = [(0, 0, 0), (255, 255, 255)]
+    # A queue over the limit fails before it allocates, whatever the image.
+    for queue_size in (1048577, 2**32 - 1):
+        with pytest.raises(ValueError):
+            ai.apply_palette(image, palette, dither=ai.DitherOptions("riemersma", queue_size=queue_size))
+    for queue_size in (16, 1048576):
+        result = ai.apply_palette(image, palette, dither=ai.DitherOptions("riemersma", queue_size=queue_size))
+        assert result.data == bytes([1])
+
+
 def test_apply_palette_outputs_and_dithering() -> None:
     image = image_of(8, 24, 16, "photo")
     gray = [(v, v, v) for v in range(0, 256, 85)]
