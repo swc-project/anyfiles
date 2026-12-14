@@ -43,34 +43,35 @@ fn name_records(font: &mut Font, budget: &mut Budget) -> Result<Vec<NameRecord>>
             .len()
             .saturating_mul(std::mem::size_of::<NameRecord>()),
     )?;
-    names
-        .iter()
-        .map(|r| {
-            let language = if r.lang_id >= 0x8000 {
-                tags.get((r.lang_id - 0x8000) as usize)
-                    .and_then(|tag| tag.lang_tag(raw.string_data()).ok())
-                    .map(|s| s.to_string())
-            } else {
-                language_id_to_bcp47(r.platform_id, r.lang_id).map(str::to_owned)
-            };
-            if let Some(language) = &language {
-                budget.charge_heap(language.len())?;
-            }
-            Ok(NameRecord {
-                name_id: r.name_id,
-                platform_id: r.platform_id,
-                encoding_id: r.plat_enc_id,
-                language_id: r.lang_id,
-                language,
-                value: fontoxide_misc::encoding_tools::get_encoding(
-                    r.platform_id,
-                    r.plat_enc_id,
-                    r.lang_id,
-                )
-                .and_then(|_| r.to_unicode().ok()),
-            })
-        })
-        .collect()
+    // A loop with a known capacity: collecting into `Result<Vec<_>>` starts
+    // from a small capacity and reallocates as the list grows.
+    let mut records = Vec::with_capacity(names.len());
+    for r in names {
+        let language = if r.lang_id >= 0x8000 {
+            tags.get((r.lang_id - 0x8000) as usize)
+                .and_then(|tag| tag.lang_tag(raw.string_data()).ok())
+                .map(|s| s.to_string())
+        } else {
+            language_id_to_bcp47(r.platform_id, r.lang_id).map(str::to_owned)
+        };
+        if let Some(language) = &language {
+            budget.charge_heap(language.len())?;
+        }
+        records.push(NameRecord {
+            name_id: r.name_id,
+            platform_id: r.platform_id,
+            encoding_id: r.plat_enc_id,
+            language_id: r.lang_id,
+            language,
+            value: fontoxide_misc::encoding_tools::get_encoding(
+                r.platform_id,
+                r.plat_enc_id,
+                r.lang_id,
+            )
+            .and_then(|_| r.to_unicode().ok()),
+        });
+    }
+    Ok(records)
 }
 
 fn localized(records: &[NameRecord], id: u16, language: &str) -> Option<String> {

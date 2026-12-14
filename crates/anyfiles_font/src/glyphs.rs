@@ -297,15 +297,15 @@ impl FontFile {
                 list.push(cp);
             }
         }
-        points
-            .into_iter()
-            .enumerate()
-            .map(|(id, chars)| {
-                let glyph = record(Some(id as u32), chars, None);
-                budget.charge(retained_bytes(&glyph))?;
-                Ok(glyph)
-            })
-            .collect()
+        // A loop with a known capacity: collecting into `Result<Vec<_>>`
+        // starts from a small capacity and reallocates as the list grows.
+        let mut out = Vec::with_capacity(points.len());
+        for (id, chars) in points.into_iter().enumerate() {
+            let glyph = record(Some(id as u32), chars, None);
+            budget.charge(retained_bytes(&glyph))?;
+            out.push(glyph);
+        }
+        Ok(out)
     }
 }
 
