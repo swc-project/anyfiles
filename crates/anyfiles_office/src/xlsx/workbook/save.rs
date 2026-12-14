@@ -919,15 +919,6 @@ impl XlsxWorkbook {
             }
         }
 
-        // A part that could not be read must not vanish from a successful save, unless this save
-        // removes it on purpose or writes a new version of it.
-        if let Some((part, err)) = unreadable
-            .into_iter()
-            .find(|(part, _)| !snap.has_part(part) && !removed_on_purpose.contains(part))
-        {
-            return Err(err.with_part(part.as_str()).into());
-        }
-
         // Write document properties (`core.xml`, `app.xml`, `custom.xml`)
         let eff_core_props = merge_core_props(&self.properties, options.properties.as_ref());
         let (core_ooxml, mut ext_ooxml) = split_core_and_ext(
@@ -947,7 +938,25 @@ impl XlsxWorkbook {
             snap.set_extended_properties(&ext_ooxml)?;
         }
         let cp = map_to_ooxml_custom(&eff_custom_props);
+        if cp.is_empty()
+            && let Some(rel) = snap
+                .package_rels()
+                .first_by_type(rel_type::CUSTOM_PROPERTIES)
+            && let Ok(target) = rel.resolve_internal(None)
+        {
+            removed_on_purpose.insert(target);
+        }
         snap.set_custom_properties(&cp)?;
+
+        // A part that could not be read must not vanish from a successful save, unless this save
+        // removes it on purpose or writes a new version of it. The document properties are
+        // written above, so the check runs after them.
+        if let Some((part, err)) = unreadable
+            .into_iter()
+            .find(|(part, _)| !snap.has_part(part) && !removed_on_purpose.contains(part))
+        {
+            return Err(err.with_part(part.as_str()).into());
+        }
 
         Ok(snap)
     }

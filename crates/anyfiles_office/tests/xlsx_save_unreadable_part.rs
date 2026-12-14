@@ -4,6 +4,7 @@ use anyfiles_office::ooxml::ns::rel_type;
 use anyfiles_office::ooxml::relationships::TargetMode;
 use anyfiles_office::ooxml::{Limits, Package, PartName, ZipSource, ZipWriteOptions};
 use anyfiles_office::xlsx::address::SheetCollision;
+use anyfiles_office::xlsx::error::XlsxLimits;
 use anyfiles_office::xlsx::types::{ExternalLinksMode, XlsxReadOptions, XlsxWriteOptions};
 use anyfiles_office::xlsx::workbook::XlsxWorkbook;
 
@@ -85,4 +86,34 @@ fn save_may_skip_an_unreadable_part_that_it_removes_on_purpose() {
     };
     wb.save_to_bytes(&options).unwrap();
     assert!(wb.save_to_bytes(&XlsxWriteOptions::default()).is_err());
+}
+
+/// Opening reads the whole package once, so a budget that just fits the open leaves nothing for
+/// the second read that the save makes of every untouched part.
+#[test]
+fn save_regenerates_document_properties_when_the_read_budget_is_spent() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("S", SheetCollision::Error).unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let open_with_budget = |max_expanded_bytes: u64| {
+        let options = XlsxReadOptions {
+            limits: XlsxLimits {
+                max_expanded_bytes,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes.clone()), &options)
+    };
+    let budget = (1..)
+        .find(|n| open_with_budget(*n).is_ok())
+        .expect("some budget opens the workbook");
+    let wb = open_with_budget(budget).unwrap();
+
+    let saved = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let pkg = Package::open(ZipSource::from_bytes(saved), Limits::default()).unwrap();
+    let app = PartName::parse("/docProps/app.xml").unwrap();
+    let xml = String::from_utf8(pkg.read_part_bytes(&app).unwrap()).unwrap();
+    assert!(xml.contains("anyfiles"), "{xml}");
 }
