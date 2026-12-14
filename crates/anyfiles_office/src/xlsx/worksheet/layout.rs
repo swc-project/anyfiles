@@ -12,6 +12,35 @@ use crate::xlsx::types::{
 };
 
 impl Worksheet {
+    /// Fails with a limit error when styling `range` would store more than `max_cells` cells.
+    /// Only the cells that the range adds count, so styling stored cells again always passes.
+    fn check_style_range_budget(&self, range: CellRange) -> XlsxResult<()> {
+        let area = u64::from(range.height()) * u64::from(range.width());
+        let stored_in_range = self
+            .cells
+            .range(
+                CellCoord {
+                    row: range.start.row,
+                    col: 0,
+                }..=CellCoord {
+                    row: range.end.row,
+                    col: u32::MAX,
+                },
+            )
+            .filter(|(coord, _)| coord.col >= range.start.col && coord.col <= range.end.col)
+            .count() as u64;
+        let total = (self.cells.len() as u64) + (area - stored_in_range);
+        if total > self.max_cells {
+            return Err(XlsxError::limit(format!(
+                "styling {} would store {total} cells, which exceeds the limit of {}",
+                range.to_a1(),
+                self.max_cells
+            ))
+            .with_cell(&self.name, range.to_a1()));
+        }
+        Ok(())
+    }
+
     /// Reads the resolved style of a single cell (`getStyle`).
     pub fn get_style(&self, coord: CellCoord, styles: &StyleSheet) -> XlsxStyle {
         self.effective_style_id(coord)
@@ -27,6 +56,7 @@ impl Worksheet {
         styles: &mut StyleSheet,
     ) -> XlsxResult<()> {
         let range = CellRange::parse_a1(range_str)?;
+        self.check_style_range_budget(range)?;
         for r in range.start.row..=range.end.row {
             for c in range.start.col..=range.end.col {
                 let coord = CellCoord { row: r, col: c };
@@ -57,6 +87,7 @@ impl Worksheet {
     ) -> XlsxResult<()> {
         let range = CellRange::parse_a1(range_str)?;
         let sid = styles.xf_for_named_style(name)?;
+        self.check_style_range_budget(range)?;
         for r in range.start.row..=range.end.row {
             for c in range.start.col..=range.end.col {
                 let coord = CellCoord { row: r, col: c };
