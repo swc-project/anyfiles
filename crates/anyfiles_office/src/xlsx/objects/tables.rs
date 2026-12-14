@@ -10,6 +10,11 @@ use crate::xlsx::types::{
 // ---------------------------------------------------------------------------
 // AutoFilter parsing & serialization
 
+/// Reads an `xsd:boolean` attribute value (`1`, `true`, `0`, `false`).
+fn parse_xml_bool(v: &str) -> bool {
+    matches!(v, "1" | "true")
+}
+
 /// Parses an `<autoFilter>` XML element into an [`XlsxFilter`].
 pub fn parse_autofilter_element(el: &XmlElement) -> Option<XlsxFilter> {
     let range = el.attr("ref")?.to_owned();
@@ -57,6 +62,7 @@ pub fn parse_autofilter_element(el: &XmlElement) -> Option<XlsxFilter> {
                 second_value: None,
                 join: None,
                 blank,
+                ..Default::default()
             });
         } else if let Some(cf) = fc.child(Some(SPREADSHEETML), "customFilters") {
             let join = if cf.attr("and") == Some("1") {
@@ -80,6 +86,7 @@ pub fn parse_autofilter_element(el: &XmlElement) -> Option<XlsxFilter> {
                 second_value: second.and_then(|e| e.attr("val")).map(str::to_owned),
                 join,
                 blank: None,
+                ..Default::default()
             });
         } else if let Some(t10) = fc.child(Some(SPREADSHEETML), "top10") {
             columns.push(XlsxFilterColumn {
@@ -93,6 +100,9 @@ pub fn parse_autofilter_element(el: &XmlElement) -> Option<XlsxFilter> {
                 second_value: None,
                 join: None,
                 blank: None,
+                top: t10.attr("top").map(parse_xml_bool),
+                percent: t10.attr("percent").map(parse_xml_bool),
+                ..Default::default()
             });
         } else if let Some(dynf) = fc.child(Some(SPREADSHEETML), "dynamicFilter") {
             columns.push(XlsxFilterColumn {
@@ -106,6 +116,7 @@ pub fn parse_autofilter_element(el: &XmlElement) -> Option<XlsxFilter> {
                 second_value: None,
                 join: None,
                 blank: None,
+                ..Default::default()
             });
         } else if let Some(colf) = fc.child(Some(SPREADSHEETML), "colorFilter") {
             columns.push(XlsxFilterColumn {
@@ -119,6 +130,15 @@ pub fn parse_autofilter_element(el: &XmlElement) -> Option<XlsxFilter> {
                 second_value: None,
                 join: None,
                 blank: None,
+                ..Default::default()
+            });
+        } else if let Some(icon) = fc.child(Some(SPREADSHEETML), "iconFilter") {
+            columns.push(XlsxFilterColumn {
+                column: col_id,
+                filter_type: Some("icon".to_owned()),
+                icon_set: icon.attr("iconSet").map(str::to_owned),
+                icon_id: icon.attr("iconId").and_then(|s| s.parse::<u32>().ok()),
+                ..Default::default()
             });
         }
     }
@@ -208,6 +228,12 @@ pub fn build_autofilter_element(filter: &XlsxFilter, s_ns: &str) -> XlsxResult<X
                 }
                 "top10" => {
                     let mut t10 = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "top10"));
+                    if let Some(top) = fc.top {
+                        t10.set_attr(QName::local("top"), if top { "1" } else { "0" });
+                    }
+                    if let Some(percent) = fc.percent {
+                        t10.set_attr(QName::local("percent"), if percent { "1" } else { "0" });
+                    }
                     t10.set_attr(QName::local("val"), fc.value.as_deref().unwrap_or("10"));
                     fc_el.children.push(XmlNode::Element(t10));
                 }
@@ -230,6 +256,17 @@ pub fn build_autofilter_element(filter: &XlsxFilter, s_ns: &str) -> XlsxResult<X
                         cf.set_attr(QName::local("dxfId"), v);
                     }
                     fc_el.children.push(XmlNode::Element(cf));
+                }
+                "icon" => {
+                    let mut icon =
+                        XmlElement::new(QName::new(Some(s_ns), None::<&str>, "iconFilter"));
+                    if let Some(set) = &fc.icon_set {
+                        icon.set_attr(QName::local("iconSet"), set);
+                    }
+                    if let Some(id) = fc.icon_id {
+                        icon.set_attr(QName::local("iconId"), id.to_string());
+                    }
+                    fc_el.children.push(XmlNode::Element(icon));
                 }
                 _ => {
                     let mut fs = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "filters"));

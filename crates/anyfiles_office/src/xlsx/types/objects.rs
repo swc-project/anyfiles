@@ -256,7 +256,7 @@ pub struct XlsxDateGroup {
 pub struct XlsxFilterColumn {
     /// Zero-based column offset within the filter range.
     pub column: Option<u32>,
-    /// Criterion kind (`values`, `custom`, `top10`, `dynamic`, `color`).
+    /// Criterion kind (`values`, `custom`, `top10`, `dynamic`, `color`, `icon`).
     pub filter_type: Option<String>,
     /// Selected string values.
     pub values: Option<Vec<String>>,
@@ -274,6 +274,14 @@ pub struct XlsxFilterColumn {
     pub join: Option<String>,
     /// Explicit include-blank flag.
     pub blank: Option<bool>,
+    /// `top10` direction: `true` keeps the top items, `false` the bottom items.
+    pub top: Option<bool>,
+    /// `top10` unit: `true` makes `value` a percentage, `false` an item count.
+    pub percent: Option<bool>,
+    /// Icon set name of an `icon` criterion.
+    pub icon_set: Option<String>,
+    /// Zero-based icon index within the icon set of an `icon` criterion.
+    pub icon_id: Option<u32>,
 }
 
 /// AutoFilter sort key (`XlsxSortKey`).
