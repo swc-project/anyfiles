@@ -72,6 +72,8 @@ pub struct XlsxEditableRange {
 pub struct XlsxProtection {
     /// Optional plaintext password (hashed with SHA-512 on save).
     pub password: Option<String>,
+    /// Preserved legacy `password` verifier (16-bit hash in hex) from an existing sheet.
+    pub legacy_password_hash: Option<String>,
     /// Preserved password hash fields when loaded from an existing sheet.
     pub hash_algorithm: Option<String>,
     /// Preserved base64 hash value.
