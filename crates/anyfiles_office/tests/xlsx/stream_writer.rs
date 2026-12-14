@@ -352,6 +352,51 @@ fn stream_writer_serializes_requested_selected_tabs() {
     assert_eq!(wb.selected_tabs, vec!["S1".to_owned(), "S3".to_owned()]);
 }
 
+fn stream_active_tab_workbook(
+    active_tab: &str,
+    sheets: &[(&str, SheetVisibility)],
+) -> anyfiles_office::xlsx::error::XlsxResult<Vec<u8>> {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        active_tab: Some(active_tab.to_owned()),
+        ..Default::default()
+    })
+    .unwrap();
+    for (name, visibility) in sheets {
+        w.declare_sheet(XlsxStreamSheet {
+            name: (*name).to_owned(),
+            visibility: *visibility,
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    w.finish_into_writer(Vec::new())
+}
+
+#[test]
+fn stream_writer_matches_active_tab_names_case_insensitively() {
+    let sheets = [
+        ("First", SheetVisibility::Visible),
+        ("Data", SheetVisibility::Visible),
+    ];
+    for requested in ["data", "Data", "DATA"] {
+        let bytes = stream_active_tab_workbook(requested, &sheets).unwrap();
+        let wb =
+            XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+        assert_eq!(wb.active_tab, "Data", "{requested}");
+        assert_eq!(wb.selected_tabs, vec!["Data".to_owned()], "{requested}");
+    }
+}
+
+#[test]
+fn stream_writer_rejects_missing_or_hidden_active_tab_names() {
+    let sheets = [
+        ("Data", SheetVisibility::Visible),
+        ("Hidden", SheetVisibility::Hidden),
+    ];
+    assert!(stream_active_tab_workbook("Missing", &sheets).is_err());
+    assert!(stream_active_tab_workbook("hidden", &sheets).is_err());
+}
+
 #[test]
 fn stream_writer_converts_native_temporal_inputs_without_blanking() {
     let mut sw = anyfiles_office::xlsx::bridge::BridgeStreamWriter::new(None).unwrap();
