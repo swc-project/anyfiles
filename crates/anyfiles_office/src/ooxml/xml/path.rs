@@ -333,7 +333,10 @@ pub fn read(
         return Ok(None);
     };
     if let Some(attr_spec) = &parsed.attr {
-        let attr_qname = resolve_path_qname(attr_spec, &scope, dialect, false)?;
+        // `scope` holds the bindings of the parent; the attribute lives on `elem`, which may
+        // declare or rebind prefixes itself.
+        let elem_scope = elem.effective_namespaces(&scope);
+        let attr_qname = resolve_path_qname(attr_spec, &elem_scope, dialect, false)?;
         Ok(elem
             .attributes
             .iter()
