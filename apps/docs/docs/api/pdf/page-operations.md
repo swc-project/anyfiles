@@ -471,7 +471,9 @@ or `ArrayBuffer`; Python: `is`), or the same file after its path is resolved
 `..` segments and symbolic links are resolved as the operating system does,
 so `in.pdf`, `./in.pdf`, and `dir/../in.pdf` are the same source, but
 `link/../in.pdf` is another source when `link` is a symbolic link to a
-directory somewhere else. A path that does not exist is not resolved, and
+directory somewhere else. In the [WebAssembly build](/guide/node/webassembly#limits),
+the runtime removes `..` segments before it follows a symbolic link, so it
+reads `in.pdf` for `link/../in.pdf`. A path that does not exist is not resolved, and
 reading it fails. Different buffer objects are different sources, also when
 their bytes are equal.
 
