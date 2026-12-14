@@ -546,6 +546,8 @@ pub(super) fn validate_direct_value(
     sheet_name: &str,
     coord: CellCoord,
 ) -> XlsxResult<()> {
+    crate::xlsx::projection::validate_formula_cache_finite(val)
+        .map_err(|e| e.with_cell(sheet_name, coord.to_a1()))?;
     match val {
         XlsxValue::Scalar(XlsxScalar::InvalidNativeDate) => {
             return Err(XlsxError::value("cannot write invalid native Date(NaN)")
