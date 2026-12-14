@@ -10,7 +10,7 @@ mod xml_escape;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ooxml::ns::{self, Dialect, SPREADSHEETML, rel_type};
-use crate::ooxml::part_name::PartName;
+use crate::ooxml::part_name::{PartKey, PartName};
 use crate::ooxml::properties::ExtendedProperties;
 use crate::ooxml::relationships::{Relationships, TargetMode};
 use crate::ooxml::spool::SpoolConfig;
@@ -182,6 +182,10 @@ pub struct XlsxWorkbook {
     /// Relationships of the source workbook part, read once on open. A save derives the parts
     /// that it removes on purpose from them, because rereading the package can fail.
     source_workbook_rels: Relationships,
+    /// Relationships of the worksheet, chart sheet, and drawing parts, read once on open. A save
+    /// uses them to find the parts that a removed sheet owns, when the sheet or its related parts
+    /// can no longer be read.
+    source_part_rels: BTreeMap<PartKey, Relationships>,
 }
 
 impl Default for XlsxWorkbook {
@@ -230,6 +234,7 @@ impl XlsxWorkbook {
             source_used_shared_strings: false,
             removed_sheet_parts: Vec::new(),
             source_workbook_rels: Relationships::new(),
+            source_part_rels: BTreeMap::new(),
         }
     }
 

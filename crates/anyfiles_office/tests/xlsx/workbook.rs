@@ -1,4 +1,4 @@
-use anyfiles_office::ooxml::ZipSource;
+use anyfiles_office::ooxml::{Limits, ZipContainer, ZipSource};
 use anyfiles_office::xlsx::address::{CellCoord, SheetCollision};
 use anyfiles_office::xlsx::dates::DateSystem;
 use anyfiles_office::xlsx::error::{XlsxErrorCode, XlsxErrorReason, XlsxLimits};
@@ -853,5 +853,71 @@ fn opaque_tables_and_charts_survive_open_save_roundtrip() {
         ws_r.objects
             .iter()
             .any(|o| matches!(o, XlsxObject::Image(i) if i.name == "TypedImg"))
+    );
+}
+
+/// Opening reads the whole package once, so a budget that just fits the open leaves nothing for
+/// the second read that a save makes. Removing a sheet must still prune the parts that only this
+/// sheet owns, even though neither the sheet nor its drawing can be copied.
+#[test]
+fn remove_sheet_prunes_its_drawing_when_the_read_budget_is_spent() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Plain", SheetCollision::Error).unwrap();
+    let id = wb.add_sheet("Charted", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(id).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .put_object(
+            XlsxObject::Chart(make_chart(
+                "Embedded",
+                "column",
+                XlsxAnchorSpec::Range("D1:H10".to_owned()),
+                vec![make_series("Embedded", "Charted!$C$2:$C$4", None)],
+            )),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let open_with_budget = |max_expanded_bytes: u64| {
+        XlsxWorkbook::open(
+            ZipSource::from_bytes(bytes.clone()),
+            &XlsxReadOptions {
+                limits: XlsxLimits {
+                    max_expanded_bytes,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+    };
+    // The smallest budget with which the open reads the drawing and its chart.
+    let has_chart = |wb: &XlsxWorkbook| {
+        let idx = wb
+            .resolve_worksheet_tab_index(&SheetSelector::Name("Charted".to_owned()), false)
+            .unwrap();
+        wb.worksheet_at(idx)
+            .unwrap()
+            .objects
+            .iter()
+            .any(|o| matches!(o, XlsxObject::Chart(_)))
+    };
+    let budget = (1..)
+        .find(|n| open_with_budget(*n).is_ok_and(|wb| has_chart(&wb)))
+        .expect("some budget opens the workbook");
+    let mut opened = open_with_budget(budget).unwrap();
+    opened.remove_sheet("Charted").unwrap();
+
+    let saved = opened.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let container = ZipContainer::open(ZipSource::from_bytes(saved), Limits::default()).unwrap();
+    assert!(
+        !container
+            .entries()
+            .iter()
+            .any(|e| e.part_name.as_str().starts_with("/xl/drawings/")
+                || e.part_name.as_str().starts_with("/xl/charts/")),
+        "the removed sheet's drawing and chart are gone"
     );
 }

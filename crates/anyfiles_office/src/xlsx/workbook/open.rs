@@ -5,7 +5,7 @@ use super::{ChartSheet, OpaqueTab, WorkbookTab, XlsxWorkbook, resolve_workbook_p
 use crate::ooxml::ns::{
     self, CHART, DRAWINGML, OFFICE_RELS, SPREADSHEET_DRAWING, SPREADSHEETML, rel_type,
 };
-use crate::ooxml::part_name::PartName;
+use crate::ooxml::part_name::{PartKey, PartName};
 use crate::ooxml::relationships::{Relationships, TargetMode};
 use crate::ooxml::xml::{XmlDocument, XmlElement};
 use crate::ooxml::{Package, PackageReader, ZipSource};
@@ -162,6 +162,7 @@ impl XlsxWorkbook {
         let mut tabs = Vec::new();
         let mut max_sheet_id = 0u32;
         let mut selected_tabs = Vec::new();
+        let mut source_part_rels: BTreeMap<PartKey, Relationships> = BTreeMap::new();
 
         if let Some(sheets_el) = wb_doc.root.child(Some(SPREADSHEETML), "sheets") {
             for s_el in sheets_el.children_named(Some(SPREADSHEETML), "sheet") {
@@ -193,6 +194,7 @@ impl XlsxWorkbook {
                     let part = rel.resolve_internal(Some(&wb_part))?;
                     let ws_doc = reader.read_xml_part(&part)?;
                     let ws_rels = reader.read_part_rels(&part)?;
+                    source_part_rels.insert(part.key(), ws_rels.clone());
                     if ws_doc
                         .root
                         .child(Some(SPREADSHEETML), "sheetViews")
@@ -276,6 +278,7 @@ impl XlsxWorkbook {
                         && let Ok(ddoc) = reader.read_xml_part(&dp)
                     {
                         let drels = reader.read_part_rels(&dp).unwrap_or_default();
+                        source_part_rels.insert(dp.key(), drels.clone());
                         load_drawing_objects(&reader, &dp, &ddoc, &drels, &mut ws, &opaque_kinds)?;
                     }
 
@@ -283,6 +286,7 @@ impl XlsxWorkbook {
                 } else if ns::rel_type_matches(&rel.rel_type, rel_type::CHARTSHEET) {
                     let part = rel.resolve_internal(Some(&wb_part))?;
                     let cs_rels = reader.read_part_rels(&part)?;
+                    source_part_rels.insert(part.key(), cs_rels.clone());
                     let mut chart_opt = None;
                     let mut cache = Vec::new();
                     if let Some(drel) = cs_rels.first_by_type(rel_type::DRAWING)
@@ -290,6 +294,7 @@ impl XlsxWorkbook {
                         && reader.has_part(&dp)
                     {
                         let drels = reader.read_part_rels(&dp)?;
+                        source_part_rels.insert(dp.key(), drels.clone());
                         if let Some(crel) = drels.first_by_type(rel_type::CHART)
                             && let Ok(cp) = crel.resolve_internal(Some(&dp))
                             && reader.has_part(&cp)
@@ -431,6 +436,7 @@ impl XlsxWorkbook {
             source_used_shared_strings,
             removed_sheet_parts: Vec::new(),
             source_workbook_rels: wb_rels,
+            source_part_rels,
         })
     }
 }

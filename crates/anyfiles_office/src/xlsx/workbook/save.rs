@@ -891,13 +891,23 @@ impl XlsxWorkbook {
 
         // Prune removed worksheet parts and any exclusively owned related parts from `snap`.
         if !self.removed_sheet_parts.is_empty() {
+            // A part that the snapshot holds has its current relationships there. A part that
+            // could not be copied has none; use the relationships that open read for it, so
+            // that the parts of a removed sheet are found whatever the read budget allows.
+            let rels_of = |part: &PartName| -> Option<Relationships> {
+                if snap.has_part(part) {
+                    snap.part_rels(part).ok()
+                } else {
+                    self.source_part_rels.get(&part.key()).cloned()
+                }
+            };
             let mut live_parts: BTreeSet<PartName> = BTreeSet::new();
             let mut queue: Vec<PartName> = vec![self.workbook_part.clone()];
             while let Some(part) = queue.pop() {
                 if !live_parts.insert(part.clone()) {
                     continue;
                 }
-                if let Ok(rels) = snap.part_rels(&part) {
+                if let Some(rels) = rels_of(&part) {
                     for rel in rels.all() {
                         if rel.target_mode == TargetMode::Internal
                             && let Ok(target) = rel.resolve_internal(Some(&part))
@@ -915,7 +925,7 @@ impl XlsxWorkbook {
                 if live_parts.contains(&part) || !to_remove.insert(part.clone()) {
                     continue;
                 }
-                if let Ok(rels) = snap.part_rels(&part) {
+                if let Some(rels) = rels_of(&part) {
                     for rel in rels.all() {
                         if rel.target_mode == TargetMode::Internal
                             && let Ok(target) = rel.resolve_internal(Some(&part))
