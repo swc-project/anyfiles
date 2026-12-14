@@ -24,7 +24,7 @@ pub struct FontInfoOptions {
     pub include_palettes: bool,
 }
 
-fn name_records(font: &mut Font) -> Result<Vec<NameRecord>> {
+fn name_records(font: &mut Font, budget: &mut Budget) -> Result<Vec<NameRecord>> {
     if !font.contains(Tag::new(b"name")) {
         return Ok(Vec::new());
     }
@@ -36,12 +36,14 @@ fn name_records(font: &mut Font) -> Result<Vec<NameRecord>> {
         .iter()
         .map(|r| u64::from(r.length()))
         .sum();
-    if string_bytes.saturating_mul(4) > MAX_OUTPUT as u64 {
-        return Err(Error::Limit);
-    }
-    Ok(font
-        .require::<Name>()?
-        .names
+    budget.charge(usize::try_from(string_bytes.saturating_mul(4)).map_err(|_| Error::Limit)?)?;
+    let names = &font.require::<Name>()?.names;
+    budget.charge(
+        names
+            .len()
+            .saturating_mul(std::mem::size_of::<NameRecord>()),
+    )?;
+    names
         .iter()
         .map(|r| {
             let language = if r.lang_id >= 0x8000 {
@@ -51,7 +53,10 @@ fn name_records(font: &mut Font) -> Result<Vec<NameRecord>> {
             } else {
                 language_id_to_bcp47(r.platform_id, r.lang_id).map(str::to_owned)
             };
-            NameRecord {
+            if let Some(language) = &language {
+                budget.charge_heap(language.len())?;
+            }
+            Ok(NameRecord {
                 name_id: r.name_id,
                 platform_id: r.platform_id,
                 encoding_id: r.plat_enc_id,
@@ -63,9 +68,9 @@ fn name_records(font: &mut Font) -> Result<Vec<NameRecord>> {
                     r.lang_id,
                 )
                 .and_then(|_| r.to_unicode().ok()),
-            }
+            })
         })
-        .collect())
+        .collect()
 }
 
 fn localized(records: &[NameRecord], id: u16, language: &str) -> Option<String> {
@@ -158,7 +163,7 @@ impl FontFile {
         (0..self.count)
             .map(|i| {
                 Ok(face_names(
-                    &name_records(&mut self.load(i)?)?,
+                    &name_records(&mut self.load(i)?, &mut Budget::new(MAX_OUTPUT))?,
                     i,
                     language.unwrap_or("en"),
                 ))
@@ -180,7 +185,8 @@ impl FontFile {
         let index = self.face_index(options.face.as_ref())?;
         let mut font = self.load(index)?;
         let language = options.language.as_deref().unwrap_or("en");
-        let names = name_records(&mut font)?;
+        let mut budget = Budget::new(MAX_OUTPUT);
+        let names = name_records(&mut font, &mut budget)?;
         let name = |id| localized(&names, id, language);
         let face = face_names(&names, index, language);
         let catalog = font.get::<Name>()?;
@@ -349,6 +355,26 @@ mod tests {
         assert_eq!(glyphs.len(), 2);
         assert!(glyphs[0].advance_width.is_some());
         assert_eq!(glyphs[0].id, glyphs[1].id);
+    }
+
+    #[test]
+    fn name_records_are_charged_with_their_language_labels() {
+        let data = include_bytes!("../tests/fixtures/web.ttf");
+        let file = FontFile::from_bytes(data.as_slice().into()).unwrap();
+        let mut budget = Budget::new(MAX_OUTPUT);
+        let names = name_records(&mut file.load(0).unwrap(), &mut budget).unwrap();
+        let used = MAX_OUTPUT - budget.0;
+        let labels: usize = names
+            .iter()
+            .filter_map(|n| n.language.as_ref())
+            .map(|l| l.len() + ALLOC_OVERHEAD)
+            .sum();
+        assert!(labels > 0);
+        assert!(used >= labels + names.len() * std::mem::size_of::<NameRecord>());
+        let again = name_records(&mut file.load(0).unwrap(), &mut Budget::new(used)).unwrap();
+        assert_eq!(again.len(), names.len());
+        let result = name_records(&mut file.load(0).unwrap(), &mut Budget::new(used - 1));
+        assert!(matches!(result, Err(Error::Limit)));
     }
 
     #[test]
