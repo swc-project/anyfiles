@@ -5,6 +5,8 @@ import random
 import sys
 import sysconfig
 import threading
+import tracemalloc
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, TypeVar
@@ -715,6 +717,102 @@ def test_read_image_info_file_gives_the_result_of_read_image_info() -> None:
         data = path.read_bytes()
         expected = _outcome(lambda: MODULE.read_image_info(data))
         assert _outcome(lambda: MODULE.read_image_info_file(path)) == expected, path.name
+
+
+def _peak_allocation(call: "Callable[[], object]") -> int:
+    """Returns the most memory that `call` holds at once, in bytes."""
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        call()
+        return tracemalloc.get_traced_memory()[1] - before
+    finally:
+        tracemalloc.stop()
+
+
+def _chunk(kind: bytes, body: bytes) -> bytes:
+    crc = zlib.crc32(kind + body)
+    return len(body).to_bytes(4, "big") + kind + body + crc.to_bytes(4, "big")
+
+
+def _large_png(width: int, height: int) -> bytes:
+    """An RGBA PNG with stored (level 0) rows, so the `IDAT` chunk is large."""
+    header = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 6, 0, 0, 0])
+    rows = (b"\0" + bytes(4 * width)) * height
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", header)
+        + _chunk(b"IDAT", zlib.compress(rows, 0))
+        + _chunk(b"IEND", b"")
+    )
+
+
+def _layouts(data: bytes) -> "list[object]":
+    """The buffers that hold the logical bytes of `data`, other than `bytes`."""
+    padded = bytearray(b"skip" + data + b"tail")
+    strided = bytearray(2 * len(data))
+    strided[::2] = data
+    return [
+        bytearray(data),
+        memoryview(data),
+        memoryview(padded)[4 : 4 + len(data)],
+        memoryview(strided)[::2],
+    ]
+
+
+def test_detection_copies_only_the_prefix_of_large_buffers() -> None:
+    data = _large_png(2048, 1024)
+    assert len(data) > 8 << 20
+    expected = MODULE.detect(data)
+    assert expected is not None and expected.format == "png"
+    prefix_len = MODULE.detect_prefix_len(data)
+    for buffer in _layouts(data):
+        assert MODULE.detect(buffer) == expected
+        assert MODULE.detect_prefix_len(buffer) == prefix_len
+        assert _peak_allocation(lambda: MODULE.detect(buffer)) < 1 << 20
+        assert _peak_allocation(lambda: MODULE.detect_prefix_len(buffer)) < 1 << 20
+
+
+def test_detection_of_buffers_gives_the_result_of_bytes() -> None:
+    long_ftyp = b"\0\0\x13\x88ftypavif" + bytes(5000)
+    for data in (b"", SAMPLE, _AVIF, long_ftyp, bytes(1 << 16), b"\xff\xd8\xff\xe0"):
+        for buffer in _layouts(data):
+            assert MODULE.detect(buffer) == MODULE.detect(data)
+            assert MODULE.detect_prefix_len(buffer) == MODULE.detect_prefix_len(data)
+    assert MODULE.detect_prefix_len(long_ftyp) == 5000
+    assert MODULE.detect_prefix_len(bytearray(long_ftyp)) == 5000
+    for call in (MODULE.detect, MODULE.detect_prefix_len, MODULE.read_image_info):
+        with pytest.raises(TypeError, match="bytes-like object, not str"):
+            call("text")
+        with pytest.raises(TypeError, match="bytes-like object, not int"):
+            call(12)
+
+
+def test_read_image_info_copies_only_the_ranges_it_needs() -> None:
+    data = _large_png(2048, 1024)
+    expected = _outcome(lambda: MODULE.read_image_info(data))
+    assert (expected["width"], expected["height"]) == (2048, 1024)  # type: ignore[index]
+    for buffer in _layouts(data):
+        assert _outcome(lambda: MODULE.read_image_info(buffer)) == expected
+        assert _peak_allocation(lambda: MODULE.read_image_info(buffer)) < 1 << 20
+
+
+def test_read_image_info_of_buffers_gives_the_result_of_bytes(tmp_path: Path) -> None:
+    jpeg = encode(solid(19, 7, (200, 100, 50, 255)), JpegEncodeOptions(quality=95))
+    large = _large_png(64, 64)
+    samples = [jpeg, large, large[:40], large[:100], b"", b"not an image"]
+    samples += [path.read_bytes() for path in sorted(PNGSUITE.glob("*.png"))]
+    for data in samples:
+        expected = _outcome(lambda: MODULE.read_image_info(data))
+        for buffer in _layouts(data):
+            assert _outcome(lambda: MODULE.read_image_info(buffer)) == expected
+            assert _outcome(lambda: MODULE.read_image_info(buffer, formats=["jpeg"])) == _outcome(
+                lambda: MODULE.read_image_info(data, formats=["jpeg"])
+            )
+    path = tmp_path / "large.png"
+    path.write_bytes(large)
+    assert _outcome(lambda: MODULE.read_image_info_file(path)) == _outcome(lambda: MODULE.read_image_info(large))
 
 
 def test_read_image_info_file_checks_the_options(tmp_path: Path) -> None:
