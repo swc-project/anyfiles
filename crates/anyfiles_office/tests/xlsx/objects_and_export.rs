@@ -958,6 +958,178 @@ fn edit_table_column_edits_keep_links_and_notes_with_their_cells() {
     assert_eq!(meta.values().filter(|m| m.2.is_some()).count(), 1);
 }
 
+fn case_column(name: &str) -> XlsxTableColumn {
+    XlsxTableColumn {
+        name: name.to_owned(),
+        formula: None,
+        total_function: None,
+        total_label: None,
+        total_formula: None,
+        total_cached: None,
+        filter_button: None,
+        body_style: None,
+    }
+}
+
+fn case_table(name: &str, range: &str, columns: Vec<XlsxTableColumn>) -> XlsxTable {
+    XlsxTable {
+        name: name.to_owned(),
+        range: range.to_owned(),
+        columns,
+        header: Some(true),
+        totals: None,
+        style: None,
+        filter: None,
+        filter_settings: None,
+        stripes: None,
+        row_bands: None,
+        column_bands: None,
+        first_column: None,
+        last_column: None,
+    }
+}
+
+fn table_names_of(wb: &XlsxWorkbook, sheet: &str) -> Vec<String> {
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name(sheet.to_owned()), false)
+        .unwrap();
+    wb.worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            XlsxObject::Table(t) => Some(t.name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn same_sheet_case_equivalent_table_names_are_rejected() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.put_object(
+            XlsxObject::Table(case_table(
+                "TableA",
+                "A1:B2",
+                vec![case_column("A"), case_column("B")],
+            )),
+            &mut styles,
+        )
+        .unwrap();
+        let err = ws
+            .put_object(
+                XlsxObject::Table(case_table(
+                    "tablea",
+                    "D1:E2",
+                    vec![case_column("D"), case_column("E")],
+                )),
+                &mut styles,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("tablea"), "{err}");
+
+        // The exact name still upserts the existing table.
+        ws.put_object(
+            XlsxObject::Table(case_table(
+                "TableA",
+                "A1:B3",
+                vec![case_column("A"), case_column("B")],
+            )),
+            &mut styles,
+        )
+        .unwrap();
+        // A table with a unique name and a disjoint range is accepted.
+        ws.put_object(
+            XlsxObject::Table(case_table(
+                "TableB",
+                "D1:E2",
+                vec![case_column("D"), case_column("E")],
+            )),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    assert_eq!(table_names_of(&wb, "Data"), vec!["TableA", "TableB"]);
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let kept = wb
+        .worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .find_map(|o| match o {
+            XlsxObject::Table(t) if t.name == "TableA" => Some(t.range.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(kept, "A1:B3");
+
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let reopened =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(table_names_of(&reopened, "Data"), vec!["TableA", "TableB"]);
+}
+
+#[test]
+fn bridge_put_object_rejects_case_equivalent_table_names_on_every_sheet() {
+    use anyfiles_office::xlsx::bridge::BridgeWorkbook;
+
+    let table = |name: &str, range: &str, a: &str, b: &str| {
+        serde_json::json!({
+            "kind": "table",
+            "name": name,
+            "range": range,
+            "columns": [{ "name": a }, { "name": b }],
+        })
+        .to_string()
+    };
+    let mut wb = BridgeWorkbook::new();
+    let one = wb.add_sheet("One", None).unwrap();
+    let two = wb.add_sheet("Two", None).unwrap();
+    wb.sheet_put_object(one, &table("TableA", "A1:B2", "A", "B"), None)
+        .unwrap();
+    assert!(
+        wb.sheet_put_object(one, &table("tablea", "D1:E2", "D", "E"), None)
+            .is_err()
+    );
+    assert!(
+        wb.sheet_put_object(two, &table("TABLEA", "A1:B2", "A", "B"), None)
+            .is_err()
+    );
+    wb.sheet_put_object(one, &table("TableA", "A1:B2", "A", "B"), None)
+        .unwrap();
+    assert_eq!(table_names_of(&wb.inner, "One"), vec!["TableA"]);
+    assert!(table_names_of(&wb.inner, "Two").is_empty());
+}
+
+#[test]
+fn stream_writer_rejects_case_equivalent_table_names_on_separate_sheets() {
+    use anyfiles_office::xlsx::stream::StreamWorkbookBuilder;
+    use anyfiles_office::xlsx::types::{SheetVisibility, XlsxStreamSheet};
+
+    let mut builder = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    for (sheet, name) in [("One", "TableA"), ("Two", "tablea")] {
+        builder
+            .declare_sheet(XlsxStreamSheet {
+                name: sheet.to_owned(),
+                visibility: SheetVisibility::Visible,
+                objects: vec![XlsxObject::Table(case_table(
+                    name,
+                    "A1:B2",
+                    vec![case_column("A"), case_column("B")],
+                ))],
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    assert!(builder.finish_into_writer(Vec::new()).is_err());
+}
+
 fn letters_visible_records(
     hidden: &[u32],
     range: Option<&str>,

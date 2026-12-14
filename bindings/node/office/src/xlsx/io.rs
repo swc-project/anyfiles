@@ -4,15 +4,15 @@ use std::sync::{Arc, Mutex};
 
 use anyfiles_napi::{PanicSafe, async_task};
 use anyfiles_office::xlsx::bridge::{BridgeWorkbook, inspect_bytes, inspect_file};
-use anyfiles_office::xlsx::error::XlsxError;
+use anyfiles_office::xlsx::error::{XlsxError, XlsxResult};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 use super::workbook::NativeXlsxWorkbook;
-use super::xlsx_err_to_napi;
+use super::{copy_read_input, xlsx_err_to_napi};
 
 struct OpenBytesTask {
-    bytes: Vec<u8>,
+    bytes: XlsxResult<Vec<u8>>,
     options_json: Option<String>,
 }
 
@@ -21,11 +21,8 @@ impl Task for OpenBytesTask {
     type JsValue = NativeXlsxWorkbook;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let bytes = std::mem::take(&mut self.bytes);
-        Ok(BridgeWorkbook::open_bytes(
-            bytes,
-            self.options_json.as_deref(),
-        ))
+        let bytes = std::mem::replace(&mut self.bytes, Ok(Vec::new()));
+        Ok(bytes.and_then(|bytes| BridgeWorkbook::open_bytes(bytes, self.options_json.as_deref())))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -59,7 +56,7 @@ impl Task for OpenFileTask {
 }
 
 struct InspectBytesTask {
-    bytes: Vec<u8>,
+    bytes: XlsxResult<Vec<u8>>,
     options_json: Option<String>,
 }
 
@@ -68,8 +65,8 @@ impl Task for InspectBytesTask {
     type JsValue = String;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let bytes = std::mem::take(&mut self.bytes);
-        Ok(inspect_bytes(bytes, self.options_json.as_deref()))
+        let bytes = std::mem::replace(&mut self.bytes, Ok(Vec::new()));
+        Ok(bytes.and_then(|bytes| inspect_bytes(bytes, self.options_json.as_deref())))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -148,7 +145,8 @@ pub fn xlsx_open_bytes_sync(
     bytes: &[u8],
     options_json: Option<String>,
 ) -> Result<NativeXlsxWorkbook> {
-    BridgeWorkbook::open_bytes(bytes.to_vec(), options_json.as_deref())
+    copy_read_input(bytes, options_json.as_deref())
+        .and_then(|bytes| BridgeWorkbook::open_bytes(bytes, options_json.as_deref()))
         .map(NativeXlsxWorkbook::from_bridge)
         .map_err(|e| xlsx_err_to_napi(&env, e, None))
 }
@@ -167,7 +165,7 @@ pub fn xlsx_open_file_sync(
 #[napi(catch_unwind, ts_return_type = "Promise<NativeXlsxWorkbook>")]
 pub fn xlsx_open_bytes(bytes: &[u8], options_json: Option<String>) -> AsyncTask<PanicSafe> {
     async_task(OpenBytesTask {
-        bytes: bytes.to_vec(),
+        bytes: copy_read_input(bytes, options_json.as_deref()),
         options_json,
     })
 }
@@ -183,7 +181,8 @@ pub fn xlsx_inspect_bytes_sync(
     bytes: &[u8],
     options_json: Option<String>,
 ) -> Result<String> {
-    inspect_bytes(bytes.to_vec(), options_json.as_deref())
+    copy_read_input(bytes, options_json.as_deref())
+        .and_then(|bytes| inspect_bytes(bytes, options_json.as_deref()))
         .map_err(|e| xlsx_err_to_napi(&env, e, None))
 }
 
@@ -199,7 +198,7 @@ pub fn xlsx_inspect_file_sync(
 #[napi(catch_unwind, ts_return_type = "Promise<string>")]
 pub fn xlsx_inspect_bytes(bytes: &[u8], options_json: Option<String>) -> AsyncTask<PanicSafe> {
     async_task(InspectBytesTask {
-        bytes: bytes.to_vec(),
+        bytes: copy_read_input(bytes, options_json.as_deref()),
         options_json,
     })
 }

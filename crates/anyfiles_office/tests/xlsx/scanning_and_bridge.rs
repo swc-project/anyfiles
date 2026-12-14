@@ -525,6 +525,107 @@ fn scanner_decodes_shared_formula_masters_from_excluded_rows() {
     }
 }
 
+fn shared_formula_workbook_bytes(hide_first_row: bool) -> Vec<u8> {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S1", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        for (a1, v) in [("A1", 1.0), ("A2", 2.0), ("A3", 3.0)] {
+            ws.set(CellCoord::parse_a1(a1).unwrap(), num(v), &mut styles)
+                .unwrap();
+        }
+        ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            kind: "shared".to_owned(),
+            range: "B1:B3".to_owned(),
+            master: "B1".to_owned(),
+            formula: Some("A1*10".to_owned()),
+            two_dimensional: None,
+            row_input: None,
+            input1: None,
+            input2: None,
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+        if hide_first_row {
+            ws.set_axis_row(
+                1,
+                1,
+                &anyfiles_office::xlsx::XlsxAxisLayout {
+                    hidden: Some(true),
+                    ..Default::default()
+                },
+                &mut styles,
+            )
+            .unwrap();
+        }
+    }
+    wb.styles = styles;
+    wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap()
+}
+
+fn scan_shared_formula_rows(
+    bytes: Vec<u8>,
+    projection: XlsxProjection,
+    max_cells: u64,
+) -> anyfiles_office::xlsx::error::XlsxResult<Vec<anyfiles_office::xlsx::types::XlsxRow>> {
+    let mut scanner = XlsxRowScanner::open(
+        ZipSource::from_bytes(bytes),
+        XlsxScanOptions {
+            sheet: Some(SheetSelector::Name("S1".to_owned())),
+            projection,
+            limits: XlsxLimits {
+                max_cells,
+                ..XlsxLimits::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )?;
+    scanner.next_batch(10)
+}
+
+#[test]
+fn scanner_counts_cells_of_excluded_rows_read_for_shared_formulas() {
+    let range_projection = || XlsxProjection {
+        range: Some("A3:B3".to_owned()),
+        ..Default::default()
+    };
+    // Rows 1 and 2 hold four cells and row 3 holds two, so the scan visits six cells.
+    let bytes = shared_formula_workbook_bytes(false);
+    let err = scan_shared_formula_rows(bytes.clone(), range_projection(), 4)
+        .expect_err("the cells of the rows before the range count toward the limit");
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+
+    let rows = scan_shared_formula_rows(bytes, range_projection(), 6).unwrap();
+    assert_eq!(rows.len(), 1);
+    match &rows[0].values[1] {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A3*10"),
+        other => panic!("expected A3*10, got {other:?}"),
+    }
+}
+
+#[test]
+fn scanner_counts_cells_of_hidden_rows_read_for_shared_formulas() {
+    let visible_projection = || XlsxProjection {
+        visible_only: true,
+        ..Default::default()
+    };
+    let bytes = shared_formula_workbook_bytes(true);
+    let err = scan_shared_formula_rows(bytes.clone(), visible_projection(), 5)
+        .expect_err("the cells of the hidden row count toward the limit");
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+
+    let rows = scan_shared_formula_rows(bytes, visible_projection(), 6).unwrap();
+    assert_eq!(rows.len(), 2);
+    match &rows[0].values[1] {
+        XlsxValue::Formula(f) => assert_eq!(f.formula, "A2*10"),
+        other => panic!("expected A2*10, got {other:?}"),
+    }
+}
+
 #[test]
 fn scanner_does_not_synthesize_explicitly_hidden_rows_as_gaps() {
     let mut wb = XlsxWorkbook::new();

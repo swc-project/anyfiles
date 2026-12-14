@@ -208,7 +208,8 @@ pub struct ReadInfoOptions {
     pub duration: DurationMode,
     /// The maximum size of a tag block or a picture that the function reads
     /// into memory. The same limit applies separately to decoded text and
-    /// normalized genre storage in each ID3v2 tag. Exceeding a limit
+    /// normalized genre storage in each ID3v2 tag, and to the text values of
+    /// an APE tag. Exceeding a limit
     /// returns [`AudioError::Limit`].
     pub max_tag_bytes: u64,
 }
