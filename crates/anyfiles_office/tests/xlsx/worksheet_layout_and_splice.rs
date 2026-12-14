@@ -3,11 +3,11 @@ use anyfiles_office::xlsx::address::{CellCoord, SheetCollision};
 use anyfiles_office::xlsx::types::{
     SheetSelector, WriteFormulasMode, XlsxCellWrite, XlsxCoercion, XlsxFont, XlsxFormula,
     XlsxFormulaKind, XlsxInputCell, XlsxObject, XlsxProjection, XlsxReadOptions, XlsxScalar,
-    XlsxStyle, XlsxValue, XlsxWriteOptions,
+    XlsxStyle, XlsxTable, XlsxTableColumn, XlsxValue, XlsxWriteOptions,
 };
 use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
 
-use crate::{num, row_cells};
+use crate::{num, row_cells, str_val};
 
 #[test]
 fn structural_edits_splice_and_cached_values_save() {
@@ -568,4 +568,185 @@ fn unfreezing_opened_sheet_clears_stored_pane_state() {
             .as_ref()
             .is_none_or(|v| v.state.is_none() && v.split_x.is_none() && v.split_y.is_none())
     );
+}
+
+/// Builds a workbook with a header at row 2 and two data rows at rows 3-4 of a table `T`
+/// that covers `A2:B4`.
+fn workbook_with_table() -> XlsxWorkbook {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.write_rows(
+            CellCoord::parse_a1("A2").unwrap(),
+            &[
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("Key")),
+                    XlsxInputCell::Value(str_val("Value")),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("a")),
+                    XlsxInputCell::Value(num(1.0)),
+                ]),
+                row_cells(vec![
+                    XlsxInputCell::Value(str_val("b")),
+                    XlsxInputCell::Value(num(2.0)),
+                ]),
+            ],
+            &XlsxCoercion::default(),
+            &mut styles,
+        )
+        .unwrap();
+        let column = |name: &str| XlsxTableColumn {
+            name: name.to_owned(),
+            formula: None,
+            total_function: None,
+            total_label: None,
+            total_formula: None,
+            total_cached: None,
+            filter_button: None,
+            body_style: None,
+        };
+        ws.put_object(
+            XlsxObject::Table(XlsxTable {
+                name: "T".to_owned(),
+                range: "A2:B4".to_owned(),
+                columns: vec![column("Key"), column("Value")],
+                style: None,
+                totals: None,
+                header: None,
+                filter: None,
+                stripes: None,
+                first_column: None,
+                last_column: None,
+                row_bands: None,
+                column_bands: None,
+                filter_settings: None,
+            }),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    wb
+}
+
+/// Saves `wb`, reopens it, and returns the range of the table `T` on the sheet `Data`.
+fn reopened_table_range(wb: &XlsxWorkbook) -> Option<String> {
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    wb2.worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .find_map(|o| match o {
+            XlsxObject::Table(t) if t.name == "T" => Some(t.range.clone()),
+            _ => None,
+        })
+}
+
+fn table_range_after_row_splice(
+    first: u32,
+    delete_count: u32,
+    insert_count: u32,
+) -> Option<String> {
+    let mut wb = workbook_with_table();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .splice_axis(true, first, delete_count, insert_count, "none", true)
+        .unwrap();
+    reopened_table_range(&wb)
+}
+
+#[test]
+fn row_splice_at_first_table_row_moves_the_table() {
+    let mut wb = workbook_with_table();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .splice_axis(true, 2, 0, 1, "none", true)
+        .unwrap();
+    let ws = wb.worksheet_at(idx).unwrap();
+    let proj = XlsxProjection::default();
+    let value_at = |a1: &str| {
+        ws.get(
+            CellCoord::parse_a1(a1).unwrap(),
+            &proj,
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+    };
+    assert_eq!(value_at("A3"), str_val("Key"));
+    assert_eq!(value_at("B5"), num(2.0));
+    assert_eq!(reopened_table_range(&wb).as_deref(), Some("A3:B5"));
+}
+
+#[test]
+fn row_splice_outside_or_inside_a_table_keeps_the_table_members() {
+    // Below the table: unchanged.
+    assert_eq!(
+        table_range_after_row_splice(5, 0, 1).as_deref(),
+        Some("A2:B4")
+    );
+    // Above the table: moves with its cells.
+    assert_eq!(
+        table_range_after_row_splice(1, 0, 2).as_deref(),
+        Some("A4:B6")
+    );
+    assert_eq!(
+        table_range_after_row_splice(1, 1, 0).as_deref(),
+        Some("A1:B3")
+    );
+    // Inside the table: grows or shrinks around the cells that remain.
+    assert_eq!(
+        table_range_after_row_splice(3, 0, 1).as_deref(),
+        Some("A2:B5")
+    );
+    assert_eq!(
+        table_range_after_row_splice(4, 1, 0).as_deref(),
+        Some("A2:B3")
+    );
+}
+
+#[test]
+fn row_splice_removes_or_rejects_a_table_that_loses_its_header_or_body() {
+    // The splice deletes every row of the table: the table goes with its cells.
+    assert_eq!(table_range_after_row_splice(2, 3, 0), None);
+
+    // The splice deletes the header row only: the splice fails and changes nothing.
+    let mut wb = workbook_with_table();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    assert!(ws.splice_axis(true, 2, 1, 0, "none", true).is_err());
+    // The splice deletes every body row but keeps the header row.
+    assert!(ws.splice_axis(true, 3, 2, 0, "none", true).is_err());
+    assert_eq!(reopened_table_range(&wb).as_deref(), Some("A2:B4"));
+}
+
+#[test]
+fn column_splice_before_a_table_moves_the_table() {
+    let mut wb = workbook_with_table();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .splice_axis(false, 1, 0, 1, "none", true)
+        .unwrap();
+    assert_eq!(reopened_table_range(&wb).as_deref(), Some("B2:C4"));
 }
