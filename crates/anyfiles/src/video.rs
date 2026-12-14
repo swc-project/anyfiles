@@ -69,16 +69,30 @@ const DETECT_PREFIX_LEN: usize = 4 + M2TS_PACKET_SIZE * 3 + 1;
 /// for this input. The value can grow when more bytes are available.
 ///
 /// The value is 581 bytes, or the size of the `ftyp` box and the header of
-/// the next box when `data` starts with a longer `ftyp` box. The maximum
-/// value is 16 MiB.
+/// the next box when `data` starts with a longer `ftyp` box, or the size of
+/// the EBML header when `data` starts with a longer one. The maximum value is
+/// 16 MiB.
 pub fn detect_prefix_len(data: &[u8]) -> usize {
-    let ftyp_end = match (read_u32_be(data, 0), read_fourcc(data, 4)) {
+    let header_end = match (read_u32_be(data, 0), read_fourcc(data, 4)) {
         (Some(size), Some(box_type)) if &box_type == b"ftyp" => usize::try_from(size)
             .unwrap_or(usize::MAX)
             .saturating_add(8),
-        _ => 0,
+        _ => ebml_header_end(data),
     };
-    ftyp_end.clamp(DETECT_PREFIX_LEN, MAX_PREFIX_LEN)
+    header_end.clamp(DETECT_PREFIX_LEN, MAX_PREFIX_LEN)
+}
+
+/// The end of the EBML header when `data` starts with one, or 0.
+fn ebml_header_end(data: &[u8]) -> usize {
+    let Some(rest) = data.strip_prefix(EBML_MAGIC) else {
+        return 0;
+    };
+    let Some((size, width)) = read_ebml_size(rest) else {
+        return 0;
+    };
+    usize::try_from(size)
+        .unwrap_or(usize::MAX)
+        .saturating_add(EBML_MAGIC.len() + width)
 }
 
 /// Identifies the video format of `source`. Reads only the leading bytes that
@@ -96,12 +110,13 @@ pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<VideoFormat>> {
 /// Identifies the video format of `data` from its leading bytes.
 ///
 /// 581 bytes are enough for every supported format, except for an ISO BMFF
-/// file with a longer `ftyp` box: [`detect`] reads the whole box and the
-/// type of the next box (see [`detect_prefix_len`]). MPEG transport streams
-/// need at least two packets to be identified: 377 bytes for 188-byte
-/// packets, and 389 bytes for the 192-byte packets of M2TS, which start with
-/// a 4-byte arrival timestamp. `detect` checks the sync byte of up to four
-/// packets.
+/// file with a longer `ftyp` box and a WebM or Matroska file with a longer
+/// EBML header. [`detect`] reads the whole `ftyp` box and the type of the
+/// next box, or the whole EBML header (see [`detect_prefix_len`]). MPEG
+/// transport streams need at least two packets to be identified: 377 bytes
+/// for 188-byte packets, and 389 bytes for the 192-byte packets of M2TS,
+/// which start with a 4-byte arrival timestamp. `detect` checks the sync byte
+/// of up to four packets.
 pub fn detect(data: &[u8]) -> Option<VideoFormat> {
     if let Some(ftyp) = FileType::parse(data) {
         return detect_isobmff(data, &ftyp);
@@ -201,33 +216,63 @@ fn is_quicktime_without_ftyp(data: &[u8]) -> bool {
     }
 }
 
-/// Reads the EBML `DocType` element to tell WebM from Matroska.
+/// Reads the `DocType` element of the EBML header to tell WebM from
+/// Matroska. The header can hold other elements, for example a `Void`
+/// element, before the `DocType`.
 fn detect_ebml(data: &[u8]) -> VideoFormat {
-    let header = data.get(..64).unwrap_or(data);
-    let doc_type = header
-        .windows(EBML_DOC_TYPE_ID.len())
-        .position(|window| window == EBML_DOC_TYPE_ID)
-        .and_then(|pos| header.get(pos + EBML_DOC_TYPE_ID.len()..))
-        .and_then(read_ebml_string);
-    match doc_type {
+    match read_ebml_doc_type(data) {
         Some(b"webm") => VideoFormat::Webm,
         _ => VideoFormat::Matroska,
     }
 }
 
-/// Reads a string element body that starts with a variable-length size.
-fn read_ebml_string(data: &[u8]) -> Option<&[u8]> {
-    let first = *data.first()?;
-    let width = first.leading_zeros() as usize + 1;
-    if width > 8 {
-        return None;
+/// Walks the elements of the EBML header that starts `data`, and returns the
+/// body of the `DocType` element. A header that is cut short ends the walk.
+fn read_ebml_doc_type(data: &[u8]) -> Option<&[u8]> {
+    let (_, header, _) = read_ebml_element(data)?;
+    let mut elements = header;
+    while !elements.is_empty() {
+        let (id, body, rest) = read_ebml_element(elements)?;
+        if id == EBML_DOC_TYPE_ID {
+            return Some(body);
+        }
+        elements = rest;
     }
+    None
+}
+
+/// Reads an EBML element: its ID, its body, and the bytes after it. The EBML
+/// header element, which starts a file, can be cut short: its body then ends
+/// where `data` ends.
+fn read_ebml_element(data: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let id_width = ebml_vint_width(*data.first()?).filter(|width| *width <= 4)?;
+    let id = data.get(..id_width)?;
+    let (size, size_width) = read_ebml_size(data.get(id_width..)?)?;
+    let body_start = id_width + size_width;
+    let body = data.get(body_start..)?;
+    let size = usize::try_from(size).ok()?;
+    if id == EBML_MAGIC {
+        return Some((id, body.get(..size).unwrap_or(body), &[]));
+    }
+    let (body, rest) = body.split_at_checked(size)?;
+    Some((id, body, rest))
+}
+
+/// The width of a variable-length integer, from its first byte.
+fn ebml_vint_width(first: u8) -> Option<usize> {
+    let width = first.leading_zeros() as usize + 1;
+    (width <= 8).then_some(width)
+}
+
+/// Reads a variable-length element size: the value and the width in bytes.
+fn read_ebml_size(data: &[u8]) -> Option<(u64, usize)> {
+    let first = *data.first()?;
+    let width = ebml_vint_width(first)?;
     let mut size = u64::from(first) & (0xff >> width);
     for &byte in data.get(1..width)? {
         size = (size << 8) | u64::from(byte);
     }
-    let size = usize::try_from(size).ok()?;
-    data.get(width..width.checked_add(size)?)
+    Some((size, width))
 }
 
 /// Checks the sync bytes of MPEG-TS packets of 188 bytes, and of M2TS
@@ -333,6 +378,75 @@ mod tests {
         data[596..600].copy_from_slice(b"avif");
         assert_eq!(detect(&data), None);
         assert_eq!(detect_source(&mut data.as_slice()).unwrap(), None);
+    }
+
+    /// An EBML header with a `Void` element of `padding` bytes before the
+    /// `DocType` element, and the start of a segment.
+    fn padded_ebml(doc_type: &[u8], padding: usize) -> Vec<u8> {
+        // The ID and size of the `Void` element take 2 bytes (`0xEC`, then a
+        // one-byte size) when the padding is below 127 bytes, else 3 bytes.
+        let void = if padding < 127 {
+            let mut void = vec![0xec, 0x80 | padding as u8];
+            void.resize(2 + padding, 0);
+            void
+        } else {
+            let mut void = vec![0xec, 0x40 | (padding >> 8) as u8, padding as u8];
+            void.resize(3 + padding, 0);
+            void
+        };
+        let mut header =
+            b"\x42\x86\x81\x01\x42\xf7\x81\x01\x42\xf2\x81\x04\x42\xf3\x81\x08".to_vec();
+        header.extend(void);
+        header.extend(b"\x42\x82");
+        header.push(0x80 | doc_type.len() as u8);
+        header.extend(doc_type);
+        header.extend(b"\x42\x87\x81\x04\x42\x85\x81\x02");
+        let mut data = EBML_MAGIC.to_vec();
+        // The size of the header, as a two-byte variable-length integer.
+        data.extend([0x40 | (header.len() >> 8) as u8, header.len() as u8]);
+        data.extend(header);
+        data.extend(b"\x18\x53\x80\x67\x01\0\0\0\0\0\0\0");
+        data
+    }
+
+    #[test]
+    fn reads_the_doc_type_after_padding() {
+        for padding in [0, 54, 126, 127, 1000] {
+            for (doc_type, format) in [
+                (&b"webm"[..], VideoFormat::Webm),
+                (&b"matroska"[..], VideoFormat::Matroska),
+            ] {
+                let data = padded_ebml(doc_type, padding);
+                assert_eq!(detect(&data), Some(format), "{format} {padding}");
+                assert_eq!(
+                    crate::detect(&data),
+                    Some(crate::Format::Video(format)),
+                    "{format} {padding}"
+                );
+                let mut source = CountingSource::new(data.as_slice());
+                assert_eq!(detect_source(&mut source).unwrap(), Some(format));
+                assert_eq!(
+                    crate::detect_source(&mut CountingSource::new(data.as_slice())).unwrap(),
+                    Some(crate::Format::Video(format))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reads_a_long_ebml_header() {
+        // The `DocType` element ends after the 581 bytes of a short prefix.
+        let data = padded_ebml(b"webm", 2000);
+        assert!(data.len() > DETECT_PREFIX_LEN);
+        assert_eq!(
+            detect(&data[..DETECT_PREFIX_LEN]),
+            Some(VideoFormat::Matroska)
+        );
+        let header_end = data.len() - 12;
+        assert_eq!(detect_prefix_len(&data), header_end);
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), Some(VideoFormat::Webm));
+        assert_eq!(source.bytes_read(), header_end as u64);
     }
 
     #[test]
