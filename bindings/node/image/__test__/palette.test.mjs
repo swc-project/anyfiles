@@ -555,6 +555,15 @@ test('applyPalette dithers', () => {
   assertCode(() => applyPaletteSync(image, palette, { dither: { strength: 1 } }), 'ERR_INVALID_ARG_TYPE')
 })
 
+test('applyPalette rejects an infinite Riemersma propagation', () => {
+  const image = solid(1, 1, [255, 0, 0, 255])
+  const palette = [[0, 0, 0], [255, 0, 0]]
+  const dither = (propagation) => ({ dither: { kernel: 'riemersma', queueSize: 2, propagation } })
+  assertCode(() => applyPaletteSync(image, palette, dither(Infinity)), 'ERR_INVALID_ARG_VALUE')
+  const finite = applyPaletteSync(image, palette, { ...dither(1), output: 'raw' })
+  assert.deepEqual([...finite.data], [255, 0, 0, 255])
+})
+
 test('applyPalette checks the palette', () => {
   const image = solid(2, 2, [0, 0, 0, 255])
   const many = Array.from({ length: 300 }, (_, i) => [i % 256, Math.floor(i / 256), 0])
