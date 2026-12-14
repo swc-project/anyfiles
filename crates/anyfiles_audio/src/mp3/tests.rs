@@ -173,6 +173,46 @@ fn keeps_comment_lyrics_and_url_values_within_the_limit() {
 }
 
 #[test]
+fn limits_the_values_of_ape_text_items() {
+    let mut data = frames(100);
+    data.extend(crate::ape::tests::tag(&[("Artist", b"A\0B\0C\0D\0E\0F")]));
+    let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+    let expected = ["A", "B", "C", "D", "E", "F"];
+    assert_eq!(info.tags[&TagKey::Artist], expected);
+    assert_eq!(info.tag_blocks[0].entries[0].key, "Artist");
+    assert_eq!(info.tag_blocks[0].entries[0].values, expected);
+    // The tag fits, but its values with their copies do not.
+    let options = ReadInfoOptions {
+        max_tag_bytes: 100,
+        ..ReadInfoOptions::default()
+    };
+    assert!(matches!(
+        read_info(&data, &options),
+        Err(crate::AudioError::Limit { .. })
+    ));
+}
+
+#[test]
+fn keeps_ape_cover_art_under_a_small_limit() {
+    let mut data = frames(100);
+    data.extend(crate::ape::tests::tag(&[(
+        "Cover Art (Front)",
+        b"cover.jpg\0\xff\xd8\xff\xe0",
+    )]));
+    let options = ReadInfoOptions {
+        max_tag_bytes: 100,
+        ..ReadInfoOptions::default()
+    };
+    let info = read_info(&data, &options).unwrap();
+    assert_eq!(
+        info.pictures[0].picture_type,
+        crate::PictureType::FrontCover
+    );
+    assert_eq!(info.pictures[0].mime_type, "image/jpeg");
+    assert_eq!(info.pictures[0].description, "cover.jpg");
+}
+
+#[test]
 fn limits_decoded_tcon_values() {
     let mut data = id3::tag(4, &[id3::text_frame(4, "TCON", "Shoegaze")], 0);
     assert_eq!(data.len(), 29);
