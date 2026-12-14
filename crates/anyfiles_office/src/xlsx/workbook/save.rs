@@ -32,6 +32,21 @@ use crate::xlsx::types::{
 use crate::xlsx::worksheet::{format_print_area_formula, format_print_titles_formula};
 
 impl XlsxWorkbook {
+    /// Records the targets of the workbook relationships of `rel_type` as parts that a save
+    /// removes on purpose.
+    ///
+    /// The targets come from the relationships that the workbook read on open, not from the
+    /// copy in the snapshot: the snapshot lacks them when the workbook part could not be read.
+    fn mark_removed_targets(&self, rel_type: &str, removed: &mut BTreeSet<PartKey>) {
+        for rel in self.source_workbook_rels.by_type(rel_type) {
+            if rel.target_mode == TargetMode::Internal
+                && let Ok(target) = rel.resolve_internal(Some(&self.workbook_part))
+            {
+                removed.insert(target.key());
+            }
+        }
+    }
+
     /// Builds an independent serialized OPC [`Package`] snapshot applying `options`, without mutating `self`.
     pub fn build_save_package(&self, options: &XlsxWriteOptions) -> XlsxResult<Package> {
         self.package.ensure_writable()?;
@@ -169,9 +184,9 @@ impl XlsxWorkbook {
             for rel in wb_rels.remove_by_type(rel_type::CALC_CHAIN) {
                 if let Ok(p) = rel.resolve_internal(Some(&self.workbook_part)) {
                     snap.remove_part(&p)?;
-                    removed_on_purpose.insert(p.key());
                 }
             }
+            self.mark_removed_targets(rel_type::CALC_CHAIN, &mut removed_on_purpose);
         }
 
         // Remove external links if requested (`externalLinks: 'remove'`)
@@ -179,9 +194,9 @@ impl XlsxWorkbook {
             for rel in wb_rels.remove_by_type(rel_type::EXTERNAL_LINK) {
                 if let Ok(p) = rel.resolve_internal(Some(&self.workbook_part)) {
                     snap.remove_part(&p)?;
-                    removed_on_purpose.insert(p.key());
                 }
             }
+            self.mark_removed_targets(rel_type::EXTERNAL_LINK, &mut removed_on_purpose);
         }
 
         let mut any_dynamic_array = false;

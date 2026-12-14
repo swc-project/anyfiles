@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ooxml::ns::{self, Dialect, SPREADSHEETML, rel_type};
 use crate::ooxml::part_name::PartName;
 use crate::ooxml::properties::ExtendedProperties;
-use crate::ooxml::relationships::TargetMode;
+use crate::ooxml::relationships::{Relationships, TargetMode};
 use crate::ooxml::spool::SpoolConfig;
 use crate::ooxml::xml::XmlDocument;
 use crate::ooxml::{Package, PackageReader, ZipWriteOptions};
@@ -179,6 +179,9 @@ pub struct XlsxWorkbook {
     pub source_used_shared_strings: bool,
     /// Original worksheet parts removed via `remove_sheet` (pruned from saved snapshots).
     removed_sheet_parts: Vec<PartName>,
+    /// Relationships of the source workbook part, read once on open. A save derives the parts
+    /// that it removes on purpose from them, because rereading the package can fail.
+    source_workbook_rels: Relationships,
 }
 
 impl Default for XlsxWorkbook {
@@ -226,6 +229,7 @@ impl XlsxWorkbook {
             opaque_kinds: BTreeSet::new(),
             source_used_shared_strings: false,
             removed_sheet_parts: Vec::new(),
+            source_workbook_rels: Relationships::new(),
         }
     }
 

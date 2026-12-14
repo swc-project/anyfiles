@@ -157,3 +157,34 @@ fn save_regenerates_document_properties_when_the_read_budget_is_spent() {
     let xml = String::from_utf8(pkg.read_part_bytes(&app).unwrap()).unwrap();
     assert!(xml.contains("anyfiles"), "{xml}");
 }
+
+/// When the read budget is spent, the save cannot copy the workbook part and its relationships,
+/// but a part that the options remove on purpose must not make the save fail.
+#[test]
+fn save_removes_external_links_on_purpose_when_the_read_budget_is_spent() {
+    let bytes = workbook_with_part(
+        false,
+        "/xl/externalLinks/externalLink1.xml",
+        rel_type::EXTERNAL_LINK,
+    );
+    let open_with_budget = |max_expanded_bytes: u64| {
+        let options = XlsxReadOptions {
+            limits: XlsxLimits {
+                max_expanded_bytes,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes.clone()), &options)
+    };
+    let budget = (1..)
+        .find(|n| open_with_budget(*n).is_ok())
+        .expect("some budget opens the workbook");
+    let wb = open_with_budget(budget).unwrap();
+
+    let options = XlsxWriteOptions {
+        external_links: ExternalLinksMode::Remove,
+        ..Default::default()
+    };
+    wb.save_to_bytes(&options).unwrap();
+}

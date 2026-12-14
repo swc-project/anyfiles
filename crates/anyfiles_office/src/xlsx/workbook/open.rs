@@ -430,6 +430,7 @@ impl XlsxWorkbook {
             opaque_kinds,
             source_used_shared_strings,
             removed_sheet_parts: Vec::new(),
+            source_workbook_rels: wb_rels,
         })
     }
 }
