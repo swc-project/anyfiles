@@ -159,6 +159,19 @@ impl Worksheet {
                         .iter()
                         .any(|o| o.kind() == "conditionalFormat" && o.name() == r.name);
                     if !is_update {
+                        // Every existing rule at or above req_prio shifts up; u32::MAX cannot.
+                        let cannot_shift = self.objects.iter().any(|o| {
+                            matches!(o, XlsxObject::Rule(er)
+                                if er.kind == "conditionalFormat"
+                                    && er.priority == Some(u32::MAX))
+                        });
+                        if cannot_shift {
+                            return Err(XlsxError::value(format!(
+                                "cannot insert conditional format {:?} at priority {req_prio}: \
+                                 an existing rule already has the maximum priority",
+                                r.name
+                            )));
+                        }
                         // Explicitly inserting at an existing priority shifts following rules.
                         for existing in &mut self.objects {
                             if let XlsxObject::Rule(er) = existing
@@ -202,7 +215,14 @@ impl Worksheet {
                     })
                     .max()
                     .unwrap_or(0);
-                r.priority = Some(max_p + 1);
+                let Some(next_p) = max_p.checked_add(1) else {
+                    return Err(XlsxError::value(format!(
+                        "cannot add conditional format {:?}: an existing rule already has the \
+                         maximum priority",
+                        r.name
+                    )));
+                };
+                r.priority = Some(next_p);
             }
             self.objects.push(obj);
         }
