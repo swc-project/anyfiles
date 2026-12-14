@@ -165,18 +165,46 @@ def _workbook_source(
             yield "path", path
 
 
+_LIMIT_KEYS = {
+    "maxInputBytes": "max_input_bytes",
+    "maxExpandedBytes": "max_expanded_bytes",
+    "maxCells": "max_cells",
+}
+
+
+def _checked_limit(name: str, value: Any) -> Any:
+    """Check a limit before any input is read, so that no input is buffered
+    under a limit that the native code would not accept."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a non-negative integer")
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise XlsxDataError(f"{name} must be a non-negative integer, not {value}")
+        value = int(value)
+    if not 0 <= value < 1 << 64:
+        raise XlsxDataError(f"{name} must be a non-negative integer, not {value}")
+    return value
+
+
 def _encode_limits(limits: XlsxLimits | Mapping[str, Any] | None) -> dict[str, Any] | None:
     if limits is None:
         return None
     if isinstance(limits, XlsxLimits):
-        return {
+        encoded: dict[str, Any] = {
             "maxInputBytes": limits.max_input_bytes,
             "maxExpandedBytes": limits.max_expanded_bytes,
             "maxCells": limits.max_cells,
         }
-    if isinstance(limits, Mapping):
-        return _dict_to_camel(limits)
-    raise TypeError("limits must be an XlsxLimits instance")
+    elif isinstance(limits, Mapping):
+        encoded = _dict_to_camel(limits)
+    else:
+        raise TypeError("limits must be an XlsxLimits instance")
+    for key, name in _LIMIT_KEYS.items():
+        if key in encoded:
+            encoded[key] = _checked_limit(name, encoded[key])
+    return encoded
 
 
 def _encode_scalar(
