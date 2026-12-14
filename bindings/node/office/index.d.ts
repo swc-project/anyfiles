@@ -448,6 +448,8 @@ export interface XlsxFilterColumn {
   secondValue?: string | number
   join?: string
   blank?: boolean
+  top?: boolean
+  percent?: boolean
 }
 export interface XlsxSortKey {
   column?: number

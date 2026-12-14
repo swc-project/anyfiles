@@ -76,6 +76,12 @@ fn encode_filter_column(fc: &XlsxFilterColumn) -> Json {
     if let Some(v) = fc.blank {
         m.insert("blank".into(), json!(v));
     }
+    if let Some(v) = fc.top {
+        m.insert("top".into(), json!(v));
+    }
+    if let Some(v) = fc.percent {
+        m.insert("percent".into(), json!(v));
+    }
     if let Some(dgs) = &fc.date_groups {
         m.insert(
             "dateGroups".into(),
@@ -159,6 +165,8 @@ pub fn decode_filter(v: &Json) -> XlsxResult<XlsxFilter> {
                     second_value: val_str("secondValue"),
                     join: get_string(co, "join"),
                     blank: get_bool(co, "blank"),
+                    top: get_bool(co, "top"),
+                    percent: get_bool(co, "percent"),
                     date_groups,
                 });
             }

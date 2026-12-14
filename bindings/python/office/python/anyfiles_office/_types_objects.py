@@ -167,6 +167,8 @@ class XlsxFilterColumn(TypedDict, total=False):
     second_value: str | float
     join: str
     blank: bool
+    top: bool
+    percent: bool
     date_groups: Sequence[XlsxDateGroup]
 
 

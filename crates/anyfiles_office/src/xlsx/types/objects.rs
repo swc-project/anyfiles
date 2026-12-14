@@ -252,7 +252,7 @@ pub struct XlsxDateGroup {
 }
 
 /// AutoFilter column criterion (`XlsxFilterColumn`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct XlsxFilterColumn {
     /// Zero-based column offset within the filter range.
     pub column: Option<u32>,
@@ -274,6 +274,10 @@ pub struct XlsxFilterColumn {
     pub join: Option<String>,
     /// Explicit include-blank flag.
     pub blank: Option<bool>,
+    /// `top10` direction: `true` keeps the top items, `false` the bottom items.
+    pub top: Option<bool>,
+    /// `top10` unit: `true` makes `value` a percentage, `false` an item count.
+    pub percent: Option<bool>,
 }
 
 /// AutoFilter sort key (`XlsxSortKey`).
