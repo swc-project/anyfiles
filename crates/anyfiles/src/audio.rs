@@ -39,8 +39,16 @@ const M4A_BRANDS: [[u8; 4]; 4] = [*b"M4A ", *b"M4B ", *b"M4P ", *b"F4A "];
 /// A leading ID3v2 tag is skipped, so `data` must contain the whole tag plus
 /// a few bytes of the stream after it.
 pub fn detect(data: &[u8]) -> Option<AudioFormat> {
-    let data = skip_id3v2(data);
+    detect_after_id3v2(skip_id3v2(data))
+}
 
+/// Identifies the audio format of `data`, the bytes after a leading ID3v2
+/// tag. Unlike [`detect`], it does not skip a tag at the start of `data`.
+///
+/// A caller that cannot hold the whole tag can read the bytes at the end
+/// offset of the tag, which [`id3v2_tag_len`] gives. [`DETECT_PREFIX_LEN`]
+/// bytes are enough.
+pub fn detect_after_id3v2(data: &[u8]) -> Option<AudioFormat> {
     if data.starts_with(b"fLaC") {
         return Some(AudioFormat::Flac);
     }
@@ -70,15 +78,18 @@ pub fn detect(data: &[u8]) -> Option<AudioFormat> {
 }
 
 /// The number of bytes after a leading ID3v2 tag that [`detect`] needs.
-const DETECT_PREFIX_LEN: usize = 4096;
+pub const DETECT_PREFIX_LEN: usize = 4096;
 
 /// The number of leading bytes that [`detect`] needs to give its final result
 /// for this input. The value can grow when more bytes are available.
 ///
 /// The value is 4096 bytes, plus the size of the ID3v2 tag when `data` starts
-/// with an ID3v2 header. The maximum value is 16 MiB.
+/// with an ID3v2 header. The maximum value is 16 MiB. [`detect`] cannot see
+/// the stream after a larger tag in a prefix. [`detect_source`] and
+/// [`detect_file`] read the bytes after such a tag at their offset, so they
+/// give the same result as [`detect`] on the whole input.
 pub fn detect_prefix_len(data: &[u8]) -> usize {
-    id3v2_len(data)
+    id3v2_tag_len(data)
         .unwrap_or(0)
         .saturating_add(DETECT_PREFIX_LEN)
         .min(MAX_PREFIX_LEN)
@@ -87,7 +98,39 @@ pub fn detect_prefix_len(data: &[u8]) -> usize {
 /// Identifies the audio format of `source`. Reads only the leading bytes that
 /// [`detect_prefix_len`] asks for.
 pub fn detect_source<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Option<AudioFormat>> {
-    Ok(detect(&read_prefix(source, detect_prefix_len)?))
+    let data = read_prefix(source, detect_prefix_len)?;
+    match id3v2_tag_len(&data) {
+        // The prefix ends inside a tag that is larger than the prefix limit.
+        // The stream is after the tag.
+        Some(tag_len) if data.len() < tag_len => {
+            let mut rest = Vec::new();
+            read_at_to(source, tag_len as u64, &mut rest, DETECT_PREFIX_LEN)?;
+            Ok(detect_after_id3v2(&rest))
+        }
+        _ => Ok(detect(&data)),
+    }
+}
+
+/// Reads up to `len` bytes of `source` from `offset` into `data`.
+fn read_at_to<S: ByteSource + ?Sized>(
+    source: &mut S,
+    offset: u64,
+    data: &mut Vec<u8>,
+    len: usize,
+) -> io::Result<()> {
+    let available = usize::try_from(source.len().saturating_sub(offset)).unwrap_or(usize::MAX);
+    data.resize(len.min(available), 0);
+    let mut filled = 0;
+    while let Some(buf) = data.get_mut(filled..).filter(|buf| !buf.is_empty()) {
+        match source.read_at(offset + filled as u64, buf) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    data.truncate(filled);
+    Ok(())
 }
 
 /// Identifies the audio format of the file at `path`. Reads only the leading
@@ -97,8 +140,9 @@ pub fn detect_file(path: impl AsRef<Path>) -> io::Result<Option<AudioFormat>> {
 }
 
 /// Returns the size of a leading ID3v2 tag, including its header and footer,
-/// or `None` when `data` does not start with an ID3v2 header.
-fn id3v2_len(data: &[u8]) -> Option<usize> {
+/// or `None` when `data` does not start with an ID3v2 header. The stream
+/// starts at this offset.
+pub fn id3v2_tag_len(data: &[u8]) -> Option<usize> {
     let &[b'I', b'D', b'3', _, _, flags, ref size @ ..] = data.first_chunk::<10>()? else {
         return None;
     };
@@ -117,7 +161,7 @@ fn id3v2_len(data: &[u8]) -> Option<usize> {
 /// Returns the bytes after a leading ID3v2 tag, or `data` when there is no
 /// tag.
 fn skip_id3v2(data: &[u8]) -> &[u8] {
-    match id3v2_len(data) {
+    match id3v2_tag_len(data) {
         Some(len) => data.get(len..).unwrap_or(&[]),
         None => data,
     }
@@ -237,6 +281,70 @@ mod tests {
             detect_prefix_len(b"ID3\x04\0\0\x7f\x7f\x7f\x7f"),
             MAX_PREFIX_LEN
         );
+    }
+
+    /// An MP3 file with an ID3v2 tag of `size` bytes, larger than the prefix
+    /// limit, and `frame` after the tag.
+    fn mp3_with_large_tag(size: usize, frame: &[u8]) -> Vec<u8> {
+        let mut data = b"ID3\x04\0\0".to_vec();
+        data.extend((0..4).rev().map(|i| ((size >> (7 * i)) & 0x7f) as u8));
+        data.resize(10 + size, 0x55);
+        data.extend_from_slice(frame);
+        data.resize(data.len() + 4096, 0);
+        data
+    }
+
+    #[test]
+    fn detects_files_with_tags_larger_than_the_prefix_limit() {
+        let data = mp3_with_large_tag(MAX_PREFIX_LEN + 1000, b"\xff\xfb\x90\x64");
+        assert_eq!(detect_prefix_len(&data[..10]), MAX_PREFIX_LEN);
+        assert_eq!(detect(&data), Some(AudioFormat::Mp3));
+        let mut source = CountingSource::new(data.as_slice());
+        assert_eq!(detect_source(&mut source).unwrap(), Some(AudioFormat::Mp3));
+        assert!(source.bytes_read() <= (MAX_PREFIX_LEN + 4096) as u64);
+        assert_eq!(
+            crate::detect_source(&mut data.as_slice()).unwrap(),
+            Some(crate::Format::Audio(AudioFormat::Mp3))
+        );
+        assert_eq!(
+            crate::detect_source_in(&mut data.as_slice(), &[crate::Family::Audio]).unwrap(),
+            Some(crate::Format::Audio(AudioFormat::Mp3))
+        );
+        assert_eq!(
+            crate::detect_source_in(&mut data.as_slice(), &[crate::Family::Image]).unwrap(),
+            None
+        );
+
+        let path = std::env::temp_dir().join(format!("anyfiles-id3-{}.mp3", std::process::id()));
+        std::fs::write(&path, &data).unwrap();
+        let file = detect_file(&path);
+        let any = crate::detect_file(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(file.unwrap(), Some(AudioFormat::Mp3));
+        assert_eq!(any.unwrap(), Some(crate::Format::Audio(AudioFormat::Mp3)));
+
+        // Another stream after the large tag.
+        let data = mp3_with_large_tag(MAX_PREFIX_LEN + 1000, b"fLaC\0\0\0\x22");
+        assert_eq!(
+            detect_source(&mut data.as_slice()).unwrap(),
+            Some(AudioFormat::Flac)
+        );
+        // Bytes that are no stream.
+        let data = mp3_with_large_tag(MAX_PREFIX_LEN + 1000, b"\xff\xd8\xff\xe0");
+        assert_eq!(detect_source(&mut data.as_slice()).unwrap(), None);
+        assert_eq!(crate::detect_source(&mut data.as_slice()).unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_incomplete_large_tags() {
+        // The header declares a tag of 20 MiB, but the file ends in it.
+        let mut data = b"ID3\x04\0\0".to_vec();
+        data.extend([0x0a, 0, 0, 0]);
+        data.resize(1 << 20, 0);
+        data.extend_from_slice(b"\xff\xfb\x90\x64");
+        assert_eq!(detect(&data), None);
+        assert_eq!(detect_source(&mut data.as_slice()).unwrap(), None);
+        assert_eq!(crate::detect_source(&mut data.as_slice()).unwrap(), None);
     }
 
     #[test]

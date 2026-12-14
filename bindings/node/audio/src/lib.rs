@@ -41,6 +41,8 @@ pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
 
 pub struct DetectTask {
     prefix: Vec<u8>,
+    /// Whether `prefix` is the part of the input after an ID3v2 tag.
+    after_id3v2: bool,
 }
 
 impl Task for DetectTask {
@@ -48,7 +50,11 @@ impl Task for DetectTask {
     type JsValue = Option<DetectedFormat>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(anyfiles::audio::detect(&self.prefix))
+        Ok(if self.after_id3v2 {
+            anyfiles::audio::detect_after_id3v2(&self.prefix)
+        } else {
+            anyfiles::audio::detect(&self.prefix)
+        })
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -57,15 +63,26 @@ impl Task for DetectTask {
 }
 
 /// Identifies the audio format of `data` from its leading bytes, on the
-/// thread pool. Copies only the leading bytes that `detectPrefixLenSync` asks
-/// for, so the caller can change `data` after the call.
+/// thread pool. Copies only the bytes that it needs, so the caller can change
+/// `data` after the call.
 ///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
 pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe> {
+    // The stream can be after a tag that is larger than the prefix limit. Copy
+    // only the bytes after the tag then.
+    if let Some(tag_len) = anyfiles::audio::id3v2_tag_len(data) {
+        let rest = data.get(tag_len..).unwrap_or_default();
+        let len = rest.len().min(anyfiles::audio::DETECT_PREFIX_LEN);
+        return async_task(DetectTask {
+            prefix: rest[..len].to_vec(),
+            after_id3v2: true,
+        });
+    }
     let len = anyfiles::audio::detect_prefix_len(data).min(data.len());
     async_task(DetectTask {
         prefix: data[..len].to_vec(),
+        after_id3v2: false,
     })
 }
 
