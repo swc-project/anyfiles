@@ -464,6 +464,28 @@ test('selectSwatchesSync accepts fractional channels', () => {
   assertCode(() => selectSwatchesSync('x'), 'ERR_INVALID_ARG_TYPE')
 })
 
+test('selectSwatchesSync keeps the proportions when the population sum overflows', () => {
+  const palette = [
+    { r: 255, g: 0, b: 0, population: Number.MAX_VALUE },
+    { r: 128, g: 128, b: 128, population: Number.MAX_VALUE },
+  ]
+  for (const options of [undefined, { generator: 'colorthief3' }]) {
+    const swatches = selectSwatchesSync(palette, options)
+    for (const role of ['Vibrant', 'Muted']) {
+      assert.equal(swatches[role].population, Number.MAX_VALUE, role)
+      assert.equal(swatches[role].proportion, 0.5, role)
+    }
+    // Ordinary totals.
+    const small = selectSwatchesSync(
+      [{ ...palette[0], population: 3 }, { ...palette[1], population: 1 }],
+      options,
+    )
+    const selected = Object.values(small).filter((swatch) => swatch !== null && !swatch.derived)
+    assert.ok(selected.length >= 2)
+    for (const swatch of selected) assert.equal(swatch.proportion, swatch.population / 4)
+  }
+})
+
 // nearestColorSync
 
 test('nearestColorSync finds the nearest color', () => {

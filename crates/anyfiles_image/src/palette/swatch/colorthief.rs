@@ -3,7 +3,7 @@
 //! Port of colorthief 3.5.0 src/swatches.ts and the `isDark` rule of
 //! src/color.ts (MIT, Copyright (c) 2015 Lokesh Dhakar).
 
-use super::{Swatch, SwatchRole, SwatchSource, Swatches};
+use super::{PopulationTotal, Swatch, SwatchRole, SwatchSource, Swatches};
 use crate::error::ImageError;
 use crate::palette::algorithm::oklch::{relative_luminance, srgb_to_oklch_f64};
 use crate::palette::color::hsl;
@@ -184,7 +184,7 @@ pub(crate) fn select(palette: &[SwatchSource]) -> Result<Swatches, ImageError> {
         chosen[target.role.index()] = index;
     }
 
-    let total: f64 = palette.iter().map(|color| color.population).sum();
+    let total = PopulationTotal::new(palette);
     let mut swatches: Swatches = Default::default();
     for (slot, index) in swatches.iter_mut().zip(chosen) {
         *slot = index
@@ -195,7 +195,7 @@ pub(crate) fn select(palette: &[SwatchSource]) -> Result<Swatches, ImageError> {
 }
 
 /// Returns the swatch of a palette color.
-fn swatch(color: &SwatchSource, total: f64) -> Swatch {
+fn swatch(color: &SwatchSource, total: PopulationTotal) -> Swatch {
     let text = if relative_luminance(color.r, color.g, color.b) <= 0.179 {
         "#ffffff"
     } else {
@@ -207,11 +207,7 @@ fn swatch(color: &SwatchSource, total: f64) -> Swatch {
         b: ((16_777_216.0 + color.b).trunc() - 16_777_216.0) as u8,
         hsl: hsl(color.r, color.g, color.b),
         population: color.population,
-        proportion: if total > 0.0 {
-            color.population / total
-        } else {
-            0.0
-        },
+        proportion: total.proportion(color.population),
         title_text_color: text,
         body_text_color: text,
         derived: false,
