@@ -303,12 +303,27 @@ pub fn rewrite_formula_on_sheet_rename(expr: &str, old_name: &str, new_name: &st
             FormulaToken::Ident(s) => {
                 if let Some((sheet_raw, local)) = split_sheet_and_local(s)
                     && !sheet_raw.contains('[')
-                    && !sheet_raw.contains(':')
-                    && sheet_names_eq(&sheet_raw, old_name)
                 {
-                    out.push_str(&quoted_new);
-                    out.push('!');
-                    out.push_str(local);
+                    if let Some((first, last)) = sheet_raw.split_once(':') {
+                        // 3D reference: rename each matching endpoint.
+                        let first_match = sheet_names_eq(first, old_name);
+                        let last_match = sheet_names_eq(last, old_name);
+                        if first_match || last_match {
+                            let first = if first_match { new_name } else { first };
+                            let last = if last_match { new_name } else { last };
+                            out.push_str(&quote_3d_sheet_prefix(first, last));
+                            out.push('!');
+                            out.push_str(local);
+                        } else {
+                            out.push_str(s);
+                        }
+                    } else if sheet_names_eq(&sheet_raw, old_name) {
+                        out.push_str(&quoted_new);
+                        out.push('!');
+                        out.push_str(local);
+                    } else {
+                        out.push_str(s);
+                    }
                 } else {
                     out.push_str(s);
                 }
@@ -326,6 +341,20 @@ pub fn rewrite_formula_on_sheet_rename(expr: &str, old_name: &str, new_name: &st
         }
     }
     out
+}
+
+/// Builds the sheet prefix of a 3D reference. It uses one pair of quotes around both names when
+/// either name needs quoting.
+fn quote_3d_sheet_prefix(first: &str, last: &str) -> String {
+    if quote_sheet_name(first) == first && quote_sheet_name(last) == last {
+        format!("{first}:{last}")
+    } else {
+        format!(
+            "'{}:{}'",
+            first.replace('\'', "''"),
+            last.replace('\'', "''")
+        )
+    }
 }
 
 /// Returns `true` if `expr` references `sheet_name` (used for sheet deletion safety checks).
