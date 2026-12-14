@@ -315,6 +315,24 @@ def test_buffers_give_the_results_of_bytes() -> None:
                 assert anyfiles.detect_prefix_len(buffer, families=families) == prefix_len
 
 
+def test_buffers_use_the_zip_directory_after_data_descriptors() -> None:
+    class Writer(io.BytesIO):
+        def seek(self, *args: int) -> int:
+            raise io.UnsupportedOperation
+
+    output = Writer()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("[Content_Types].xml", bytes(4096))
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+    data = output.getvalue()
+    for families in (None, ["office"], ["archive"]):
+        detected = anyfiles.detect(data, families=families)
+        for buffer in (bytearray(data), memoryview(data), memoryview(data)[:]):
+            assert anyfiles.detect(buffer, families=families) == detected
+    detected = anyfiles.detect(bytearray(data))
+    assert detected is not None and detected.format == "xlsx"
+
+
 def test_detection_copies_only_the_prefix_of_large_buffers() -> None:
     data = bytearray(MP4 + bytes(16 << 20))
     view = memoryview(data)
