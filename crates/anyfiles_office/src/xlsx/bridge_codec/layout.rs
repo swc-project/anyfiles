@@ -95,26 +95,7 @@ pub fn encode_layout(l: &XlsxLayout) -> Json {
         m.insert("centerVertical".into(), json!(v));
     }
     if let Some(mg) = &l.margins {
-        let mut mm = Map::new();
-        if let Some(v) = mg.left {
-            mm.insert("left".into(), json!(v));
-        }
-        if let Some(v) = mg.right {
-            mm.insert("right".into(), json!(v));
-        }
-        if let Some(v) = mg.top {
-            mm.insert("top".into(), json!(v));
-        }
-        if let Some(v) = mg.bottom {
-            mm.insert("bottom".into(), json!(v));
-        }
-        if let Some(v) = mg.header {
-            mm.insert("header".into(), json!(v));
-        }
-        if let Some(v) = mg.footer {
-            mm.insert("footer".into(), json!(v));
-        }
-        m.insert("margins".into(), Json::Object(mm));
+        m.insert("margins".into(), encode_margins(mg));
     }
     if let Some(h) = &l.headers {
         let mut hm = Map::new();
@@ -377,6 +358,7 @@ fn decode_protection(v: &Json) -> XlsxResult<XlsxProtection> {
     };
     Ok(XlsxProtection {
         password: get_string(obj, "password"),
+        legacy_password_hash: None,
         hash_algorithm: None,
         hash_value: None,
         salt_value: None,
@@ -384,6 +366,30 @@ fn decode_protection(v: &Json) -> XlsxResult<XlsxProtection> {
         allowed: get_str_vec(obj, "allowed").or_else(|| get_str_vec(obj, "allow")),
         editable_ranges,
     })
+}
+
+/// Encodes [`XlsxMargins`].
+pub(super) fn encode_margins(mg: &XlsxMargins) -> Json {
+    let mut mm = Map::new();
+    if let Some(v) = mg.left {
+        mm.insert("left".into(), json!(v));
+    }
+    if let Some(v) = mg.right {
+        mm.insert("right".into(), json!(v));
+    }
+    if let Some(v) = mg.top {
+        mm.insert("top".into(), json!(v));
+    }
+    if let Some(v) = mg.bottom {
+        mm.insert("bottom".into(), json!(v));
+    }
+    if let Some(v) = mg.header {
+        mm.insert("header".into(), json!(v));
+    }
+    if let Some(v) = mg.footer {
+        mm.insert("footer".into(), json!(v));
+    }
+    Json::Object(mm)
 }
 
 /// Decodes [`XlsxLayout`].

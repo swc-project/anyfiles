@@ -80,6 +80,47 @@ fn splice_rewrites_whole_row_and_column_ranges() {
 }
 
 #[test]
+fn splice_keeps_absolute_flags_with_reversed_range_endpoints() {
+    // `$B$2` moves to B3 and `A1` moves to A2; the flags must follow their cells.
+    assert_eq!(
+        rewrite_formula_on_splice("SUM($B$2:A1)", Some("S"), "S", true, 1, 0, 1),
+        "SUM(A2:$B$3)"
+    );
+    // Mixed per-axis flags stay with the axis of the endpoint that owns them.
+    assert_eq!(
+        rewrite_formula_on_splice("SUM(B$2:$A1)", Some("S"), "S", true, 1, 0, 1),
+        "SUM($A2:B$3)"
+    );
+    // A range reversed on one axis only keeps each flag with its own row or column.
+    assert_eq!(
+        rewrite_formula_on_splice("SUM($A$1:B2)", Some("S"), "S", true, 1, 0, 1),
+        "SUM($A$2:B3)"
+    );
+    assert_eq!(
+        rewrite_formula_on_splice("SUM($A$2:B1)", Some("S"), "S", true, 1, 0, 1),
+        "SUM($A2:B$3)"
+    );
+}
+
+#[test]
+fn row_splice_cells_keeps_absolute_flags_with_reversed_range_endpoints() {
+    assert_eq!(
+        rewrite_formula_on_row_splice_cells("SUM($B$1:A1)", Some("S"), "S", 1, 1, 0, 1),
+        "SUM(B1:$C$1)"
+    );
+    assert_eq!(
+        rewrite_formula_on_row_splice_cells("SUM($A$1:B1)", Some("S"), "S", 1, 1, 0, 1),
+        "SUM($B$1:C1)"
+    );
+}
+
+#[test]
+fn reversed_range_rewrite_translates_with_a_fixed_absolute_endpoint() {
+    let rewritten = rewrite_formula_on_splice("SUM($B$2:A1)", Some("S"), "S", true, 1, 0, 1);
+    assert_eq!(translate_formula(&rewritten, 1, 0), "SUM(A3:$B$3)");
+}
+
+#[test]
 fn row_splice_cells_shrinks_partially_surviving_ranges() {
     assert_eq!(
         rewrite_formula_on_row_splice_cells("SUM(A1:C1)", Some("S"), "S", 1, 1, 1, 0),

@@ -106,7 +106,7 @@ In Node.js, a kernel with options is an object, for example
 | `minDistance` | `min_distance` | `0`      | Every kernel except `'none'` and `'riemersma'` | Do not diffuse the error of a pixel whose distance to its palette color is less than this value. The distance is divided by the distance from `(0, 0, 0, 0)` to `(255, 255, 255, 255)`, so it is from 0 to 1, as image-q `minimumColorDistanceToDither`. |
 | `gimpError`   | `gimp_error`   | `false`  | Every kernel except `'none'` and `'riemersma'` | Compute the error as GIMP does (image-q `calculateErrorLikeGIMP`).                                                                                                                                                                                       |
 | `queueSize`   | `queue_size`   | `16`     | `'riemersma'`                                  | An integer from 2 to 1048576.                                                                                                                                                                                                                            |
-| `propagation` | `propagation`  | `1`      | `'riemersma'`                                  | 0 or more.                                                                                                                                                                                                                                               |
+| `propagation` | `propagation`  | `1`      | `'riemersma'`                                  | A finite number of 0 or more.                                                                                                                                                                                                                            |
 
 An option that does not apply to the kernel fails with
 `ERR_INVALID_ARG_VALUE` (Python: `ValueError`).
@@ -294,9 +294,9 @@ times larger, so the minimum is more lenient there.
 
 With `quality.target`, `quantize` first builds the palette of `colors`
 colors. When its MSE is more than 2/3 of the MSE of the target, it uses this
-palette. Otherwise it uses a binary search from 2 (or the number of fixed
-colors plus 1) to `colors` to find the smallest palette that meets the same
-MSE goal. So `quality.target: 100` costs one
+palette. Otherwise it uses a binary search from 1 (2 for `'mmcq'`, or the
+number of fixed colors plus 1) to `colors` to find the smallest palette that
+meets the same MSE goal. So `quality.target: 100` costs one
 build on a photo. The 2/3 goal gives about the color counts and file sizes
 of imagequant for the same target. For targets from 50 to 80 on photos, the
 result has 0.82 to 1.25 times the colors and 0.82 to 1.07 times the PNG
