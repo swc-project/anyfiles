@@ -725,6 +725,7 @@ def test_dither_options_reject_options_that_do_not_apply() -> None:
         ("floyd-steinberg", {"propagation": 0.5}),
         ("floyd-steinberg", {"strength": 2}),
         ("riemersma", {"queue_size": 1}),
+        ("riemersma", {"propagation": float("inf")}),
         ("riemersma", {"serpentine": False}),
         ("none", {"serpentine": False}),
         ("other", {}),
