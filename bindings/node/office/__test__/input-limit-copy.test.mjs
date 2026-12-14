@@ -28,7 +28,14 @@ test('every byte API rejects an over-limit Uint8Array with ERR_XLSX_LIMIT', asyn
   }
 })
 
-test('an over-limit input does not need a copy of the whole input', () => {
+// The WebAssembly build receives a byte input through its linear memory, so
+// the call glue copies the whole input before the Rust code runs. Only the
+// native build can avoid this copy.
+const WASM_SKIP = ['true', 'error'].includes(process.env.NAPI_RS_FORCE_WASI) || process.env.NAPI_RS_WASI_FLAVOR
+  ? 'the WebAssembly call glue copies the input into linear memory'
+  : false
+
+test('an over-limit input does not need a copy of the whole input', { skip: WASM_SKIP }, () => {
   // The child process reads the peak resident set size, which does not
   // shrink when the copy is freed.
   const script = `
