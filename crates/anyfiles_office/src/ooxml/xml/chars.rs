@@ -69,6 +69,16 @@ pub const fn is_name_char(c: char) -> bool {
     )
 }
 
+/// Returns `true` if `s` is a valid XML 1.0 `Name` (the first character is a `NameStartChar`
+/// and the rest are `NameChar`s; `:` is allowed).
+pub fn is_valid_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    is_name_start_char(first) && chars.all(is_name_char)
+}
+
 /// Returns `true` if `s` is a valid XML 1.0 `NCName` (a `Name` containing no `:`).
 pub fn is_valid_ncname(s: &str) -> bool {
     let mut chars = s.chars();
