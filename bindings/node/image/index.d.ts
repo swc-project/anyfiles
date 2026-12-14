@@ -1358,7 +1358,7 @@ export interface DitherOptions {
   minDistance?: number | null | undefined
   /** Every kernel except 'none' and 'riemersma': compute the error as GIMP does (image-q `calculateErrorLikeGIMP`). Default: false. */
   gimpError?: boolean | null | undefined
-  /** 'riemersma' only. An integer of 2 or more. Default: 16. */
+  /** 'riemersma' only. An integer from 2 to 1048576. Default: 16. */
   queueSize?: number | null | undefined
   /** 'riemersma' only. A finite number of 0 or more. Default: 1. */
   propagation?: number | null | undefined
