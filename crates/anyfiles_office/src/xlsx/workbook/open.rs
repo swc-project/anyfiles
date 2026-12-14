@@ -597,7 +597,7 @@ fn load_drawing_objects(
     opaque_kinds: &BTreeSet<String>,
 ) -> XlsxResult<()> {
     for anc in ddoc.root.child_elements() {
-        let anchor = parse_anchor_element(anc);
+        let anchor = parse_anchor_element(anc)?;
         let mut loaded = false;
 
         // Chart frame
