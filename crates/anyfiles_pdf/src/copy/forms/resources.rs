@@ -246,17 +246,17 @@ pub(crate) fn rename_da(
 /// true when `a` in `a_doc` and `b` in `b_doc` are equal objects: the same
 /// object of one document, or objects with equal entries and items, also
 /// through references. The check compares at most [`COMPARE_LIMIT`] pairs
-/// of objects; larger objects are not equal.
+/// of objects; larger objects are not equal. It counts a pair when it
+/// queues it, so a wide array or dictionary does not queue more pairs than
+/// the limit allows.
 pub(super) fn same_object(a_doc: &Document, a: &Object, b_doc: &Document, b: &Object) -> bool {
     let one_doc = std::ptr::eq(a_doc, b_doc);
     let mut seen: HashSet<(ObjectId, ObjectId)> = HashSet::new();
     let mut stack = vec![(a, b)];
-    let mut budget = COMPARE_LIMIT;
+    // The pairs that the stack can still take, after the first pair.
+    let mut budget = COMPARE_LIMIT - 1;
     while let Some((a, b)) = stack.pop() {
-        let Some(rest) = budget.checked_sub(1) else {
-            return false;
-        };
-        budget = rest;
+        debug_assert!(stack.len() < COMPARE_LIMIT);
         let (a_id, a) = resolve(a_doc, a);
         let (b_id, b) = resolve(b_doc, b);
         if let (Some(a_id), Some(b_id)) = (a_id, b_id)
@@ -268,18 +268,21 @@ pub(super) fn same_object(a_doc: &Document, a: &Object, b_doc: &Document, b: &Ob
         }
         match (a, b) {
             (Object::Array(a), Object::Array(b)) => {
-                if a.len() != b.len() {
+                if a.len() != b.len() || a.len() > budget {
                     return false;
                 }
+                budget -= a.len();
                 stack.extend(a.iter().zip(b));
             }
             (Object::Dictionary(a), Object::Dictionary(b)) => {
-                if !push_entries(a, b, &mut stack) {
+                if !push_entries(a, b, &mut stack, &mut budget) {
                     return false;
                 }
             }
             (Object::Stream(a), Object::Stream(b)) => {
-                if a.content != b.content || !push_entries(&a.dict, &b.dict, &mut stack) {
+                if a.content != b.content
+                    || !push_entries(&a.dict, &b.dict, &mut stack, &mut budget)
+                {
                     return false;
                 }
             }
@@ -294,16 +297,24 @@ pub(super) fn same_object(a_doc: &Document, a: &Object, b_doc: &Document, b: &Ob
 }
 
 /// Pushes the pairs of entries of two dictionaries with the same keys
-/// (without `/Length`), or returns false when the keys differ.
+/// (without `/Length`), or returns false when the keys differ or the pairs
+/// are more than `budget`. `budget` counts the pairs that can still be
+/// pushed.
 fn push_entries<'o>(
     a: &'o Dictionary,
     b: &'o Dictionary,
     stack: &mut Vec<(&'o Object, &'o Object)>,
+    budget: &mut usize,
 ) -> bool {
     let keys = |dict: &'o Dictionary| dict.iter().filter(|(key, _)| key.as_slice() != b"Length");
-    if keys(a).count() != keys(b).count() {
+    // `len` and `has` do not walk the entries, so a wide dictionary is not
+    // walked when it is over the budget.
+    let entries = |dict: &Dictionary| dict.len() - usize::from(dict.has(b"Length"));
+    let count = entries(a);
+    if count != entries(b) || count > *budget {
         return false;
     }
+    *budget -= count;
     for (key, value) in keys(a) {
         let Ok(other) = b.get(key) else {
             return false;
@@ -568,5 +579,37 @@ mod tests {
         assert!(same_object(a, &stream, b, &stream));
         assert!(!same_object(a, &stream, b, &font));
         assert!(!same_object(a, &Object::Integer(1), b, &Object::Real(1.0)));
+    }
+
+    #[test]
+    fn compares_at_most_the_limit_of_pairs() {
+        let (a_doc, b_doc) = (Document::new(), Document::new());
+        let array = |len: usize| Object::Array((0..len as i64).map(Object::Integer).collect());
+        let dictionary = |len: usize| {
+            let mut dict = Dictionary::new();
+            for n in 0..len {
+                dict.set(format!("K{n}"), Object::Integer(n as i64));
+            }
+            Object::Dictionary(dict)
+        };
+        let stream = |len: usize| {
+            let Object::Dictionary(mut dict) = dictionary(len) else {
+                unreachable!()
+            };
+            // The `/Length` entry is not compared, and not counted.
+            dict.set("Length", Object::Integer(len as i64));
+            Object::Stream(lopdf::Stream::new(dict, b"data".to_vec()))
+        };
+        let makers: [&dyn Fn(usize) -> Object; 3] = [&array, &dictionary, &stream];
+        for make in makers {
+            // The first pair and one pair for each item or entry.
+            let fits = COMPARE_LIMIT - 1;
+            assert!(same_object(&a_doc, &make(fits), &b_doc, &make(fits)));
+            assert!(same_object(&a_doc, &make(0), &b_doc, &make(0)));
+            let over = fits + 1;
+            assert!(!same_object(&a_doc, &make(over), &b_doc, &make(over)));
+            // The sizes differ.
+            assert!(!same_object(&a_doc, &make(fits), &b_doc, &make(over)));
+        }
     }
 }
