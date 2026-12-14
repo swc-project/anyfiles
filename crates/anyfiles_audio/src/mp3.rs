@@ -369,7 +369,11 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         if let Some(footer) = ape::footer(data, audio_end).filter(|f| f.start >= start) {
             if cx.tags() {
                 let items = cx.read_tag(footer.items_start, footer.items_len)?;
-                trailing.insert(0, ape::parse(&footer, &items, cx.pictures()));
+                let max = cx.options.max_tag_bytes;
+                match ape::parse(&footer, &items, cx.pictures(), max) {
+                    Ok(parsed) => trailing.insert(0, parsed),
+                    Err(ape::TooLarge(size)) => cx.check_limit(size)?,
+                }
             }
             audio_end = footer.start;
         }

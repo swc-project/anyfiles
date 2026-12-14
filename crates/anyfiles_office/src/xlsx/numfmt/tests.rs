@@ -127,6 +127,37 @@ fn general_section_recognized_after_stripping_directives() {
 }
 
 #[test]
+fn scientific_mantissa_carry_moves_the_exponent() {
+    let fmt = |v: f64| format_excel_number(v, "0.0E+0", DateSystem::Epoch1900, None);
+    assert_eq!(fmt(9.94), "9.9E+0");
+    assert_eq!(fmt(9.96), "1.0E+1");
+    assert_eq!(fmt(10.0), "1.0E+1");
+    assert_eq!(fmt(99.96), "1.0E+2");
+    assert_eq!(fmt(-9.96), "-1.0E+1");
+    assert_eq!(fmt(0.0), "0.0E+0");
+    assert_eq!(fmt(0.99996), "1.0E+0");
+    assert_eq!(
+        format_excel_number(9.96, "0.0E+00", DateSystem::Epoch1900, None),
+        "1.0E+01"
+    );
+    assert_eq!(
+        format_excel_number(9.996, "0.00E+00", DateSystem::Epoch1900, None),
+        "1.00E+01"
+    );
+    assert_eq!(
+        format_excel_number(9.95, "0.0", DateSystem::Epoch1900, None),
+        "10.0"
+    );
+}
+
+#[test]
+fn engineering_scientific_carry_keeps_exponent_multiple() {
+    let fmt = |v: f64| format_excel_number(v, "##0.0E+0", DateSystem::Epoch1900, None);
+    assert_eq!(fmt(999.96), "1.0E+3");
+    assert_eq!(fmt(99.96), "100.0E+0");
+}
+
+#[test]
 fn fraction_keeps_the_magnitude_of_large_values() {
     let fmt = |v: f64, code: &str| format_excel_number(v, code, DateSystem::Epoch1900, None);
     // 2^64 does not fit in a `u64` whole part.
