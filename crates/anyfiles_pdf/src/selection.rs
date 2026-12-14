@@ -106,26 +106,51 @@ pub(crate) fn normalize_index(index: i64, page_count: i128) -> Option<i128> {
     (0..page_count).contains(&index).then_some(index)
 }
 
+/// The largest number of pages that one selection can give: 2^22. A
+/// selection can repeat pages, so its length is not bounded by the page
+/// count of the document. A selection of a document with more pages than
+/// this can still select each page once.
+pub const MAX_SELECTED_PAGES: usize = 1 << 22;
+
+/// The error for a selection that gives more than [`MAX_SELECTED_PAGES`]
+/// pages, or one page per page of the document.
+pub(crate) fn selection_too_long(page_count: usize) -> Error {
+    Error::invalid_argument(format!(
+        "the selection gives more than {} pages",
+        MAX_SELECTED_PAGES.max(page_count)
+    ))
+}
+
 /// Resolves a selection against a page count, in order, with repeats.
 ///
 /// Fails with [`Error::page_index`] for an index outside the document (the
 /// error holds the index as given), and with [`Error::invalid_argument`] for
-/// a range with a step of 0. A range can select no pages. On a document with
-/// no pages, a selection without an index selects no pages (see
+/// a range with a step of 0, and for a selection that gives more than
+/// [`MAX_SELECTED_PAGES`] pages (or more pages than the document has, when
+/// that is larger). A range can select no pages. On a document with no
+/// pages, a selection without an index selects no pages (see
 /// [`has_page_index`]).
 pub fn resolve_selection(items: &[SelectionItem], page_count: usize) -> Result<Vec<usize>> {
     let count = page_count as i128;
+    let limit = MAX_SELECTED_PAGES.max(page_count);
     let mut pages = Vec::new();
     for item in items {
         match item {
             SelectionItem::Index(index) => {
                 let page = normalize_index(*index, count)
                     .ok_or_else(|| Error::page_index(*index, page_count))?;
+                if pages.len() >= limit {
+                    return Err(selection_too_long(page_count));
+                }
                 // `page` is in `0..page_count`, so it fits in `usize`.
                 pages.push(page as usize);
             }
             SelectionItem::Range(range) => {
                 let span = span(range, count)?;
+                // Check the length before the pages are allocated.
+                if span.len > (limit - pages.len()) as i128 {
+                    return Err(selection_too_long(page_count));
+                }
                 // Every emitted index is in `0..page_count`. Use native-width
                 // wrapping addition so the compiler can vectorize the loop.
                 let mut page = span.first as usize;
@@ -354,5 +379,46 @@ mod tests {
         let with_index = [range(None, None, None), SelectionItem::Index(0)];
         assert!(has_page_index(&with_index));
         assert!(resolve_selection(&with_index, 0).is_err());
+    }
+
+    #[test]
+    fn bounds_the_length_of_a_selection() {
+        let all = range(None, None, None);
+        let half = MAX_SELECTED_PAGES / 2;
+        // Exactly at the limit: two ranges, or a range and an index.
+        assert_eq!(pages(&[all, all], half).len(), MAX_SELECTED_PAGES);
+        let range_and_index = [all, SelectionItem::Index(0)];
+        assert_eq!(
+            pages(&range_and_index, MAX_SELECTED_PAGES - 1).len(),
+            MAX_SELECTED_PAGES
+        );
+        // One page more, from a range and from an index.
+        for items in [
+            vec![all, all, SelectionItem::Index(0)],
+            vec![all, SelectionItem::Index(0), all],
+            vec![range(None, None, Some(-1)), all, all],
+        ] {
+            let error = resolve_selection(&items, half).unwrap_err();
+            assert_eq!(error.kind(), &ErrorKind::InvalidArgument, "{items:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_repeated_range_before_it_allocates() {
+        // 2^20 pages, 8 repeats: 2^23 pages, over the limit. The error comes
+        // from the length check, so the test stays within a small budget.
+        let items = vec![range(None, None, None); 8];
+        let error = resolve_selection(&items, 1 << 20).unwrap_err();
+        assert_eq!(error.kind(), &ErrorKind::InvalidArgument);
+        assert!(error.message().contains("more than"), "{error}");
+        // A document with more pages than the limit can still select each
+        // page once.
+        let big = MAX_SELECTED_PAGES + 5;
+        assert_eq!(pages(&[range(None, None, None)], big).len(), big);
+        // The existing errors do not change.
+        let error = resolve_selection(&[SelectionItem::Index(9)], 5).unwrap_err();
+        assert!(matches!(error.kind(), ErrorKind::PageIndex { .. }));
+        let error = resolve_selection(&[range(None, None, Some(0))], 5).unwrap_err();
+        assert_eq!(error.kind(), &ErrorKind::InvalidArgument);
     }
 }
