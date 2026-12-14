@@ -47,6 +47,22 @@ fn sheet_xml(bytes: Vec<u8>) -> String {
 /// links the first one to an x14 data bar the way Excel writes it. The worksheet also has an
 /// unrelated extension.
 fn workbook_with_linked_x14_data_bar() -> Vec<u8> {
+    let x14 = format!(
+        "<extLst><ext uri=\"{{78C0D931-6437-407d-A8EE-F3AAD75D9E15}}\" \
+         xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
+         xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\">\
+         <x14:conditionalFormattings><x14:conditionalFormatting>\
+         <x14:cfRule type=\"dataBar\" id=\"{GUID}\"><x14:dataBar direction=\"rightToLeft\"/>\
+         </x14:cfRule><xm:sqref>A1:A10</xm:sqref></x14:conditionalFormatting>\
+         </x14:conditionalFormattings></ext>\
+         <ext uri=\"{{DEADBEEF-0000-4000-8000-000000000000}}\" \
+         xmlns:foo=\"urn:example:foo\"><foo:keep/></ext></extLst>"
+    );
+    workbook_with_x14_extensions(&x14)
+}
+
+/// Same as [`workbook_with_linked_x14_data_bar`], with the given worksheet `<extLst>`.
+fn workbook_with_x14_extensions(x14: &str) -> Vec<u8> {
     let mut wb = XlsxWorkbook::new();
     wb.add_sheet("Data", SheetCollision::Error).unwrap();
     let mut styles = std::mem::take(&mut wb.styles);
@@ -91,17 +107,6 @@ fn workbook_with_linked_x14_data_bar() -> Vec<u8> {
         &xml[..first_end],
         link,
         &xml[first_end + "</cfRule>".len()..]
-    );
-    let x14 = format!(
-        "<extLst><ext uri=\"{{78C0D931-6437-407d-A8EE-F3AAD75D9E15}}\" \
-         xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
-         xmlns:xm=\"http://schemas.microsoft.com/office/excel/2006/main\">\
-         <x14:conditionalFormattings><x14:conditionalFormatting>\
-         <x14:cfRule type=\"dataBar\" id=\"{GUID}\"><x14:dataBar direction=\"rightToLeft\"/>\
-         </x14:cfRule><xm:sqref>A1:A10</xm:sqref></x14:conditionalFormatting>\
-         </x14:conditionalFormattings></ext>\
-         <ext uri=\"{{DEADBEEF-0000-4000-8000-000000000000}}\" \
-         xmlns:foo=\"urn:example:foo\"><foo:keep/></ext></extLst>"
     );
     xml = xml.replace("</worksheet>", &format!("{x14}</worksheet>"));
     pkg.set_part_bytes(part, WORKSHEET_CT, xml.into_bytes())
@@ -175,4 +180,48 @@ fn adding_an_extended_data_bar_keeps_the_rules_that_were_read() {
     assert_eq!(xml.matches("B025F937").count(), 2, "{xml}");
     assert_eq!(xml.matches("78C0D931").count(), 1, "{xml}");
     assert!(xml.contains("<foo:keep"), "{xml}");
+}
+
+#[test]
+fn preserved_extended_rules_with_declared_prefixes_stay_readable_after_adding_a_rule() {
+    // The extension declares its own prefixes, on `<ext>` and on `<x14:conditionalFormattings>`.
+    let x14 = format!(
+        "<extLst><ext uri=\"{{78C0D931-6437-407d-A8EE-F3AAD75D9E15}}\" \
+         xmlns:q=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\">\
+         <q:conditionalFormattings xmlns:r=\"http://schemas.microsoft.com/office/excel/2006/main\">\
+         <q:conditionalFormatting>\
+         <q:cfRule type=\"dataBar\" id=\"{GUID}\"><q:dataBar direction=\"rightToLeft\"/>\
+         </q:cfRule><r:sqref>A1:A10</r:sqref></q:conditionalFormatting>\
+         </q:conditionalFormattings></ext></extLst>"
+    );
+    let mut wb = open(workbook_with_x14_extensions(&x14));
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(0)
+        .unwrap()
+        .put_object(
+            XlsxObject::Rule(data_bar_rule(
+                "added",
+                "E1:E10",
+                3,
+                XlsxCondition {
+                    direction: Some("leftToRight".to_owned()),
+                    ..Default::default()
+                },
+            )),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    let saved = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let xml = sheet_xml(saved.clone());
+    assert!(xml.contains(r#"direction="rightToLeft""#), "{xml}");
+    assert!(xml.contains(r#"direction="leftToRight""#), "{xml}");
+    // The saved worksheet is well-formed with respect to namespaces and opens again.
+    let reopened = open(saved);
+    let again = sheet_xml(
+        reopened
+            .save_to_bytes(&XlsxWriteOptions::default())
+            .unwrap(),
+    );
+    assert!(again.contains(r#"direction="rightToLeft""#), "{again}");
 }

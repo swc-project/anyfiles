@@ -298,7 +298,18 @@ pub fn merge_preserved_x14_conditional_formattings(
     else {
         return false;
     };
+    // The moved rules lose the namespace declarations of their old ancestors. Declare the
+    // bindings that were in scope for them on the rules themselves.
     let mut merged = preserved_group.children.clone();
+    for node in &mut merged {
+        if let XmlNode::Element(el) = node {
+            for decl in preserved_group.ns_decls.iter().chain(&preserved.ns_decls) {
+                if !el.ns_decls.iter().any(|d| d.prefix == decl.prefix) {
+                    el.ns_decls.push(decl.clone());
+                }
+            }
+        }
+    }
     merged.append(&mut group.children);
     group.children = merged;
     true
