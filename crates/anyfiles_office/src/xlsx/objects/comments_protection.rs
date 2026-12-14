@@ -4,7 +4,7 @@ use crate::ooxml::ns::{self, Dialect, SPREADSHEETML};
 use crate::ooxml::xml::{QName, XmlDocument, XmlElement, XmlNode};
 use crate::xlsx::address::CellCoord;
 use crate::xlsx::error::XlsxResult;
-use crate::xlsx::types::{XlsxNote, XlsxNoteEntry, XlsxProtection, XlsxRun};
+use crate::xlsx::types::{XlsxNote, XlsxNoteBox, XlsxNoteEntry, XlsxProtection, XlsxRun};
 
 // ---------------------------------------------------------------------------
 // Legacy Notes / Comments (`xl/commentsN.xml` + VML)
@@ -182,6 +182,100 @@ pub fn build_comments_xml(notes: &[(CellCoord, &XlsxNote)], dialect: Dialect) ->
     XmlDocument::new(root)
 }
 
+/// Reads the note boxes of a legacy VML drawing and applies their visibility and size to the
+/// parsed notes of the same worksheet.
+///
+/// A shape with `ObjectType="Note"` belongs to the note at its `x:Row` and `x:Column`. A shown
+/// note gets `visible = Some(true)`. A width or height in the shape style is stored in 96-DPI
+/// pixels, as the note box API uses them. A size that equals the default of the VML writer, and
+/// a note without a shape, stay as parsed.
+pub fn apply_comments_vml(doc: &XmlDocument, notes: &mut [(CellCoord, XlsxNote)]) {
+    fn shapes<'a>(el: &'a XmlElement, out: &mut Vec<&'a XmlElement>) {
+        for ch in el.child_elements() {
+            if ch.name.matches_local("shape") {
+                out.push(ch);
+            } else {
+                shapes(ch, out);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    shapes(&doc.root, &mut found);
+    for shape in found {
+        let Some(data) = shape
+            .child_elements()
+            .find(|c| c.name.matches_local("ClientData") && c.attr("ObjectType") == Some("Note"))
+        else {
+            continue;
+        };
+        let index = |name: &str| {
+            data.child_elements()
+                .find(|c| c.name.matches_local(name))
+                .and_then(|c| c.text_content().trim().parse::<u32>().ok())
+        };
+        let (Some(row0), Some(col0)) = (index("Row"), index("Column")) else {
+            continue;
+        };
+        let Ok(coord) = CellCoord::new(row0.saturating_add(1), col0.saturating_add(1)) else {
+            continue;
+        };
+        let Some((_, note)) = notes.iter_mut().find(|(c, _)| *c == coord) else {
+            continue;
+        };
+        let style = shape.attr("style").unwrap_or_default();
+        let shown = data.child_elements().any(|c| {
+            c.name.matches_local("Visible")
+                && !matches!(
+                    c.text_content().trim().to_ascii_lowercase().as_str(),
+                    "false" | "0"
+                )
+        }) || style_property(style, "visibility") == Some("visible");
+        if shown {
+            note.visible = Some(true);
+        }
+        let width = style_property(style, "width").and_then(vml_length_pt);
+        let height = style_property(style, "height").and_then(vml_length_pt);
+        let is_default =
+            |v: Option<f64>, default: f64| v.is_none_or(|v| (v - default).abs() < 1e-6);
+        if is_default(width, DEFAULT_NOTE_WIDTH_PT) && is_default(height, DEFAULT_NOTE_HEIGHT_PT) {
+            continue;
+        }
+        let geom = note.box_geom.get_or_insert_with(XlsxNoteBox::default);
+        geom.width = width.map(pt_to_px);
+        geom.height = height.map(pt_to_px);
+    }
+}
+
+/// Returns the value of a CSS-like property in a VML `style` attribute.
+fn style_property<'a>(style: &'a str, name: &str) -> Option<&'a str> {
+    style.split(';').find_map(|decl| {
+        let (key, value) = decl.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+/// Converts a VML length (`108pt`, `144px`, `1.5in`, `3cm`, `20mm`) to points.
+fn vml_length_pt(value: &str) -> Option<f64> {
+    let value = value.trim();
+    let split = value
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+'))
+        .unwrap_or(value.len());
+    let (number, unit) = value.split_at(split);
+    let number: f64 = number
+        .parse()
+        .ok()
+        .filter(|n: &f64| n.is_finite() && *n >= 0.0)?;
+    let factor = match unit.trim().to_ascii_lowercase().as_str() {
+        "pt" | "" => 1.0,
+        "px" => 0.75,
+        "in" => 72.0,
+        "cm" => 72.0 / 2.54,
+        "mm" => 72.0 / 25.4,
+        _ => return None,
+    };
+    Some(number * factor)
+}
+
 /// Default width of a legacy note box in the saved VML, in points.
 const DEFAULT_NOTE_WIDTH_PT: f64 = 144.0;
 /// Default height of a legacy note box in the saved VML, in points.
@@ -190,6 +284,11 @@ const DEFAULT_NOTE_HEIGHT_PT: f64 = 72.0;
 /// Converts 96-DPI pixels to points.
 fn px_to_pt(px: f64) -> f64 {
     px * 0.75
+}
+
+/// Converts points to 96-DPI pixels, dropping floating-point noise.
+fn pt_to_px(pt: f64) -> f64 {
+    (pt / 0.75 * 1e4).round() / 1e4
 }
 
 /// Builds a companion VML drawing XML string (`xl/drawings/vmlDrawingN.vml`) for legacy comments.

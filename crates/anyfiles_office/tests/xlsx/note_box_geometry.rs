@@ -73,3 +73,152 @@ fn note_without_a_box_size_keeps_the_default_size() {
     let width_only = json!({"author": "T", "text": "N", "box": {"width": 200}});
     assert!(workbook_vml(&width_only).contains("width:150pt;height:72pt;"));
 }
+
+mod round_trip {
+    use anyfiles_office::ooxml::ns::content_type;
+    use anyfiles_office::ooxml::{Limits, Package, PartName, ZipSource, ZipWriteOptions};
+    use anyfiles_office::xlsx::bridge::BridgeWorkbook;
+    use serde_json::{Value, json};
+
+    use super::vml;
+
+    fn set(bw: &mut BridgeWorkbook, sid: u32, addr: &str, note: Value) {
+        bw.sheet_set_note(sid, &format!("\"{addr}\""), Some(&note.to_string()))
+            .unwrap();
+    }
+
+    fn get(bw: &BridgeWorkbook, sid: u32, addr: &str) -> Value {
+        let raw = bw.sheet_get_note(sid, &format!("\"{addr}\"")).unwrap();
+        serde_json::from_str(&raw.expect("note")).unwrap()
+    }
+
+    /// Saves the notes, opens the file for editing, makes an unrelated edit, and saves again.
+    fn edit_round_trip(bytes: Vec<u8>) -> (Vec<u8>, BridgeWorkbook, u32) {
+        let mut bw = BridgeWorkbook::open_bytes(bytes, None).unwrap();
+        let sid = bw.add_sheet("Other", None).unwrap();
+        bw.sheet_write_rows(sid, r#""A1""#, "[[1]]", None).unwrap();
+        let saved = bw.save_to_bytes(None).unwrap();
+        let reopened = BridgeWorkbook::open_bytes(saved.clone(), None).unwrap();
+        let first = reopened.resolve_sheet(r#""S""#, true).unwrap();
+        (saved, reopened, first)
+    }
+
+    #[test]
+    fn visibility_and_size_survive_an_unrelated_edit() {
+        let mut bw = BridgeWorkbook::new();
+        let sid = bw.add_sheet("S", None).unwrap();
+        set(
+            &mut bw,
+            sid,
+            "A1",
+            json!({"author": "T", "text": "shown", "visible": true,
+                   "box": {"width": 300, "height": 120}}),
+        );
+        set(
+            &mut bw,
+            sid,
+            "B2",
+            json!({"author": "T", "text": "hidden", "box": {"width": 200, "height": 100}}),
+        );
+        set(
+            &mut bw,
+            sid,
+            "C3",
+            json!({"author": "T", "text": "default"}),
+        );
+        let original = vml(bw.save_to_bytes(None).unwrap());
+
+        let (saved, reopened, sid) = edit_round_trip(bw.save_to_bytes(None).unwrap());
+        let a1 = get(&reopened, sid, "A1");
+        assert_eq!(a1["visible"], json!(true));
+        assert_eq!(a1["box"]["width"], json!(300.0));
+        assert_eq!(a1["box"]["height"], json!(120.0));
+        let b2 = get(&reopened, sid, "B2");
+        assert!(b2.get("visible").is_none());
+        assert_eq!(b2["box"]["width"], json!(200.0));
+        assert_eq!(b2["box"]["height"], json!(100.0));
+        let c3 = get(&reopened, sid, "C3");
+        assert!(c3.get("visible").is_none());
+        assert!(c3.get("box").is_none());
+
+        // The saved VML keeps the same visibility and size for each note.
+        let after = vml(saved);
+        for needle in [
+            "width:225pt;height:90pt;visibility:visible",
+            "width:150pt;height:75pt;visibility:hidden",
+            "width:144pt;height:72pt;visibility:hidden",
+            "<x:Visible/>",
+        ] {
+            assert!(original.contains(needle), "{needle}\n{original}");
+            assert!(after.contains(needle), "{needle}\n{after}");
+        }
+        assert_eq!(after.matches("<x:Visible/>").count(), 1);
+    }
+
+    #[test]
+    fn reads_excel_style_vml_geometry() {
+        // A workbook with two notes, then replace the VML with Excel-style shapes.
+        let mut bw = BridgeWorkbook::new();
+        let sid = bw.add_sheet("S", None).unwrap();
+        set(&mut bw, sid, "A1", json!({"author": "T", "text": "one"}));
+        set(&mut bw, sid, "B2", json!({"author": "T", "text": "two"}));
+        let part = PartName::parse("/xl/drawings/vmlDrawing1.vml").unwrap();
+        let mut pkg = Package::open(
+            ZipSource::from_bytes(bw.save_to_bytes(None).unwrap()),
+            Limits::default(),
+        )
+        .unwrap();
+        let shape = |row: u32, col: u32, style: &str, visible: bool| {
+            format!(
+                r##"<v:shape id="_x0000_s10{row}{col}" type="#_x0000_t202" style="position:absolute;margin-left:59.25pt;{style}" fillcolor="#ffffe1"><x:ClientData ObjectType="Note"><x:Anchor>1, 15, 0, 2, 3, 15, 4, 10</x:Anchor><x:Row>{row}</x:Row><x:Column>{col}</x:Column>{}</x:ClientData></v:shape>"##,
+                if visible { "<x:Visible/>" } else { "" }
+            )
+        };
+        let xml = format!(
+            r#"<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">{}{}</xml>"#,
+            shape(
+                0,
+                0,
+                "width:108pt;height:59.25pt;z-index:1;visibility:visible",
+                true
+            ),
+            shape(
+                1,
+                1,
+                "width:3in;height:120px;z-index:2;visibility:hidden",
+                false
+            ),
+        );
+        pkg.set_part_bytes(part, content_type::VML_DRAWING, xml.into_bytes())
+            .unwrap();
+        let bytes = pkg.save_to_bytes(&ZipWriteOptions::default()).unwrap();
+
+        let (_, reopened, sid) = edit_round_trip(bytes);
+        let a1 = get(&reopened, sid, "A1");
+        assert_eq!(a1["visible"], json!(true));
+        assert_eq!(a1["box"]["width"], json!(144.0));
+        assert_eq!(a1["box"]["height"], json!(79.0));
+        let b2 = get(&reopened, sid, "B2");
+        assert!(b2.get("visible").is_none());
+        assert_eq!(b2["box"]["width"], json!(288.0));
+        assert_eq!(b2["box"]["height"], json!(120.0));
+    }
+
+    #[test]
+    fn malformed_vml_does_not_block_opening() {
+        let mut bw = BridgeWorkbook::new();
+        let sid = bw.add_sheet("S", None).unwrap();
+        set(&mut bw, sid, "A1", json!({"author": "T", "text": "one"}));
+        let part = PartName::parse("/xl/drawings/vmlDrawing1.vml").unwrap();
+        let mut pkg = Package::open(
+            ZipSource::from_bytes(bw.save_to_bytes(None).unwrap()),
+            Limits::default(),
+        )
+        .unwrap();
+        pkg.set_part_bytes(part, content_type::VML_DRAWING, b"<xml><v:shape".to_vec())
+            .unwrap();
+        let bytes = pkg.save_to_bytes(&ZipWriteOptions::default()).unwrap();
+        let (_, reopened, sid) = edit_round_trip(bytes);
+        assert_eq!(get(&reopened, sid, "A1")["text"], json!("one"));
+    }
+}
