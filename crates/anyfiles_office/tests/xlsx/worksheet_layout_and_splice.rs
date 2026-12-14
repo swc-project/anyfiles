@@ -161,6 +161,62 @@ fn splice_updates_shared_formula_group_metadata_across_save() {
 }
 
 #[test]
+fn splice_inherit_after_does_not_wrap_the_source_index() {
+    use anyfiles_office::xlsx::worksheet::{ColAxisData, RowAxisData};
+
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    let hidden_row = RowAxisData {
+        hidden: Some(true),
+        ..RowAxisData::default()
+    };
+    let hidden_col = ColAxisData {
+        hidden: Some(true),
+        ..ColAxisData::default()
+    };
+    ws.row_axes.insert(2, hidden_row);
+    ws.col_axes.insert(2, hidden_col);
+
+    // `first + delete_count` is 2 modulo 2^32. It must not select row or column 2.
+    ws.splice_axis(true, 3, u32::MAX, 1, "after", true).unwrap();
+    assert_eq!(ws.row_axes.get(&2).and_then(|a| a.hidden), Some(true));
+    assert!(!ws.row_axes.contains_key(&3));
+    ws.splice_axis(false, 3, u32::MAX, 1, "after", true)
+        .unwrap();
+    assert_eq!(ws.col_axes.get(&2).and_then(|a| a.hidden), Some(true));
+    assert!(!ws.col_axes.contains_key(&3));
+}
+
+#[test]
+fn splice_inherit_after_uses_the_in_range_source_axis() {
+    use anyfiles_office::xlsx::worksheet::{ColAxisData, RowAxisData};
+
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    let hidden_row = RowAxisData {
+        hidden: Some(true),
+        ..RowAxisData::default()
+    };
+    let hidden_col = ColAxisData {
+        hidden: Some(true),
+        ..ColAxisData::default()
+    };
+    ws.row_axes.insert(4, hidden_row);
+    ws.col_axes.insert(4, hidden_col);
+
+    ws.splice_axis(true, 3, 1, 1, "after", true).unwrap();
+    assert_eq!(ws.row_axes.get(&3).and_then(|a| a.hidden), Some(true));
+    assert_eq!(ws.row_axes.get(&4).and_then(|a| a.hidden), Some(true));
+    ws.splice_axis(false, 3, 1, 1, "after", true).unwrap();
+    assert_eq!(ws.col_axes.get(&3).and_then(|a| a.hidden), Some(true));
+    assert_eq!(ws.col_axes.get(&4).and_then(|a| a.hidden), Some(true));
+}
+
+#[test]
 fn splice_cells_preserves_existing_data_on_out_of_bounds_error() {
     let mut wb = XlsxWorkbook::new();
     let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();

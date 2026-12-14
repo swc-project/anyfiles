@@ -240,7 +240,8 @@ impl Worksheet {
         // Snapshot style/axis source for inherit: 'before' | 'after' BEFORE mutating
         let inherit_source_idx: Option<u32> = match inherit {
             "before" if first > 1 => Some(first - 1),
-            "after" => Some(first + delete_count),
+            // `del_end` saturates, so a source past the grid finds no axis or styled cell.
+            "after" => Some(del_end),
             "none" | "before" => None,
             other => {
                 return Err(XlsxError::value(format!(
