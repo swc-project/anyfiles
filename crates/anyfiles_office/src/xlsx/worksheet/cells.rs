@@ -316,6 +316,18 @@ impl Worksheet {
         }
     }
 
+    /// Tags the stored cells of `range`, except the master, as members of the group.
+    ///
+    /// Walks only the stored cells in the row band of `range`, so the cost does not depend on
+    /// the number of blank coordinates in a large sparse range.
+    fn tag_group_followers(&mut self, master: CellCoord, range: CellRange) {
+        for (&coord, cell) in self.cells.range_mut(range.start..=range.end) {
+            if coord != master && range.contains(coord) {
+                cell.formula_group_master = Some(master);
+            }
+        }
+    }
+
     /// Sets a formula group (`shared`, `array`, `dynamic`, or `whatIf`) atomically.
     pub fn set_formula_group(&mut self, group: XlsxFormulaGroup) -> XlsxResult<()> {
         let master = CellCoord::parse_a1(&group.master)?;
@@ -428,18 +440,7 @@ impl Worksheet {
                         formula_group_master: Some(master),
                     },
                 );
-                // Tag follower cells in group
-                for r in range.start.row..=range.end.row {
-                    for c in range.start.col..=range.end.col {
-                        let coord = CellCoord { row: r, col: c };
-                        if coord == master {
-                            continue;
-                        }
-                        if let Some(cell) = self.cells.get_mut(&coord) {
-                            cell.formula_group_master = Some(master);
-                        }
-                    }
-                }
+                self.tag_group_followers(master, range);
             }
             "whatIf" => {
                 self.dissolve_formula_group_at(master);
@@ -467,17 +468,7 @@ impl Worksheet {
                         formula_group_master: Some(master),
                     },
                 );
-                for r in range.start.row..=range.end.row {
-                    for c in range.start.col..=range.end.col {
-                        let coord = CellCoord { row: r, col: c };
-                        if coord == master {
-                            continue;
-                        }
-                        if let Some(cell) = self.cells.get_mut(&coord) {
-                            cell.formula_group_master = Some(master);
-                        }
-                    }
-                }
+                self.tag_group_followers(master, range);
             }
             other => {
                 return Err(XlsxError::value(format!(

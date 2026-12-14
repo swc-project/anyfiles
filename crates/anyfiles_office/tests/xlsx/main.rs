@@ -5,6 +5,7 @@ mod formulas_and_dates;
 mod note_margins;
 mod objects_and_export;
 mod scanning_and_bridge;
+mod sparse_formula_groups;
 mod stream_writer;
 mod workbook;
 mod worksheet_layout_and_splice;
