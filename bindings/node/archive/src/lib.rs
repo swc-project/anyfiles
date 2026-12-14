@@ -41,20 +41,14 @@ pub fn detect_sync(data: &[u8]) -> Option<DetectedFormat> {
     anyfiles::archive::detect(data).map(DetectedFormat::from)
 }
 
-pub enum DetectTask {
-    Prefix(Vec<u8>),
-    Detected(Option<ArchiveFormat>),
-}
+pub struct DetectTask(Vec<u8>);
 
 impl Task for DetectTask {
     type Output = Option<ArchiveFormat>;
     type JsValue = Option<DetectedFormat>;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        Ok(match self {
-            Self::Prefix(prefix) => anyfiles::archive::detect(prefix),
-            Self::Detected(format) => *format,
-        })
+        Ok(anyfiles::archive::detect(&self.0))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -62,20 +56,19 @@ impl Task for DetectTask {
     }
 }
 
-/// Identifies the archive format of `data`. Copies the prefix for
-/// the thread pool. Checks the XLSX central directory before returning
-/// when a ZIP data descriptor stops prefix detection.///
+/// Identifies the archive format of `data`. Copies the prefix for the thread
+/// pool. When a ZIP data descriptor stops prefix detection, copies the whole
+/// input, so that the thread pool can check the central directory.
+///
 /// Returns `null` when the format is not recognized.
 #[napi(catch_unwind, ts_return_type = "Promise<DetectedFormat | null>")]
 pub fn detect(data: &[u8]) -> AsyncTask<PanicSafe> {
     let len = anyfiles::archive::detect_prefix_len(data).min(data.len());
     let prefix = &data[..len];
-    let task = if len < data.len() && anyfiles::office::needs_zip_directory(prefix) {
-        DetectTask::Detected(anyfiles::archive::detect(data))
-    } else {
-        DetectTask::Prefix(prefix.to_vec())
-    };
-    async_task(task)
+    let needs_directory = len < data.len() && anyfiles::office::needs_zip_directory(prefix);
+    async_task(DetectTask(
+        if needs_directory { data } else { prefix }.to_vec(),
+    ))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
