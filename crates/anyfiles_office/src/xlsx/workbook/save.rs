@@ -361,7 +361,7 @@ impl XlsxWorkbook {
                         ))?;
                         next_comment_num += 1;
                         snap.set_part_xml(cpart.clone(), content_type::COMMENTS, cdoc)?;
-                        let vml_bytes = build_comments_vml(&filtered_notes);
+                        let vml_bytes = build_comments_vml(&filtered_notes)?;
                         snap.set_part_bytes(vpart.clone(), content_type::VML_DRAWING, vml_bytes)?;
                         let crt = ns::rel_type_for_dialect(rel_type::COMMENTS, self.dialect);
                         ws_rels.add(
