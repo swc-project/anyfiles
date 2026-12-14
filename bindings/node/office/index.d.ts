@@ -9,9 +9,9 @@ export { detectPrefixLenSync, detectSync, supportedFormats } from './binding.js'
 export type { DetectedFormat } from './binding.js'
 
 /**
- * Identifies the office document format of `data`. Copies the prefix for the
- * thread pool. Checks the XLSX central directory before returning when a
- * ZIP data descriptor stops prefix detection.
+ * Identifies the office document format of `data`. Copies the prefix for the thread
+ * pool. When a ZIP data descriptor stops prefix detection, copies the whole
+ * input, so that the thread pool can check the central directory.
  *
  * Returns `null` when the format is not recognized.
  */
@@ -174,6 +174,7 @@ export interface XlsxImage {
   link?: XlsxLink
   placement?: string
   decorative?: boolean
+  fallbackPng?: Uint8Array
    kind: 'image'; name: string; anchor: string | XlsxAnchor; data: Uint8Array; mediaType: string; alt?: string }
 export interface XlsxRule {
   promptTitle?: string

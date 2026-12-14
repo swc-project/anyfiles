@@ -469,7 +469,7 @@ fn invalid_options_fail() {
         )
     };
     assert!(fails(RemapOptions::default(), &[]));
-    let invalid: [&dyn Fn(&mut DitherOptions); 9] = [
+    let invalid: [&dyn Fn(&mut DitherOptions); 10] = [
         &|d| d.strength = -0.1,
         &|d| d.strength = 1.5,
         &|d| d.strength = f64::NAN,
@@ -479,6 +479,7 @@ fn invalid_options_fail() {
         &|d| d.queue_size = 0,
         &|d| d.propagation = -1.0,
         &|d| d.propagation = f64::NAN,
+        &|d| d.propagation = f64::INFINITY,
     ];
     for change in invalid {
         for kernel in DitherKernel::ALL {
@@ -500,6 +501,27 @@ fn invalid_options_fail() {
         change(&mut options.dither);
         assert!(remap(&image, &palette, &options).is_ok(), "{options:?}");
     }
+}
+
+#[test]
+fn infinite_propagation_does_not_change_the_mapped_color() {
+    // `0 * infinity` is NaN, which `round_channel` turns into 0. A red pixel
+    // would map to black if the option were accepted.
+    let palette = [Color::rgb(0, 0, 0), Color::rgb(255, 0, 0)];
+    let image = Sample::row(vec![Color::rgb(255, 0, 0)]);
+    let options = options_with(DitherKernel::Riemersma, |d| {
+        d.queue_size = 2;
+        d.propagation = f64::INFINITY;
+    });
+    assert!(matches!(
+        remap(&image, &palette, &options),
+        Err(ImageError::InvalidArgument { .. })
+    ));
+    let finite = options_with(DitherKernel::Riemersma, |d| {
+        d.queue_size = 2;
+        d.propagation = 1.0;
+    });
+    assert_eq!(remap(&image, &palette, &finite).unwrap(), [1]);
 }
 
 #[test]

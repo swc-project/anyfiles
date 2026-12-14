@@ -278,14 +278,19 @@ pub fn build_sheet_protection_element(prot: &XlsxProtection, s_ns: &str) -> XmlE
         el.set_attr(QName::local("hashValue"), hash);
         el.set_attr(QName::local("saltValue"), salt);
         el.set_attr(QName::local("spinCount"), sc.to_string());
-    } else if let (Some(alg), Some(hash), Some(salt)) =
-        (&prot.hash_algorithm, &prot.hash_value, &prot.salt_value)
-    {
-        el.set_attr(QName::local("algorithmName"), alg);
-        el.set_attr(QName::local("hashValue"), hash);
-        el.set_attr(QName::local("saltValue"), salt);
-        if let Some(sc) = prot.spin_count {
-            el.set_attr(QName::local("spinCount"), sc.to_string());
+    } else {
+        if let Some(legacy) = &prot.legacy_password_hash {
+            el.set_attr(QName::local("password"), legacy);
+        }
+        if let (Some(alg), Some(hash), Some(salt)) =
+            (&prot.hash_algorithm, &prot.hash_value, &prot.salt_value)
+        {
+            el.set_attr(QName::local("algorithmName"), alg);
+            el.set_attr(QName::local("hashValue"), hash);
+            el.set_attr(QName::local("saltValue"), salt);
+            if let Some(sc) = prot.spin_count {
+                el.set_attr(QName::local("spinCount"), sc.to_string());
+            }
         }
     }
 
@@ -372,6 +377,7 @@ pub fn parse_sheet_protection_element(el: &XmlElement) -> XlsxProtection {
 
     XlsxProtection {
         password: None,
+        legacy_password_hash: el.attr("password").map(str::to_owned),
         hash_algorithm: el.attr("algorithmName").map(str::to_owned),
         hash_value: el.attr("hashValue").map(str::to_owned),
         salt_value: el.attr("saltValue").map(str::to_owned),
