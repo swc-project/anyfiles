@@ -3,10 +3,11 @@ use anyfiles_office::xlsx::address::{CellCoord, SheetCollision};
 use anyfiles_office::xlsx::dates::DateSystem;
 use anyfiles_office::xlsx::error::{XlsxErrorCode, XlsxErrorReason, XlsxLimits};
 use anyfiles_office::xlsx::types::{
-    DisplayFormatMode, SheetSelector, XlsxAnchorSpec, XlsxCellWrite, XlsxCoercion,
+    DisplayFormatMode, SheetSelector, XlsxAnchorSpec, XlsxCellWrite, XlsxCoercion, XlsxCondition,
     XlsxCustomPropValue, XlsxFont, XlsxFormula, XlsxFormulaKind, XlsxImage, XlsxInputCell,
-    XlsxLink, XlsxNote, XlsxNoteEntry, XlsxObject, XlsxProjection, XlsxReadOptions, XlsxRun,
-    XlsxScalar, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxValue, XlsxWriteOptions,
+    XlsxLink, XlsxNote, XlsxNoteEntry, XlsxObject, XlsxProjection, XlsxReadOptions, XlsxRule,
+    XlsxRun, XlsxScalar, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxThreshold, XlsxValue,
+    XlsxWriteOptions,
 };
 use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
 
@@ -441,6 +442,104 @@ fn remove_sheet_rejects_retained_chart_and_chartsheet_references() {
     wb2.styles = styles;
     assert!(wb2.remove_sheet("Data").is_err());
     assert!(wb2.tabs.iter().any(|t| t.name() == "Data"));
+}
+
+fn expression_rule(name: &str, kind: &str, formula: &str) -> XlsxRule {
+    XlsxRule {
+        kind: kind.to_owned(),
+        name: name.to_owned(),
+        range: "A1".to_owned(),
+        rule_type: "expression".to_owned(),
+        operator: None,
+        formulas: vec![formula.to_owned()],
+        style: None,
+        allow_blank: None,
+        message: None,
+        prompt_title: None,
+        prompt: None,
+        error_title: None,
+        error_text: None,
+        show_prompt: None,
+        show_error: None,
+        show_dropdown: None,
+        error_style: None,
+        priority: None,
+        stop_if_true: None,
+        condition: None,
+    }
+}
+
+fn workbook_with_rule_on_summary(rule: XlsxRule) -> XlsxWorkbook {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    wb.add_sheet("Other", SheetCollision::Error).unwrap();
+    let summary_id = wb.add_sheet("Summary", SheetCollision::Error).unwrap();
+    let summary_idx = wb.resolve_worksheet_by_id(summary_id).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(summary_idx)
+        .unwrap()
+        .put_object(XlsxObject::Rule(rule), &mut styles)
+        .unwrap();
+    wb.styles = styles;
+    wb
+}
+
+#[test]
+fn remove_sheet_rejects_retained_conditional_format_references() {
+    let mut threshold_rule = expression_rule("Bars", "conditionalFormat", "");
+    threshold_rule.rule_type = "dataBar".to_owned();
+    threshold_rule.formulas.clear();
+    threshold_rule.condition = Some(XlsxCondition {
+        thresholds: Some(vec![
+            XlsxThreshold {
+                threshold_type: "min".to_owned(),
+                value: None,
+                color: None,
+            },
+            XlsxThreshold {
+                threshold_type: "formula".to_owned(),
+                value: Some("Data!$A$1".to_owned()),
+                color: None,
+            },
+        ]),
+        ..Default::default()
+    });
+    for rule in [
+        expression_rule("Cf", "conditionalFormat", "Data!$A$1>0"),
+        expression_rule("Cf", "conditionalFormat", "'Data'!$A$1:$A$3>0"),
+        threshold_rule,
+    ] {
+        let mut wb = workbook_with_rule_on_summary(rule);
+        let err = wb.remove_sheet("Data").unwrap_err();
+        assert_eq!(err.code, XlsxErrorCode::Unsupported);
+        // The rejected removal leaves the workbook unchanged.
+        let names: Vec<_> = wb.tabs.iter().map(|t| t.name().to_owned()).collect();
+        assert_eq!(names, ["Data", "Other", "Summary"]);
+    }
+}
+
+#[test]
+fn remove_sheet_ignores_conditional_formats_without_references_to_it() {
+    let mut wb =
+        workbook_with_rule_on_summary(expression_rule("Cf", "conditionalFormat", "Other!$A$1>0"));
+    wb.remove_sheet("Data").unwrap();
+    let names: Vec<_> = wb.tabs.iter().map(|t| t.name().to_owned()).collect();
+    assert_eq!(names, ["Other", "Summary"]);
+    let rule_formulas: Vec<_> = wb
+        .worksheet_at(1)
+        .unwrap()
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            XlsxObject::Rule(r) => Some(r.formulas.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rule_formulas, [vec!["Other!$A$1>0".to_owned()]]);
+
+    // A data-validation formula is outside the conditional-format guard.
+    let mut wb = workbook_with_rule_on_summary(expression_rule("Dv", "validation", "Data!$A$1>0"));
+    wb.remove_sheet("Data").unwrap();
 }
 
 #[test]
