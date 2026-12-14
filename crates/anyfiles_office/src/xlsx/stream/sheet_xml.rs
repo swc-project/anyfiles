@@ -3,7 +3,7 @@ use std::io::Write;
 use super::StreamSheetState;
 use crate::ooxml::ns::{self, Dialect, OFFICE_RELS, SPREADSHEETML};
 use crate::ooxml::xml::{QName, XmlDocument, XmlElement, XmlNode, XmlWriter};
-use crate::xlsx::address::{CellCoord, sheet_names_eq};
+use crate::xlsx::address::{CellCoord, default_page_break_max, sheet_names_eq};
 use crate::xlsx::dates::DateSystem;
 use crate::xlsx::error::{XlsxError, XlsxResult};
 use crate::xlsx::objects::{
@@ -514,7 +514,12 @@ fn write_stream_page_breaks<W: Write>(
         if let Some(f) = sp.first {
             b.attr("min", &f.to_string())?;
         }
-        b.attr("max", &sp.last.unwrap_or(16383).to_string())?;
+        b.attr(
+            "max",
+            &sp.last
+                .unwrap_or_else(|| default_page_break_max(tag))
+                .to_string(),
+        )?;
         b.attr("man", "1")?;
         b.finish_empty()?;
     }

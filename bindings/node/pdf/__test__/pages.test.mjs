@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -595,6 +595,18 @@ test('mergePdfs checks its inputs and names the input of an error', async () => 
   const missing = join(dir, 'missing.pdf')
   await fail([doc, missing, { data: missing, pages: 0 }], { code: 'ENOENT', path: missing, input: 1 })
   await fail([doc, pathToFileURL(missing)], { code: 'ENOENT', path: missing, input: 1 })
+  // A file over the read budget (1 GiB) fails before it is read. The file is
+  // sparse, so it uses no disk space. Windows writes the zeros of a sparse file.
+  if (process.platform !== 'win32') {
+    const huge = join(dir, 'huge.pdf')
+    writeFileSync(huge, '')
+    truncateSync(huge, 2 ** 30 + 1)
+    await fail([doc, huge], { code: 'EFBIG', path: huge, input: 1 })
+    await assert.rejects(selectPages(huge, 0), { code: 'EFBIG', path: huge })
+    assert.throws(() => selectPagesSync(huge, 0), { code: 'EFBIG', path: huge })
+    // A regular input keeps its result.
+    assert.ok((await selectPages(doc, 0)).length > 0)
+  }
 })
 
 test('mergePdfs checks its options', async () => {

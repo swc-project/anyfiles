@@ -13,6 +13,18 @@ pub const MAX_CELL_TEXT: usize = 32_767;
 /// Maximum Excel worksheet tab name length (`31` UTF-16 code units).
 pub const MAX_SHEET_NAME_LEN: usize = 31;
 
+/// Returns the `max` of a page break without an explicit last coordinate.
+///
+/// The value is the zero-based last index along the axis that the break crosses: the last
+/// column for `rowBreaks` and the last row for `colBreaks`.
+pub(crate) fn default_page_break_max(tag: &str) -> u32 {
+    if tag == "colBreaks" {
+        MAX_ROW - 1
+    } else {
+        MAX_COL - 1
+    }
+}
+
 /// One-based worksheet cell coordinate `(row, col)`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct CellCoord {
