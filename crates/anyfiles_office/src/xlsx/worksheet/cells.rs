@@ -86,10 +86,10 @@ impl Worksheet {
             .with_cell(&self.name, coord.to_a1()));
         }
         validate_direct_value(&value, &self.name, coord)?;
-        self.dissolve_formula_group_at(coord);
 
         // If setting a Null on a cell with no style/link/note, remove physical cell.
         if value.is_null() {
+            self.dissolve_formula_group_at(coord);
             if let Some(existing) = self.cells.get_mut(&coord) {
                 if existing.style_id.is_none()
                     && !self.links.contains_key(&coord)
@@ -150,6 +150,8 @@ impl Worksheet {
             existing_sid
         };
 
+        // Dissolve only after every fallible step, so an error leaves the group intact.
+        self.dissolve_formula_group_at(coord);
         self.cells.insert(
             coord,
             StoredCellData {
@@ -237,7 +239,6 @@ impl Worksheet {
 
         if let Some(val) = &w.value {
             validate_direct_value(val, &self.name, coord)?;
-            self.dissolve_formula_group_at(coord);
             if let XlsxValue::Scalar(XlsxScalar::NumberToken(tok)) = val {
                 cell.value =
                     XlsxValue::Scalar(XlsxScalar::Number(tok.number_text.parse().unwrap_or(0.0)));
@@ -256,6 +257,10 @@ impl Worksheet {
         if let Some(st) = &w.style {
             let base_sid = cell.style_id.or_else(|| self.effective_style_id(coord));
             cell.style_id = Some(styles.patch_xf(base_sid, st)?);
+        }
+        // Dissolve only after every fallible step, so an error leaves the group intact.
+        if w.value.is_some() {
+            self.dissolve_formula_group_at(coord);
         }
         if let Some(link) = &w.link {
             self.links.insert(coord, link.clone());
