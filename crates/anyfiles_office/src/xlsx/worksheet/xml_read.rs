@@ -265,10 +265,12 @@ impl Worksheet {
                     for pr in child.children_named(Some(SPREADSHEETML), "protectedRange") {
                         let mut source = pr.clone();
                         // The writer builds a new container, so keep the prefix bindings that the
-                        // element inherits from the source container and the worksheet root.
+                        // element inherits from the source container and the worksheet root. The
+                        // writer declares `r` as the relationships namespace itself, so only a
+                        // different binding of `r` needs to stay on the element.
                         for decl in child.ns_decls.iter().chain(&root.ns_decls) {
                             if let Some(prefix) = decl.prefix.as_deref()
-                                && prefix != "r"
+                                && !(prefix == "r" && decl.uri == OFFICE_RELS)
                                 && !source
                                     .ns_decls
                                     .iter()

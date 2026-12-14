@@ -217,3 +217,24 @@ fn prefix_bindings_of_the_source_container_survive_an_unrelated_edit() {
     assert!(prot.is_none(), "no sheetProtection expected");
     assert!(xml.contains(r#"name="Inputs""#), "{xml}");
 }
+
+#[test]
+fn a_locally_rebound_r_prefix_of_the_source_container_survives_save_and_reload() {
+    let bytes = workbook_bytes_with(
+        r#"<protectedRanges xmlns:r="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><r:protectedRange name="Inputs" sqref="B2"/></protectedRanges>"#,
+    );
+    let part = PartName::parse(SHEET_PART).unwrap();
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let saved = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    // The first save only keeps the element when its `r` binding stays on it, because the
+    // second load drops a protected range that is not in the SpreadsheetML namespace.
+    let reloaded =
+        XlsxWorkbook::open(ZipSource::from_bytes(saved), &XlsxReadOptions::default()).unwrap();
+    let resaved = reloaded
+        .save_to_bytes(&XlsxWriteOptions::default())
+        .unwrap();
+    let pkg = Package::open(ZipSource::from_bytes(resaved), Limits::default()).unwrap();
+    let xml = String::from_utf8(pkg.read_part_bytes(&part).unwrap()).unwrap();
+    assert!(xml.contains(r#"name="Inputs""#), "{xml}");
+    assert!(xml.contains(r#"sqref="B2""#), "{xml}");
+}
