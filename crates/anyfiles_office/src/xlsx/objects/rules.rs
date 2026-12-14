@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::ooxml::ns::{SPREADSHEETML, X14, XM};
 use crate::ooxml::xml::{QName, XmlElement, XmlNode};
 use crate::xlsx::address::CellRange;
@@ -128,6 +130,12 @@ pub fn build_data_validations(rules: &[&XlsxRule], s_ns: &str) -> XlsxResult<Xml
     Ok(el)
 }
 
+/// URI of the `<cfRule>` extension that holds the `x14:id` link to an extended rule.
+const X14_CF_LINK_URI: &str = "{B025F937-C7B1-47D3-B67F-A62EFF666E3E}";
+
+/// URI of the worksheet extension that holds the extended conditional-formatting rules.
+const X14_CF_GROUP_URI: &str = "{78C0D931-6437-407d-A8EE-F3AAD75D9E15}";
+
 /// Parses `<conditionalFormatting>` elements into [`XlsxRule`] items.
 pub fn parse_conditional_formatting(
     cf_el: &XmlElement,
@@ -194,6 +202,11 @@ pub fn parse_conditional_formatting(
             has_cond = true;
         }
 
+        if let Some(id) = parse_x14_rule_id(rule) {
+            cond.x14_id = Some(id);
+            has_cond = true;
+        }
+
         if let Some(cs) = rule.child(Some(SPREADSHEETML), "colorScale") {
             has_cond = true;
             cond.thresholds = Some(parse_cfvo_list(cs));
@@ -254,6 +267,90 @@ pub fn parse_conditional_formatting(
     out
 }
 
+/// Reads the `x14:id` that links a base `<cfRule>` to its extended rule.
+fn parse_x14_rule_id(rule: &XmlElement) -> Option<String> {
+    let ext_lst = rule.child(Some(SPREADSHEETML), "extLst")?;
+    ext_lst
+        .children_named(Some(SPREADSHEETML), "ext")
+        .filter(|ext| {
+            ext.attr("uri")
+                .is_some_and(|u| u.eq_ignore_ascii_case(X14_CF_LINK_URI))
+        })
+        .find_map(|ext| ext.child(Some(X14), "id"))
+        .map(|id| id.text_content().trim().to_owned())
+        .filter(|id| !id.is_empty())
+}
+
+/// Collects the ids of the extended rules in the preserved extended conditional-formatting
+/// extensions of a worksheet.
+pub fn preserved_x14_rule_ids(preserved: &[XmlElement]) -> BTreeSet<String> {
+    fn collect(el: &XmlElement, out: &mut BTreeSet<String>) {
+        for child in el.child_elements() {
+            if child.name.local == "cfRule"
+                && child.name.namespace.as_deref() == Some(X14)
+                && let Some(id) = child.attr("id")
+            {
+                out.insert(id.trim().to_owned());
+            }
+            collect(child, out);
+        }
+    }
+    let mut ids = BTreeSet::new();
+    for ext in preserved.iter().filter(|e| {
+        e.attr("uri")
+            .is_some_and(|u| u.eq_ignore_ascii_case(X14_CF_GROUP_URI))
+    }) {
+        collect(ext, &mut ids);
+    }
+    ids
+}
+
+/// Moves the extended conditional-formatting rules of a preserved worksheet extension into the
+/// generated extension of the same kind, so that base rules keep the rules that they link to.
+///
+/// Returns `false` when `preserved` is not an extended conditional-formatting extension or
+/// `ext_children` has no generated one. The caller then keeps its usual handling.
+pub fn merge_preserved_x14_conditional_formattings(
+    ext_children: &mut [XmlElement],
+    preserved: &XmlElement,
+) -> bool {
+    let is_cf_group = |ext: &XmlElement| {
+        ext.attr("uri")
+            .is_some_and(|u| u.eq_ignore_ascii_case(X14_CF_GROUP_URI))
+    };
+    if !is_cf_group(preserved) {
+        return false;
+    }
+    let Some(preserved_group) = preserved.child(Some(X14), "conditionalFormattings") else {
+        return false;
+    };
+    let Some(group) = ext_children
+        .iter_mut()
+        .filter(|e| is_cf_group(e))
+        .find_map(|e| {
+            e.child_elements_mut()
+                .find(|c| c.name.local == "conditionalFormattings")
+        })
+    else {
+        return false;
+    };
+    // The moved rules lose the namespace declarations of their old ancestors. Declare the
+    // bindings that were in scope for them on the rules themselves.
+    let mut merged = preserved_group.children.clone();
+    for node in &mut merged {
+        if let XmlNode::Element(el) = node {
+            for decl in preserved_group.ns_decls.iter().chain(&preserved.ns_decls) {
+                if !el.ns_decls.iter().any(|d| d.prefix == decl.prefix) {
+                    el.ns_decls.push(decl.clone());
+                }
+            }
+        }
+    }
+    merged.append(&mut group.children);
+    group.children = merged;
+    true
+}
+
 const U32_MAX: f64 = u32::MAX as f64;
 const I32_MIN: f64 = i32::MIN as f64;
 const I32_MAX: f64 = i32::MAX as f64;
@@ -297,8 +394,31 @@ pub fn build_conditional_formattings(
     styles: &mut StyleSheet,
     s_ns: &str,
 ) -> XlsxResult<(Vec<XmlElement>, Option<XmlElement>)> {
+    build_conditional_formattings_avoiding(rules, styles, s_ns, &BTreeSet::new())
+}
+
+/// Like [`build_conditional_formattings`], but generated `x14:id` values never equal an id of
+/// `reserved_x14_ids` (see [`preserved_x14_rule_ids`]) or the `x14_id` of a rule, so that rules
+/// that were read keep their links when both groups share one extension.
+pub fn build_conditional_formattings_avoiding(
+    rules: &[&XlsxRule],
+    styles: &mut StyleSheet,
+    s_ns: &str,
+    reserved_x14_ids: &BTreeSet<String>,
+) -> XlsxResult<(Vec<XmlElement>, Option<XmlElement>)> {
     let mut cfs = Vec::new();
     let mut x14_entries = Vec::new();
+    let mut taken: BTreeSet<String> = reserved_x14_ids
+        .iter()
+        .map(|id| id.to_ascii_uppercase())
+        .chain(
+            rules
+                .iter()
+                .filter_map(|r| r.condition.as_ref()?.x14_id.as_deref())
+                .map(str::to_ascii_uppercase),
+        )
+        .collect();
+    let mut next_guid = 1u64;
 
     for (idx, r) in rules.iter().enumerate() {
         let ranges = CellRange::parse_sqref(&r.range)?;
@@ -446,8 +566,13 @@ pub fn build_conditional_formattings(
                         || cond.axis_color.is_some()
                         || cond.gradient.is_some()
                     {
-                        let rule_guid =
-                            format!("{{A1B2C3D4-0001-4000-8000-{:012X}}}", x14_entries.len() + 1);
+                        let rule_guid = loop {
+                            let guid = format!("{{A1B2C3D4-0001-4000-8000-{next_guid:012X}}}");
+                            next_guid += 1;
+                            if taken.insert(guid.to_ascii_uppercase()) {
+                                break guid;
+                            }
+                        };
                         let mut xcf = XmlElement::new(QName::new(
                             Some(X14),
                             Some("x14"),
@@ -525,13 +650,16 @@ pub fn build_conditional_formattings(
             rule_el.children.push(XmlNode::Element(f_el));
         }
 
+        // A rule that generated no extended rule keeps the link that it was read with.
+        if base_rule_guid.is_none()
+            && let Some(id) = r.condition.as_ref().and_then(|c| c.x14_id.as_ref())
+        {
+            base_rule_guid = Some(id.clone());
+        }
         if let Some(guid) = base_rule_guid {
             let mut ext_lst = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "extLst"));
             let mut ext = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "ext"));
-            ext.set_attr(
-                QName::local("uri"),
-                "{B025F937-C7B1-47D3-B67F-A62EFF666E3E}",
-            );
+            ext.set_attr(QName::local("uri"), X14_CF_LINK_URI);
             ext.ensure_ns_decl(Some("x14"), X14);
             let mut id_el = XmlElement::new(QName::new(Some(X14), Some("x14"), "id"));
             id_el.set_text(guid);
@@ -548,10 +676,7 @@ pub fn build_conditional_formattings(
         None
     } else {
         let mut ext = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "ext"));
-        ext.set_attr(
-            QName::local("uri"),
-            "{78C0D931-6437-407d-A8EE-F3AAD75D9E15}",
-        );
+        ext.set_attr(QName::local("uri"), X14_CF_GROUP_URI);
         ext.ensure_ns_decl(Some("x14"), X14);
         ext.ensure_ns_decl(Some("xm"), XM);
         let mut group =

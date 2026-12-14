@@ -458,6 +458,9 @@ pub struct XlsxCondition {
     pub equal_average: Option<bool>,
     /// Standard deviations offset (an integer from -2147483648 to 2147483647).
     pub std_dev: Option<f64>,
+    /// Identifier (`x14:id`) that links this rule to its extended rule in the worksheet's x14
+    /// conditional-formatting extension. Set when a worksheet is read; keeps that link on save.
+    pub x14_id: Option<String>,
 }
 
 /// Data validation or conditional formatting rule (`XlsxRule`).
