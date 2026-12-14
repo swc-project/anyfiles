@@ -157,6 +157,65 @@ fn part_name_parse_applies_segment_rules_to_decoded_segments() {
 }
 
 #[test]
+fn writers_reject_ordinary_parts_with_reserved_manifest_names() {
+    for reserved in [
+        PartName::content_types(),
+        PartName::package_rels(),
+        PartName::parse("/[CONTENT_TYPES].xml").unwrap(),
+    ] {
+        let mut pkg = Package::new(Dialect::Transitional);
+        let err = pkg
+            .set_part_bytes(reserved.clone(), content_type::XML, b"<a/>".to_vec())
+            .unwrap_err();
+        assert_eq!(err.reason, Some(ErrorReason::InvalidPartName));
+        let err = pkg
+            .set_part_xml(
+                reserved.clone(),
+                content_type::XML,
+                XmlDocument::parse(&b"<a/>"[..], 16).unwrap(),
+            )
+            .unwrap_err();
+        assert_eq!(err.reason, Some(ErrorReason::InvalidPartName));
+
+        let mut builder = PackageBuilder::new(
+            Vec::new(),
+            Dialect::Transitional,
+            ZipWriteOptions::default(),
+        )
+        .unwrap();
+        let err = builder
+            .write_part(&reserved, content_type::XML, b"<a/>")
+            .unwrap_err();
+        assert_eq!(err.reason, Some(ErrorReason::InvalidPartName));
+        assert!(builder.begin_part(&reserved, content_type::XML).is_err());
+        let err = builder
+            .copy_part(&reserved, content_type::XML, &mut &b"<a/>"[..])
+            .unwrap_err();
+        assert_eq!(err.reason, Some(ErrorReason::InvalidPartName));
+    }
+
+    // Ordinary parts and the generated manifests still produce a readable package.
+    let mut builder = PackageBuilder::new(
+        Vec::new(),
+        Dialect::Transitional,
+        ZipWriteOptions::default(),
+    )
+    .unwrap();
+    builder.package_rels_mut().add(
+        rel_type::OFFICE_DOCUMENT,
+        "xl/workbook.xml",
+        TargetMode::Internal,
+    );
+    let wb = PartName::parse("/xl/workbook.xml").unwrap();
+    builder
+        .write_part(&wb, content_type::XML, b"<workbook/>")
+        .unwrap();
+    let bytes = builder.finish().unwrap();
+    let reopened = Package::open(ZipSource::from_bytes(bytes), Limits::default()).unwrap();
+    assert_eq!(reopened.read_part_bytes(&wb).unwrap(), b"<workbook/>");
+}
+
+#[test]
 fn xml_reader_rejects_dtd_entities_and_malformed_input() {
     let cases = [
         // DTD / XXE
