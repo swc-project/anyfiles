@@ -12,7 +12,7 @@ use crate::ooxml::{Package, PackageReader, ZipSource};
 use crate::xlsx::address::{CellRange, split_sheet_qualified_ref};
 use crate::xlsx::charts::{extract_chart_caches, parse_chart_xml};
 use crate::xlsx::dates::DateSystem;
-use crate::xlsx::error::{XlsxError, XlsxErrorReason, XlsxLimits, XlsxResult};
+use crate::xlsx::error::{XlsxError, XlsxErrorCode, XlsxErrorReason, XlsxLimits, XlsxResult};
 use crate::xlsx::objects::{
     apply_comments_vml, parse_anchor_element, parse_comments_xml, parse_table_xml,
     parse_textbox_formatting,
@@ -308,7 +308,7 @@ impl XlsxWorkbook {
                             && reader.has_part(&cp)
                         {
                             let cdoc = reader.read_xml_part(&cp)?;
-                            cache = extract_chart_caches(&cdoc);
+                            cache = extract_chart_caches(&cdoc)?;
                             chart_opt = Some(parse_chart_xml(
                                 &cdoc,
                                 name.clone(),
@@ -628,9 +628,14 @@ fn load_drawing_objects(
                 .and_then(|c| c.attr("name"))
                 .unwrap_or("Chart")
                 .to_owned();
-            if let Ok(chart) = parse_chart_xml(&cdoc, name, anchor.clone()) {
-                ws.objects.push(XlsxObject::Chart(chart));
-                loaded = true;
+            match parse_chart_xml(&cdoc, name, anchor.clone()) {
+                Ok(chart) => {
+                    ws.objects.push(XlsxObject::Chart(chart));
+                    loaded = true;
+                }
+                // A limit error is not a malformed chart: do not fall back to the opaque path.
+                Err(err) if err.code == XlsxErrorCode::Limit => return Err(err),
+                Err(_) => {}
             }
         }
 
