@@ -297,6 +297,24 @@ def test_streaming_writers_and_scanners() -> None:
     assert wb_ev.sheet("Second").get("B1") == 2.0
 
 
+def test_non_finite_formula_caches_are_rejected() -> None:
+    wb = XlsxWorkbook()
+    sheet = wb.add_sheet("Cache")
+    for cached in (math.nan, math.inf, -math.inf):
+        for write in (
+            lambda c=cached: sheet.set("A1", XlsxFormula("1+1", cached=c)),
+            lambda c=cached: sheet.write_rows("A1", [[XlsxFormula("1+1", cached=c)]]),
+        ):
+            try:
+                write()
+                raise AssertionError("expected a non-finite cache error")
+            except XlsxDataError as exc:
+                assert "must be finite" in str(exc)
+    sheet.set("A1", XlsxFormula("1+1", cached=2.0))
+    reread = read_xlsx(write_xlsx(wb))
+    assert reread.sheet("Cache").get("A1") == XlsxFormula("1+1", cached=2.0)
+
+
 def test_structured_errors() -> None:
     try:
         read_xlsx(b"")

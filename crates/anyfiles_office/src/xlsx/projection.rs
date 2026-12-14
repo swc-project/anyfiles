@@ -505,6 +505,22 @@ pub struct CoercedCell {
     pub auto_style: Option<XlsxStyle>,
 }
 
+/// Rejects a formula whose cached numeric result is NaN or infinite.
+///
+/// A non-finite number has no valid spelling in a numeric `<v>` element, so the write must fail
+/// instead of saving it. Callers add the cell address to the error.
+pub(crate) fn validate_formula_cache_finite(val: &XlsxValue) -> XlsxResult<()> {
+    if let XlsxValue::Formula(f) = val
+        && let Some(XlsxScalar::Number(n)) = f.cached.as_deref()
+        && !n.is_finite()
+    {
+        return Err(XlsxError::value(format!(
+            "formula cached number {n} must be finite"
+        )));
+    }
+    Ok(())
+}
+
 /// Applies [`XlsxCoercion`] rules to a single incoming value at `coord`.
 pub fn coerce_input_value(
     val: XlsxValue,
@@ -512,6 +528,7 @@ pub fn coerce_input_value(
     coercion: &XlsxCoercion,
     default_date_format: Option<&str>,
 ) -> XlsxResult<CoercedCell> {
+    validate_formula_cache_finite(&val).map_err(|e| e.with_address(coord.to_a1()))?;
     match val {
         XlsxValue::Scalar(XlsxScalar::Null) => match coercion.nulls {
             NullWritePolicy::Skip => Ok(CoercedCell {
