@@ -109,6 +109,10 @@ pub struct Worksheet {
     pub dirty: bool,
     /// Preserved unmodeled worksheet child elements (e.g. `phoneticPr`, `customProperties`).
     pub preserved_extra: Vec<XmlElement>,
+    /// Source `<protectedRange>` elements from the loaded `<protectedRanges>`. The model keeps
+    /// only each range's name and reference, so the writer reuses these elements to keep other
+    /// attributes such as password hashes.
+    pub(crate) protected_range_sources: Vec<XmlElement>,
     /// Preserved unmodeled `<ext>` entries from worksheet `<extLst>`.
     pub preserved_extensions: Vec<XmlElement>,
     /// Opaque subtree kinds skipped on load (e.g. `"validation"`).
@@ -143,6 +147,7 @@ impl Worksheet {
             objects: Vec::new(),
             dirty: true,
             preserved_extra: Vec::new(),
+            protected_range_sources: Vec::new(),
             preserved_extensions: Vec::new(),
             opaque_kinds: BTreeSet::new(),
             opaque_xml: Vec::new(),

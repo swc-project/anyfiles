@@ -373,13 +373,31 @@ impl Worksheet {
             {
                 let mut pr = s_elem("protectedRanges", s_ns);
                 for er in ers {
-                    let mut r_el = s_elem("protectedRange", s_ns);
-                    r_el.set_attr(QName::local("name"), &er.name);
-                    r_el.set_attr(QName::local("sqref"), &er.range);
+                    // Reuse the loaded element of an unchanged range to keep its other
+                    // attributes, such as password hashes.
+                    let loaded = self.protected_range_sources.iter().find(|src| {
+                        src.attr("name") == Some(er.name.as_str())
+                            && src.attr("sqref") == Some(er.range.as_str())
+                    });
+                    let r_el = if let Some(src) = loaded {
+                        src.clone()
+                    } else {
+                        let mut r_el = s_elem("protectedRange", s_ns);
+                        r_el.set_attr(QName::local("name"), &er.name);
+                        r_el.set_attr(QName::local("sqref"), &er.range);
+                        r_el
+                    };
                     pr.children.push(XmlNode::Element(r_el));
                 }
                 root.children.push(XmlNode::Element(pr));
             }
+        } else if self.layout.protection.is_none() && !self.protected_range_sources.is_empty() {
+            // The source had `<protectedRanges>` without `<sheetProtection>`.
+            let mut pr = s_elem("protectedRanges", s_ns);
+            for src in &self.protected_range_sources {
+                pr.children.push(XmlNode::Element(src.clone()));
+            }
+            root.children.push(XmlNode::Element(pr));
         }
 
         // 8. <autoFilter>

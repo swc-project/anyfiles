@@ -16,8 +16,8 @@ use crate::xlsx::objects::{
 use crate::xlsx::shared_strings::SharedStringTable;
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
-    SheetVisibility, XlsxHeaders, XlsxIgnoredError, XlsxLink, XlsxMargins, XlsxObject,
-    XlsxPageBreak, XlsxView,
+    SheetVisibility, XlsxEditableRange, XlsxHeaders, XlsxIgnoredError, XlsxLink, XlsxMargins,
+    XlsxObject, XlsxPageBreak, XlsxView,
 };
 
 impl Worksheet {
@@ -261,6 +261,11 @@ impl Worksheet {
                 "sheetProtection" => {
                     ws.layout.protection = Some(Some(parse_sheet_protection_element(child)));
                 }
+                "protectedRanges" => {
+                    for pr in child.children_named(Some(SPREADSHEETML), "protectedRange") {
+                        ws.protected_range_sources.push(pr.clone());
+                    }
+                }
                 "dataValidations" => {
                     if opaque_kinds.contains("validation") {
                         ws.opaque_xml.push(child.clone());
@@ -445,6 +450,24 @@ impl Worksheet {
                 _ => {
                     ws.preserved_extra.push(child.clone());
                 }
+            }
+        }
+
+        // Expose the protected ranges through the protection model.
+        if let Some(Some(prot)) = &mut ws.layout.protection {
+            let ranges: Vec<XlsxEditableRange> = ws
+                .protected_range_sources
+                .iter()
+                .filter_map(|pr| {
+                    Some(XlsxEditableRange {
+                        name: pr.attr("name")?.to_owned(),
+                        range: pr.attr("sqref")?.to_owned(),
+                        password: None,
+                    })
+                })
+                .collect();
+            if !ranges.is_empty() {
+                prot.editable_ranges = Some(ranges);
             }
         }
 
