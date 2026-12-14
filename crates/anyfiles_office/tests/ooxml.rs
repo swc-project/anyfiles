@@ -63,6 +63,121 @@ fn part_name_normalization_and_relative_resolution() {
     assert!(PartName::from_zip_entry("xl/").is_err());
 }
 
+/// A sink that counts bytes and keeps only the first bytes and a bounded tail.
+struct HeadTailSink {
+    len: u64,
+    head: Vec<u8>,
+    tail: Vec<u8>,
+}
+
+impl Write for HeadTailSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        const HEAD: usize = 256;
+        const TAIL: usize = 4096;
+        if self.head.len() < HEAD {
+            let n = (HEAD - self.head.len()).min(buf.len());
+            self.head.extend_from_slice(&buf[..n]);
+        }
+        self.tail
+            .extend_from_slice(&buf[buf.len().saturating_sub(TAIL)..]);
+        if self.tail.len() > 2 * TAIL {
+            self.tail.drain(..self.tail.len() - TAIL);
+        }
+        self.len += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+#[test]
+fn auto_zip64_publishes_streamed_parts_that_reach_the_classic_size_limit() {
+    // A stored entry of exactly 4 GiB starts at a small offset and has no known size up front.
+    let opts = ZipWriteOptions {
+        compression: 0,
+        zip64: Zip64Mode::Auto,
+        ..Default::default()
+    };
+    let sink = HeadTailSink {
+        len: 0,
+        head: Vec::new(),
+        tail: Vec::new(),
+    };
+    let mut builder = PackageBuilder::new(sink, Dialect::Transitional, opts).unwrap();
+    let big = PartName::parse("/xl/big.bin").unwrap();
+    let chunk = vec![0u8; 1 << 20];
+    {
+        let mut entry = builder.begin_part(&big, content_type::XML).unwrap();
+        for _ in 0..4096 {
+            entry.write_all(&chunk).unwrap();
+        }
+        entry.finish().unwrap();
+    }
+    let sink = builder.finish().unwrap();
+    assert!(sink.len > 1 << 32);
+    // The local header is the ZIP64 form (version 45) and the central directory has sizes.
+    assert_eq!(&sink.head[..4], b"PK\x03\x04");
+    assert_eq!(u16::from_le_bytes([sink.head[4], sink.head[5]]), 45);
+    assert!(
+        find(&sink.tail, b"PK\x06\x06").is_some(),
+        "missing ZIP64 end of central directory"
+    );
+}
+
+#[test]
+fn auto_zip64_keeps_small_streamed_parts_in_classic_form() {
+    let part = PartName::parse("/xl/small.xml").unwrap();
+    let payload: Vec<u8> = (0..200_000u32).flat_map(|i| i.to_le_bytes()).collect();
+    for compression in [0, 6] {
+        let opts = ZipWriteOptions {
+            compression,
+            zip64: Zip64Mode::Auto,
+            ..Default::default()
+        };
+        let mut builder =
+            PackageBuilder::new(Vec::new(), Dialect::Transitional, opts.clone()).unwrap();
+        // The entry ends before Auto must commit to a header, so it stays classic.
+        builder
+            .copy_part(&part, content_type::XML, &mut &payload[..])
+            .unwrap();
+        let bytes = builder.finish().unwrap();
+        assert!(find(&bytes, b"PK\x06\x06").is_none());
+        assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 20);
+        let reopened = Package::open(ZipSource::from_bytes(bytes), Limits::default()).unwrap();
+        assert_eq!(reopened.read_part_bytes(&part).unwrap(), payload);
+    }
+}
+
+#[test]
+fn auto_zip64_streams_parts_larger_than_the_probe_and_reads_them_back() {
+    let part = PartName::parse("/xl/medium.xml").unwrap();
+    let payload: Vec<u8> = (0..1_000_000u32).flat_map(|i| i.to_le_bytes()).collect();
+    for compression in [0, 6] {
+        let opts = ZipWriteOptions {
+            compression,
+            zip64: Zip64Mode::Auto,
+            ..Default::default()
+        };
+        let mut builder = PackageBuilder::new(Vec::new(), Dialect::Transitional, opts).unwrap();
+        {
+            let mut entry = builder.begin_part(&part, content_type::XML).unwrap();
+            for piece in payload.chunks(10_007) {
+                entry.write_all(piece).unwrap();
+            }
+            entry.finish().unwrap();
+        }
+        let bytes = builder.finish().unwrap();
+        let reopened = Package::open(ZipSource::from_bytes(bytes), Limits::default()).unwrap();
+        assert_eq!(reopened.read_part_bytes(&part).unwrap(), payload);
+    }
+}
+
 /// Builds a minimal package whose workbook relationships entry has the given file name.
 fn package_with_rels_entry(rels_entry: &str) -> Vec<u8> {
     let mut zip =
