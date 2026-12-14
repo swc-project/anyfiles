@@ -564,3 +564,24 @@ test('record batches retain headers and defer failures in later rows', async () 
     break
   }
 })
+
+test('custom properties keep names that are special on plain objects', () => {
+  const names = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'Ordinary']
+  const input = JSON.parse(
+    `{${names.map((n, i) => `${JSON.stringify(n)}: ${JSON.stringify(`value-${i}`)}`).join(',')}}`,
+  )
+  assert.ok(Object.prototype.hasOwnProperty.call(input, '__proto__'))
+
+  const wb = new XlsxWorkbook()
+  wb.addSheet('Props')
+  wb.customProperties = input
+  const direct = wb.customProperties
+  assert.deepEqual(Object.keys(direct).sort(), [...names].sort())
+  assert.equal(Object.getPrototypeOf(direct), Object.prototype)
+
+  const saved = readXlsxSync(writeXlsxSync(wb)).customProperties
+  assert.deepEqual(Object.keys(saved).sort(), [...names].sort())
+  for (const [i, name] of names.entries()) {
+    assert.equal(Object.getOwnPropertyDescriptor(saved, name).value, `value-${i}`, name)
+  }
+})
