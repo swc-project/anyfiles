@@ -18,6 +18,9 @@ const ZIP64_EXTRA_FIELD_ID: u16 = 1;
 /// Stops a scan of a large archive whose identifying entry is not near the
 /// start.
 const MAX_ENTRIES: usize = 64;
+/// Stops a scan of the central directory. A ZIP archive without ZIP64 has at
+/// most 65,535 entries.
+const MAX_DIRECTORY_ENTRIES: usize = 1 << 16;
 
 /// The name of the entry whose contents identify an OpenDocument file.
 pub(crate) const MIMETYPE: &[u8] = b"mimetype";
@@ -208,7 +211,7 @@ pub(crate) fn directory_format<S: ByteSource + ?Sized>(
         Err((_, error)) => return directory_error(error),
     };
     let mut entries = archive.entries(&mut buffer);
-    for _ in 0..MAX_ENTRIES {
+    for _ in 0..MAX_DIRECTORY_ENTRIES {
         let entry = match entries.next_entry() {
             Ok(Some(entry)) => entry,
             Ok(None) => break,
