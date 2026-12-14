@@ -1,6 +1,6 @@
 use super::*;
 use crate::codec::EncodeOptions;
-use crate::palette::algorithm::{MmcqColorSpace, MmcqVariant, PaletteAlgorithm};
+use crate::palette::algorithm::{MmcqColorSpace, MmcqVariant, PaletteAlgorithm, PnnOptions};
 use crate::palette::color::{Color, PaletteColor};
 use crate::palette::quality::mse_from_quality;
 use crate::palette::remap::{DitherKernel, DitherOptions};
@@ -473,4 +473,90 @@ fn apply_palette_clears_transparent_pixels() {
         panic!("raw output");
     };
     assert_eq!(raw.data(), [0, 0, 0, 0, 255, 0, 0, 255]);
+}
+
+#[test]
+fn quality_target_search_can_return_one_color() {
+    let quantize_row = |algorithm, colors: [u8; 2], count| {
+        let image = raw(&Sample::row(vec![
+            Color::rgb(colors[0], colors[0], colors[0]),
+            Color::rgb(colors[1], colors[1], colors[1]),
+        ]));
+        let options = QuantizeOptions {
+            palette: PaletteOptions {
+                colors: Some(count),
+                algorithm: Some(algorithm),
+                alpha: Some(algorithm.supports_alpha()),
+                ..PaletteOptions::default()
+            },
+            quality: Some(QualityOptions {
+                min: 0.0,
+                target: 80.0,
+            }),
+            dither: Some(DitherOptions::kernel(DitherKernel::None)),
+            ..QuantizeOptions::default()
+        };
+        let PaletteResult::Indexed(result) = quantize(input(&image), &options).unwrap() else {
+            panic!("indexed output");
+        };
+        result
+    };
+    // One color is enough for two close grays, so the result has one color
+    // even when the cap is two. 'wu' with 5 bits puts 100 and 104 in
+    // different cells.
+    let wu = PaletteAlgorithm::Wu { bits: 5 };
+    let result = quantize_row(wu, [100, 104], 2);
+    assert_eq!(result.palette().len(), 1);
+    assert!(result.quality().unwrap() >= 80.0);
+    // One color does not reach the target for black and white.
+    let result = quantize_row(wu, [0, 255], 2);
+    assert_eq!(result.palette().len(), 2);
+    assert!(result.quality().unwrap() >= 80.0);
+    // 'mmcq' needs two colors.
+    let mmcq = PaletteAlgorithm::Mmcq {
+        variant: MmcqVariant::default(),
+        color_space: MmcqColorSpace::default(),
+    };
+    let result = quantize_row(mmcq, [100, 104], 2);
+    assert_eq!(result.palette().len(), 2);
+}
+
+#[test]
+fn quality_target_search_works_with_every_generic_algorithm() {
+    // Every algorithm of the generic search builds one color, so that the
+    // search can go down to it.
+    let image = raw(&Sample::row(vec![
+        Color::rgb(100, 100, 100),
+        Color::rgb(104, 104, 104),
+    ]));
+    let algorithms = [
+        PaletteAlgorithm::default(),
+        PaletteAlgorithm::NeuQuant,
+        PaletteAlgorithm::NeuQuantFloat,
+        PaletteAlgorithm::RgbQuant {
+            histogram: Default::default(),
+        },
+        PaletteAlgorithm::Pnn(PnnOptions::default()),
+        PaletteAlgorithm::Colorgram,
+    ];
+    for algorithm in algorithms {
+        let options = QuantizeOptions {
+            palette: PaletteOptions {
+                colors: Some(4),
+                algorithm: Some(algorithm),
+                alpha: Some(algorithm.supports_alpha()),
+                ..PaletteOptions::default()
+            },
+            quality: Some(QualityOptions {
+                min: 0.0,
+                target: 80.0,
+            }),
+            ..QuantizeOptions::default()
+        };
+        let PaletteResult::Indexed(result) = quantize(input(&image), &options).unwrap() else {
+            panic!("indexed output");
+        };
+        assert!(result.quality().unwrap() >= 80.0, "{algorithm:?}");
+        assert!(result.palette().len() <= 2, "{algorithm:?}");
+    }
 }

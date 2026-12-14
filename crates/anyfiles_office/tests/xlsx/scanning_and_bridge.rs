@@ -10,7 +10,8 @@ use anyfiles_office::xlsx::types::{
     SheetSelector, SheetVisibility, XlsxAnchorSpec, XlsxAxisLayout, XlsxBorder, XlsxBorders,
     XlsxCellWrite, XlsxCoercion, XlsxFormula, XlsxFormulaKind, XlsxInputCell, XlsxLayout, XlsxLink,
     XlsxProjection, XlsxReadOptions, XlsxRowWrite, XlsxScalar, XlsxScanOptions, XlsxSheetEnd,
-    XlsxStreamChartSheet, XlsxStreamSheet, XlsxStyle, XlsxValue, XlsxWriteOptions,
+    XlsxStreamChartSheet, XlsxStreamSheet, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxValue,
+    XlsxWriteOptions,
 };
 use anyfiles_office::xlsx::workbook::XlsxWorkbook;
 
@@ -742,6 +743,82 @@ fn scanner_loads_hyperlink_metadata_when_requested() {
     assert_eq!(link_b1.location.as_deref(), Some("Links!A1"));
 }
 
+fn workbook_with_hyperlink_range(range: &str) -> Vec<u8> {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("HL", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .set(CellCoord::parse_a1("A1").unwrap(), num(1.0), &mut styles)
+        .unwrap();
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut pkg = anyfiles_office::ooxml::Package::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::ooxml::Limits::default(),
+    )
+    .unwrap();
+    let ws_part = anyfiles_office::ooxml::PartName::parse("/xl/worksheets/sheet1.xml").unwrap();
+    let mut xml = String::from_utf8(pkg.read_part_bytes(&ws_part).unwrap()).unwrap();
+    xml = xml.replace(
+        "</worksheet>",
+        &format!("<hyperlinks><hyperlink ref=\"{range}\" location=\"HL!A1\" tooltip=\"Go\"/></hyperlinks></worksheet>"),
+    );
+    pkg.set_part_bytes(
+        ws_part,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml",
+        xml.into_bytes(),
+    )
+    .unwrap();
+    pkg.save_to_bytes(&anyfiles_office::ooxml::ZipWriteOptions::default())
+        .unwrap()
+}
+
+fn open_hyperlink_scanner(
+    bytes: Vec<u8>,
+    metadata: bool,
+    max_cells: u64,
+) -> anyfiles_office::xlsx::error::XlsxResult<XlsxRowScanner> {
+    XlsxRowScanner::open(
+        ZipSource::from_bytes(bytes),
+        XlsxScanOptions {
+            sheet: Some(SheetSelector::Name("HL".to_owned())),
+            metadata,
+            limits: XlsxLimits {
+                max_cells,
+                ..XlsxLimits::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )
+}
+
+#[test]
+fn scanner_bounds_hyperlink_range_expansion_by_max_cells() {
+    // A1:Z1000 covers 26,000 cells but the sheet stores one.
+    let bytes = workbook_with_hyperlink_range("A1:Z1000");
+
+    match open_hyperlink_scanner(bytes.clone(), true, 100) {
+        Err(err) => assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit),
+        Ok(_) => panic!("expected a limit error for the oversized hyperlink range"),
+    }
+
+    // Without metadata the hyperlinks are not read.
+    let mut scanner = open_hyperlink_scanner(bytes.clone(), false, 100).unwrap();
+    assert_eq!(scanner.next_batch(10).unwrap().len(), 1);
+
+    // The default limit keeps the metadata of a range within the budget.
+    let mut scanner = open_hyperlink_scanner(bytes, true, XlsxLimits::default().max_cells).unwrap();
+    let rows = scanner.next_batch(10).unwrap();
+    let cells = rows[0].cells.as_ref().expect("metadata cells");
+    let link = cells[0].link.as_ref().expect("A1 link");
+    assert_eq!(link.location.as_deref(), Some("HL!A1"));
+    assert_eq!(link.tooltip.as_deref(), Some("Go"));
+}
+
 #[test]
 fn bridge_sheet_scanner_collect_records_applies_range_and_projection() {
     use anyfiles_office::xlsx::bridge::BridgeSheetScanner;
@@ -836,4 +913,114 @@ fn bridge_shared_string_scanner_close_releases_and_stops_iteration() {
     assert!(first.contains("alpha"));
     scanner.close();
     assert_eq!(scanner.next_batch(10).unwrap(), "[]");
+}
+
+fn name_column(name: &str) -> XlsxTableColumn {
+    XlsxTableColumn {
+        name: name.to_owned(),
+        formula: None,
+        total_function: None,
+        total_label: None,
+        total_formula: None,
+        total_cached: None,
+        filter_button: None,
+        body_style: None,
+    }
+}
+
+fn name_table(name: &str, range: &str, columns: Vec<XlsxTableColumn>) -> XlsxTable {
+    XlsxTable {
+        name: name.to_owned(),
+        range: range.to_owned(),
+        columns,
+        header: Some(true),
+        totals: None,
+        style: None,
+        filter: None,
+        filter_settings: None,
+        stripes: None,
+        row_bands: None,
+        column_bands: None,
+        first_column: None,
+        last_column: None,
+    }
+}
+
+#[test]
+fn bridge_put_object_rejects_table_names_with_spaces() {
+    use anyfiles_office::xlsx::bridge::BridgeWorkbook;
+    use anyfiles_office::xlsx::types::XlsxObject;
+
+    let table = |name: &str| {
+        serde_json::json!({
+            "kind": "table",
+            "name": name,
+            "range": "A1:A2",
+            "columns": [{ "name": "Amount" }],
+        })
+        .to_string()
+    };
+    let mut wb = BridgeWorkbook::new();
+    let sid = wb.add_sheet("Data", None).unwrap();
+    for bad in ["Sales Data", " Sales", "Sales ", "Sales\tData"] {
+        let err = wb.sheet_put_object(sid, &table(bad), None).unwrap_err();
+        assert!(err.to_string().contains("spaces"), "{bad:?}: {err}");
+    }
+    let idx = wb.inner.resolve_worksheet_by_id(sid).unwrap();
+    assert!(wb.inner.worksheet_at(idx).unwrap().objects.is_empty());
+    let bytes = wb.save_to_bytes(None).unwrap();
+    let reopened = XlsxWorkbook::open(
+        ZipSource::from_bytes(bytes.clone()),
+        &XlsxReadOptions::default(),
+    )
+    .unwrap();
+    let idx = reopened.resolve_worksheet_by_id(sid).unwrap();
+    assert!(reopened.worksheet_at(idx).unwrap().objects.is_empty());
+
+    wb.sheet_put_object(sid, &table("Sales_Tax"), None).unwrap();
+    let bytes = wb.save_to_bytes(None).unwrap();
+    let reopened =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = reopened.resolve_worksheet_by_id(sid).unwrap();
+    let names: Vec<String> = reopened
+        .worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            XlsxObject::Table(t) => Some(t.name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, vec!["Sales_Tax"]);
+}
+
+#[test]
+fn put_object_keeps_range_and_width_validation_for_valid_table_names() {
+    use anyfiles_office::xlsx::types::XlsxObject;
+
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    assert!(
+        ws.put_object(
+            XlsxObject::Table(name_table("Wide", "A1:B2", vec![name_column("A")])),
+            &mut styles,
+        )
+        .is_err()
+    );
+    ws.put_object(
+        XlsxObject::Table(name_table("First", "A1:A2", vec![name_column("A")])),
+        &mut styles,
+    )
+    .unwrap();
+    assert!(
+        ws.put_object(
+            XlsxObject::Table(name_table("Second", "A2:A3", vec![name_column("A")])),
+            &mut styles,
+        )
+        .is_err()
+    );
 }

@@ -564,10 +564,12 @@ pub fn parse_w3cdtf_opt(s: &str) -> Result<Option<DateTime<Utc>>> {
 }
 
 /// Formats a UTC timestamp in canonical W3CDTF (`YYYY-MM-DDTHH:MM:SSZ` or with subseconds).
+///
+/// A nonzero fraction keeps its full precision: three, six, or nine digits.
 pub fn format_w3cdtf(dt: DateTime<Utc>) -> String {
     if dt.timestamp_subsec_nanos() == 0 {
         dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()
     } else {
-        dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+        dt.format("%Y-%m-%dT%H:%M:%S%.fZ").to_string()
     }
 }

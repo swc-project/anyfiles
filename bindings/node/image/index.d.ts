@@ -1360,7 +1360,7 @@ export interface DitherOptions {
   gimpError?: boolean | null | undefined
   /** 'riemersma' only. An integer of 2 or more. Default: 16. */
   queueSize?: number | null | undefined
-  /** 'riemersma' only. 0 or more. Default: 1. */
+  /** 'riemersma' only. A finite number of 0 or more. Default: 1. */
   propagation?: number | null | undefined
 }
 

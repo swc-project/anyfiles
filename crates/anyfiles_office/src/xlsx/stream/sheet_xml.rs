@@ -5,7 +5,7 @@ use crate::ooxml::ns::{self, Dialect, OFFICE_RELS, SPREADSHEETML};
 use crate::ooxml::xml::{QName, XmlDocument, XmlElement, XmlNode, XmlWriter};
 use crate::xlsx::address::{CellCoord, sheet_names_eq};
 use crate::xlsx::dates::DateSystem;
-use crate::xlsx::error::XlsxResult;
+use crate::xlsx::error::{XlsxError, XlsxResult};
 use crate::xlsx::objects::{
     build_autofilter_element, build_conditional_formattings, build_data_validations,
     build_sheet_protection_element, build_sparklines_ext, hash_excel_password,
@@ -216,11 +216,29 @@ pub(super) fn build_stream_sheet_trailer(
         crate::xlsx::shared_strings::write_xml_element_raw(&mut w, &el)?;
     }
 
-    if !ws.merges.is_empty() {
+    // Like the editable writer: keep merges inside the selected range, drop merges outside it,
+    // and reject merges that the range cuts.
+    let mut merges: Vec<crate::xlsx::address::CellRange> = Vec::with_capacity(ws.merges.len());
+    for &m in &ws.merges {
+        match ws.selected_range {
+            Some(sr) if !sr.contains_range(m) => {
+                if m.intersects(sr) {
+                    return Err(XlsxError::value(format!(
+                        "sheetRange {} partially intersects merge {}",
+                        sr.to_a1(),
+                        m.to_a1()
+                    ))
+                    .with_sheet(&ws.name));
+                }
+            }
+            _ => merges.push(m),
+        }
+    }
+    if !merges.is_empty() {
         let mut mcs = w.start_element("mergeCells")?;
-        mcs.attr("count", &ws.merges.len().to_string())?;
+        mcs.attr("count", &merges.len().to_string())?;
         mcs.finish()?;
-        for m in &ws.merges {
+        for m in &merges {
             let mut mc = w.start_element("mergeCell")?;
             mc.attr("ref", &m.to_a1())?;
             mc.finish_empty()?;
