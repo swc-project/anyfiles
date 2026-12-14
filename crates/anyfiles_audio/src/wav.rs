@@ -78,17 +78,28 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
         .ok()
         .map(u32::from_le_bytes);
     let streamed = matches!(riff_size, Some(0 | u32::MAX));
+    // The RIFF size counts the form type and the chunks after it, not the
+    // `RIFF` id and the size field. Bytes after the end of the form are not
+    // chunks of the file. A streamed file has no usable size.
+    let end = match riff_size {
+        Some(size) if !streamed => len.min(start + 8 + u64::from(size)),
+        _ => len,
+    };
     let mut pos = start + 12;
     let mut format = None;
     let mut data_len = None;
     let mut fact = None;
     let mut data_to_end = false;
-    while let Some(&[a, b, c, d, s0, s1, s2, s3]) = cx.input.peek(pos, 8)?.get(..8) {
+    while pos + 8 <= end
+        && let Some(&[a, b, c, d, s0, s1, s2, s3]) = cx.input.peek(pos, 8)?.get(..8)
+    {
         let id = [a, b, c, d];
         let size = u64::from(u32::from_le_bytes([s0, s1, s2, s3]));
         let body = pos + 8;
+        // The part of the chunk that is inside the form.
+        let span = size.min(end - body.min(end));
         match &id {
-            b"fmt " => format = parse_format(&cx.input.read(body, size.min(64))?),
+            b"fmt " => format = parse_format(&cx.input.read(body, span.min(64))?),
             b"data" => {
                 let rest = len - body.min(len);
                 data_to_end = (size == 0 && streamed) || size > rest;
@@ -104,11 +115,11 @@ pub(crate) fn read(cx: &mut Context<'_, '_>, start: u64) -> Result<Stream> {
             }
             b"LIST" if cx.tags() => {
                 if cx.input.peek(body, 4)? == b"INFO" {
-                    let data = cx.read_tag(body + 4, size.saturating_sub(4))?;
+                    let data = cx.read_tag(body + 4, span.saturating_sub(4))?;
                     cx.blocks.push(parse_info(&data));
                 }
             }
-            b"id3 " | b"ID3 " => cx.read_id3v2(body, size)?,
+            b"id3 " | b"ID3 " => cx.read_id3v2(body, span)?,
             _ => {}
         }
         // The data of a streamed file goes to the end of the file.
@@ -279,6 +290,8 @@ mod tests {
     #[test]
     fn reads_extensible_and_streamed_files() {
         let mut data = file(&[extensible_fmt(48_000, 3, 24, 20, &subtype_guid(3))]);
+        // A writer that streams leaves the RIFF size at the maximum value.
+        data[4..8].fill(0xff);
         // A data chunk with an unknown size.
         data.extend(b"data\xff\xff\xff\xff");
         data.extend([0; 48_000 * 3 / 2]);
@@ -317,6 +330,62 @@ mod tests {
             .unwrap();
         assert_eq!(info.sample_frames, Some(500_008));
         assert!(source.bytes_read() < 10_000);
+    }
+
+    fn info_list() -> Vec<u8> {
+        let mut list = b"INFO".to_vec();
+        list.extend(chunk(b"INAM", b"outside"));
+        chunk(b"LIST", &list)
+    }
+
+    #[test]
+    fn ignores_chunks_after_the_riff_form() {
+        let pcm = [fmt(1, 1, 8000, 16), chunk(b"data", &[0; 16_000])].concat();
+        let plain = file(std::slice::from_ref(&pcm));
+        let options = ReadInfoOptions::default();
+        let base = read_info(&plain, &options).unwrap();
+        assert!(!base.tags.contains_key(&TagKey::Title));
+        assert_eq!(base.duration, Some(1.0));
+
+        // Chunks that follow the declared end of the form are not part of it.
+        let mut tailed = plain.clone();
+        tailed.extend(info_list());
+        assert_eq!(read_info(&tailed, &options).unwrap(), base);
+
+        // The same chunk inside the form is read.
+        let inside = file(&[pcm.clone(), info_list()]);
+        let info = read_info(&inside, &options).unwrap();
+        assert_eq!(info.tags[&TagKey::Title], ["outside"]);
+        assert_eq!(info.duration, Some(1.0));
+
+        // A `fmt ` chunk after the form does not change the stream.
+        let mut tailed = plain.clone();
+        tailed.extend(fmt(1, 1, 16_000, 16));
+        assert_eq!(read_info(&tailed, &options).unwrap(), base);
+        assert_eq!(base.sample_rate, Some(8000));
+
+        // The same holds for a source that reads the file in parts.
+        let mut tailed = plain;
+        tailed.extend(info_list());
+        let mut source = tailed.as_slice();
+        let info = crate::read_info_source(&mut source, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!(info, base);
+    }
+
+    #[test]
+    fn reads_streamed_files_with_a_zero_riff_size() {
+        for data_size in [0, u32::MAX] {
+            let mut data = file(&[fmt(1, 1, 8000, 16)]);
+            data[4..8].fill(0);
+            data.extend(b"data");
+            data.extend(data_size.to_le_bytes());
+            data.extend([0; 16_000]);
+            let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+            assert_eq!(info.sample_frames, Some(8000));
+            assert_eq!(info.duration, Some(1.0));
+        }
     }
 
     #[test]
