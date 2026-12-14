@@ -114,9 +114,15 @@ impl Sizes {
         self.width_original * 4
     }
 
-    /// `widthPassResultSize`.
-    fn width_pass_size(self) -> usize {
-        self.target_row() * self.height_original
+    /// `widthPassResultSize`. It can be larger than the original and the
+    /// final sizes, so the product does not always fit in `usize` on a
+    /// 32-bit target.
+    fn width_pass_size(self) -> Result<usize, ImageError> {
+        self.target_row()
+            .checked_mul(self.height_original)
+            .ok_or_else(|| {
+                ImageError::invalid_image("the resize needs more memory than the address space")
+            })
     }
 
     /// `finalResultSize`.
@@ -187,7 +193,7 @@ fn resize_width_area(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, ImageError
     // `outputWidthWorkBench`, `widthBuffer`, and
     // `outputWidthWorkBenchOpaquePixelsCount`.
     let mut output = alloc(rows * 4, 0f32)?;
-    let mut output_buffer = alloc(sizes.width_pass_size(), 0f32)?;
+    let mut output_buffer = alloc(sizes.width_pass_size()?, 0f32)?;
     let mut trustworthy = alloc(rows, 0f64)?;
 
     let mut actual_position = 0f64;
@@ -270,7 +276,7 @@ fn resize_height_area(buffer: &[f32], sizes: Sizes) -> Result<Vec<u8>, ImageErro
     let ratio_weight = sizes.height_original as f64 / sizes.target_height as f64;
     let ratio_weight_divisor = 1.0 / ratio_weight;
     let target_row = sizes.target_row();
-    let width_pass_size = sizes.width_pass_size() as f64;
+    let width_pass_size = sizes.width_pass_size()? as f64;
     let final_size = sizes.final_size();
     // `outputHeightWorkBench`, `heightBuffer`, and
     // `outputHeightWorkBenchOpaquePixelsCount`.
@@ -474,7 +480,7 @@ fn resize_width_interpolated(buffer: &[u8], sizes: Sizes) -> Result<Vec<f32>, Im
     let original_row = sizes.original_row();
     let target_row = sizes.target_row();
     let rows = sizes.height_original;
-    let mut output_buffer = alloc(sizes.width_pass_size(), 0f32)?;
+    let mut output_buffer = alloc(sizes.width_pass_size()?, 0f32)?;
 
     let mut weight = 0f64;
     let mut target_position = 0usize;
@@ -650,6 +656,28 @@ pub(crate) mod tests {
                 "{name} {seed} {width}x{height} -> {target_width}x{target_height}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_a_width_pass_that_does_not_fit_in_memory() {
+        // On a 32-bit target, a 1 x 10,000,000 image resized to 108 x 1 has
+        // a final size of 432 bytes and a width pass of 4,320,000,000
+        // values.
+        let sizes = Sizes {
+            width_original: 1,
+            height_original: usize::MAX / 2,
+            target_width: 108,
+            target_height: 1,
+        };
+        assert!(matches!(
+            sizes.width_pass_size(),
+            Err(ImageError::InvalidImage { .. })
+        ));
+        let sizes = Sizes {
+            height_original: 5,
+            ..sizes
+        };
+        assert_eq!(sizes.width_pass_size().unwrap(), 2160);
     }
 
     #[test]
