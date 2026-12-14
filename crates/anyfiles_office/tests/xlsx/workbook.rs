@@ -855,3 +855,79 @@ fn opaque_tables_and_charts_survive_open_save_roundtrip() {
             .any(|o| matches!(o, XlsxObject::Image(i) if i.name == "TypedImg"))
     );
 }
+
+#[test]
+fn chart_sheet_save_keeps_preserved_worksheet_drawings_in_either_tab_order() {
+    for chart_sheet_first in [true, false] {
+        let mut wb = XlsxWorkbook::new();
+        let add_chart_sheet = |wb: &mut XlsxWorkbook| {
+            wb.add_chart_sheet(
+                "ChartTab",
+                make_chart(
+                    "OnSheet",
+                    "line",
+                    XlsxAnchorSpec::Range("A1".to_owned()),
+                    vec![make_series("Sheet", "Data!$B$2:$B$4", None)],
+                ),
+            )
+            .unwrap();
+        };
+        if chart_sheet_first {
+            add_chart_sheet(&mut wb);
+        }
+        let data_id = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+        let idx = wb.resolve_worksheet_by_id(data_id).unwrap();
+        let mut styles = std::mem::take(&mut wb.styles);
+        wb.worksheet_at_mut(idx)
+            .unwrap()
+            .put_object(
+                XlsxObject::Chart(make_chart(
+                    "Embedded",
+                    "column",
+                    XlsxAnchorSpec::Range("D1:H10".to_owned()),
+                    vec![make_series("Embedded", "Data!$C$2:$C$4", None)],
+                )),
+                &mut styles,
+            )
+            .unwrap();
+        wb.styles = styles;
+        if !chart_sheet_first {
+            add_chart_sheet(&mut wb);
+        }
+        let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+        // Keep the worksheet chart opaque, so that its drawing and chart parts are preserved.
+        let opaque = XlsxWorkbook::open(
+            ZipSource::from_bytes(bytes),
+            &XlsxReadOptions {
+                opaque: vec!["chart".to_owned()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let resaved = opaque.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+        let reopened =
+            XlsxWorkbook::open(ZipSource::from_bytes(resaved), &XlsxReadOptions::default())
+                .unwrap();
+        let on_sheet = &reopened.chart_sheet("ChartTab").unwrap().chart;
+        assert_eq!(on_sheet.series[0].values, "Data!$B$2:$B$4");
+        assert_eq!(on_sheet.chart_type, "line");
+        let idx = reopened
+            .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+            .unwrap();
+        let embedded: Vec<_> = reopened
+            .worksheet_at(idx)
+            .unwrap()
+            .objects
+            .iter()
+            .filter_map(|o| match o {
+                XlsxObject::Chart(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(embedded.len(), 1, "chart sheet first: {chart_sheet_first}");
+        assert_eq!(embedded[0].series[0].values, "Data!$C$2:$C$4");
+        assert_eq!(embedded[0].chart_type, "column");
+    }
+}

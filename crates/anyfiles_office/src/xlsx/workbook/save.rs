@@ -181,6 +181,28 @@ impl XlsxWorkbook {
         let mut next_comment_num = 1u32;
         let mut next_media_num = 1u32;
 
+        // Parts that preserved worksheet drawings keep under their original names. New chart and
+        // drawing parts must not reuse these names, whatever the tab order is.
+        let mut preserved_parts: BTreeSet<PartName> = BTreeSet::new();
+        for tab in &self.tabs {
+            if let WorkbookTab::Worksheet(ws) = tab
+                && !ws.preserved_drawing_anchors.is_empty()
+                && let Some(dp) = &ws.preserved_drawing_part
+            {
+                for rel in ws.preserved_drawing_rels.all() {
+                    if rel.target_mode == TargetMode::Internal
+                        && let Ok(target) = rel.resolve_internal(Some(dp))
+                    {
+                        preserved_parts.insert(target);
+                    }
+                }
+                preserved_parts.insert(dp.clone());
+            }
+        }
+        let part_is_taken = |snap: &Package, part: &PartName| {
+            preserved_parts.contains(part) || (!self.opaque_kinds.is_empty() && snap.has_part(part))
+        };
+
         // Cell display resolver for chart titles/names/labels
         let resolve_cell_display = |sheet_name: &str, local_addr: &str| -> Option<String> {
             let coord = CellCoord::parse_a1(local_addr).ok()?;
@@ -368,11 +390,12 @@ impl XlsxWorkbook {
                     {
                         orig_dp.clone()
                     } else {
-                        while !self.opaque_kinds.is_empty()
-                            && snap.has_part(&PartName::parse(&format!(
+                        while part_is_taken(
+                            &snap,
+                            &PartName::parse(&format!(
                                 "/xl/drawings/drawing{next_drawing_num}.xml"
-                            ))?)
-                        {
+                            ))?,
+                        ) {
                             next_drawing_num += 1;
                         }
                         PartName::parse(&format!("/xl/drawings/drawing{next_drawing_num}.xml"))?
@@ -393,11 +416,12 @@ impl XlsxWorkbook {
                         match obj {
                             XlsxObject::Chart(ch) => {
                                 added_typed_drawing = true;
-                                while !self.opaque_kinds.is_empty()
-                                    && snap.has_part(&PartName::parse(&format!(
+                                while part_is_taken(
+                                    &snap,
+                                    &PartName::parse(&format!(
                                         "/xl/charts/chart{next_chart_num}.xml"
-                                    ))?)
-                                {
+                                    ))?,
+                                ) {
                                     next_chart_num += 1;
                                 }
                                 let cdoc =
@@ -680,10 +704,22 @@ impl XlsxWorkbook {
                 WorkbookTab::ChartSheet(cs) => {
                     let cdoc =
                         build_chart_xml(&cs.chart, self.dialect, Some(&resolve_cell_display))?;
+                    while part_is_taken(
+                        &snap,
+                        &PartName::parse(&format!("/xl/charts/chart{next_chart_num}.xml"))?,
+                    ) {
+                        next_chart_num += 1;
+                    }
                     let cpart = PartName::parse(&format!("/xl/charts/chart{next_chart_num}.xml"))?;
                     next_chart_num += 1;
                     snap.set_part_xml(cpart.clone(), content_type::CHART, cdoc)?;
 
+                    while part_is_taken(
+                        &snap,
+                        &PartName::parse(&format!("/xl/drawings/drawing{next_drawing_num}.xml"))?,
+                    ) {
+                        next_drawing_num += 1;
+                    }
                     let dpart =
                         PartName::parse(&format!("/xl/drawings/drawing{next_drawing_num}.xml"))?;
                     next_drawing_num += 1;
