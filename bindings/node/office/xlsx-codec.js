@@ -2,6 +2,7 @@
 
 const {
   typeError,
+  checkLimits,
   resolvePath,
   isArrayBufferLike,
   bytesToBase64,
@@ -286,22 +287,28 @@ function decodeCustomProp(v) {
   return v
 }
 
-function encodeCustomPropsMap(map) {
+// A plain assignment of `__proto__` sets the prototype of the map instead of an own
+// property, so a property with that name would disappear. Define own data properties.
+function mapCustomProps(map, convert) {
   if (!map || typeof map !== 'object') return {}
   const out = {}
   for (const [k, v] of Object.entries(map)) {
-    out[k] = encodeCustomProp(v)
+    Object.defineProperty(out, k, {
+      value: convert(v),
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
   }
   return out
 }
 
+function encodeCustomPropsMap(map) {
+  return mapCustomProps(map, encodeCustomProp)
+}
+
 function decodeCustomPropsMap(map) {
-  if (!map || typeof map !== 'object') return {}
-  const out = {}
-  for (const [k, v] of Object.entries(map)) {
-    out[k] = decodeCustomProp(v)
-  }
-  return out
+  return mapCustomProps(map, decodeCustomProp)
 }
 
 function encodeLayout(layout) {
@@ -426,11 +433,13 @@ function encodeWriteOptions(options) {
 
 function encodeReadOptions(options) {
   if (!options) return undefined
+  checkLimits(options.limits)
   return JSON.stringify(options)
 }
 
 function encodeScanOptions(options) {
   if (!options) return undefined
+  checkLimits(options.limits)
   return JSON.stringify(options)
 }
 

@@ -63,6 +63,11 @@ cannot crash the process, no file is open after the call returns, and you
 can write the output to an input path. Python converts a path as `open()`
 does, so a file name with surrogate escapes from `os.listdir` works.
 
+A path source can give at most 1 GiB (2^30 bytes). A file that is longer, and
+a source that has no end or a file that grows past the limit, fails with the
+error `EFBIG` before more bytes are read. A source in memory has no such
+limit.
+
 A path that cannot be read fails with the error of the file system:
 
 - Node.js: an `Error` (type `PdfFileError`) whose `code` is the errno name,
