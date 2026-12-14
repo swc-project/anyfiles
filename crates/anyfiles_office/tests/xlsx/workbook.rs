@@ -855,3 +855,35 @@ fn opaque_tables_and_charts_survive_open_save_roundtrip() {
             .any(|o| matches!(o, XlsxObject::Image(i) if i.name == "TypedImg"))
     );
 }
+
+#[test]
+fn secondary_first_combination_chart_keeps_axes_through_workbook_save() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let mut sec = make_series("Sec", "Data!$B$2:$B$4", None);
+    sec.axis = Some("secondary".to_owned());
+    let pri = make_series("Pri", "Data!$C$2:$C$4", None);
+    wb.add_chart_sheet(
+        "Combo",
+        make_chart(
+            "Combo",
+            "column",
+            XlsxAnchorSpec::Range("A1:H10".to_owned()),
+            vec![sec, pri],
+        ),
+    )
+    .unwrap();
+
+    let mut current = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    for _ in 0..2 {
+        let reopened =
+            XlsxWorkbook::open(ZipSource::from_bytes(current), &XlsxReadOptions::default())
+                .unwrap();
+        let chart = &reopened.chart_sheet("Combo").unwrap().chart;
+        assert_eq!(chart.series[0].axis.as_deref(), Some("secondary"));
+        assert_eq!(chart.series[1].axis, None);
+        current = reopened
+            .save_to_bytes(&XlsxWriteOptions::default())
+            .unwrap();
+    }
+}
