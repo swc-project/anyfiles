@@ -174,6 +174,7 @@ export interface XlsxImage {
   link?: XlsxLink
   placement?: string
   decorative?: boolean
+  fallbackPng?: Uint8Array
    kind: 'image'; name: string; anchor: string | XlsxAnchor; data: Uint8Array; mediaType: string; alt?: string }
 export interface XlsxRule {
   promptTitle?: string
