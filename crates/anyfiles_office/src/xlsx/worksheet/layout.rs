@@ -309,6 +309,8 @@ impl Worksheet {
                 "print scale {sc} must be in 10..=400"
             )));
         }
+        validate_freeze_panes(patch.freeze_rows, patch.freeze_columns)
+            .map_err(|e| e.with_sheet(&self.name))?;
         if let Some(dpi) = patch.horizontal_dpi
             && dpi == 0
         {
@@ -598,4 +600,29 @@ impl Worksheet {
         self.dirty = true;
         Ok(())
     }
+}
+
+/// Checks that the cell after the frozen rows and columns, which is the top-left cell of the
+/// pane, stays inside the worksheet grid.
+pub(crate) fn validate_freeze_panes(
+    freeze_rows: Option<u32>,
+    freeze_columns: Option<u32>,
+) -> XlsxResult<()> {
+    if let Some(fr) = freeze_rows
+        && fr >= MAX_ROW
+    {
+        return Err(XlsxError::value(format!(
+            "freezeRows {fr} must be in 0..={}",
+            MAX_ROW - 1
+        )));
+    }
+    if let Some(fc) = freeze_columns
+        && fc >= MAX_COL
+    {
+        return Err(XlsxError::value(format!(
+            "freezeColumns {fc} must be in 0..={}",
+            MAX_COL - 1
+        )));
+    }
+    Ok(())
 }
