@@ -95,7 +95,7 @@ pub(crate) fn parse(
         let (key, flags, value) = item;
         match (flags >> 1) & 0b11 {
             0 => {
-                let values = text_values(value, &mut budget)?;
+                let values = text_values(value, is_pair(&key), &mut budget)?;
                 if !values.is_empty() {
                     // The native entry and its lookup index both own the key.
                     budget.charge(2 * (key.len() as u64 + size_of::<String>() as u64))?;
@@ -130,18 +130,32 @@ pub(crate) fn parse(
     Ok(parsed)
 }
 
+/// Whether the values of the key are a number and a total, as in `3/12`,
+/// which the normalized tags keep as two values.
+fn is_pair(key: &str) -> bool {
+    key.eq_ignore_ascii_case("track") || key.eq_ignore_ascii_case("disc")
+}
+
 /// Decodes the values that can appear in the normalized or native tags.
-/// Charges for each value before it allocates the value.
-fn text_values(value: &[u8], budget: &mut Budget) -> std::result::Result<Vec<String>, TooLarge> {
+/// Charges for each value before it allocates the value. `pair` tells that
+/// the key is a number and a total.
+fn text_values(
+    value: &[u8],
+    pair: bool,
+    budget: &mut Budget,
+) -> std::result::Result<Vec<String>, TooLarge> {
     let mut values = Vec::new();
     for bytes in value.split(|&byte| byte == 0) {
         let text = String::from_utf8_lossy(bytes);
         let text = trim_end(&text);
         if !text.is_empty() {
             // The decoded value, the normalized tags, and the native entry
-            // each own the text. The merged tags own one more copy.
+            // each own the text. The merged tags own one more copy. A pair
+            // with a total makes two normalized values, and the merged tags
+            // own both of them.
+            let copies = if pair && text.contains('/') { 5 } else { 3 };
             let size = text.len() as u64 + size_of::<String>() as u64;
-            budget.charge(size.saturating_mul(3))?;
+            budget.charge(size.saturating_mul(copies))?;
             values.push(text.to_owned());
         }
     }
@@ -237,12 +251,12 @@ pub(crate) mod tests {
     fn does_not_collect_empty_text_values() {
         let mut value = vec![0; 256];
         value.extend_from_slice(" \t\0　\0".as_bytes());
-        let empty = text_values(&value, &mut Budget::new(1 << 20)).unwrap();
+        let empty = text_values(&value, false, &mut Budget::new(1 << 20)).unwrap();
         assert!(empty.is_empty());
         assert_eq!(empty.capacity(), 0);
         value.extend_from_slice(b"A  \0\0B\0");
         assert_eq!(
-            text_values(&value, &mut Budget::new(1 << 20)).unwrap(),
+            text_values(&value, false, &mut Budget::new(1 << 20)).unwrap(),
             ["A", "B"]
         );
     }
@@ -287,6 +301,30 @@ pub(crate) mod tests {
         let parsed = parse(&footer, items, PictureMode::Info, size).unwrap();
         assert_eq!(parsed.tags[&TagKey::Artist], ["A", "B", "C"]);
         assert_eq!(parsed.block.entries[0].values, ["A", "B", "C"]);
+        assert_eq!(
+            parse(&footer, items, PictureMode::Info, size - 1).unwrap_err(),
+            TooLarge(size)
+        );
+    }
+
+    #[test]
+    fn charges_both_normalized_values_of_a_pair() {
+        let data = tag(&[("Track", b"2/9"), ("disc", b"1")]);
+        let end = data.len() as u64;
+        let footer = footer(&data[data.len() - 32..], end).unwrap();
+        let items = &data[footer.items_start as usize..][..footer.items_len as usize];
+        // The native value and the two normalized values with their merged
+        // copies, and the value without a total with three copies. Each key
+        // counts twice.
+        let slot = size_of::<String>();
+        let size = (5 * (3 + slot)
+            + 3 * (1 + slot)
+            + 2 * ("Track".len() + slot)
+            + 2 * ("disc".len() + slot)) as u64;
+        let parsed = parse(&footer, items, PictureMode::Info, size).unwrap();
+        assert_eq!(parsed.tags[&TagKey::TrackNumber], ["2"]);
+        assert_eq!(parsed.tags[&TagKey::TrackTotal], ["9"]);
+        assert_eq!(parsed.tags[&TagKey::DiscNumber], ["1"]);
         assert_eq!(
             parse(&footer, items, PictureMode::Info, size - 1).unwrap_err(),
             TooLarge(size)
