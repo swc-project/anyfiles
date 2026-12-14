@@ -8,6 +8,7 @@ mod scan_excluded_shared_masters;
 mod scanning_and_bridge;
 mod sparse_formula_groups;
 mod stream_writer;
+mod text_box_roundtrip;
 mod workbook;
 mod worksheet_layout_and_splice;
 
