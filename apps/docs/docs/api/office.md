@@ -31,6 +31,12 @@ near the start of the file, so the first few kilobytes are usually enough.
 If an Office file stores entry sizes in ZIP data descriptors, pass the complete
 file so that detection can read the central directory.
 
+A ZIP entry under `word/`, `xl/`, or `ppt/` is not enough to identify an Office
+document. The format is identified by its main part: `word/document.xml`,
+`xl/workbook.xml`, or `ppt/presentation.xml`. When the data ends before the main
+part, detection uses the central directory if `data` has it. Without the central
+directory, the first entry under one of these directories decides.
+
 ### Node.js
 
 ```ts

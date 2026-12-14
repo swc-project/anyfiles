@@ -105,8 +105,10 @@ first 1024 bytes, and `detect` returns `tar` for it.
   identifies the format. This is usually in the first few kilobytes. For
   other ZIP archives, `detect` reads the local file headers and the data of
   up to 64 entries, at most 16 MiB, to make sure that the archive is not an
-  office document. If a ZIP data descriptor stops the header scan, pass the
-  complete file so that detection can use the central directory.
+  office document. If a ZIP data descriptor stops the header scan, or the
+  prefix ends before the main part of the document (for example
+  `word/document.xml`), pass the complete file so that detection can use the
+  central directory.
 - An audio file with an ID3v2 tag needs the whole tag and a few bytes after it.
 
 [`detectPrefixLenSync`](#detectprefixlensync) tells how many leading bytes

@@ -143,11 +143,33 @@ impl<'a> Iterator for LocalEntries<'a> {
     }
 }
 
+/// What the central directory of a ZIP archive tells about the format.
+pub(crate) enum Directory {
+    /// The directory lists a main document entry or an OpenDocument MIME
+    /// entry that identifies the format.
+    Format(OfficeFormat),
+    /// The directory is complete, and no entry identifies an Office format.
+    NoFormat,
+    /// The source has no usable directory, for example because it ends
+    /// early.
+    Unavailable,
+}
+
+impl Directory {
+    /// Returns the format of the directory, or `guess` when the directory is
+    /// not available.
+    pub(crate) fn format_or(self, guess: Option<OfficeFormat>) -> Option<OfficeFormat> {
+        match self {
+            Self::Format(format) => Some(format),
+            Self::NoFormat => None,
+            Self::Unavailable => guess,
+        }
+    }
+}
+
 /// Looks for a main document entry or reads the small, stored MIME entry.
 #[cold]
-pub(crate) fn directory_format<S: ByteSource + ?Sized>(
-    source: &mut S,
-) -> io::Result<Option<OfficeFormat>> {
+pub(crate) fn directory_format<S: ByteSource + ?Sized>(source: &mut S) -> io::Result<Directory> {
     struct Reader<'a, S: ?Sized>(RefCell<&'a mut S>);
 
     impl<S: ByteSource + ?Sized> rawzip::ReaderAt for Reader<'_, S> {
@@ -170,7 +192,7 @@ pub(crate) fn directory_format<S: ByteSource + ?Sized>(
     for _ in 0..MAX_ENTRIES {
         let entry = match entries.next_entry() {
             Ok(Some(entry)) => entry,
-            Ok(None) => break,
+            Ok(None) => return Ok(Directory::NoFormat),
             Err(error) => return directory_error(error),
         };
         let format = match entry.file_path().as_bytes() {
@@ -198,23 +220,24 @@ pub(crate) fn directory_format<S: ByteSource + ?Sized>(
                 };
                 if let Err(error) = file.reader().read_exact(mime) {
                     return if error.kind() == io::ErrorKind::UnexpectedEof {
-                        Ok(None)
+                        Ok(Directory::Unavailable)
                     } else {
                         Err(error)
                     };
                 }
-                return Ok(mimetype_format(mime));
+                return Ok(mimetype_format(mime).map_or(Directory::NoFormat, Directory::Format));
             }
             _ => continue,
         };
-        return Ok(Some(format));
+        return Ok(Directory::Format(format));
     }
-    Ok(None)
+    // The scan stopped before the end of the directory.
+    Ok(Directory::Unavailable)
 }
 
-fn directory_error(error: rawzip::Error) -> io::Result<Option<OfficeFormat>> {
+fn directory_error(error: rawzip::Error) -> io::Result<Directory> {
     match error.into_kind() {
         rawzip::ErrorKind::IO(error) if error.kind() != io::ErrorKind::UnexpectedEof => Err(error),
-        _ => Ok(None),
+        _ => Ok(Directory::Unavailable),
     }
 }
