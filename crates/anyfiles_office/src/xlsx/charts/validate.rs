@@ -226,6 +226,17 @@ pub(crate) fn build_drawingml_color(token: &str, a_ns: &str) -> XlsxResult<XmlEl
     )))
 }
 
+/// Reads a DrawingML percentage attribute (`60000` or `60%`) as a fraction in thousandths of a
+/// percent, so `60000` is `0.6`.
+fn percentage_attr(el: &XmlElement) -> Option<f64> {
+    let raw = el.attr("val")?.trim();
+    let value = match raw.strip_suffix('%') {
+        Some(pct) => pct.trim().parse::<f64>().ok()? * 1000.0,
+        None => raw.parse::<f64>().ok()?,
+    };
+    value.is_finite().then_some(value / 100_000.0)
+}
+
 pub(super) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
     if let Some(srgb) = sf.child(Some(DRAWINGML), "srgbClr")
         && let Some(val) = srgb.attr("val")
@@ -236,9 +247,31 @@ pub(super) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
         && let Some(val) = scheme.attr("val")
         && let Some(idx) = THEME_SCHEME_NAMES.iter().position(|&n| n == val)
     {
-        return Some(format!("theme:{idx}"));
+        return Some(match scheme_tint(scheme) {
+            Some(tint) => format!("theme:{idx}:{tint}"),
+            None => format!("theme:{idx}"),
+        });
     }
     None
+}
+
+/// Converts the `lumMod`/`lumOff` transforms of a scheme color back to the tint that
+/// [`build_drawingml_color`] writes: `lumMod = 1 - tint, lumOff = tint` for a lighter color and
+/// `lumMod = 1 + tint` for a darker one.
+fn scheme_tint(scheme: &XmlElement) -> Option<f64> {
+    let lum_mod = scheme
+        .child(Some(DRAWINGML), "lumMod")
+        .and_then(percentage_attr);
+    let lum_off = scheme
+        .child(Some(DRAWINGML), "lumOff")
+        .and_then(percentage_attr);
+    let tint = match (lum_mod, lum_off) {
+        (_, Some(off)) if off > 0.0 => off,
+        (Some(m), _) if m < 1.0 => m - 1.0,
+        _ => return None,
+    };
+    let tint = (tint.clamp(-1.0, 1.0) * 100_000.0).round() / 100_000.0;
+    (tint != 0.0).then_some(tint)
 }
 
 pub(super) fn c_elem(local: &str, c_ns: &str) -> XmlElement {

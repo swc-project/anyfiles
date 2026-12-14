@@ -1,7 +1,7 @@
 use super::*;
 use crate::ooxml::ns::Dialect;
 use crate::xlsx::types::{
-    XlsxAnchorSpec, XlsxCategoryCache, XlsxChart, XlsxChartMarker, XlsxSeries,
+    XlsxAnchorSpec, XlsxCategoryCache, XlsxChart, XlsxChartMarker, XlsxSeries, XlsxSeriesPoint,
 };
 
 fn sample_anchor() -> XlsxAnchorSpec {
@@ -165,4 +165,70 @@ fn combo_chart_normalizes_bar_grouping_for_line_and_area_groups() {
     assert!(xml2.contains(r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>"#));
     assert!(xml2.contains(r#"<c:lineChart><c:grouping val="standard"/>"#));
     assert!(!xml2.contains(r#"<c:lineChart><c:grouping val="clustered"/>"#));
+}
+
+#[test]
+fn chart_theme_tints_survive_save_reopen_save() {
+    for token in [
+        "theme:5:0.4",
+        "theme:5:-0.25",
+        "theme:5:0.8",
+        "theme:3",
+        "theme:7:0.05",
+    ] {
+        let mut ser = base_series("Sheet1!$B$2:$B$4");
+        ser.color = Some(token.to_owned());
+        ser.marker = Some(XlsxChartMarker {
+            symbol: "circle".to_owned(),
+            size: Some(6),
+            fill: Some(token.to_owned()),
+            border: Some(token.to_owned()),
+        });
+        ser.points = Some(vec![XlsxSeriesPoint {
+            index: 0,
+            label: None,
+            fill: Some(token.to_owned()),
+            border: Some(token.to_owned()),
+        }]);
+        let chart = base_chart("Tints", "line", vec![ser]);
+        let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+        let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+        let ser = &parsed.series[0];
+        let marker = ser.marker.as_ref().unwrap();
+        let point = &ser.points.as_ref().unwrap()[0];
+        for got in [
+            ser.color.as_deref(),
+            marker.fill.as_deref(),
+            marker.border.as_deref(),
+            point.fill.as_deref(),
+            point.border.as_deref(),
+        ] {
+            assert_eq!(got, Some(token));
+        }
+        // The second save writes the same DrawingML as the first.
+        let doc2 = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
+        assert_eq!(doc2.to_xml_string().unwrap(), doc.to_xml_string().unwrap());
+    }
+}
+
+#[test]
+fn chart_rgb_and_indexed_colors_roundtrip_unchanged() {
+    let mut ser = base_series("Sheet1!$B$2:$B$4");
+    ser.color = Some("00FF00".to_owned());
+    ser.marker = Some(XlsxChartMarker {
+        symbol: "circle".to_owned(),
+        size: None,
+        fill: Some("indexed:10".to_owned()),
+        border: Some("FF0000FF".to_owned()),
+    });
+    let chart = base_chart("Plain", "line", vec![ser]);
+    let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+    let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+    let ser = &parsed.series[0];
+    let marker = ser.marker.as_ref().unwrap();
+    assert_eq!(ser.color.as_deref(), Some("00FF00"));
+    assert_eq!(marker.fill.as_deref(), Some("FF0000"));
+    assert_eq!(marker.border.as_deref(), Some("0000FF"));
+    let doc2 = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
+    assert_eq!(doc2.to_xml_string().unwrap(), doc.to_xml_string().unwrap());
 }
