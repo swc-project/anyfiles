@@ -91,6 +91,64 @@ fn limits_decoded_text_values_before_merging_tags() {
 }
 
 #[test]
+fn limits_decoded_text_across_leading_id3v2_tags() {
+    let tag = |text| id3::tag(4, &[id3::text_frame(4, "TPE1", text)], 0);
+    // Four values with three copies each, in each tag.
+    let size = (4 * 3 * (1 + size_of::<String>())) as u64;
+    let mut one = tag("A\0B\0C\0D");
+    one.extend(frames(2));
+    let mut two = tag("A\0B\0C\0D");
+    two.extend(tag("E\0F\0G\0H"));
+    two.extend(frames(2));
+    let options = |max_tag_bytes| ReadInfoOptions {
+        max_tag_bytes,
+        ..ReadInfoOptions::default()
+    };
+    assert!(read_info(&one, &options(size)).is_ok());
+    assert!(matches!(
+        read_info(&one, &options(size - 1)),
+        Err(crate::AudioError::Limit { .. })
+    ));
+    // The limit covers all the leading tags of the file.
+    assert!(matches!(
+        read_info(&two, &options(size)),
+        Err(crate::AudioError::Limit { .. })
+    ));
+    let info = read_info(&two, &options(2 * size)).unwrap();
+    assert_eq!(info.tag_blocks.len(), 2);
+    assert_eq!(info.tag_blocks[0].entries[0].values, ["A", "B", "C", "D"]);
+    assert_eq!(info.tag_blocks[1].entries[0].values, ["E", "F", "G", "H"]);
+    assert_eq!(info.tags[&TagKey::Artist], ["A", "B", "C", "D"]);
+}
+
+#[test]
+fn limits_picture_data_across_leading_id3v2_tags() {
+    let mut apic = vec![0];
+    apic.extend(b"image/png\0\x03\0");
+    apic.extend([0x89; 100]);
+    let tag = || id3::tag(4, &[id3::frame(4, "APIC", &apic)], 0);
+    let size = tag().len() as u64;
+    let mut one = tag();
+    one.extend(frames(2));
+    let mut two = tag();
+    two.extend(tag());
+    two.extend(frames(2));
+    let options = |max_tag_bytes| ReadInfoOptions {
+        max_tag_bytes,
+        pictures: PictureMode::Data,
+        ..ReadInfoOptions::default()
+    };
+    let info = read_info(&one, &options(size)).unwrap();
+    assert_eq!(info.pictures[0].data.as_deref(), Some(&[0x89; 100][..]));
+    assert!(matches!(
+        read_info(&two, &options(size)),
+        Err(crate::AudioError::Limit { .. })
+    ));
+    let info = read_info(&two, &options(2 * size)).unwrap();
+    assert_eq!(info.pictures.len(), 2);
+}
+
+#[test]
 fn reads_data_between_the_tag_and_the_first_frame() {
     let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Song")], 0);
     let tag_len = data.len();

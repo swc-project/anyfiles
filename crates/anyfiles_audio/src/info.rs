@@ -207,9 +207,10 @@ pub struct ReadInfoOptions {
     /// How to find a duration that the file does not store.
     pub duration: DurationMode,
     /// The maximum size of a tag block or a picture that the function reads
-    /// into memory. The same limit applies separately to decoded text and
-    /// normalized genre storage in each ID3v2 tag. Exceeding a limit
-    /// returns [`AudioError::Limit`].
+    /// into memory. The same limit applies separately to decoded text,
+    /// normalized genre storage, and picture data, each for all the ID3v2
+    /// tags of a file together. Exceeding a limit returns
+    /// [`AudioError::Limit`].
     pub max_tag_bytes: u64,
 }
 
@@ -369,6 +370,8 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         format,
         guess,
         blocks: Vec::new(),
+        id3v2_budget: None,
+        picture_bytes: 0,
     };
     if guess && format == AudioFormat::M4a && !crate::mp4::has_only_audio(&mut cx, id3_len)? {
         return unknown();
@@ -458,6 +461,10 @@ pub(crate) struct Context<'i, 'a> {
     pub(crate) guess: bool,
     /// The parsed tag blocks, in the order of the file.
     pub(crate) blocks: Vec<ParsedBlock>,
+    /// The budget that all the ID3v2 tags of the file share.
+    pub(crate) id3v2_budget: Option<id3v2::Budget>,
+    /// The size of the picture data that the ID3v2 tags kept.
+    pub(crate) picture_bytes: u64,
 }
 
 impl Context<'_, '_> {
@@ -547,9 +554,19 @@ impl Context<'_, '_> {
             Some(id3v2::Skipped::TooLarge(size)) => return self.check_limit(size),
             None => self.read_tag(offset, len)?,
         };
-        match id3v2::parse(&data, self.id3v2_options()) {
+        let options = self.id3v2_options();
+        let budget = self
+            .id3v2_budget
+            .get_or_insert_with(|| id3v2::Budget::new(options.max_tag_bytes));
+        match id3v2::parse_with_budget(&data, options, budget) {
             Ok(Some(mut parsed)) => {
                 parsed.pictures.extend(pictures);
+                // The tags of a file can each have picture data.
+                for picture in &parsed.pictures {
+                    let kept = picture.data.as_ref().map_or(0, Vec::len);
+                    self.picture_bytes = self.picture_bytes.saturating_add(kept as u64);
+                }
+                self.check_limit(self.picture_bytes)?;
                 self.blocks.push(parsed);
             }
             Ok(None) => {}
