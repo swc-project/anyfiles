@@ -581,6 +581,16 @@ impl Worksheet {
                     objects.push(obj.clone());
                     continue;
                 }
+                SpanRemap::Cut if table.header == Some(false) => {
+                    // A table without a header row survives with the body rows that the
+                    // splice does not delete.
+                    let new_s = i64::from(first) + i64::from(insert_count);
+                    let new_e = i64::from(e) - i64::from(del_end) + new_s;
+                    if new_e > i64::from(max) {
+                        return Err(XlsxError::value("splice shifts cells out of Excel bounds"));
+                    }
+                    (new_s as u32, new_e as u32)
+                }
                 SpanRemap::Cut => {
                     return Err(XlsxError::value(format!(
                         "splice would remove the header row of table {:?} without removing the table",

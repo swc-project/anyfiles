@@ -1117,6 +1117,26 @@ fn row_splice_removes_or_rejects_a_table_that_loses_its_header_or_body() {
 }
 
 #[test]
+fn row_splice_deleting_the_first_row_of_a_headerless_table_keeps_the_rest() {
+    let mut wb = workbook_with_table();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    for obj in &mut ws.objects {
+        if let XlsxObject::Table(t) = obj {
+            t.header = Some(false);
+        }
+    }
+    ws.splice_axis(true, 2, 1, 0, "none", true).unwrap();
+    assert_eq!(reopened_table_range(&wb).as_deref(), Some("A2:B3"));
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    // Deleting every remaining row removes the table with them.
+    ws.splice_axis(true, 2, 2, 0, "none", true).unwrap();
+    assert_eq!(reopened_table_range(&wb), None);
+}
+
+#[test]
 fn rejected_table_splice_keeps_the_axis_layouts() {
     use anyfiles_office::xlsx::worksheet::RowAxisData;
 
