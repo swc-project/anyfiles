@@ -250,6 +250,16 @@ pub(crate) fn build_drawingml_color(token: &str, a_ns: &str) -> XlsxResult<XmlEl
         let rgb = &hex[hex.len() - 6..];
         let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "srgbClr"));
         clr.set_attr(QName::local("val"), rgb.to_ascii_uppercase());
+        if hex.len() == 8 {
+            // `AARRGGBB`: DrawingML expresses the opacity as an `alpha` transform.
+            let alpha = u8::from_str_radix(&hex[..2], 16).unwrap_or(u8::MAX);
+            if alpha != u8::MAX {
+                let mut a = XmlElement::new(QName::new(Some(a_ns), Some("a"), "alpha"));
+                let thousandths = (f64::from(alpha) / 255.0 * 100_000.0).round() as u32;
+                a.set_attr(QName::local("val"), thousandths.to_string());
+                clr.children.push(XmlNode::Element(a));
+            }
+        }
         return Ok(clr);
     }
 
@@ -258,41 +268,68 @@ pub(crate) fn build_drawingml_color(token: &str, a_ns: &str) -> XlsxResult<XmlEl
     )))
 }
 
-pub(super) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
+/// Reads a DrawingML percentage attribute (`60000` or `60%`) as a fraction in thousandths of a
+/// percent, so `60000` is `0.6`.
+fn percentage_attr(el: &XmlElement) -> Option<f64> {
+    let raw = el.attr("val")?.trim();
+    let value = match raw.strip_suffix('%') {
+        Some(pct) => pct.trim().parse::<f64>().ok()? * 1000.0,
+        None => raw.parse::<f64>().ok()?,
+    };
+    value.is_finite().then_some(value / 100_000.0)
+}
+
+/// Reads a DrawingML `a:solidFill` color as a color token, keeping the opacity of an `srgbClr`
+/// and the tint of a theme color that [`build_drawingml_color`] writes.
+pub(crate) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
     if let Some(srgb) = sf.child(Some(DRAWINGML), "srgbClr")
         && let Some(val) = srgb.attr("val")
     {
-        return Some(val.to_owned());
+        return Some(match srgb_alpha(srgb) {
+            Some(alpha) if val.len() == 6 && val.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                format!("{alpha:02X}{}", val.to_ascii_uppercase())
+            }
+            _ => val.to_owned(),
+        });
     }
     if let Some(scheme) = sf.child(Some(DRAWINGML), "schemeClr")
         && let Some(val) = scheme.attr("val")
         && let Some(idx) = THEME_SCHEME_NAMES.iter().position(|&n| n == val)
     {
-        return Some(format!("theme:{idx}"));
+        return Some(match scheme_tint(scheme) {
+            Some(tint) => format!("theme:{idx}:{tint}"),
+            None => format!("theme:{idx}"),
+        });
     }
     None
 }
 
-/// Reads a DrawingML `a:solidFill` color as a color token, keeping the tint of a theme color that
-/// [`build_drawingml_color`] writes as `lumMod` and `lumOff`.
-pub(crate) fn parse_drawingml_fill_token(sf: &XmlElement) -> Option<String> {
-    let token = parse_solid_fill_color(sf)?;
-    let Some(scheme) = sf.child(Some(DRAWINGML), "schemeClr") else {
-        return Some(token);
+/// Returns the `AA` byte of a non-opaque `alpha` transform, or `None` when the color is opaque.
+fn srgb_alpha(srgb: &XmlElement) -> Option<u8> {
+    let opacity = srgb
+        .child(Some(DRAWINGML), "alpha")
+        .and_then(percentage_attr)?;
+    let byte = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+    (byte != u8::MAX).then_some(byte)
+}
+
+/// Converts the `lumMod`/`lumOff` transforms of a scheme color back to the tint that
+/// [`build_drawingml_color`] writes: `lumMod = 1 - tint, lumOff = tint` for a lighter color and
+/// `lumMod = 1 + tint` for a darker one.
+fn scheme_tint(scheme: &XmlElement) -> Option<f64> {
+    let lum_mod = scheme
+        .child(Some(DRAWINGML), "lumMod")
+        .and_then(percentage_attr);
+    let lum_off = scheme
+        .child(Some(DRAWINGML), "lumOff")
+        .and_then(percentage_attr);
+    let tint = match (lum_mod, lum_off) {
+        (_, Some(off)) if off > 0.0 => off,
+        (Some(m), _) if m < 1.0 => m - 1.0,
+        _ => return None,
     };
-    let val = |name: &str| {
-        scheme
-            .child(Some(DRAWINGML), name)
-            .and_then(|e| e.attr("val"))
-            .and_then(|v| v.parse::<f64>().ok())
-            .map(|v| v / 100_000.0)
-    };
-    let tint = match (val("lumMod"), val("lumOff")) {
-        (Some(_), Some(off)) if off > 0.0 => off,
-        (Some(m), None) if m < 1.0 => m - 1.0,
-        _ => return Some(token),
-    };
-    Some(format!("{token}:{}", (tint * 1e5).round() / 1e5))
+    let tint = (tint.clamp(-1.0, 1.0) * 100_000.0).round() / 100_000.0;
+    (tint != 0.0).then_some(tint)
 }
 
 pub(super) fn c_elem(local: &str, c_ns: &str) -> XmlElement {

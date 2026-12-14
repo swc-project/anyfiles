@@ -747,7 +747,7 @@ pub fn parse_textbox_formatting(sp: &XmlElement) -> (Option<Vec<XlsxRun>>, Optio
     let a = Some(ns::DRAWINGML);
     let color = |el: &XmlElement| {
         el.child(a, "solidFill")
-            .and_then(crate::xlsx::charts::parse_drawingml_fill_token)
+            .and_then(crate::xlsx::charts::parse_solid_fill_color)
     };
     let style = sp
         .child(Some(SPREADSHEET_DRAWING), "spPr")
