@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 
 use anyfiles::source::errno_name;
 use anyfiles_napi::{PanicSafe, async_task};
@@ -145,7 +145,8 @@ impl OwnedSource {
     }
 }
 
-/// Reads the whole file at `path`, as `std::fs::read` does, and closes it.
+/// Reads the whole file at `path`, as `std::fs::read` does, and closes it,
+/// up to `pdf::MAX_FILE_SIZE` bytes.
 /// Gives the errors of Node.js also on WASI: ENOENT for an empty path, and
 /// EISDIR for a directory, which WASI opens and then fails to read with
 /// EBADF.
@@ -156,7 +157,7 @@ fn read_file(path: &str) -> io::Result<Vec<u8>> {
             "No such file or directory",
         ));
     }
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
     let metadata = file.metadata()?;
     if metadata.is_dir() {
         return Err(io::Error::new(
@@ -164,11 +165,9 @@ fn read_file(path: &str) -> io::Result<Vec<u8>> {
             "Is a directory",
         ));
     }
-    let mut data = Vec::new();
-    // The length is a hint: a pipe has no length, and a file can grow.
-    let _ = data.try_reserve_exact(usize::try_from(metadata.len()).unwrap_or(0));
-    file.read_to_end(&mut data)?;
-    Ok(data)
+    // The read stops at `pdf::MAX_FILE_SIZE` with `EFBIG`, also for a source
+    // that has no length, such as a pipe, or one that grows.
+    pdf::read_source(file, metadata.len())
 }
 
 /// Reads the path sources. Each file is read completely and closed before

@@ -43,7 +43,7 @@ def detect(data: Any) -> DetectedFormat | None:
 
     Returns `None` when the format is not recognized.
     """
-    raw = _invoke(_OP_DETECT, (_bytes_of(data),))
+    raw = _invoke(_OP_DETECT, (data,))
     return None if raw is None else DetectedFormat._from_native(raw)
 
 
@@ -52,7 +52,7 @@ def detect_prefix_len(data: Any) -> int:
     for this input. The value can grow when more bytes are available. The
     maximum value is 16 MiB.
     """
-    return _invoke(_OP_DETECT_PREFIX_LEN, (_bytes_of(data),))
+    return _invoke(_OP_DETECT_PREFIX_LEN, (data,))
 
 
 def detect_file(path: str | os.PathLike[str]) -> DetectedFormat | None:
@@ -107,7 +107,7 @@ def read_image_info(data: Any, *, formats: Sequence[ImageFormat] | None = None) 
     decompress the pixel data.
     """
     fmt_codes = _parse_formats(formats)
-    return _info_from_native(_invoke(_OP_READ_IMAGE_INFO, (_bytes_of(data), fmt_codes)))
+    return _info_from_native(_invoke(_OP_READ_IMAGE_INFO, (data, fmt_codes)))
 
 
 def read_image_info_file(

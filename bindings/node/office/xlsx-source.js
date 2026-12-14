@@ -18,6 +18,33 @@ function typeError(name, expected) {
   return err
 }
 
+// Checks one limit of `options.limits`. The native decoder ignores a value
+// that is not a non-negative integer below 2^64, and JSON turns Infinity and
+// NaN into null, so a limit that JavaScript compares must be valid before the
+// native code sees it. Returns the value, or undefined when it is not set.
+function checkLimit(name, value) {
+  if (value === undefined || value === null) return undefined
+  const path = `"options.limits.${name}" property`
+  if (typeof value !== 'number') {
+    const err = new TypeError(`The ${path} must be a non-negative integer. Received type ${typeof value}`)
+    err.code = 'ERR_INVALID_ARG_TYPE'
+    throw err
+  }
+  if (!Number.isInteger(value) || value < 0 || value >= 2 ** 64) {
+    const err = new RangeError(`The ${path} must be a non-negative integer below 2 ** 64. Received ${value}`)
+    err.code = 'ERR_OUT_OF_RANGE'
+    throw err
+  }
+  return value
+}
+
+// Checks the limits of the options of the XLSX readers and scanners before
+// any input is read.
+function checkLimits(limits) {
+  if (limits === undefined || limits === null || typeof limits !== 'object') return
+  for (const name of ['maxInputBytes', 'maxExpandedBytes', 'maxCells']) checkLimit(name, limits[name])
+}
+
 function resolvePath(input, argName) {
   if (typeof input === 'string') return input
   if (input instanceof URL) {
@@ -89,7 +116,7 @@ function immediateSource(source, argName) {
 async function openSource(source, options, optsJson, fromFile, fromBytes, argName = 'source') {
   const direct = immediateSource(source, argName)
   if (direct) return direct.kind === 'path' ? fromFile(direct.path, optsJson) : fromBytes(direct.bytes, optsJson)
-  const limit = options?.limits?.maxInputBytes ?? DEFAULT_MAX_INPUT_BYTES
+  const limit = checkLimit('maxInputBytes', options?.limits?.maxInputBytes) ?? DEFAULT_MAX_INPUT_BYTES
   const mode = options?.spool ?? 'auto'
   const blob = isBlob(source)
   if (blob) {
@@ -228,6 +255,7 @@ module.exports = {
   SCAN_BATCH_SIZE,
   DEFAULT_MAX_INPUT_BYTES,
   typeError,
+  checkLimits,
   resolvePath,
   isArrayBufferLike,
   toUint8ArrayFromSourceSync,
