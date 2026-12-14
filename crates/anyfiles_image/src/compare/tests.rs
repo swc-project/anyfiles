@@ -1,4 +1,4 @@
-use super::analysis::max_window_count;
+use super::analysis::{max_window_count, max_window_count_with, needs_wide_counters};
 use super::*;
 use crate::codec::decode;
 
@@ -169,6 +169,36 @@ fn windows_count_dense_differences() {
     assert_eq!(max_window_count(&mask, 8, 8, 3, 1, 6), 4);
     assert_eq!(max_window_count(&mask, 8, 8, 1, 1, 6), 1);
     assert_eq!(max_window_count(&mask, 8, 8, 100, 1, 6), 5);
+}
+
+#[test]
+fn window_counters_do_not_wrap() {
+    // Columns of a window with more rows than a counter holds: 300 rows
+    // overflow an 8-bit counter, as 65536 rows overflow a 16-bit counter.
+    let mask = vec![1u8; 300 * 300];
+    // Each of the 300 columns wraps from 300 to 44.
+    assert_eq!(
+        max_window_count_with::<u8>(&mask, 300, 300, 300, 0, 299),
+        300 * 44
+    );
+    assert_eq!(
+        max_window_count_with::<u16>(&mask, 300, 300, 300, 0, 299),
+        90_000
+    );
+    assert_eq!(
+        max_window_count_with::<u32>(&mask, 300, 300, 300, 0, 299),
+        90_000
+    );
+    // Rows that leave the window also work with the wider counters.
+    let mask: Vec<u8> = (0..300 * 400).map(|i| u8::from(i % 7 < 5)).collect();
+    assert_eq!(
+        max_window_count_with::<u16>(&mask, 300, 400, 250, 0, 399),
+        max_window_count_with::<u32>(&mask, 300, 400, 250, 0, 399),
+    );
+    // A window of 65535 rows still has 16-bit counters, and 65536 rows do
+    // not.
+    assert!(!needs_wide_counters(65_535));
+    assert!(needs_wide_counters(65_536));
 }
 
 #[test]
