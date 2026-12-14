@@ -356,6 +356,27 @@ fn rejects_page_counts_above_the_limit() {
 }
 
 #[test]
+fn counts_only_the_pages_that_parity_keeps() {
+    // `:even` keeps the pages at the odd positions of the whole list.
+    assert_eq!(indices("1-3,3-1,2:even", 3), [1, 2, 0]);
+    assert_eq!(indices("1-3,3-1,2:odd", 3), [0, 2, 1, 1]);
+    assert_eq!(indices("1-2,1-3,3:even", 3), [1, 1, 2]);
+    // The pages before the parity filter are over the limit, but the result
+    // is not.
+    let text = format!("{}:even", ["all"; 5].join(","));
+    let pages = parse_page_ranges(&text, Some(1 << 20)).unwrap();
+    assert_eq!(pages.len(), 5 * (1 << 20) / 2);
+    // Exactly at the limit after the filter.
+    let text = format!("{}:odd", ["all"; 8].join(","));
+    let pages = parse_page_ranges(&text, Some(1 << 20)).unwrap();
+    assert_eq!(pages.len(), MAX_SELECTED_PAGES);
+    // A result over the limit still fails.
+    let text = format!("{}:even", ["all"; 9].join(","));
+    let error = parse_page_ranges(&text, Some(1 << 20)).unwrap_err();
+    assert_eq!(error.kind(), &ErrorKind::InvalidArgument);
+}
+
+#[test]
 fn bounds_the_length_of_the_expanded_selection() {
     // Repeated groups give the pages of each group, in order, with repeats.
     assert_eq!(indices("all,all", 3), [0, 1, 2, 0, 1, 2]);

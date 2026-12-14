@@ -405,24 +405,46 @@ fn expand(text: &Text, page_count: usize) -> Result<Vec<usize>> {
             return Err(Error::page_index(r.index(), page_count));
         }
     }
+    // `:odd` and `:even` keep every second page of the whole list, from
+    // `parity.first()`. The loop applies them to each run, so it counts and
+    // allocates only the pages that the result keeps.
+    let (first_kept, step) = text.parity.map_or((0, 1), |parity| (parity.first(), 2));
     let mut pages: Vec<usize> = Vec::new();
+    // The position of the next page in the list before `:odd` or `:even`.
+    let mut position = 0usize;
     for block in &text.blocks {
         for (first, last) in block_runs(block, page_count as i128) {
+            let run_len = first.abs_diff(last) as usize + 1;
+            // The offset in the run of its first page that the result keeps.
+            let skip = if step == 1 {
+                0
+            } else {
+                (first_kept + position) % step
+            };
+            position += run_len;
+            let kept = run_len.saturating_sub(skip).div_ceil(step);
             // Check the length before the pages are allocated.
-            let len = first.abs_diff(last) + 1;
-            if len > (MAX_SELECTED_PAGES - pages.len()) as u128 {
+            if kept > MAX_SELECTED_PAGES - pages.len() {
                 return Err(selection_too_long(page_count));
             }
             // Each page is in `1..=page_count`.
             if first <= last {
-                pages.extend((first..=last).map(|page| (page - 1) as usize));
+                pages.extend(
+                    (first..=last)
+                        .skip(skip)
+                        .step_by(step)
+                        .map(|page| (page - 1) as usize),
+                );
             } else {
-                pages.extend((last..=first).rev().map(|page| (page - 1) as usize));
+                pages.extend(
+                    (last..=first)
+                        .rev()
+                        .skip(skip)
+                        .step_by(step)
+                        .map(|page| (page - 1) as usize),
+                );
             }
         }
-    }
-    if let Some(parity) = text.parity {
-        pages = pages.into_iter().skip(parity.first()).step_by(2).collect();
     }
     Ok(pages)
 }
