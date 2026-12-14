@@ -99,12 +99,14 @@ fn image_info(info: &::png::Info<'_>, data: &[u8]) -> ImageInfo {
 /// Makes a zeroed buffer. Returns an error, and does not abort, when the
 /// memory is not available.
 fn zeroed_buffer(len: usize) -> Result<Vec<u8>, ImageError> {
-    let mut buffer = Vec::new();
-    buffer.try_reserve_exact(len).map_err(|_| {
+    // Check that the memory is available before the zeroed allocation, which
+    // aborts when it fails. The allocator maps a large zeroed allocation
+    // lazily, so the buffer does not need to be filled with zeros. A
+    // reservation that is dropped without use does not touch its pages.
+    Vec::<u8>::new().try_reserve_exact(len).map_err(|_| {
         ImageError::invalid_image(format!("cannot allocate {len} bytes for a PNG image"))
     })?;
-    buffer.resize(len, 0);
-    Ok(buffer)
+    Ok(vec![0; len])
 }
 
 fn png_decoder(data: &[u8], check_crc: bool) -> ::png::Decoder<Cursor<&[u8]>> {
