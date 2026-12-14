@@ -178,3 +178,131 @@ pub fn select_swatches(
         SwatchGenerator::Colorthief3 => colorthief::select(palette),
     }
 }
+
+/// The sum of the populations of a palette, which divides a population into
+/// a proportion.
+#[derive(Clone, Copy, Debug)]
+struct PopulationTotal {
+    /// The populations are divided by this value before the sum, so that
+    /// the sum of finite populations stays finite.
+    scale: f64,
+    /// The sum of the scaled populations.
+    total: f64,
+}
+
+impl PopulationTotal {
+    fn new(palette: &[SwatchSource]) -> Self {
+        let sum = palette
+            .iter()
+            .fold(0.0_f64, |sum, color| sum + color.population);
+        if sum.is_finite() {
+            return Self {
+                scale: 1.0,
+                total: sum,
+            };
+        }
+        // The populations are finite, but their sum is not. Divide each of
+        // them by the largest one first: every term is then from 0 to 1.
+        let scale = palette
+            .iter()
+            .fold(0.0_f64, |max, color| max.max(color.population));
+        let total = palette
+            .iter()
+            .fold(0.0_f64, |sum, color| sum + color.population / scale);
+        Self { scale, total }
+    }
+
+    /// Returns the population divided by the sum of the populations, or 0
+    /// when the sum is 0.
+    fn proportion(self, population: f64) -> f64 {
+        if self.total > 0.0 {
+            (population / self.scale) / self.total
+        } else {
+            0.0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RED: [f64; 3] = [255.0, 0.0, 0.0];
+    const GRAY: [f64; 3] = [128.0, 128.0, 128.0];
+
+    fn source([r, g, b]: [f64; 3], population: f64) -> SwatchSource {
+        SwatchSource {
+            r,
+            g,
+            b,
+            population,
+        }
+    }
+
+    fn generators() -> [SwatchGenerator; 2] {
+        [
+            SwatchGenerator::NodeVibrant(SwatchTargets::default()),
+            SwatchGenerator::Colorthief3,
+        ]
+    }
+
+    /// The `(population, proportion)` of the selected swatches that are not
+    /// derived, and whether a derived swatch has a proportion of 0.
+    fn selected(palette: &[SwatchSource], generator: &SwatchGenerator) -> Vec<(f64, f64)> {
+        let swatches = select_swatches(palette, generator).unwrap();
+        let mut result = Vec::new();
+        for swatch in swatches.iter().flatten() {
+            if swatch.derived {
+                assert_eq!((swatch.population, swatch.proportion), (0.0, 0.0));
+            } else {
+                result.push((swatch.population, swatch.proportion));
+            }
+        }
+        assert!(!result.is_empty());
+        result
+    }
+
+    #[test]
+    fn a_population_sum_that_overflows_keeps_the_proportions() {
+        let palette = [source(RED, f64::MAX), source(GRAY, f64::MAX)];
+        for generator in generators() {
+            let result = selected(&palette, &generator);
+            assert!(result.len() >= 2, "{generator:?}");
+            for (population, proportion) in result {
+                assert_eq!((population, proportion), (f64::MAX, 0.5), "{generator:?}");
+            }
+        }
+        // Different populations that overflow.
+        let palette = [source(RED, f64::MAX), source(GRAY, f64::MAX / 3.0)];
+        for generator in generators() {
+            for (population, proportion) in selected(&palette, &generator) {
+                let expected = if population == f64::MAX { 0.75 } else { 0.25 };
+                assert!((proportion - expected).abs() < 1e-12, "{generator:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_totals_are_not_scaled() {
+        let palette = [source(RED, 3.0), source(GRAY, 1.0)];
+        for generator in generators() {
+            for (population, proportion) in selected(&palette, &generator) {
+                assert_eq!(proportion, population / 4.0, "{generator:?}");
+            }
+        }
+        for generator in generators() {
+            let single = [source(RED, f64::MAX)];
+            assert!(
+                selected(&single, &generator)
+                    .iter()
+                    .all(|&(_, proportion)| proportion == 1.0)
+            );
+            let zero = [source(RED, 0.0), source(GRAY, 0.0)];
+            assert!(
+                selected(&zero, &generator)
+                    .iter()
+                    .all(|&(_, proportion)| proportion == 0.0)
+            );
+        }
+    }
+}
