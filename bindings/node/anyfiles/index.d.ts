@@ -59,8 +59,8 @@ export interface DetectOptions {
  * Identifies the format of `data` from its leading bytes, on the thread pool.
  * Tries the families in the order image, video, audio, font, archive, pdf,
  * office, and returns the first match. Copies the prefix for the thread pool.
- * Checks the XLSX central directory before returning when a ZIP data
- * descriptor stops prefix detection.
+ * When a ZIP data descriptor stops prefix detection, copies the whole input,
+ * so that the thread pool can check the central directory.
  *
  * Returns `null` when the format is not recognized.
  */
