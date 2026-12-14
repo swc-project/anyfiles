@@ -209,8 +209,8 @@ pub struct ReadInfoOptions {
     /// The maximum size of a tag block or a picture that the function reads
     /// into memory. The same limit applies separately to decoded text,
     /// normalized genre storage, and picture data, each for all the ID3v2
-    /// tags of a file together. Exceeding a limit returns
-    /// [`AudioError::Limit`].
+    /// tags of a file together, and to the text values of an APE tag.
+    /// Exceeding a limit returns [`AudioError::Limit`].
     pub max_tag_bytes: u64,
 }
 
