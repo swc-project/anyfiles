@@ -731,30 +731,49 @@ fn ensure_attr_ns_declared(
         attr_qname.prefix = Some("xml".to_owned());
         return;
     }
-    // Check if prefix is already bound in scope to this URI.
-    if let Some(pref) = attr_qname.prefix.as_deref() {
-        let already = scope
+    // Reuse a prefix that is already bound to this URI.
+    let bound_to_uri = |pref: &str| {
+        scope
             .iter()
             .rev()
-            .any(|(p, u)| p.as_deref() == Some(pref) && ns::ns_eq(Some(u.as_str()), Some(uri)));
-        if !already {
-            elem.ensure_ns_decl(Some(pref), uri);
-        }
-    } else {
-        // Attribute with a namespace must have a prefix in XML 1.0!
-        let existing_pref = scope
+            .find(|(p, _)| p.as_deref() == Some(pref))
+            .is_some_and(|(_, u)| ns::ns_eq(Some(u.as_str()), Some(uri)))
+    };
+    if let Some(pref) = attr_qname.prefix.as_deref()
+        && bound_to_uri(pref)
+    {
+        return;
+    }
+    // Attribute with a namespace must have a prefix in XML 1.0!
+    let existing_pref = attr_qname.prefix.is_none().then(|| {
+        scope
             .iter()
             .rev()
             .find(|(p, u)| p.is_some() && ns::ns_eq(Some(u.as_str()), Some(uri)))
-            .and_then(|(p, _)| p.clone());
-        if let Some(p) = existing_pref {
-            attr_qname.prefix = Some(p);
-        } else {
-            let p = ns::uri_to_prefix(uri).unwrap_or("ns0").to_owned();
-            elem.ensure_ns_decl(Some(&p), uri);
-            attr_qname.prefix = Some(p);
-        }
+            .and_then(|(p, _)| p.clone())
+    });
+    if let Some(Some(p)) = existing_pref {
+        attr_qname.prefix = Some(p);
+        return;
     }
+    // Declaring a prefix that is already in scope for another URI would rebind it for
+    // every descendant that inherits it, so fall back to a prefix that is still free.
+    let preferred = attr_qname
+        .prefix
+        .clone()
+        .or_else(|| ns::uri_to_prefix(uri).map(str::to_owned))
+        .unwrap_or_else(|| "ns0".to_owned());
+    let in_use = |pref: &str| scope.iter().any(|(p, _)| p.as_deref() == Some(pref));
+    let prefix = if in_use(&preferred) {
+        (0usize..)
+            .map(|n| format!("ns{n}"))
+            .find(|candidate| !in_use(candidate))
+            .expect("an unbounded range yields a free prefix")
+    } else {
+        preferred
+    };
+    elem.ensure_ns_decl(Some(&prefix), uri);
+    attr_qname.prefix = Some(prefix);
 }
 
 fn declare_missing_prefixes(elem: &mut XmlElement, parent_scope: &[(Option<String>, String)]) {
