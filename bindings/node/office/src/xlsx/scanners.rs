@@ -6,11 +6,11 @@ use anyfiles_napi::{PanicSafe, async_task};
 use anyfiles_office::xlsx::bridge::{
     BridgeRowScanner, BridgeSharedStringScanner, BridgeSheetScanner,
 };
-use anyfiles_office::xlsx::error::XlsxError;
+use anyfiles_office::xlsx::error::{XlsxError, XlsxResult};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use super::xlsx_err_to_napi;
+use super::{copy_read_input, copy_scan_input, xlsx_err_to_napi};
 
 // ---------------------------------------------------------------------------
 // Shared String Scanner
@@ -73,7 +73,7 @@ impl Task for SstBatchTask {
 }
 
 struct OpenSstBytesTask {
-    bytes: Vec<u8>,
+    bytes: XlsxResult<Vec<u8>>,
     options_json: Option<String>,
 }
 
@@ -82,11 +82,10 @@ impl Task for OpenSstBytesTask {
     type JsValue = NativeXlsxSharedStringScanner;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let bytes = std::mem::take(&mut self.bytes);
-        Ok(BridgeSharedStringScanner::open_bytes(
-            bytes,
-            self.options_json.as_deref(),
-        ))
+        let bytes = std::mem::replace(&mut self.bytes, Ok(Vec::new()));
+        Ok(bytes.and_then(|bytes| {
+            BridgeSharedStringScanner::open_bytes(bytes, self.options_json.as_deref())
+        }))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -129,7 +128,8 @@ pub fn xlsx_scan_sst_bytes_sync(
     bytes: &[u8],
     options_json: Option<String>,
 ) -> Result<NativeXlsxSharedStringScanner> {
-    BridgeSharedStringScanner::open_bytes(bytes.to_vec(), options_json.as_deref())
+    copy_read_input(bytes, options_json.as_deref())
+        .and_then(|bytes| BridgeSharedStringScanner::open_bytes(bytes, options_json.as_deref()))
         .map(|inner| NativeXlsxSharedStringScanner {
             inner: Arc::new(Mutex::new(inner)),
         })
@@ -155,7 +155,7 @@ pub fn xlsx_scan_sst_file_sync(
 )]
 pub fn xlsx_scan_sst_bytes(bytes: &[u8], options_json: Option<String>) -> AsyncTask<PanicSafe> {
     async_task(OpenSstBytesTask {
-        bytes: bytes.to_vec(),
+        bytes: copy_read_input(bytes, options_json.as_deref()),
         options_json,
     })
 }
@@ -229,7 +229,7 @@ impl Task for RowBatchTask {
 }
 
 struct OpenRowBytesTask {
-    bytes: Vec<u8>,
+    bytes: XlsxResult<Vec<u8>>,
     options_json: Option<String>,
 }
 
@@ -238,12 +238,10 @@ impl Task for OpenRowBytesTask {
     type JsValue = NativeXlsxRowScanner;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let bytes = std::mem::take(&mut self.bytes);
-        Ok(BridgeRowScanner::open_bytes(
-            bytes,
-            self.options_json.as_deref(),
-            true,
-        ))
+        let bytes = std::mem::replace(&mut self.bytes, Ok(Vec::new()));
+        Ok(bytes.and_then(|bytes| {
+            BridgeRowScanner::open_bytes(bytes, self.options_json.as_deref(), true)
+        }))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -287,7 +285,8 @@ pub fn xlsx_scan_rows_bytes_sync(
     bytes: &[u8],
     options_json: Option<String>,
 ) -> Result<NativeXlsxRowScanner> {
-    BridgeRowScanner::open_bytes(bytes.to_vec(), options_json.as_deref(), true)
+    copy_scan_input(bytes, options_json.as_deref())
+        .and_then(|bytes| BridgeRowScanner::open_bytes(bytes, options_json.as_deref(), true))
         .map(|inner| NativeXlsxRowScanner {
             inner: Arc::new(Mutex::new(inner)),
         })
@@ -310,7 +309,7 @@ pub fn xlsx_scan_rows_file_sync(
 #[napi(catch_unwind, ts_return_type = "Promise<NativeXlsxRowScanner>")]
 pub fn xlsx_scan_rows_bytes(bytes: &[u8], options_json: Option<String>) -> AsyncTask<PanicSafe> {
     async_task(OpenRowBytesTask {
-        bytes: bytes.to_vec(),
+        bytes: copy_scan_input(bytes, options_json.as_deref()),
         options_json,
     })
 }
@@ -500,7 +499,7 @@ impl Task for SheetMergesTask {
 }
 
 struct OpenSheetBytesTask {
-    bytes: Vec<u8>,
+    bytes: XlsxResult<Vec<u8>>,
     options_json: Option<String>,
 }
 
@@ -509,12 +508,10 @@ impl Task for OpenSheetBytesTask {
     type JsValue = NativeXlsxSheetScanner;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let bytes = std::mem::take(&mut self.bytes);
-        Ok(BridgeSheetScanner::open_bytes(
-            bytes,
-            self.options_json.as_deref(),
-            true,
-        ))
+        let bytes = std::mem::replace(&mut self.bytes, Ok(Vec::new()));
+        Ok(bytes.and_then(|bytes| {
+            BridgeSheetScanner::open_bytes(bytes, self.options_json.as_deref(), true)
+        }))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -558,7 +555,8 @@ pub fn xlsx_scan_sheets_bytes_sync(
     bytes: &[u8],
     options_json: Option<String>,
 ) -> Result<NativeXlsxSheetScanner> {
-    BridgeSheetScanner::open_bytes(bytes.to_vec(), options_json.as_deref(), true)
+    copy_scan_input(bytes, options_json.as_deref())
+        .and_then(|bytes| BridgeSheetScanner::open_bytes(bytes, options_json.as_deref(), true))
         .map(|inner| NativeXlsxSheetScanner {
             inner: Arc::new(Mutex::new(inner)),
         })
@@ -581,7 +579,7 @@ pub fn xlsx_scan_sheets_file_sync(
 #[napi(catch_unwind, ts_return_type = "Promise<NativeXlsxSheetScanner>")]
 pub fn xlsx_scan_sheets_bytes(bytes: &[u8], options_json: Option<String>) -> AsyncTask<PanicSafe> {
     async_task(OpenSheetBytesTask {
-        bytes: bytes.to_vec(),
+        bytes: copy_scan_input(bytes, options_json.as_deref()),
         options_json,
     })
 }

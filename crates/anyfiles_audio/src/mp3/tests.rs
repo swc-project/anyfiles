@@ -90,6 +90,128 @@ fn limits_decoded_text_values_before_merging_tags() {
     assert_eq!(info.tag_blocks[0].entries[0].values, expected);
 }
 
+/// Makes an ID3v2.4 frame with UTF-8 text: the encoding byte, then `body`.
+fn utf8_frame(id: &str, body: &[u8]) -> Vec<u8> {
+    let mut data = vec![3];
+    data.extend(body);
+    id3::frame(4, id, &data)
+}
+
+#[test]
+fn limits_comment_lyrics_and_url_frames() {
+    let text = "la ".repeat(100);
+    let lyrics = [b"eng\0".as_slice(), text.as_bytes()].concat();
+    let comment = [b"eng\0".as_slice(), "c".repeat(300).as_bytes()].concat();
+    let extended = [b"desc\0".as_slice(), b"http://example.com/a"].concat();
+    let cases = [
+        ("USLT", utf8_frame("USLT", &lyrics)),
+        ("COMM", utf8_frame("COMM", &comment)),
+        ("WXXX", utf8_frame("WXXX", &extended)),
+        ("WOAR", id3::frame(4, "WOAR", b"http://example.com/artist")),
+    ];
+    for (id, frame) in cases {
+        let mut data = id3::tag(4, &[frame], 0);
+        // The tag fits, but the retained text does not.
+        let max_tag_bytes = data.len() as u64 + 20;
+        data.extend(frames(2));
+        let small = ReadInfoOptions {
+            max_tag_bytes,
+            ..ReadInfoOptions::default()
+        };
+        assert!(
+            matches!(
+                read_info(&data, &small),
+                Err(crate::AudioError::Limit { .. })
+            ),
+            "{id}"
+        );
+        assert!(
+            read_info(&data, &ReadInfoOptions::default()).is_ok(),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn keeps_comment_lyrics_and_url_values_within_the_limit() {
+    let text = "la ".repeat(100);
+    let lyrics = [b"eng\0".as_slice(), text.as_bytes()].concat();
+    let extended = [b"desc\0".as_slice(), b"http://example.com/a"].concat();
+    let mut data = id3::tag(
+        4,
+        &[
+            utf8_frame("USLT", &lyrics),
+            utf8_frame("COMM", b"engnote\0a comment"),
+            utf8_frame("WXXX", &extended),
+            id3::frame(4, "WOAR", b"http://example.com/artist"),
+        ],
+        0,
+    );
+    data.extend(frames(2));
+    let options = ReadInfoOptions {
+        max_tag_bytes: 4096,
+        ..ReadInfoOptions::default()
+    };
+    let info = read_info(&data, &options).unwrap();
+    let trimmed = text.trim_end();
+    assert_eq!(info.tags[&TagKey::Lyrics], [trimmed]);
+    assert_eq!(info.tags[&TagKey::Comment], ["a comment"]);
+    let entries: Vec<_> = info.tag_blocks[0]
+        .entries
+        .iter()
+        .map(|entry| (entry.key.as_str(), entry.values.clone()))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("USLT", vec![trimmed.to_owned()]),
+            ("COMM:note", vec!["a comment".to_owned()]),
+            ("WXXX:desc", vec!["http://example.com/a".to_owned()]),
+            ("WOAR", vec!["http://example.com/artist".to_owned()]),
+        ]
+    );
+}
+
+#[test]
+fn limits_the_values_of_ape_text_items() {
+    let mut data = frames(100);
+    data.extend(crate::ape::tests::tag(&[("Artist", b"A\0B\0C\0D\0E\0F")]));
+    let info = read_info(&data, &ReadInfoOptions::default()).unwrap();
+    let expected = ["A", "B", "C", "D", "E", "F"];
+    assert_eq!(info.tags[&TagKey::Artist], expected);
+    assert_eq!(info.tag_blocks[0].entries[0].key, "Artist");
+    assert_eq!(info.tag_blocks[0].entries[0].values, expected);
+    // The tag fits, but its values with their copies do not.
+    let options = ReadInfoOptions {
+        max_tag_bytes: 100,
+        ..ReadInfoOptions::default()
+    };
+    assert!(matches!(
+        read_info(&data, &options),
+        Err(crate::AudioError::Limit { .. })
+    ));
+}
+
+#[test]
+fn keeps_ape_cover_art_under_a_small_limit() {
+    let mut data = frames(100);
+    data.extend(crate::ape::tests::tag(&[(
+        "Cover Art (Front)",
+        b"cover.jpg\0\xff\xd8\xff\xe0",
+    )]));
+    let options = ReadInfoOptions {
+        max_tag_bytes: 100,
+        ..ReadInfoOptions::default()
+    };
+    let info = read_info(&data, &options).unwrap();
+    assert_eq!(
+        info.pictures[0].picture_type,
+        crate::PictureType::FrontCover
+    );
+    assert_eq!(info.pictures[0].mime_type, "image/jpeg");
+    assert_eq!(info.pictures[0].description, "cover.jpg");
+}
+
 #[test]
 fn limits_decoded_tcon_values() {
     let mut data = id3::tag(4, &[id3::text_frame(4, "TCON", "Shoegaze")], 0);

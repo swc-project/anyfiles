@@ -329,7 +329,7 @@ pub(crate) fn merge_pdfs<'py>(
         let mut files = Vec::with_capacity(paths.len());
         for (index, path) in paths.iter().enumerate() {
             files.push(match path {
-                Some(path) => std::fs::read(path).map_err(|error| Err((index, error)))?,
+                Some(path) => anyfiles_pdf::read_file(path).map_err(|error| Err((index, error)))?,
                 None => Vec::new(),
             });
         }
