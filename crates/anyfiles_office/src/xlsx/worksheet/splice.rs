@@ -542,6 +542,39 @@ impl Worksheet {
         Ok(())
     }
 
+    /// Returns the stored cells of `range` in row-major order without visiting blank positions.
+    fn cells_in_range(
+        &self,
+        range: CellRange,
+    ) -> impl Iterator<Item = (CellCoord, &StoredCellData)> {
+        self.cells
+            .range(row_band(range))
+            .filter(move |(c, _)| range.contains(**c))
+            .map(|(&c, d)| (c, d))
+    }
+
+    /// Removes the stored cells, links, and notes of `range` and dissolves the formula groups
+    /// that lose a member or master, visiting only stored positions.
+    fn clear_stored_range(&mut self, range: CellRange) {
+        let mut coords: Vec<CellCoord> = self
+            .cells
+            .range(row_band(range))
+            .map(|(&c, _)| c)
+            .chain(self.links.range(row_band(range)).map(|(&c, _)| c))
+            .chain(self.notes.range(row_band(range)).map(|(&c, _)| c))
+            .chain(self.formula_groups.range(row_band(range)).map(|(&c, _)| c))
+            .filter(|c| range.contains(*c))
+            .collect();
+        coords.sort_unstable();
+        coords.dedup();
+        for coord in coords {
+            self.dissolve_formula_group_at(coord);
+            self.cells.remove(&coord);
+            self.links.remove(&coord);
+            self.notes.remove(&coord);
+        }
+    }
+
     /// Returns the objects of this worksheet with table ranges that follow a whole row or
     /// column splice.
     ///
@@ -774,39 +807,33 @@ impl Worksheet {
             end: dest_end,
         };
 
-        // Snapshot source cells, links, notes, merges
+        // Snapshot the stored source cells, links, and notes. Blank source positions have no
+        // snapshot entry; clearing the destination range handles them.
         let mut snap_cells = Vec::new();
-        let mut snap_links = Vec::new();
-        let mut snap_notes = Vec::new();
-        for r in src.start.row..=src.end.row {
-            for c in src.start.col..=src.end.col {
-                let sc = CellCoord { row: r, col: c };
-                let dc = CellCoord {
-                    row: (i64::from(r) + drow) as u32,
-                    col: (i64::from(c) + dcol) as u32,
-                };
-                if let Some(cell) = self.cells.get(&sc) {
-                    let mut cloned = cell.clone();
-                    cloned.shared_string_index = None;
-                    cloned.formula_group_master = None;
-                    if let XlsxValue::Formula(f) = &mut cloned.value {
-                        shift_array_range(f, src, drow, dcol);
-                        if translate_formulas {
-                            f.formula = translate_formula(&f.formula, drow, dcol);
-                        }
-                    }
-                    snap_cells.push((dc, Some(cloned)));
-                } else {
-                    snap_cells.push((dc, None));
-                }
-                if let Some(l) = self.links.get(&sc) {
-                    snap_links.push((dc, l.clone()));
-                }
-                if let Some(n) = self.notes.get(&sc) {
-                    snap_notes.push((dc, n.clone()));
+        for (sc, cell) in self.cells_in_range(src) {
+            let mut cloned = cell.clone();
+            cloned.shared_string_index = None;
+            cloned.formula_group_master = None;
+            if let XlsxValue::Formula(f) = &mut cloned.value {
+                shift_array_range(f, src, drow, dcol);
+                if translate_formulas {
+                    f.formula = translate_formula(&f.formula, drow, dcol);
                 }
             }
+            snap_cells.push((shift_coord_by(sc, drow, dcol), cloned));
         }
+        let snap_links: Vec<_> = self
+            .links
+            .range(row_band(src))
+            .filter(|(c, _)| src.contains(**c))
+            .map(|(&c, l)| (shift_coord_by(c, drow, dcol), l.clone()))
+            .collect();
+        let snap_notes: Vec<_> = self
+            .notes
+            .range(row_band(src))
+            .filter(|(c, _)| src.contains(**c))
+            .map(|(&c, n)| (shift_coord_by(c, drow, dcol), n.clone()))
+            .collect();
 
         // Check merge intersections in destination
         let mut new_merges = Vec::new();
@@ -833,18 +860,9 @@ impl Worksheet {
 
         // Clear destination and apply snapshot
         self.merges.retain(|m| !dest.contains_range(*m));
-        for (dc, opt) in snap_cells {
-            self.dissolve_formula_group_at(dc);
-            match opt {
-                Some(cell) => {
-                    self.cells.insert(dc, cell);
-                }
-                None => {
-                    self.cells.remove(&dc);
-                }
-            }
-            self.links.remove(&dc);
-            self.notes.remove(&dc);
+        self.clear_stored_range(dest);
+        for (dc, cell) in snap_cells {
+            self.cells.insert(dc, cell);
         }
         for (dc, l) in snap_links {
             self.links.insert(dc, l);
@@ -893,38 +911,31 @@ impl Worksheet {
             }
         }
 
-        // Snapshot source block
+        // Snapshot the stored source cells, links, and notes.
         let mut snap_cells = Vec::new();
-        let mut snap_links = Vec::new();
-        let mut snap_notes = Vec::new();
-        for r in src.start.row..=src.end.row {
-            for c in src.start.col..=src.end.col {
-                let sc = CellCoord { row: r, col: c };
-                let dc = CellCoord {
-                    row: (i64::from(r) + drow) as u32,
-                    col: (i64::from(c) + dcol) as u32,
-                };
-                if let Some(cell) = self.cells.get(&sc) {
-                    let mut cloned = cell.clone();
-                    cloned.formula_group_master = None;
-                    if let XlsxValue::Formula(f) = &mut cloned.value {
-                        shift_array_range(f, src, drow, dcol);
-                        if translate_moved {
-                            f.formula = translate_formula(&f.formula, drow, dcol);
-                        }
-                    }
-                    snap_cells.push((dc, Some(cloned)));
-                } else {
-                    snap_cells.push((dc, None));
-                }
-                if let Some(l) = self.links.get(&sc) {
-                    snap_links.push((dc, l.clone()));
-                }
-                if let Some(n) = self.notes.get(&sc) {
-                    snap_notes.push((dc, n.clone()));
+        for (sc, cell) in self.cells_in_range(src) {
+            let mut cloned = cell.clone();
+            cloned.formula_group_master = None;
+            if let XlsxValue::Formula(f) = &mut cloned.value {
+                shift_array_range(f, src, drow, dcol);
+                if translate_moved {
+                    f.formula = translate_formula(&f.formula, drow, dcol);
                 }
             }
+            snap_cells.push((shift_coord_by(sc, drow, dcol), cloned));
         }
+        let snap_links: Vec<_> = self
+            .links
+            .range(row_band(src))
+            .filter(|(c, _)| src.contains(**c))
+            .map(|(&c, l)| (shift_coord_by(c, drow, dcol), l.clone()))
+            .collect();
+        let snap_notes: Vec<_> = self
+            .notes
+            .range(row_band(src))
+            .filter(|(c, _)| src.contains(**c))
+            .map(|(&c, n)| (shift_coord_by(c, drow, dcol), n.clone()))
+            .collect();
 
         let moved_merges: Vec<CellRange> = self
             .merges
@@ -947,27 +958,10 @@ impl Worksheet {
             .retain(|m| !src.contains_range(*m) && !dest.contains_range(*m));
 
         // Clear vacated source cells & destination cells
-        for r in src.start.row..=src.end.row {
-            for c in src.start.col..=src.end.col {
-                let sc = CellCoord { row: r, col: c };
-                self.dissolve_formula_group_at(sc);
-                self.cells.remove(&sc);
-                self.links.remove(&sc);
-                self.notes.remove(&sc);
-            }
-        }
-        for (dc, opt) in snap_cells {
-            self.dissolve_formula_group_at(dc);
-            match opt {
-                Some(cell) => {
-                    self.cells.insert(dc, cell);
-                }
-                None => {
-                    self.cells.remove(&dc);
-                }
-            }
-            self.links.remove(&dc);
-            self.notes.remove(&dc);
+        self.clear_stored_range(src);
+        self.clear_stored_range(dest);
+        for (dc, cell) in snap_cells {
+            self.cells.insert(dc, cell);
         }
         for (dc, l) in snap_links {
             self.links.insert(dc, l);
@@ -997,6 +991,25 @@ impl Worksheet {
 
         self.dirty = true;
         Ok((src, target))
+    }
+}
+
+/// Key range that covers every cell of the rows of `range`.
+fn row_band(range: CellRange) -> std::ops::RangeInclusive<CellCoord> {
+    CellCoord {
+        row: range.start.row,
+        col: 1,
+    }..=CellCoord {
+        row: range.end.row,
+        col: MAX_COL,
+    }
+}
+
+/// Moves a coordinate by a row and column offset that the caller has checked.
+fn shift_coord_by(c: CellCoord, drow: i64, dcol: i64) -> CellCoord {
+    CellCoord {
+        row: (i64::from(c.row) + drow) as u32,
+        col: (i64::from(c.col) + dcol) as u32,
     }
 }
 
@@ -1060,14 +1073,10 @@ fn shift_array_range(f: &mut XlsxFormula, src: CellRange, drow: i64, dcol: i64) 
     else {
         return;
     };
-    let shift = |c: CellCoord| CellCoord {
-        row: (i64::from(c.row) + drow) as u32,
-        col: (i64::from(c.col) + dcol) as u32,
-    };
     f.range = Some(
         CellRange {
-            start: shift(range.start),
-            end: shift(range.end),
+            start: shift_coord_by(range.start, drow, dcol),
+            end: shift_coord_by(range.end, drow, dcol),
         }
         .to_a1(),
     );
