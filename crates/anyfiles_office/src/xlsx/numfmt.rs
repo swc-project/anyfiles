@@ -228,7 +228,10 @@ pub fn classify_format_code(code: &str) -> Option<TemporalKind> {
 }
 
 pub(super) fn starts_with_ignore_ascii_case(s: &str, prefix: &str) -> bool {
-    s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix)
+    // Compare bytes: slicing `s` at `prefix.len()` can split a multi-byte character.
+    s.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 /// Splits an Excel number format code into `;`-separated sections, respecting quotes and escapes.
