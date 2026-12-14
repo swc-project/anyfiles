@@ -2,6 +2,7 @@
 
 mod formula_group_edit_errors;
 mod formulas_and_dates;
+mod note_margins;
 mod objects_and_export;
 mod scanning_and_bridge;
 mod stream_writer;
