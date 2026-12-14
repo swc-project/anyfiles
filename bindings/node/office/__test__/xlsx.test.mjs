@@ -585,3 +585,24 @@ test('custom properties keep names that are special on plain objects', () => {
     assert.equal(Object.getOwnPropertyDescriptor(saved, name).value, `value-${i}`, name)
   }
 })
+
+test('writeRecords places column widths at the start column of every address form', () => {
+  const starts = ['$C$5', 'C5', '$C5', 'C$5', 'c5', [5, 3]]
+  for (const start of starts) {
+    const wb = new XlsxWorkbook()
+    const sh = wb.addSheet('Data')
+    sh.writeRecords([{ name: 'Ada', age: 36 }], {
+      start,
+      header: false,
+      columns: [
+        { key: 'name', width: 24 },
+        { key: 'age', width: 12 },
+      ],
+    })
+    const label = JSON.stringify(start)
+    assert.equal(sh.get('C5'), 'Ada', label)
+    assert.equal(sh.axis('column', 1).size, undefined, label)
+    assert.equal(sh.axis('column', 3).size, 24, label)
+    assert.equal(sh.axis('column', 4).size, 12, label)
+  }
+})
