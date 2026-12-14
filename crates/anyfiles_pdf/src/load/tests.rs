@@ -346,6 +346,49 @@ fn repairs_wrong_offsets() {
 }
 
 #[test]
+fn reconstructs_when_an_entry_points_at_an_invalid_object_keyword() {
+    // The entry of object 3 points at text in the content stream that looks
+    // like a header, but `obj` is followed by a regular character.
+    let builder = PdfBuilder::new("1.7")
+        .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+        .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+        .object(3, "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")
+        .stream(4, "", b"3 0 obj_ << /Type /Page >>");
+    let plain = builder.build("/Root 1 0 R");
+    let decoy = plain
+        .windows(b"3 0 obj_".len())
+        .position(|window| window == b"3 0 obj_")
+        .unwrap();
+    let data = builder.build_with_offsets(
+        "/Root 1 0 R",
+        |number, offset| {
+            if number == 3 { decoy } else { offset }
+        },
+    );
+    let loaded = load(&data, None).unwrap();
+    assert!(loaded.repaired);
+    assert!(loaded.document.objects.contains_key(&(3, 0)));
+    assert_eq!(loaded.pages.len(), 1);
+}
+
+#[test]
+fn ends_the_object_keyword_at_a_token_boundary() {
+    for valid in [
+        "3 0 obj",
+        "3 0 obj\n<<",
+        "3 0 obj<<",
+        "3 0 obj[",
+        "3 0 obj%c",
+        "3 0 obj/N",
+    ] {
+        assert_eq!(object_header(valid.as_bytes()), Some((3, 0)), "{valid:?}");
+    }
+    for invalid in ["3 0 obj_", "3 0 obj-", "3 0 obj.", "3 0 obj1", "3 0 objx"] {
+        assert_eq!(object_header(invalid.as_bytes()), None, "{invalid:?}");
+    }
+}
+
+#[test]
 fn repairs_a_table_that_is_not_zero_based() {
     let data = simple_pdf();
     let text = String::from_utf8_lossy(&data).into_owned();
