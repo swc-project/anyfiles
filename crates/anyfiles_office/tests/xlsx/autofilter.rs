@@ -16,13 +16,7 @@ fn filter(range: &str, column: u32, sort_column: Option<u32>) -> XlsxFilter {
             column: Some(column),
             filter_type: Some("values".to_owned()),
             values: Some(vec!["x".to_owned()]),
-            date_groups: None,
-            operator: None,
-            value: None,
-            second_operator: None,
-            second_value: None,
-            join: None,
-            blank: None,
+            ..Default::default()
         }]),
         sort: sort_column.map(|c| {
             vec![XlsxSortKey {
