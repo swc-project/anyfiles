@@ -99,13 +99,14 @@ def _resolve_source(
 ) -> tuple[str, Any]:
     effective_limit = _DEFAULT_MAX_INPUT_BYTES if max_input_bytes is None else max_input_bytes
     if isinstance(source, (bytes, bytearray, memoryview)):
-        data = bytes(source)
-        if len(data) > effective_limit:
+        # Check the size before `bytes()` copies a mutable buffer or a view.
+        size = memoryview(source).nbytes
+        if size > effective_limit:
             raise XlsxDataError(
-                f"input size {len(data)} exceeds max_input_bytes limit of {effective_limit}",
+                f"input size {size} exceeds max_input_bytes limit of {effective_limit}",
                 code="ERR_XLSX_LIMIT",
             )
-        return ("bytes", data)
+        return ("bytes", bytes(source))
     if isinstance(source, (str, PathLike)):
         return ("path", os.fspath(source))
     if callable(getattr(source, "read", None)):
