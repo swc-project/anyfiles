@@ -117,12 +117,25 @@ fn detect_file(path: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect_stream(f: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
-    let data = read_stream_prefix(
+    let format = with_restored_position(
         f,
-        anyfiles::audio::detect_prefix_len,
         "read a prefix of detect_prefix_len(data) bytes and call detect",
+        |f| {
+            let start: u64 = f.call_method0("tell")?.extract()?;
+            let data = read_prefix(f, anyfiles::audio::detect_prefix_len)?;
+            match anyfiles::audio::id3v2_tag_len(&data) {
+                // The prefix ends inside a tag that is larger than the prefix
+                // limit. The stream is after the tag.
+                Some(tag_len) if data.len() < tag_len => {
+                    f.call_method1("seek", (start.saturating_add(tag_len as u64),))?;
+                    let rest = read_prefix(f, |_| anyfiles::audio::DETECT_PREFIX_LEN)?;
+                    Ok(anyfiles::audio::detect_after_id3v2(&rest))
+                }
+                _ => Ok(anyfiles::audio::detect(&data)),
+            }
+        },
     )?;
-    Ok(anyfiles::audio::detect(&data).map(DetectedFormat::from))
+    Ok(format.map(DetectedFormat::from))
 }
 
 /// Returns the identifiers of every format that `detect` can return.
@@ -163,21 +176,20 @@ fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
     }
 }
 
-/// Reads the leading bytes that `prefix_len` asks for from the binary file
-/// object `f`, and seeks back to the position of `f` before the call.
-/// `fallback` tells what to do when `f` is not seekable.
-fn read_stream_prefix(
+/// Calls `body` with the binary file object `f`, and seeks back to the
+/// position of `f` before the call.
+fn with_restored_position<T>(
     f: &Bound<'_, PyAny>,
-    prefix_len: impl Fn(&[u8]) -> usize,
     fallback: &str,
-) -> PyResult<Vec<u8>> {
+    body: impl FnOnce(&Bound<'_, PyAny>) -> PyResult<T>,
+) -> PyResult<T> {
     if !f.call_method0("seekable")?.is_truthy()? {
         return Err(UnsupportedOperation::new_err(format!(
             "the file object is not seekable; {fallback}"
         )));
     }
     let position = f.call_method0("tell")?;
-    let result = read_prefix(f, prefix_len);
+    let result = body(f);
     // Seek back also after an error of `read`.
     let seek = f.call_method1("seek", (position,));
     let data = result?;

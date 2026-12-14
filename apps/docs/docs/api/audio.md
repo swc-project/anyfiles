@@ -61,8 +61,7 @@ await detect(await readFile('song.flac'))
 ```
 
 `detect` detects the format on the libuv thread pool. It copies only the
-leading bytes that [`detectPrefixLenSync`](#detectprefixlensync) asks for, so
-you can change `data` after the call. `detectSync` blocks the event loop.
+bytes that it needs, so you can change `data` after the call. `detectSync` blocks the event loop.
 
 ### Python
 
@@ -198,11 +197,15 @@ anyfiles_audio.detect(data)
 Returns the number of leading bytes that `detect` needs to give its final
 result for `data`, the bytes read so far. The value can grow when more bytes are
 available: it is 4096 bytes, plus the size of the ID3v2 tag when `data` starts
-with an ID3v2 header. The maximum value is 16 MiB. A file with a larger tag is
-detected from its first 16 MiB.
+with an ID3v2 header. The maximum value is 16 MiB.
 
 `detectFile` and `detectStream` read the bytes that this function asks for.
-Use it to read a prefix yourself.
+Use it to read a prefix yourself. When the tag is larger than 16 MiB, a prefix
+does not reach the audio stream, so `detect` on the prefix gives no result.
+`detectFile`, `detect`, and the Python `detect_stream` read the bytes after
+such a tag from their offset, and give the same result as `detect` on the whole
+file. The Node.js `detectStream` cannot skip the tag, so it needs the prefix
+limit; use `detectFile` for such files.
 
 ### Node.js
 

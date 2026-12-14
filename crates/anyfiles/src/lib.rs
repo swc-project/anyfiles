@@ -360,6 +360,14 @@ pub fn detect_source_in<S: ByteSource + ?Sized>(
     families: &[Family],
 ) -> io::Result<Option<Format>> {
     let data = read_prefix(source, |data| detect_prefix_len_in(data, families))?;
+    // The prefix ends inside an ID3v2 tag that is larger than the prefix
+    // limit. Only the audio family can see the stream after the tag.
+    if families.contains(&Family::Audio)
+        && audio::id3v2_tag_len(&data).is_some_and(|len| data.len() < len)
+        && let Some(format) = audio::detect_source(source)?
+    {
+        return Ok(Some(Format::Audio(format)));
+    }
     if data.starts_with(office::LOCAL_FILE_HEADER_SIGNATURE) {
         return detect_zip_source_in(source, &data, families);
     }

@@ -52,6 +52,41 @@ test('detectStream reads a whole ID3v2 tag in 1-byte chunks', async () => {
   assert.deepEqual(await collect(stream), Buffer.from(data))
 })
 
+// An MP3 file with an ID3v2 tag larger than the 16 MiB prefix limit.
+function mp3WithLargeTag(frame = '\xff\xfb\x90\x64') {
+  const size = (16 << 20) + 1000
+  const data = new Uint8Array(10 + size + 4 + 4096)
+  data.set(latin1('ID3\x04\x00\x00'))
+  for (let i = 0; i < 4; i += 1) data[6 + i] = (size >> (7 * (3 - i))) & 0x7f
+  data.set(latin1(frame), 10 + size)
+  return data
+}
+
+test('detection finds the stream after a tag larger than the prefix limit', async () => {
+  const data = mp3WithLargeTag()
+  const expected = { format: 'mp3', mimeType: 'audio/mpeg' }
+  assert.equal(detectPrefixLenSync(data.subarray(0, 10)), 16 << 20)
+  assert.deepEqual(detectSync(data), expected)
+  assert.deepEqual(await detect(data), expected)
+  const path = join(dir, 'large-tag.mp3')
+  writeFileSync(path, data)
+  assert.deepEqual(await detectFile(path), expected)
+  assert.deepEqual(detectFileSync(path), expected)
+
+  const flac = mp3WithLargeTag('fLaC\x00\x00\x00\x22')
+  assert.deepEqual(await detect(flac), detectSync(flac))
+  assert.equal((await detect(flac)).format, 'flac')
+  const none = mp3WithLargeTag('\xff\xd8\xff\xe0')
+  assert.equal(await detect(none), null)
+  assert.equal(detectSync(none), null)
+
+  // The header declares a tag of 20 MiB, but the input ends in it.
+  const short = new Uint8Array(1 << 20)
+  short.set(latin1('ID3\x04\x00\x00\x0a\x00\x00\x00'))
+  assert.equal(await detect(short), null)
+  assert.equal(detectSync(short), null)
+})
+
 const dir = mkdtempSync(join(tmpdir(), 'anyfiles-audio-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
