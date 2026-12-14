@@ -158,9 +158,21 @@ pub fn build_autofilter_element(filter: &XlsxFilter, s_ns: &str) -> XlsxResult<X
     let parsed_range = CellRange::parse_a1(&filter.range)?;
     let mut el = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "autoFilter"));
     el.set_attr(QName::local("ref"), parsed_range.to_a1());
+    let width = parsed_range.end.col - parsed_range.start.col + 1;
+    let check_offset = |what: &str, offset: u32| -> XlsxResult<()> {
+        if offset >= width {
+            return Err(XlsxError::value(format!(
+                "{what} column offset {offset} is outside the filter range {} ({width} column{})",
+                parsed_range.to_a1(),
+                if width == 1 { "" } else { "s" }
+            )));
+        }
+        Ok(())
+    };
 
     if let Some(cols) = &filter.columns {
         for fc in cols {
+            check_offset("filter", fc.column.unwrap_or(0))?;
             let mut fc_el = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "filterColumn"));
             fc_el.set_attr(QName::local("colId"), fc.column.unwrap_or(0).to_string());
             match fc.filter_type.as_deref().unwrap_or("values") {
@@ -273,7 +285,9 @@ pub fn build_autofilter_element(filter: &XlsxFilter, s_ns: &str) -> XlsxResult<X
         ss.set_attr(QName::local("ref"), parsed_range.to_a1());
         for key in sort_keys {
             let mut sc = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "sortCondition"));
-            let col = parsed_range.start.col + key.column.unwrap_or(0);
+            let offset = key.column.unwrap_or(0);
+            check_offset("sort key", offset)?;
+            let col = parsed_range.start.col + offset;
             let sc_range = CellRange {
                 start: CellCoord {
                     row: parsed_range.start.row,
