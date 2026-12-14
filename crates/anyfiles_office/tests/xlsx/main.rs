@@ -4,6 +4,7 @@ mod anchor_extent;
 mod array_group_scalar_write;
 mod autofilter;
 mod cf_integer_attrs;
+mod drawing_marker_bounds;
 mod formula_group_edit_errors;
 mod formulas_and_dates;
 mod note_box_geometry;

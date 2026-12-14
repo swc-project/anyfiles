@@ -148,8 +148,17 @@ impl NativeXlsxWorkbook {
         if Arc::ptr_eq(&self.inner, &source_wb.inner) {
             return self.with_wb_mut(py, |wb| wb.copy_sheet_same(source_sheet_id, new_name));
         }
-        let src = source_wb.inner.lock().map_err(|_| lock_err())?;
-        let mut dst = self.inner.lock().map_err(|_| lock_err())?;
+        // Lock the two workbooks in a fixed order (by address). Two threads that copy in
+        // opposite directions would otherwise each hold the lock that the other one wants.
+        let (src, mut dst) = if Arc::as_ptr(&source_wb.inner) < Arc::as_ptr(&self.inner) {
+            let src = source_wb.inner.lock().map_err(|_| lock_err())?;
+            let dst = self.inner.lock().map_err(|_| lock_err())?;
+            (src, dst)
+        } else {
+            let dst = self.inner.lock().map_err(|_| lock_err())?;
+            let src = source_wb.inner.lock().map_err(|_| lock_err())?;
+            (src, dst)
+        };
         dst.copy_sheet_from(&src, source_sheet_id, new_name)
             .map_err(|e| xlsx_err_to_py(py, e, None))
     }
