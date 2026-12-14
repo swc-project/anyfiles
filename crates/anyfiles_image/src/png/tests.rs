@@ -627,3 +627,15 @@ fn crc32(data: &[u8]) -> u32 {
     }
     !crc
 }
+
+#[test]
+fn computes_the_stride_of_the_widest_rows() {
+    // A row of 512 MiB is a valid raw image on a 32-bit target. The product
+    // of the width and the bits of a pixel does not fit in 32 bits.
+    assert_eq!(row_stride(134_217_728, 32), 536_870_912);
+    assert_eq!(row_stride(268_435_456, 16), 536_870_912);
+    assert_eq!(row_stride(u32::MAX, 8), u32::MAX as usize);
+    assert_eq!(row_stride(5, 32), 20);
+    assert_eq!(row_stride(5, 2), 2);
+    assert_eq!(row_stride(8, 1), 1);
+}

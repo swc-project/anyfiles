@@ -255,9 +255,16 @@ fn last_granule(cx: &mut Context<'_, '_>, serial: u32) -> Result<(Option<u64>, O
         // Only offsets with room for a complete page header can match.
         let candidates = &data[..data.len().saturating_sub(PAGE_HEADER_LEN - 1)];
         for i in memrchr_iter(b'O', candidates) {
-            if let Some((_, granule, page_serial, _)) = parse_page_header(&data[i..]) {
+            if let Some((_, granule, page_serial, count)) = parse_page_header(&data[i..]) {
                 last_serial.get_or_insert(page_serial);
-                if page_serial == serial && granule != u64::MAX {
+                // The granule position of a page counts the audio of its
+                // body, so the page must be complete.
+                let body_len = data
+                    .get(i + PAGE_HEADER_LEN..i + PAGE_HEADER_LEN + count)
+                    .map(|lacing| lacing.iter().map(|&s| usize::from(s)).sum::<usize>());
+                let complete =
+                    body_len.is_some_and(|body| data.len() - i >= PAGE_HEADER_LEN + count + body);
+                if complete && page_serial == serial && granule != u64::MAX {
                     return Ok((Some(granule), last_serial));
                 }
             }

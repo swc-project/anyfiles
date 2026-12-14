@@ -494,7 +494,14 @@ fn search_palette(
         return Ok(full);
     }
     let fixed = u32::try_from(options.fixed_colors.len()).unwrap_or(u32::MAX);
-    let mut low = 2u32.max(fixed + 1).min(options.colors);
+    // The fewest colors that the algorithm builds: 'mmcq' needs two, and
+    // the others accept one.
+    let fewest = if matches!(options.algorithm, PaletteAlgorithm::Mmcq { .. }) {
+        2
+    } else {
+        1
+    };
+    let mut low = fewest.max(fixed + 1).min(options.colors);
     let mut high = options.colors;
     let mut best = full;
     while low < high {

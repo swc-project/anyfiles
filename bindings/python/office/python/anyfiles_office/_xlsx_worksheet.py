@@ -438,7 +438,7 @@ class XlsxSheet:
             if isinstance(start, tuple):
                 start_col = start[1]
             elif isinstance(start, str):
-                m = re.match(r"^\s*([A-Za-z]+)\d+\s*$", start)
+                m = re.match(r"^\s*\$?([A-Za-z]+)\$?\d+\s*$", start)
                 if m:
                     c_idx = 0
                     for ch in m.group(1).upper():
