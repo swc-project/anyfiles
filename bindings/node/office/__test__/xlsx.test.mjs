@@ -364,6 +364,19 @@ test('structured errors (emptyInput, unsupportedFormat, lookup, ENOENT, invalid 
   )
 })
 
+test('non-finite formula caches are rejected and finite caches round-trip', () => {
+  const wb = new XlsxWorkbook()
+  const sheet = wb.addSheet('Cache')
+  for (const cached of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(() => sheet.set('A1', { formula: '1+1', cached }), /must be finite/)
+    assert.throws(() => sheet.writeRows('A1', [[{ formula: '1+1', cached }]]), /must be finite/)
+  }
+  assert.throws(() => sheet.set('A1', Number.NaN), /must be finite/)
+  sheet.set('A1', { formula: '1+1', cached: 2 })
+  const reread = readXlsxSync(writeXlsxSync(wb))
+  assert.deepEqual(reread.sheet('Cache').get('A1'), { formula: '1+1', cached: 2 })
+})
+
 test('readXlsx copies streamed chunks when producer reuses a mutable buffer', async () => {
   const wb = new XlsxWorkbook()
   wb.addSheet('S').set('A1', 'reused-chunk-ok')

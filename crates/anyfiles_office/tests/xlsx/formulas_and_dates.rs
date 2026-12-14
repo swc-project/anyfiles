@@ -558,6 +558,98 @@ fn native_temporal_scalars_serialize_and_roundtrip_without_blanking() {
     }
 }
 
+fn formula_with_number_cache(cached: f64) -> XlsxValue {
+    XlsxValue::Formula(anyfiles_office::xlsx::types::XlsxFormula {
+        formula: "1+1".to_owned(),
+        kind: XlsxFormulaKind::Normal,
+        cached: Some(Box::new(XlsxScalar::Number(cached))),
+        range: None,
+    })
+}
+
+#[test]
+fn non_finite_formula_cache_is_rejected_on_every_write_path() {
+    use anyfiles_office::xlsx::stream::StreamWorkbookBuilder;
+    use anyfiles_office::xlsx::types::{SheetVisibility, XlsxStreamSheet};
+
+    let a1 = CellCoord::parse_a1("A1").unwrap();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut wb = XlsxWorkbook::new();
+        let sid = wb.add_sheet("S1", SheetCollision::Error).unwrap();
+        let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+        let mut styles = std::mem::take(&mut wb.styles);
+
+        let err = wb
+            .worksheet_at_mut(idx)
+            .unwrap()
+            .set(a1, formula_with_number_cache(bad), &mut styles)
+            .unwrap_err();
+        assert_eq!(err.code, XlsxErrorCode::Value, "set {bad}");
+
+        let err = wb
+            .worksheet_at_mut(idx)
+            .unwrap()
+            .write_rows(
+                a1,
+                &[row_cells(vec![XlsxInputCell::Value(
+                    formula_with_number_cache(bad),
+                )])],
+                &XlsxCoercion::default(),
+                &mut styles,
+            )
+            .unwrap_err();
+        assert_eq!(err.code, XlsxErrorCode::Value, "write_rows {bad}");
+
+        let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+        writer
+            .declare_sheet(XlsxStreamSheet {
+                name: "S1".to_owned(),
+                visibility: SheetVisibility::Visible,
+                ..Default::default()
+            })
+            .unwrap();
+        let err = writer
+            .push_row(
+                "S1",
+                row_cells(vec![XlsxInputCell::Value(formula_with_number_cache(bad))]),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, XlsxErrorCode::Value, "push_row {bad}");
+    }
+}
+
+#[test]
+fn finite_formula_cache_and_direct_non_finite_values_keep_their_behavior() {
+    let a1 = CellCoord::parse_a1("A1").unwrap();
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S1", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+
+    ws.set(a1, formula_with_number_cache(2.0), &mut styles)
+        .unwrap();
+    let err = ws.set(a1, num(f64::NAN), &mut styles).unwrap_err();
+    assert_eq!(err.code, XlsxErrorCode::Value);
+    wb.styles = styles;
+
+    match wb
+        .worksheet_at(idx)
+        .unwrap()
+        .get(
+            a1,
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.cached.as_deref(), Some(&XlsxScalar::Number(2.0))),
+        other => panic!("expected formula, got {other:?}"),
+    }
+}
+
 /// Builds sheet `S` with the shared formula group `B1:C1` (master `B1`, formula `B2*2`).
 fn shared_group_workbook() -> XlsxWorkbook {
     let mut wb = XlsxWorkbook::new();

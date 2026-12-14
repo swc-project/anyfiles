@@ -24,7 +24,7 @@ pub struct FontInfoOptions {
     pub include_palettes: bool,
 }
 
-fn name_records(font: &mut Font) -> Result<Vec<NameRecord>> {
+fn name_records(font: &mut Font, budget: &mut Budget) -> Result<Vec<NameRecord>> {
     if !font.contains(Tag::new(b"name")) {
         return Ok(Vec::new());
     }
@@ -36,36 +36,42 @@ fn name_records(font: &mut Font) -> Result<Vec<NameRecord>> {
         .iter()
         .map(|r| u64::from(r.length()))
         .sum();
-    if string_bytes.saturating_mul(4) > MAX_OUTPUT as u64 {
-        return Err(Error::Limit);
+    budget.charge(usize::try_from(string_bytes.saturating_mul(4)).map_err(|_| Error::Limit)?)?;
+    let names = &font.require::<Name>()?.names;
+    budget.charge(
+        names
+            .len()
+            .saturating_mul(std::mem::size_of::<NameRecord>()),
+    )?;
+    // A loop with a known capacity: collecting into `Result<Vec<_>>` starts
+    // from a small capacity and reallocates as the list grows.
+    let mut records = Vec::with_capacity(names.len());
+    for r in names {
+        let language = if r.lang_id >= 0x8000 {
+            tags.get((r.lang_id - 0x8000) as usize)
+                .and_then(|tag| tag.lang_tag(raw.string_data()).ok())
+                .map(|s| s.to_string())
+        } else {
+            language_id_to_bcp47(r.platform_id, r.lang_id).map(str::to_owned)
+        };
+        if let Some(language) = &language {
+            budget.charge_heap(language.len())?;
+        }
+        records.push(NameRecord {
+            name_id: r.name_id,
+            platform_id: r.platform_id,
+            encoding_id: r.plat_enc_id,
+            language_id: r.lang_id,
+            language,
+            value: fontoxide_misc::encoding_tools::get_encoding(
+                r.platform_id,
+                r.plat_enc_id,
+                r.lang_id,
+            )
+            .and_then(|_| r.to_unicode().ok()),
+        });
     }
-    Ok(font
-        .require::<Name>()?
-        .names
-        .iter()
-        .map(|r| {
-            let language = if r.lang_id >= 0x8000 {
-                tags.get((r.lang_id - 0x8000) as usize)
-                    .and_then(|tag| tag.lang_tag(raw.string_data()).ok())
-                    .map(|s| s.to_string())
-            } else {
-                language_id_to_bcp47(r.platform_id, r.lang_id).map(str::to_owned)
-            };
-            NameRecord {
-                name_id: r.name_id,
-                platform_id: r.platform_id,
-                encoding_id: r.plat_enc_id,
-                language_id: r.lang_id,
-                language,
-                value: fontoxide_misc::encoding_tools::get_encoding(
-                    r.platform_id,
-                    r.plat_enc_id,
-                    r.lang_id,
-                )
-                .and_then(|_| r.to_unicode().ok()),
-            }
-        })
-        .collect())
+    Ok(records)
 }
 
 fn localized(records: &[NameRecord], id: u16, language: &str) -> Option<String> {
@@ -116,7 +122,7 @@ fn face_names(records: &[NameRecord], index: usize, language: &str) -> FontFace 
     }
 }
 
-fn palettes(font: &mut Font) -> Result<Vec<FontPalette>> {
+fn palettes(font: &mut Font, budget: &mut Budget) -> Result<Vec<FontPalette>> {
     if !font.contains(Tag::new(b"CPAL")) {
         return Ok(Vec::new());
     }
@@ -126,9 +132,9 @@ fn palettes(font: &mut Font) -> Result<Vec<FontPalette>> {
         .ok_or_else(|| Error::Parse("truncated CPAL header".into()))?;
     let entries = u64::from(u16::from_be_bytes([counts[0], counts[1]]));
     let palettes = u64::from(u16::from_be_bytes([counts[2], counts[3]]));
-    if entries * palettes * 8 > MAX_OUTPUT as u64 {
-        return Err(Error::Limit);
-    }
+    // Each entry keeps a packed color and an optional label.
+    let size = entries * palettes * 8;
+    budget.charge(usize::try_from(size).map_err(|_| Error::Limit)?)?;
     let Some(cpal) = font.get::<Cpal>()? else {
         return Ok(Vec::new());
     };
@@ -152,13 +158,24 @@ fn palettes(font: &mut Font) -> Result<Vec<FontPalette>> {
         .collect())
 }
 
+/// Split a comma-separated language list, charging each retained label to `budget`.
+fn language_list(text: &str, budget: &mut Budget) -> Result<Vec<String>> {
+    let mut languages = Vec::new();
+    for language in text.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        budget.charge(std::mem::size_of::<String>())?;
+        budget.charge_heap(language.len())?;
+        languages.push(language.to_owned());
+    }
+    Ok(languages)
+}
+
 impl FontFile {
     /// List the collection members in source order.
     pub fn faces(&self, language: Option<&str>) -> Result<Vec<FontFace>> {
         (0..self.count)
             .map(|i| {
                 Ok(face_names(
-                    &name_records(&mut self.load(i)?)?,
+                    &name_records(&mut self.load(i)?, &mut Budget::new(MAX_OUTPUT))?,
                     i,
                     language.unwrap_or("en"),
                 ))
@@ -180,7 +197,8 @@ impl FontFile {
         let index = self.face_index(options.face.as_ref())?;
         let mut font = self.load(index)?;
         let language = options.language.as_deref().unwrap_or("en");
-        let names = name_records(&mut font)?;
+        let mut budget = Budget::new(MAX_OUTPUT);
+        let names = name_records(&mut font, &mut budget)?;
         let name = |id| localized(&names, id, language);
         let face = face_names(&names, index, language);
         let catalog = font.get::<Name>()?;
@@ -229,17 +247,13 @@ impl FontFile {
             }));
         }
         let meta = font.get::<Meta>()?;
-        let languages = |tag| match meta.as_ref().and_then(|m| m.data.get(tag)) {
-            Some(MetaValue::Text(s)) => s
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect(),
-            _ => Vec::new(),
+        let languages = |tag, budget: &mut Budget| match meta.as_ref().and_then(|m| m.data.get(tag))
+        {
+            Some(MetaValue::Text(s)) => language_list(s, budget),
+            _ => Ok(Vec::new()),
         };
-        let design_languages = languages("dlng");
-        let supported_languages = languages("slng");
+        let design_languages = languages("dlng", &mut budget)?;
+        let supported_languages = languages("slng", &mut budget)?;
         let (layout, features) = super::layout::features(&mut font, options)?;
         let stat = super::layout::stat(&mut font)?;
         let outline = if font.contains(Tag::new(b"glyf")) {
@@ -303,7 +317,7 @@ impl FontFile {
             design_languages,
             supported_languages,
             palettes: if options.include_palettes {
-                palettes(&mut font)?
+                palettes(&mut font, &mut budget)?
             } else {
                 vec![]
             },
@@ -349,6 +363,106 @@ mod tests {
         assert_eq!(glyphs.len(), 2);
         assert!(glyphs[0].advance_width.is_some());
         assert_eq!(glyphs[0].id, glyphs[1].id);
+    }
+
+    #[test]
+    fn name_records_are_charged_with_their_language_labels() {
+        let data = include_bytes!("../tests/fixtures/web.ttf");
+        let file = FontFile::from_bytes(data.as_slice().into()).unwrap();
+        let mut budget = Budget::new(MAX_OUTPUT);
+        let names = name_records(&mut file.load(0).unwrap(), &mut budget).unwrap();
+        let used = MAX_OUTPUT - budget.0;
+        let labels: usize = names
+            .iter()
+            .filter_map(|n| n.language.as_ref())
+            .map(|l| l.len() + ALLOC_OVERHEAD)
+            .sum();
+        assert!(labels > 0);
+        assert!(used >= labels + names.len() * std::mem::size_of::<NameRecord>());
+        let again = name_records(&mut file.load(0).unwrap(), &mut Budget::new(used)).unwrap();
+        assert_eq!(again.len(), names.len());
+        let result = name_records(&mut file.load(0).unwrap(), &mut Budget::new(used - 1));
+        assert!(matches!(result, Err(Error::Limit)));
+    }
+
+    #[test]
+    fn language_lists_keep_values_and_stop_at_the_budget() {
+        let mut budget = Budget::new(MAX_OUTPUT);
+        assert_eq!(
+            language_list(" Latn, Arab ,,Cyrl", &mut budget).unwrap(),
+            ["Latn", "Arab", "Cyrl"]
+        );
+        assert!(language_list("", &mut budget).unwrap().is_empty());
+        let used = MAX_OUTPUT - budget.0;
+        let text = "Latn,Arab,Cyrl";
+        let mut exact = Budget::new(used);
+        assert_eq!(language_list(text, &mut exact).unwrap().len(), 3);
+        let mut short = Budget::new(used - 1);
+        assert!(matches!(language_list(text, &mut short), Err(Error::Limit)));
+        // Many one-byte labels cost far more than the bytes of the text.
+        let dense = "a,".repeat(1 << 16);
+        assert!(matches!(
+            language_list(&dense, &mut Budget::new(dense.len())),
+            Err(Error::Limit)
+        ));
+    }
+
+    fn with_languages(design: Option<&str>, supported: Option<&str>) -> FontInfo {
+        let data = include_bytes!("../tests/fixtures/web.ttf");
+        let file = FontFile::from_bytes(data.as_slice().into()).unwrap();
+        let mut font = file.load(0).unwrap();
+        let mut meta = Meta::default();
+        for (tag, value) in [("dlng", design), ("slng", supported)] {
+            if let Some(value) = value {
+                meta.data.insert(tag.into(), MetaValue::Text(value.into()));
+            }
+        }
+        font.insert(Box::new(meta));
+        let bytes = font.write(&Default::default()).unwrap();
+        let file = FontFile::from_bytes(bytes.into()).unwrap();
+        file.info(&FontInfoOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn language_metadata_lists_each_tag_independently() {
+        let info = with_languages(Some("Latn, Grek"), None);
+        assert_eq!(info.design_languages, ["Latn", "Grek"]);
+        assert!(info.supported_languages.is_empty());
+        let info = with_languages(None, Some("en-US,fr"));
+        assert!(info.design_languages.is_empty());
+        assert_eq!(info.supported_languages, ["en-US", "fr"]);
+        let info = with_languages(Some("Latn"), Some("Latn,Cyrl"));
+        assert_eq!(info.design_languages, ["Latn"]);
+        assert_eq!(info.supported_languages, ["Latn", "Cyrl"]);
+        let info = with_languages(None, None);
+        assert!(info.design_languages.is_empty() && info.supported_languages.is_empty());
+    }
+
+    #[test]
+    fn palette_records_keep_values_and_stop_at_the_budget() {
+        let file = FontFile::from_bytes(font_test_data::NOTO_COLOR_EMOJI_FLAGS.into()).unwrap();
+        let info = file
+            .info(&FontInfoOptions {
+                include_palettes: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let entries: usize = info.palettes.iter().map(|p| p.colors.len()).sum();
+        assert!(entries > 0);
+        assert!(
+            info.palettes
+                .iter()
+                .all(|p| p.entry_name_ids.len() == p.colors.len())
+        );
+        let mut font = file.load(0).unwrap();
+        let mut budget = Budget::new(MAX_OUTPUT);
+        palettes(&mut font, &mut budget).unwrap();
+        let used = MAX_OUTPUT - budget.0;
+        assert!(palettes(&mut font, &mut Budget::new(used)).is_ok());
+        assert!(matches!(
+            palettes(&mut font, &mut Budget::new(used - 1)),
+            Err(Error::Limit)
+        ));
     }
 
     #[test]

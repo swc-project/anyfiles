@@ -10,8 +10,8 @@ mod tables;
 mod tests;
 
 pub use comments_protection::{
-    build_comments_vml, build_comments_xml, build_sheet_protection_element, hash_excel_password,
-    parse_comments_xml, parse_sheet_protection_element,
+    apply_comments_vml, build_comments_vml, build_comments_xml, build_sheet_protection_element,
+    hash_excel_password, parse_comments_xml, parse_sheet_protection_element,
 };
 pub use drawings::{
     EMU_PER_PIXEL, PLACEHOLDER_PNG_1X1, build_chart_frame_element, build_picture_element,

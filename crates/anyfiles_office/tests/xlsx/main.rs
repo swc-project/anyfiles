@@ -1,9 +1,12 @@
 //! Comprehensive integration tests for the clean-room XLSX engine (`anyfiles_office::xlsx`).
 
+mod anchor_extent;
 mod array_group_scalar_write;
+mod autofilter;
 mod autofilter_roundtrip;
 mod formula_group_edit_errors;
 mod formulas_and_dates;
+mod note_box_geometry;
 mod note_margins;
 mod note_vml_anchor;
 mod objects_and_export;
