@@ -386,7 +386,8 @@ fn makes_direct_dictionaries_indirect() {
         (5, "[<< /Type /Page /Rotate 90 >> 4 0 R]"),
     ]);
     let tree = walk(&mut document).unwrap();
-    assert!(!tree.repaired);
+    // The direct `/Pages` dictionary of the catalog is a repair.
+    assert!(tree.repaired);
     let [first, second] = tree.pages.as_slice() else {
         panic!("{:?}", tree.pages);
     };
@@ -410,6 +411,28 @@ fn makes_direct_dictionaries_indirect() {
         kids.as_array().unwrap()[0],
         Object::Reference(tree.pages[0].id)
     );
+}
+
+#[test]
+fn reports_a_direct_pages_dictionary_as_repaired() {
+    let (ids, repaired) = pages(&[
+        (
+            1,
+            "<< /Type /Catalog /Pages << /Type /Pages /Kids [2 0 R] /Count 1 >> >>",
+        ),
+        (2, "<< /Type /Page >>"),
+    ]);
+    assert_eq!(ids, vec![2]);
+    assert!(repaired);
+
+    // The same tree with an indirect `/Pages` entry is not repaired.
+    let (ids, repaired) = pages(&[
+        CATALOG,
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (3, "<< /Type /Page >>"),
+    ]);
+    assert_eq!(ids, vec![3]);
+    assert!(!repaired);
 }
 
 fn document_with_direct_kid() -> Document {

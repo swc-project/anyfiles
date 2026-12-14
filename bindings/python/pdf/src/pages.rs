@@ -11,8 +11,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyInt, PyList, PySlice, PyString, PyTuple};
 
 use crate::args::{
-    ROTATE_MODES, angle, bool_option, clamped, copy_options, given, index_option, name_option,
-    page_angles, password_option, selection, selection_to_py, str_option, type_name, write_options,
+    Originals, ROTATE_MODES, angle, bool_option, clamped, copy_options, given, index_option,
+    name_option, page_angles, password_option, selection, selection_to_py, str_option, type_name,
+    write_options,
 };
 use crate::error::{io_error, pdf_error, with_input};
 use crate::info::py_bool;
@@ -25,6 +26,8 @@ use crate::sources::{
 pub(crate) struct PdfPart {
     data: Py<PyAny>,
     pages: Option<Vec<SelectionItem>>,
+    /// The page indices of `pages` that are outside `i64`.
+    originals: Originals,
     rotate: i64,
     rotate_mode: RotateMode,
     password: Option<Password>,
@@ -83,9 +86,14 @@ impl PdfPart {
             Some(value) => angle(value)?,
             None => 0,
         };
+        let mut originals = Originals::default();
+        let pages = given(pages)
+            .map(|pages| selection(pages, &mut originals))
+            .transpose()?;
         Ok(Self {
             data: data.clone().unbind(),
-            pages: given(pages).map(selection).transpose()?,
+            pages,
+            originals,
             rotate,
             rotate_mode: name_option("rotate_mode", rotate_mode, ROTATE_MODES)?.unwrap_or_default(),
             password: password_option(password)?,
@@ -261,6 +269,7 @@ pub(crate) fn merge_pdfs<'py>(
     let mut by_object: HashMap<usize, usize> = HashMap::new();
     let mut by_path: HashMap<PathBuf, usize> = HashMap::new();
     let mut parts = Vec::new();
+    let mut originals = Originals::default();
     // Keep each input object alive, so that its address stays its identity.
     let mut objects = Vec::new();
     for (input, item) in iter.enumerate() {
@@ -268,6 +277,7 @@ pub(crate) fn merge_pdfs<'py>(
         let (data, mut part) = match item.cast::<PdfPart>() {
             Ok(part) => {
                 let part = part.get();
+                originals.extend_from(py, &part.originals);
                 (part.data.bind(py).clone(), part.to_part())
             }
             Err(_) => (item.clone(), Part::default()),
@@ -333,7 +343,7 @@ pub(crate) fn merge_pdfs<'py>(
     drop(objects);
     match result {
         Ok(output) => Ok(PyBytes::new(py, &output)),
-        Err(Ok(error)) => Err(pdf_error(py, error)),
+        Err(Ok(error)) => Err(originals.restore(py, pdf_error(py, error))),
         Err(Err((index, error))) => match &sources[index] {
             MergeSource::Path { object, input, .. } => {
                 Err(with_input(py, io_error(error, object), *input))
@@ -363,12 +373,14 @@ pub(crate) fn select_pages<'py>(
     object_streams: Option<&Bound<'py, PyAny>>,
     version: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let pages = selection(pages)?;
+    let mut originals = Originals::default();
+    let pages = selection(pages, &mut originals)?;
     let password = password_option(password)?;
     let options = copy_options(outlines, page_labels, form_fields, object_streams, version)?;
     let output = with_source(data, |bytes| {
         anyfiles_pdf::select_pages(bytes, &pages, password.as_ref(), &options)
-    })?;
+    })
+    .map_err(|error| originals.restore(py, error))?;
     Ok(PyBytes::new(py, &output))
 }
 
@@ -413,12 +425,14 @@ pub(crate) fn remove_pages<'py>(
     object_streams: Option<&Bound<'py, PyAny>>,
     version: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let pages = selection(pages)?;
+    let mut originals = Originals::default();
+    let pages = selection(pages, &mut originals)?;
     let password = password_option(password)?;
     let options = write_options(object_streams, version)?;
     let output = with_source(data, |bytes| {
         anyfiles_pdf::remove_pages(bytes, &pages, password.as_ref(), &options)
-    })?;
+    })
+    .map_err(|error| originals.restore(py, error))?;
     Ok(PyBytes::new(py, &output))
 }
 
@@ -444,6 +458,7 @@ pub(crate) fn split_pdf<'py>(
     object_streams: Option<&Bound<'py, PyAny>>,
     version: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyList>> {
+    let mut originals = Originals::default();
     let ranges = match given(ranges) {
         Some(ranges) => {
             if ranges.is_instance_of::<PyTuple>() {
@@ -464,7 +479,7 @@ pub(crate) fn split_pdf<'py>(
             }
             let ranges = ranges
                 .try_iter()?
-                .map(|selection_value| selection(&selection_value?))
+                .map(|selection_value| selection(&selection_value?, &mut originals))
                 .collect::<PyResult<Vec<_>>>()?;
             Some(ranges)
         }
@@ -499,7 +514,8 @@ pub(crate) fn split_pdf<'py>(
     };
     let outputs = with_source(data, |bytes| {
         anyfiles_pdf::split_pdf(bytes, password.as_ref(), &options)
-    })?;
+    })
+    .map_err(|error| originals.restore(py, error))?;
     PyList::new(py, outputs.iter().map(|output| PyBytes::new(py, output)))
 }
 
@@ -523,12 +539,14 @@ pub(crate) fn rotate_pages<'py>(
     object_streams: Option<&Bound<'py, PyAny>>,
     version: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let angles = page_angles(angles, pages)?;
+    let mut originals = Originals::default();
+    let angles = page_angles(angles, pages, &mut originals)?;
     let mode = name_option("mode", mode, ROTATE_MODES)?.unwrap_or_default();
     let password = password_option(password)?;
     let options = write_options(object_streams, version)?;
     let output = with_source(data, |bytes| {
         anyfiles_pdf::rotate_pages(bytes, &angles, mode, password.as_ref(), &options)
-    })?;
+    })
+    .map_err(|error| originals.restore(py, error))?;
     Ok(PyBytes::new(py, &output))
 }
