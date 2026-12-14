@@ -634,6 +634,25 @@ def test_parse_page_ranges_without_page_count() -> None:
     assert parse("r1-z:even") == []
 
 
+def test_parse_page_ranges_bounds_repeated_groups() -> None:
+    parse = anyfiles_pdf.parse_page_ranges
+    assert parse("all,all", page_count=3) == [0, 1, 2, 0, 1, 2]
+    with pytest.raises(ValueError):
+        parse(",".join(["all"] * 5000), page_count=2**20)
+    with pytest.raises(ValueError):
+        parse(",".join(["all"] * 5), page_count=2**20)
+    # A small selection still works in the same process.
+    assert parse("2,all", page_count=3) == [1, 0, 1, 2]
+    with pytest.raises(PageIndexError):
+        parse("all,all,13", page_count=12)
+
+
+def test_select_pages_bounds_a_repeated_selection() -> None:
+    assert page_count(anyfiles_pdf.select_pages(DOC, [slice(None)] * 3)) == 9
+    with pytest.raises(ValueError):
+        anyfiles_pdf.select_pages(DOC, [slice(None)] * 1_500_000)
+
+
 def test_parse_page_ranges_with_page_count() -> None:
     parse = anyfiles_pdf.parse_page_ranges
     assert parse("4-10,x7-9,12-8,xr5", page_count=15) == [3, 4, 5, 9, 11, 9, 8, 7]

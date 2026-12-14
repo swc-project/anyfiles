@@ -28,7 +28,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::selection::{PageRange, SelectionItem, normalize_index, span};
+use crate::selection::{
+    MAX_SELECTED_PAGES, PageRange, SelectionItem, normalize_index, selection_too_long, span,
+};
 use crate::{Error, Result};
 
 /// The largest page count that [`parse_page_ranges`] accepts: 2^20.
@@ -403,9 +405,14 @@ fn expand(text: &Text, page_count: usize) -> Result<Vec<usize>> {
             return Err(Error::page_index(r.index(), page_count));
         }
     }
-    let mut pages = Vec::new();
+    let mut pages: Vec<usize> = Vec::new();
     for block in &text.blocks {
         for (first, last) in block_runs(block, page_count as i128) {
+            // Check the length before the pages are allocated.
+            let len = first.abs_diff(last) + 1;
+            if len > (MAX_SELECTED_PAGES - pages.len()) as u128 {
+                return Err(selection_too_long(page_count));
+            }
             // Each page is in `1..=page_count`.
             if first <= last {
                 pages.extend((first..=last).map(|page| (page - 1) as usize));

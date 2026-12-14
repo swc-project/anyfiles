@@ -209,7 +209,11 @@ exclude tuples from `Iterable`, but the function rejects them at runtime.
 ## `selectPages`
 
 Makes a copy of the document with only the selected pages, in the order of
-the selection. Use it to extract, reorder, reverse, or duplicate pages. The
+the selection. Use it to extract, reorder, reverse, or duplicate pages. A
+selection can give at most 4,194,304 pages (2^22), or one page per page of the
+document when that is larger. A longer selection fails with
+`ERR_INVALID_ARG_VALUE` (Python: `ValueError`). The same limit applies to a
+selection in `mergePdfs`, `splitPdf`, `rotatePages`, and `removePages`. The
 output keeps all [document data](/api/pdf/file-handling#document-data-of-a-base-document).
 `selectPages(data, pages)` is the same as
 `mergePdfs([{ data, pages }], { base: 0 })`.
@@ -798,9 +802,10 @@ The text needs `pageCount` when its result depends on the page count:
 Without `pageCount`, the length of the result is at most linear in the
 length of the text: `"1-1000000000,x5"` gives two ranges, not a large array.
 With `pageCount`, the result is an array of page indices, and each group can
-give up to `pageCount` indices. For text from untrusted users, pass
-`pageCount`, and limit the length of the text or check the length of the
-result.
+give up to `pageCount` indices. The result can have at most 4,194,304 pages
+(2^22), and a text that gives more fails with `ERR_INVALID_ARG_VALUE` (Python:
+`ValueError`) before the function builds the result. For text from untrusted
+users, pass `pageCount`, and limit the length of the text.
 
 With `pageCount`, a page number past the end, and an `rk` before the first
 page, fail with `ERR_PDF_PAGE_INDEX`. Its `page` is the index that the
