@@ -439,7 +439,8 @@ impl ActiveSheetCursor {
                                     xml,
                                     row_num,
                                     &mut self.shared_templates,
-                                )?;
+                                )
+                                .map_err(|e| e.with_sheet(&self.tab.name))?;
                                 continue;
                             }
                             if row_num > er.end.row {
@@ -467,7 +468,8 @@ impl ActiveSheetCursor {
                                 xml,
                                 row_num,
                                 &mut self.shared_templates,
-                            )?;
+                            )
+                            .map_err(|e| e.with_sheet(&self.tab.name))?;
                             continue;
                         }
 

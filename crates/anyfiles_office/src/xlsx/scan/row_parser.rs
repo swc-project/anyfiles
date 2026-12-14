@@ -163,11 +163,19 @@ pub(super) fn scan_excluded_row_shared_masters(
                                 && let Some(si) = fsi
                                 && !trimmed.is_empty()
                             {
+                                // The inferred coordinate of a cell without a valid `r` can lie
+                                // outside the worksheet. Reject it before a follower formats it.
+                                let master = CellCoord::new(coord.row, coord.col).map_err(|e| {
+                                    XlsxError::invalid(
+                                        Some(XlsxErrorReason::InvalidXml),
+                                        e.message.clone(),
+                                    )
+                                })?;
                                 let gr = fref
                                     .as_deref()
                                     .and_then(|r| CellRange::parse_a1(r).ok())
-                                    .unwrap_or_else(|| CellRange::single(coord));
-                                shared_templates.insert(si, (coord, gr, trimmed.to_owned()));
+                                    .unwrap_or_else(|| CellRange::single(master));
+                                shared_templates.insert(si, (master, gr, trimmed.to_owned()));
                             }
                         }
                         XmlEvent::StartElement(_) => {

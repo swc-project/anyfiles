@@ -2,6 +2,7 @@
 
 mod formulas_and_dates;
 mod objects_and_export;
+mod scan_excluded_shared_masters;
 mod scanning_and_bridge;
 mod stream_writer;
 mod workbook;
