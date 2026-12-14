@@ -96,6 +96,17 @@ fn image_info(info: &::png::Info<'_>, data: &[u8]) -> ImageInfo {
     }
 }
 
+/// Makes a zeroed buffer. Returns an error, and does not abort, when the
+/// memory is not available.
+fn zeroed_buffer(len: usize) -> Result<Vec<u8>, ImageError> {
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(len).map_err(|_| {
+        ImageError::invalid_image(format!("cannot allocate {len} bytes for a PNG image"))
+    })?;
+    buffer.resize(len, 0);
+    Ok(buffer)
+}
+
 fn png_decoder(data: &[u8], check_crc: bool) -> ::png::Decoder<Cursor<&[u8]>> {
     let mut options = ::png::DecodeOptions::default();
     options.set_ignore_crc(!check_crc);
@@ -230,7 +241,7 @@ pub(super) fn to_rgba8(
         }
     }
     let src = &data[..pixels * samples];
-    let mut out = vec![0u8; pixels * 4];
+    let mut out = zeroed_buffer(pixels * 4)?;
     dispatch!(Level::new(), simd => to_rgba8_with(simd, src, samples, &mut out));
     Ok(out)
 }
@@ -332,7 +343,7 @@ fn decode_unchecked(data: &[u8], options: &DecodeOptions) -> Result<DecodedImage
             format: ImageFormat::Png,
             message: "the image is too large".to_owned(),
         })?;
-    let mut buffer = vec![0; size];
+    let mut buffer = zeroed_buffer(size)?;
     let output = reader.next_frame(&mut buffer).map_err(decode_error)?;
     buffer.truncate(output.buffer_size());
     let mut rgba = to_rgba8(buffer, output.color_type, output.bit_depth, pixels)?;

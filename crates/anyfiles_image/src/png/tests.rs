@@ -627,3 +627,39 @@ fn crc32(data: &[u8]) -> u32 {
     }
     !crc
 }
+
+/// A PNG file with the signature, an `IHDR` chunk, and an `IDAT` chunk that
+/// has no valid image data.
+fn header_only_png(width: u32, height: u32) -> Vec<u8> {
+    let mut header = Vec::new();
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    // 8-bit RGBA, with the default compression, filter, and interlace methods.
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+    write_chunk(&mut data, b"IHDR", &header);
+    write_chunk(&mut data, b"IDAT", &[0]);
+    data
+}
+
+#[test]
+fn reports_a_frame_buffer_that_cannot_be_allocated() {
+    // The pixel limit allows the image, but its frame (about 1 TiB) is more
+    // than the memory of any machine that runs the tests. The allocation
+    // fails instead of aborting the process.
+    let data = header_only_png(1 << 19, 1 << 19);
+    let options = DecodeOptions {
+        max_pixels: u64::MAX,
+        ..DecodeOptions::default()
+    };
+    let result = decode_any(&data, &options);
+    assert!(
+        matches!(result, Err(ImageError::InvalidImage { .. })),
+        "{result:?}"
+    );
+    // The limit error and the decode error keep their kinds.
+    assert!(matches!(
+        decode_any(&data, &DecodeOptions::default()),
+        Err(ImageError::Limit { .. })
+    ));
+}
