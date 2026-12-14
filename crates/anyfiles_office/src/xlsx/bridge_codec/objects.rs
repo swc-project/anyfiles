@@ -688,6 +688,7 @@ pub fn decode_rule(v: &Json) -> XlsxResult<XlsxRule> {
                 above_average: get_bool(co, "aboveAverage"),
                 equal_average: get_bool(co, "equalAverage"),
                 std_dev: get_f64(co, "stdDev"),
+                x14_id: None,
             })
         }
         None => None,

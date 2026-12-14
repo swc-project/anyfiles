@@ -20,7 +20,8 @@ pub use drawings::{
 };
 pub use rules::{
     build_conditional_formattings, build_data_validations, build_sparklines_ext,
-    parse_conditional_formatting, parse_data_validations, parse_sparklines_ext,
+    merge_preserved_x14_conditional_formattings, parse_conditional_formatting,
+    parse_data_validations, parse_sparklines_ext,
 };
 pub use tables::{
     build_autofilter_element, build_table_xml, parse_autofilter_element, parse_table_xml,

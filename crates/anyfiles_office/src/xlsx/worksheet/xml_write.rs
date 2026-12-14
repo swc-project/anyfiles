@@ -11,6 +11,7 @@ use crate::xlsx::error::{XlsxError, XlsxResult};
 use crate::xlsx::objects::{
     build_autofilter_element, build_conditional_formattings, build_data_validations,
     build_sheet_protection_element, build_sparklines_ext,
+    merge_preserved_x14_conditional_formattings,
 };
 use crate::xlsx::shared_strings::SharedStringTable;
 use crate::xlsx::styles::StyleSheet;
@@ -733,7 +734,10 @@ impl Worksheet {
             let duplicated = preserved
                 .attr("uri")
                 .is_some_and(|u| generated_uris.contains(&u.to_ascii_lowercase()));
-            if !duplicated {
+            if duplicated {
+                // Generated rules and rules that were read share one extension.
+                merge_preserved_x14_conditional_formattings(&mut ext_children, preserved);
+            } else {
                 ext_children.push(preserved.clone());
             }
         }

@@ -128,6 +128,12 @@ pub fn build_data_validations(rules: &[&XlsxRule], s_ns: &str) -> XlsxResult<Xml
     Ok(el)
 }
 
+/// URI of the `<cfRule>` extension that holds the `x14:id` link to an extended rule.
+const X14_CF_LINK_URI: &str = "{B025F937-C7B1-47D3-B67F-A62EFF666E3E}";
+
+/// URI of the worksheet extension that holds the extended conditional-formatting rules.
+const X14_CF_GROUP_URI: &str = "{78C0D931-6437-407d-A8EE-F3AAD75D9E15}";
+
 /// Parses `<conditionalFormatting>` elements into [`XlsxRule`] items.
 pub fn parse_conditional_formatting(
     cf_el: &XmlElement,
@@ -188,6 +194,11 @@ pub fn parse_conditional_formatting(
             has_cond = true;
         }
 
+        if let Some(id) = parse_x14_rule_id(rule) {
+            cond.x14_id = Some(id);
+            has_cond = true;
+        }
+
         if let Some(cs) = rule.child(Some(SPREADSHEETML), "colorScale") {
             has_cond = true;
             cond.thresholds = Some(parse_cfvo_list(cs));
@@ -242,6 +253,55 @@ pub fn parse_conditional_formatting(
         });
     }
     out
+}
+
+/// Reads the `x14:id` that links a base `<cfRule>` to its extended rule.
+fn parse_x14_rule_id(rule: &XmlElement) -> Option<String> {
+    let ext_lst = rule.child(Some(SPREADSHEETML), "extLst")?;
+    ext_lst
+        .children_named(Some(SPREADSHEETML), "ext")
+        .filter(|ext| {
+            ext.attr("uri")
+                .is_some_and(|u| u.eq_ignore_ascii_case(X14_CF_LINK_URI))
+        })
+        .find_map(|ext| ext.child(Some(X14), "id"))
+        .map(|id| id.text_content().trim().to_owned())
+        .filter(|id| !id.is_empty())
+}
+
+/// Moves the extended conditional-formatting rules of a preserved worksheet extension into the
+/// generated extension of the same kind, so that base rules keep the rules that they link to.
+///
+/// Returns `false` when `preserved` is not an extended conditional-formatting extension or
+/// `ext_children` has no generated one. The caller then keeps its usual handling.
+pub fn merge_preserved_x14_conditional_formattings(
+    ext_children: &mut [XmlElement],
+    preserved: &XmlElement,
+) -> bool {
+    let is_cf_group = |ext: &XmlElement| {
+        ext.attr("uri")
+            .is_some_and(|u| u.eq_ignore_ascii_case(X14_CF_GROUP_URI))
+    };
+    if !is_cf_group(preserved) {
+        return false;
+    }
+    let Some(preserved_group) = preserved.child(Some(X14), "conditionalFormattings") else {
+        return false;
+    };
+    let Some(group) = ext_children
+        .iter_mut()
+        .filter(|e| is_cf_group(e))
+        .find_map(|e| {
+            e.child_elements_mut()
+                .find(|c| c.name.local == "conditionalFormattings")
+        })
+    else {
+        return false;
+    };
+    let mut merged = preserved_group.children.clone();
+    merged.append(&mut group.children);
+    group.children = merged;
+    true
 }
 
 fn parse_cfvo_list(parent: &XmlElement) -> Vec<XlsxThreshold> {
@@ -479,13 +539,16 @@ pub fn build_conditional_formattings(
             rule_el.children.push(XmlNode::Element(f_el));
         }
 
+        // A rule that generated no extended rule keeps the link that it was read with.
+        if base_rule_guid.is_none()
+            && let Some(id) = r.condition.as_ref().and_then(|c| c.x14_id.as_ref())
+        {
+            base_rule_guid = Some(id.clone());
+        }
         if let Some(guid) = base_rule_guid {
             let mut ext_lst = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "extLst"));
             let mut ext = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "ext"));
-            ext.set_attr(
-                QName::local("uri"),
-                "{B025F937-C7B1-47D3-B67F-A62EFF666E3E}",
-            );
+            ext.set_attr(QName::local("uri"), X14_CF_LINK_URI);
             ext.ensure_ns_decl(Some("x14"), X14);
             let mut id_el = XmlElement::new(QName::new(Some(X14), Some("x14"), "id"));
             id_el.set_text(guid);
@@ -502,10 +565,7 @@ pub fn build_conditional_formattings(
         None
     } else {
         let mut ext = XmlElement::new(QName::new(Some(s_ns), None::<&str>, "ext"));
-        ext.set_attr(
-            QName::local("uri"),
-            "{78C0D931-6437-407d-A8EE-F3AAD75D9E15}",
-        );
+        ext.set_attr(QName::local("uri"), X14_CF_GROUP_URI);
         ext.ensure_ns_decl(Some("x14"), X14);
         ext.ensure_ns_decl(Some("xm"), XM);
         let mut group =
