@@ -97,11 +97,20 @@ fn bounded_text_values(
 ) -> std::result::Result<Vec<String>, TooLarge> {
     let mut values = Vec::new();
     for value in text_values(encoding, data) {
-        let size = value.capacity() as u64 + size_of::<String>() as u64;
-        budget.charge_text(size.saturating_mul(copies))?;
+        charge_value(budget, &value, copies)?;
         values.push(value);
     }
     Ok(values)
+}
+
+/// Charges for `copies` of the bytes and the String slot of `value`.
+fn charge_value(
+    budget: &mut Budget,
+    value: &String,
+    copies: u64,
+) -> std::result::Result<(), TooLarge> {
+    let size = value.capacity() as u64 + size_of::<String>() as u64;
+    budget.charge_text(size.saturating_mul(copies))
 }
 
 /// The frames that need the other frames of the tag.
@@ -150,6 +159,9 @@ impl State {
             "TCON" => {
                 let mut values = Vec::new();
                 for value in text_values(encoding, rest) {
+                    // The decoded value and its native entry each own the
+                    // text. The normalized genres have their own budget.
+                    charge_value(budget, &value, 2)?;
                     visit_id3_genres(&value, |name| add_genre(parsed, budget, name))?;
                     values.push(value);
                 }
