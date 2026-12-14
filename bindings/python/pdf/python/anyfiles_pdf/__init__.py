@@ -74,9 +74,8 @@ class DetectedFormat(NamedTuple):
 
 def detect(data: Buffer) -> DetectedFormat | None:
     """Check the header of a byte buffer."""
-    view = memoryview(data)
-    prefix = view.cast("B")[:_HEADER_PREFIX_LEN] if view.c_contiguous else view
-    return DetectedFormat() if is_pdf(prefix.tobytes()) else None
+    # `is_pdf` copies only the header prefix of a buffer, also of a strided view.
+    return DetectedFormat() if is_pdf(memoryview(data)) else None
 
 
 def detect_prefix_len(data: Buffer) -> int:
