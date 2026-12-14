@@ -406,6 +406,23 @@ mod tests {
     }
 
     #[test]
+    fn reports_a_direct_pages_dictionary_as_repaired() {
+        let data = PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages << /Type /Pages /Kids [2 0 R] /Count 1 >> >>",
+            )
+            .object(2, "<< /Type /Page /MediaBox [0 0 200 300] >>")
+            .build("/Root 1 0 R");
+        let info = read_pdf_info(&data, None).unwrap();
+        assert_eq!(info.pages.len(), 1);
+        assert!(info.repaired);
+        let summary = read_pdf_summary(&data, None).unwrap();
+        assert_eq!(summary.page_count, 1);
+        assert!(summary.repaired);
+    }
+
+    #[test]
     fn reports_errors() {
         assert_eq!(
             read_pdf_info(b"text", None).unwrap_err().kind(),
