@@ -63,6 +63,69 @@ fn part_name_normalization_and_relative_resolution() {
     assert!(PartName::from_zip_entry("xl/").is_err());
 }
 
+/// Builds a minimal package whose workbook relationships entry has the given file name.
+fn package_with_rels_entry(rels_entry: &str) -> Vec<u8> {
+    let mut zip =
+        anyfiles_office::ooxml::zip::ZipPackageWriter::new(Vec::new(), ZipWriteOptions::default())
+            .unwrap();
+    let mut ct = ContentTypes::standard();
+    ct.set_default("rels", content_type::RELATIONSHIPS);
+    zip.write_entry(&PartName::content_types(), &ct.to_bytes().unwrap())
+        .unwrap();
+    zip.write_entry(
+        &PartName::parse("/xl/workbook.xml").unwrap(),
+        b"<workbook/>",
+    )
+    .unwrap();
+    let mut rels = Relationships::new();
+    rels.add(rel_type::STYLES, "styles.xml", TargetMode::Internal);
+    zip.write_entry(
+        &PartName::from_zip_entry(rels_entry).unwrap(),
+        &rels.to_bytes().unwrap(),
+    )
+    .unwrap();
+    zip.finish().unwrap()
+}
+
+#[test]
+fn editing_relationships_of_a_part_with_any_rels_suffix_case_saves_one_entry() {
+    for rels_entry in [
+        "xl/_rels/workbook.xml.rels",
+        "xl/_rels/workbook.xml.ReLs",
+        "xl/_rels/workbook.xml.RELS",
+        "xl/_RELS/workbook.xml.Rels",
+    ] {
+        let wb = PartName::parse("/xl/workbook.xml").unwrap();
+        let mut pkg = Package::open(
+            ZipSource::from_bytes(package_with_rels_entry(rels_entry)),
+            Limits::default(),
+        )
+        .unwrap();
+        pkg.part_rels_mut(&wb).unwrap().add(
+            rel_type::THEME,
+            "theme/theme1.xml",
+            TargetMode::Internal,
+        );
+        let saved = pkg.save_to_bytes(&ZipWriteOptions::default()).unwrap();
+
+        let reopened =
+            Package::open(ZipSource::from_bytes(saved), Limits::default()).expect(rels_entry);
+        let rels_parts = reopened
+            .part_names()
+            .into_iter()
+            .filter(|p| p.is_rels_part())
+            .count();
+        assert_eq!(rels_parts, 1, "{rels_entry}");
+        let rels = reopened.part_rels(&wb).unwrap();
+        assert_eq!(rels.len(), 2, "{rels_entry}");
+        assert_eq!(
+            reopened.read_part_bytes(&wb).unwrap(),
+            b"<workbook/>",
+            "{rels_entry}"
+        );
+    }
+}
+
 #[test]
 fn part_name_parse_applies_segment_rules_to_decoded_segments() {
     for rejected in [

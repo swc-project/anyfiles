@@ -998,9 +998,11 @@ fn owner_key_of_rels_part(rels_part: &PartName) -> Option<PartKey> {
     let idx = lower.rfind("/_rels/")?;
     let dir = &s[..idx];
     let file = &s[idx + "/_rels/".len()..];
-    let owner_file = file
-        .strip_suffix(".rels")
-        .or_else(|| file.strip_suffix(".RELS"))?;
+    // The suffix is ASCII case-insensitive, like `PartName::is_rels_part`.
+    let owner_file = file.get(..file.len().checked_sub(".rels".len())?)?;
+    if !file[owner_file.len()..].eq_ignore_ascii_case(".rels") {
+        return None;
+    }
     if owner_file.is_empty() {
         return None;
     }
