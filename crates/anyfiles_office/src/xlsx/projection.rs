@@ -552,7 +552,9 @@ pub fn coerce_input_value(
                     }
                     NonFinitePolicy::ErrorFormula => {
                         let err_tok = if n.is_nan() { "#NUM!" } else { "#DIV/0!" };
-                        let formula = if n.is_nan() { "0/0" } else { "1/0" };
+                        // The formula must recalculate to the cached error: `0/0` gives
+                        // `#DIV/0!`, so NaN uses a formula that gives `#NUM!`.
+                        let formula = if n.is_nan() { "SQRT(-1)" } else { "1/0" };
                         return Ok(CoercedCell {
                             value: Some(XlsxValue::Formula(XlsxFormula {
                                 formula: formula.to_owned(),
