@@ -51,6 +51,7 @@ impl Worksheet {
         let mut ws = Self::new(id, name.clone(), part_name);
         ws.visibility = visibility;
         ws.dirty = false;
+        ws.max_cells = max_cells;
         ws.opaque_kinds = opaque_kinds.clone();
 
         // Shared formula templates indexed by `si`
