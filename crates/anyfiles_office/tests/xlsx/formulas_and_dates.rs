@@ -557,3 +557,61 @@ fn native_temporal_scalars_serialize_and_roundtrip_without_blanking() {
         other => panic!("expected Temporal(Duration) in B3, got {other:?}"),
     }
 }
+
+#[test]
+fn non_finite_error_formula_recalculates_to_the_cached_error() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S1", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let coercion = XlsxCoercion {
+        non_finite: NonFinitePolicy::ErrorFormula,
+        ..Default::default()
+    };
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .write_rows(
+            CellCoord::parse_a1("A1").unwrap(),
+            &[row_cells(vec![
+                XlsxInputCell::Value(num(f64::NAN)),
+                XlsxInputCell::Value(num(f64::INFINITY)),
+                XlsxInputCell::Value(num(f64::NEG_INFINITY)),
+            ])],
+            &coercion,
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+
+    let ws = wb.worksheet_at(idx).unwrap();
+    // The formula must recalculate to the same error as its cached value: `0/0` would
+    // recalculate to `#DIV/0!` instead of the `#NUM!` that NaN maps to.
+    for (addr, formula, error) in [
+        ("A1", "SQRT(-1)", "#NUM!"),
+        ("B1", "1/0", "#DIV/0!"),
+        ("C1", "1/0", "#DIV/0!"),
+    ] {
+        match ws
+            .get(
+                CellCoord::parse_a1(addr).unwrap(),
+                &XlsxProjection::default(),
+                wb.date_system,
+                &wb.styles,
+                true,
+            )
+            .unwrap()
+        {
+            XlsxValue::Formula(f) => {
+                assert_eq!(f.formula, formula, "{addr}");
+                assert_eq!(
+                    f.cached.as_deref(),
+                    Some(&XlsxScalar::Error(XlsxErrorValue {
+                        error: error.to_owned()
+                    })),
+                    "{addr}"
+                );
+            }
+            other => panic!("expected formula at {addr}, got {other:?}"),
+        }
+    }
+}
