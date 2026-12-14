@@ -205,6 +205,50 @@ mod round_trip {
     }
 
     #[test]
+    fn vml_false_values_keep_a_note_hidden() {
+        let mut bw = BridgeWorkbook::new();
+        let sid = bw.add_sheet("S", None).unwrap();
+        for (i, cell) in ["A1", "A2", "A3", "A4"].into_iter().enumerate() {
+            set(
+                &mut bw,
+                sid,
+                cell,
+                json!({"author": "T", "text": format!("n{i}")}),
+            );
+        }
+        let part = PartName::parse("/xl/drawings/vmlDrawing1.vml").unwrap();
+        let mut pkg = Package::open(
+            ZipSource::from_bytes(bw.save_to_bytes(None).unwrap()),
+            Limits::default(),
+        )
+        .unwrap();
+        let shape = |row: u32, visible: &str| {
+            format!(
+                r##"<v:shape id="_x0000_s10{row}" type="#_x0000_t202" style="position:absolute;width:108pt;height:59.25pt;visibility:hidden" fillcolor="#ffffe1"><x:ClientData ObjectType="Note"><x:Anchor>1, 15, 0, 2, 3, 15, 4, 10</x:Anchor><x:Row>{row}</x:Row><x:Column>0</x:Column><x:Visible>{visible}</x:Visible></x:ClientData></v:shape>"##
+            )
+        };
+        let xml = format!(
+            r#"<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">{}{}{}{}</xml>"#,
+            shape(0, "f"),
+            shape(1, "false"),
+            shape(2, "0"),
+            shape(3, "t"),
+        );
+        pkg.set_part_bytes(part, content_type::VML_DRAWING, xml.into_bytes())
+            .unwrap();
+        let bytes = pkg.save_to_bytes(&ZipWriteOptions::default()).unwrap();
+
+        let (saved, reopened, sid) = edit_round_trip(bytes);
+        for cell in ["A1", "A2", "A3"] {
+            assert!(get(&reopened, sid, cell).get("visible").is_none(), "{cell}");
+        }
+        assert_eq!(get(&reopened, sid, "A4")["visible"], json!(true));
+        let after = vml(saved);
+        assert_eq!(after.matches("visibility:hidden").count(), 3, "{after}");
+        assert_eq!(after.matches("<x:Visible/>").count(), 1, "{after}");
+    }
+
+    #[test]
     fn malformed_vml_does_not_block_opening() {
         let mut bw = BridgeWorkbook::new();
         let sid = bw.add_sheet("S", None).unwrap();

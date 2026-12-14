@@ -227,7 +227,7 @@ pub fn apply_comments_vml(doc: &XmlDocument, notes: &mut [(CellCoord, XlsxNote)]
             c.name.matches_local("Visible")
                 && !matches!(
                     c.text_content().trim().to_ascii_lowercase().as_str(),
-                    "false" | "0"
+                    "false" | "f" | "0"
                 )
         }) || style_property(style, "visibility") == Some("visible");
         if shown {
