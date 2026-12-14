@@ -420,8 +420,13 @@ class XlsxSheet:
             for rec in rec_list:
                 row_vals = []
                 for k in raw_keys:
-                    if isinstance(rec, Mapping) and k in rec:
-                        row_vals.append(rec[k])
+                    if isinstance(rec, Mapping):
+                        if k in rec:
+                            row_vals.append(rec[k])
+                        else:
+                            row_vals.append({"skip": True})
+                    elif isinstance(k, str) and hasattr(rec, k):
+                        row_vals.append(getattr(rec, k))
                     else:
                         row_vals.append({"skip": True})
                 out_rows.append(row_vals)
