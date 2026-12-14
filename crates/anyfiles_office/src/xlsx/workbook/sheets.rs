@@ -728,6 +728,16 @@ fn rewrite_chart_on_rename(ch: &mut XlsxChart, old_name: &str, new_name: &str) {
         if let Some(nr) = &mut s.name_ref {
             nr.cell = rewrite_formula_on_sheet_rename(&nr.cell, old_name, new_name);
         }
+        for eb in s.error_bars.iter_mut().flatten() {
+            for r in [&mut eb.plus, &mut eb.minus].into_iter().flatten() {
+                *r = rewrite_formula_on_sheet_rename(r, old_name, new_name);
+            }
+        }
+        for pt in s.points.iter_mut().flatten() {
+            if let Some(label) = &mut pt.label {
+                label.cell = rewrite_formula_on_sheet_rename(&label.cell, old_name, new_name);
+            }
+        }
     }
 }
 
