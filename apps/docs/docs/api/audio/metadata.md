@@ -101,7 +101,7 @@ parallel.
 | `pictureIndex` | `picture_index` | not set | Override `pictures`. Return all descriptors but include data only at this zero-based index, even if `tags` is false. |
 | `pictures`    | `pictures`      | `'info'`     | `'none'` skips pictures. `'info'` reads the type, the MIME type, the description, and the size of each picture, but not its data. `'data'` also reads the data.                                                                              |
 | `duration`    | `duration`      | `'fast'`     | How to find a duration that the file does not store. `'fast'` estimates it from the bitrate. `'exact'` counts the frames of the whole file. This affects ADTS, AMR, and MP3 without a Xing or VBRI header. |
-| `maxTagBytes` | `max_tag_bytes` | `67108864`   | The maximum size in bytes of a tag block or a picture that the function reads into memory (64 MiB). The same limit applies separately to decoded text and normalized genre storage in each ID3v2 tag, and to the text values of an APE tag. The constant `DEFAULT_MAX_TAG_BYTES` has the default value.                                  |
+| `maxTagBytes` | `max_tag_bytes` | `67108864`   | The maximum size in bytes of a tag block or a picture that the function reads into memory (64 MiB). The same limit applies separately to decoded text, normalized genre storage, and picture data, each for all the ID3v2 tags of a file together, and to the text values of an APE tag. The constant `DEFAULT_MAX_TAG_BYTES` has the default value.                                  |
 
 `null` in Node.js and `None` in Python select the default value of an option.
 
