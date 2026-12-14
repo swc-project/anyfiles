@@ -642,6 +642,49 @@ fn package_lossless_roundtrip_strict_signed_and_streaming() {
     assert_eq!(save_err.reason, Some(ErrorReason::SignedPackage));
 }
 
+/// A source of `len` bytes that starts with a ZIP signature and has zeros
+/// after it, so that no ZIP directory can be found.
+struct SignatureReader;
+
+impl rawzip::ReaderAt for SignatureReader {
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        const SIGNATURE: &[u8] = b"PK\x03\x04";
+        for (index, byte) in buf.iter_mut().enumerate() {
+            let position = usize::try_from(offset + index as u64).ok();
+            *byte = position
+                .and_then(|position| SIGNATURE.get(position))
+                .copied()
+                .unwrap_or(0);
+        }
+        Ok(buf.len())
+    }
+}
+
+#[test]
+fn reads_the_header_of_a_source_longer_than_four_gibibytes() {
+    // The length modulo 2^32 is 2, so a 32-bit length cannot hold the ZIP
+    // signature.
+    let len = (1u64 << 32) + 2;
+    let limits = Limits {
+        max_input_bytes: len,
+        ..Limits::default()
+    };
+    let err = PackageReader::open(ZipSource::new(SignatureReader, len), limits)
+        .err()
+        .unwrap();
+    assert_eq!(err.reason, Some(ErrorReason::InvalidZip));
+
+    // The limit applies to the same source.
+    let limits = Limits {
+        max_input_bytes: len - 1,
+        ..Limits::default()
+    };
+    let err = PackageReader::open(ZipSource::new(SignatureReader, len), limits)
+        .err()
+        .unwrap();
+    assert_eq!(err.kind, ErrorKind::Limit);
+}
+
 #[test]
 fn error_classification_budget_and_spool_directory() {
     // Empty input.
