@@ -352,6 +352,90 @@ fn get_resolves_inherited_row_and_column_axis_styles_for_projection() {
     );
 }
 
+fn splice_group_workbook(kind: &str, range: &str) -> (XlsxWorkbook, usize) {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    let master = range.split(':').next().unwrap().to_owned();
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A4").unwrap(), num(42.0), &mut styles)
+            .unwrap();
+        ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+            kind: kind.to_owned(),
+            range: range.to_owned(),
+            master,
+            formula: Some("SEQUENCE(3,1)".to_owned()),
+            two_dimensional: None,
+            row_input: None,
+            input1: None,
+            input2: None,
+            deleted1: None,
+            deleted2: None,
+        })
+        .unwrap();
+    }
+    wb.styles = styles;
+    (wb, idx)
+}
+
+fn splice_reopen_cell(wb: &mut XlsxWorkbook, cell: &str) -> XlsxValue {
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    wb2.worksheet_at(idx)
+        .unwrap()
+        .get(
+            CellCoord::parse_a1(cell).unwrap(),
+            &XlsxProjection::default(),
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+}
+
+#[test]
+fn splice_does_not_keep_stale_array_ranges_after_intersecting_deletes() {
+    for kind in ["array", "dynamic"] {
+        // Deleting the last row of the group, or one inside it, must not leave the old range:
+        // the unrelated value from A4 moves into the deleted row's place.
+        for first in [3u32, 2] {
+            let (mut wb, idx) = splice_group_workbook(kind, "A1:A3");
+            wb.worksheet_at_mut(idx)
+                .unwrap()
+                .splice_axis(true, first, 1, 0, "none", true)
+                .unwrap();
+            match splice_reopen_cell(&mut wb, "A1") {
+                XlsxValue::Formula(f) => {
+                    assert_eq!(f.range.as_deref(), Some("A1"), "{kind} delete at {first}");
+                }
+                other => panic!("expected formula at A1, got {other:?}"),
+            }
+            assert_eq!(splice_reopen_cell(&mut wb, "A3"), num(42.0));
+        }
+    }
+}
+
+#[test]
+fn splice_shifts_unintersected_array_ranges_intact() {
+    for kind in ["array", "dynamic"] {
+        let (mut wb, idx) = splice_group_workbook(kind, "B2:B3");
+        wb.worksheet_at_mut(idx)
+            .unwrap()
+            .splice_axis(true, 1, 0, 1, "none", true)
+            .unwrap();
+        match splice_reopen_cell(&mut wb, "B3") {
+            XlsxValue::Formula(f) => assert_eq!(f.range.as_deref(), Some("B3:B4")),
+            other => panic!("expected formula at B3, got {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn style_patches_inherit_effective_column_and_row_style() {
     let mut wb = XlsxWorkbook::new();

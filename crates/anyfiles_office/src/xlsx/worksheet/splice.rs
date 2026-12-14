@@ -360,12 +360,26 @@ impl Worksheet {
                     );
                 }
                 if let XlsxValue::Formula(f) = &mut cloned.value
-                    && let Some(ref range_str) = f.range
-                    && let Ok(fr) = CellRange::parse_a1(range_str)
-                    && let (Ok(Some(ns)), Ok(Some(ne))) =
-                        (shift_coord(fr.start), shift_coord(fr.end))
+                    && let Some(range_str) = &f.range
                 {
-                    f.range = Some(CellRange { start: ns, end: ne }.to_a1());
+                    // A group that the splice intersects no longer owns its other cells, so
+                    // its surviving master keeps only its own cell in the range. This also
+                    // applies when an endpoint of the range does not survive the shift.
+                    let intersected = group_master_remap
+                        .get(&coord)
+                        .is_some_and(|remapped| remapped.is_none());
+                    let shifted = match CellRange::parse_a1(range_str) {
+                        Ok(fr) if !intersected => {
+                            match (shift_coord(fr.start), shift_coord(fr.end)) {
+                                (Ok(Some(ns)), Ok(Some(ne))) => {
+                                    Some(CellRange { start: ns, end: ne })
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    f.range = Some(shifted.unwrap_or(CellRange { start: nc, end: nc }).to_a1());
                 }
                 new_cells.insert(nc, cloned);
             }
