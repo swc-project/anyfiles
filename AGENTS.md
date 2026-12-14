@@ -21,6 +21,33 @@ Run these before you commit. Their messages say what to fix:
 When a rule can be checked by a script, add it to the policy, a lint, or a
 test, not to this file.
 
+## Changesets
+
+`pnpm policy` tells you which components need a changeset. See
+`.changeset/README.md` for the format. Select the bump level from the
+effect on the public API: the Node.js and Python packages. The Rust crates
+are not published.
+
+For a component with a version below 1.0.0:
+
+- `minor`: a change that is not compatible. For example, the change removes
+  or renames an export, a function, a parameter, an option, a field, or a
+  type, changes a signature or the shape of a result, or makes valid input
+  an error.
+- `patch`: all other changes, for example bug fixes, new features, and
+  performance improvements. A new limit that prevents memory exhaustion or a
+  very long run time is also a `patch`, even when it rejects a large input
+  that worked before.
+- Do not use `major`. It releases 1.0.0. Use it only when a maintainer tells
+  you to.
+
+For a component at 1.0.0 or later, use `major` for a change that is not
+compatible, `minor` for a new feature, and `patch` for a bug fix.
+
+Write the summary for users of the packages. Name the functions, options,
+and fields that the change applies to. Name each new error, new limit, and
+new field.
+
 ## Licenses
 
 anyfiles is licensed under Apache-2.0, and its packages ship compiled

@@ -2,4 +2,4 @@
 office: patch
 ---
 
-Write column page breaks without an explicit last row so that they cover every row of the worksheet.
+Make an XLSX column page break without a `last` value cover every row of the worksheet. Before, the writer used the last column index, 16383, as the last row of the break.

@@ -10,7 +10,7 @@ Create a Markdown file with a short kebab-case name, for example
 
 ```markdown
 ---
-image: minor
+image: patch
 ---
 
 Accelerate palette color search with SIMD.
@@ -23,6 +23,11 @@ List every component that the pull request changes in the YAML frontmatter, with
   `pdf`, `video`
   (each bumps both the Node.js and Python packages of that family).
 - Plain JavaScript packages: `utils` (`@swc/anyfiles-utils`).
+
+Most components have a version below 1.0.0. For these, use `minor` for a
+change that is not compatible and `patch` for all other changes, including
+new features. Do not use `major` unless the component is ready for 1.0.0.
+See the Changesets section of [`AGENTS.md`](../AGENTS.md) for the full rules.
 
 Write a short, user-facing summary after the closing `---`.
 
