@@ -474,6 +474,7 @@ pub(crate) struct Context<'i, 'a> {
     /// reads after its stream come first in the file.
     pub(crate) leading_blocks: usize,
     /// A guessed format has not read the ID3v2 tags at the start of the file
+    /// yet, or an MP3 has not read the APE tag before an appended ID3v2 tag
     /// yet, so the file-order index of a picture in a tag that it read from
     /// the stream is not known.
     pub(crate) leading_unread: bool,
@@ -572,9 +573,9 @@ impl Context<'_, '_> {
             .get_or_insert_with(|| id3v2::Budget::new(options.max_tag_bytes));
         match id3v2::parse_with_budget(&data, options, budget) {
             Ok(Some(mut parsed)) => {
-                // A tag that a guessed format reads before the leading tags
-                // keeps its picture data and does not charge it, because the
-                // index of its pictures is not known yet. `read_info` drops
+                // A tag that is read before the tags that precede it in the
+                // file keeps its picture data and does not charge it, because
+                // the index of its pictures is not known yet. `read_info` drops
                 // the data of the unselected pictures. The size of the tag
                 // limits the data.
                 let deferred = self.leading_unread && self.options.picture_index.is_some();

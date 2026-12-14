@@ -591,6 +591,40 @@ fn selects_pictures_in_file_order_for_a_guessed_stream_with_an_appended_tag() {
 }
 
 #[test]
+fn selects_a_picture_of_an_appended_tag_that_follows_an_ape_picture() {
+    // [audio][APE with a cover][ID3v2.4 with a footer and a picture]: the APE tag is
+    // parsed after the ID3v2 tag, but its picture comes first in the file.
+    let mut apic = vec![0];
+    apic.extend(b"image/png\0\x03\0");
+    apic.extend([0x22; 100]);
+    let mut appended = id3::tag(4, &[id3::frame(4, "APIC", &apic)], 0);
+    appended[5] |= 0x10;
+    let mut footer = appended[..10].to_vec();
+    footer[..3].copy_from_slice(b"3DI");
+    appended.extend(footer);
+    let mut data = frames(100);
+    data.extend(crate::ape::tests::tag(&[(
+        "Cover Art (Front)",
+        b"cover.jpg\0\xff\xd8\xff\xe0",
+    )]));
+    data.extend(appended);
+    let options = |picture_index| ReadInfoOptions {
+        picture_index: Some(picture_index),
+        ..ReadInfoOptions::default()
+    };
+    let info = read_info(&data, &options(1)).unwrap();
+    assert_eq!(info.pictures.len(), 2);
+    assert_eq!(info.pictures[0].data, None);
+    assert_eq!(info.pictures[1].data.as_deref(), Some(&[0x22; 100][..]));
+    let info = read_info(&data, &options(0)).unwrap();
+    assert_eq!(
+        info.pictures[0].data.as_deref(),
+        Some(&b"\xff\xd8\xff\xe0"[..])
+    );
+    assert_eq!(info.pictures[1].data, None);
+}
+
+#[test]
 fn estimates_cbr_duration() {
     let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Song")], 50);
     data.extend(frames(100));
