@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -410,6 +419,36 @@ test('mergePdfs copies parts with rotation, outlines, and separate copies', asyn
   assert.equal(occurrences(outline([{ data: doc, outlines: true }], { outlines: false }), '(O 0)'), 1)
   // An outline item for a part.
   assert.equal(occurrences(outline([{ data: doc, outline: 'Part one' }, other]), '(Part one)'), 1)
+})
+
+test('mergePdfs reads the file that a path names through a symbolic link', { skip: process.platform === 'win32' }, async () => {
+  const wasi = ['true', 'error'].includes(process.env.NAPI_RS_FORCE_WASI)
+  // `link/../input.pdf` is `destination/input.pdf`, not `input.pdf`.
+  const root = join(dir, 'symlink')
+  mkdirSync(join(root, 'destination', 'nested'), { recursive: true })
+  symlinkSync(join(root, 'destination', 'nested'), join(root, 'link'))
+  writeFileSync(join(root, 'destination', 'input.pdf'), makePdf(2))
+  writeFileSync(join(root, 'input.pdf'), makePdf(3))
+  await inDirectory(root, async () => {
+    // The WebAssembly runtime removes `..` before it follows a link, so the
+    // native code reads `input.pdf` for both names.
+    if (!wasi) {
+      const inputs = ['link/../input.pdf', 'input.pdf']
+      assert.deepEqual(pagesOf(mergePdfsSync(inputs)), [0, 1, 0, 1, 2])
+      assert.deepEqual(pagesOf(await mergePdfs(inputs)), [0, 1, 0, 1, 2])
+    }
+    // The same rule holds for absolute paths, which the WebAssembly build
+    // passes on unchanged: `join` would remove the `..` segment, so the
+    // path is joined by hand.
+    const absolute = [`${root}/link/../input.pdf`, join(root, 'destination', 'input.pdf')]
+    const absolutePages = wasi ? [0, 1, 2, 0, 1] : [0, 1, 0, 1]
+    assert.deepEqual(pagesOf(mergePdfsSync(absolute)), absolutePages)
+    assert.deepEqual(pagesOf(await mergePdfs(absolute)), absolutePages)
+    // The same file under two names is still one source.
+    const same = ['input.pdf', './input.pdf', 'destination/../input.pdf']
+    assert.deepEqual(pagesOf(mergePdfsSync(same)), [0, 1, 2, 0, 1, 2, 0, 1, 2])
+    assert.deepEqual(pagesOf(await mergePdfs(same)), [0, 1, 2, 0, 1, 2, 0, 1, 2])
+  })
 })
 
 test('mergePdfs reads the source of each input once', async () => {

@@ -11,6 +11,7 @@
 mod decode;
 mod source;
 
+use std::collections::HashSet;
 use std::io::{self, Read};
 
 use decode::{
@@ -475,6 +476,7 @@ impl<R: Read> XmlReader<R> {
         }
 
         let mut raw_attrs: Vec<(&str, String)> = Vec::new();
+        let mut seen_raw_names: HashSet<&str> = HashSet::new();
         let mut ns_decls: Vec<NsDecl> = Vec::new();
 
         loop {
@@ -500,7 +502,7 @@ impl<R: Read> XmlReader<R> {
             let attr_val = decode_text(raw_val.as_bytes(), true)?;
 
             // Check duplicate raw attribute names immediately.
-            if raw_attrs.iter().any(|(n, _)| *n == attr_name) {
+            if !seen_raw_names.insert(attr_name) {
                 return Err(Error::xml(format!(
                     "duplicate attribute {attr_name:?} on <{raw_name}>"
                 )));
@@ -558,15 +560,14 @@ impl<R: Read> XmlReader<R> {
 
         // Second pass: resolve non-namespace attributes and check expanded-name uniqueness.
         let mut attributes = Vec::with_capacity(raw_attrs.len().saturating_sub(ns_decls.len()));
+        let mut seen_expanded_names: HashSet<(Option<String>, String)> = HashSet::new();
         for (name, val) in raw_attrs {
             if name == "xmlns" || name.starts_with("xmlns:") {
                 continue;
             }
             let attr_qname = self.resolve_qname(name, false)?;
-            if attributes.iter().any(|existing: &XmlAttribute| {
-                existing.name.local == attr_qname.local
-                    && existing.name.namespace == attr_qname.namespace
-            }) {
+            if !seen_expanded_names.insert((attr_qname.namespace.clone(), attr_qname.local.clone()))
+            {
                 return Err(Error::xml(format!(
                     "duplicate expanded attribute name {{{}}}{} on <{raw_name}>",
                     attr_qname.namespace.as_deref().unwrap_or(""),

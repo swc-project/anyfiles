@@ -8,6 +8,8 @@ mod row_parser;
 
 pub use cursor::ActiveSheetCursor;
 
+use std::collections::BTreeSet;
+
 use cursor::ScanWorkbookContext;
 
 use crate::ooxml::ns::rel_type;
@@ -139,6 +141,8 @@ struct RecordScan {
     projection: XlsxProjection,
     options: XlsxRecordOptions,
     col_start: u32,
+    /// Columns that the projection omits from every row (hidden columns under `visibleOnly`).
+    hidden_cols: BTreeSet<u32>,
 }
 
 /// Multi-sheet streaming scanner (`scanXlsxSheets`).
@@ -291,6 +295,12 @@ impl XlsxSheetScanner {
         let explicit_range = proj.range.as_deref().map(CellRange::parse_a1).transpose()?;
         let col_start = explicit_range.map_or(1, |r| r.start.col);
 
+        let hidden_cols = if proj.visible_only {
+            cur.hidden_cols().clone()
+        } else {
+            BTreeSet::new()
+        };
+
         cur.explicit_range = explicit_range;
         if cur.last_emitted_row == 0 {
             cur.next_gap_row = explicit_range.map_or(1, |r| r.start.row);
@@ -314,11 +324,11 @@ impl XlsxSheetScanner {
                         width = width.max(row.values.len());
                     }
                 }
-                opts.headers = Some(
-                    (0..width)
-                        .map(|i| crate::xlsx::address::col_to_letters(col_start + i as u32))
-                        .collect(),
-                );
+                opts.headers = Some(crate::xlsx::projection::letter_headers(
+                    col_start,
+                    &hidden_cols,
+                    width,
+                ));
                 opts.header_mode = HeaderMode::Disambiguate;
             }
         } else if opts.headers.is_none() {
@@ -343,6 +353,7 @@ impl XlsxSheetScanner {
             projection: proj,
             options: opts,
             col_start,
+            hidden_cols,
         });
         Ok(())
     }
@@ -358,7 +369,7 @@ impl XlsxSheetScanner {
             };
             rows.push((row.index, row.values, vec![]));
         }
-        build_records_from_rows(rows, scan.col_start, &scan.options)
+        build_records_from_rows(rows, scan.col_start, &scan.hidden_cols, &scan.options)
     }
 
     /// Drains any unread rows on the current sheet and returns its merged A1 ranges in source order.
