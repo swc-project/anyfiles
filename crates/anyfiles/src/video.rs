@@ -191,6 +191,8 @@ fn video_brand(brand: &FourCc) -> Option<VideoFormat> {
 /// movie box, a `wide`, `free`, `skip`, or `pnot` box, or the media data.
 /// A `moov` box must start with one of its usual child boxes. Another box
 /// must be followed by a box of the same kind when the data has its header.
+/// A box can have a 64-bit size: the size field is 1, and the size follows
+/// the box type.
 fn is_quicktime_without_ftyp(data: &[u8]) -> bool {
     let (Some(size), Some(box_type)) = (read_u32_be(data, 0), read_fourcc(data, 4)) else {
         return false;
@@ -198,12 +200,27 @@ fn is_quicktime_without_ftyp(data: &[u8]) -> bool {
     if !MOVIE_TOP_LEVEL_BOXES[..6].contains(&box_type) {
         return false;
     }
+    // The size of the box and the size of its header.
+    let (size, header_len) = if size == 1 && &box_type != b"mdat" {
+        // The 64-bit size must cover the header of 16 bytes.
+        match data
+            .get(8..16)
+            .and_then(|size| <[u8; 8]>::try_from(size).ok())
+        {
+            Some(size) if u64::from_be_bytes(size) >= 16 => (u64::from_be_bytes(size), 16usize),
+            _ => return false,
+        }
+    } else {
+        (u64::from(size), 8usize)
+    };
     if &box_type == b"moov" {
-        return size >= 16
-            && read_fourcc(data, 12).is_some_and(|child| MOVIE_CHILD_BOXES.contains(&child));
+        // The first child box follows the header.
+        return size >= (header_len + 8) as u64
+            && read_fourcc(data, header_len + 4)
+                .is_some_and(|child| MOVIE_CHILD_BOXES.contains(&child));
     }
     // A size of 1 is a 64-bit size, and a size of 0 extends to the end of
-    // the file. Both are valid only for `mdat`.
+    // the file. Both are valid for `mdat` without the following size check.
     if size < 8 {
         return &box_type == b"mdat" && size <= 1;
     }
@@ -447,6 +464,53 @@ mod tests {
         let mut source = CountingSource::new(data.as_slice());
         assert_eq!(detect_source(&mut source).unwrap(), Some(VideoFormat::Webm));
         assert_eq!(source.bytes_read(), header_end as u64);
+    }
+
+    #[test]
+    fn detects_quicktime_without_ftyp_with_extended_size_boxes() {
+        // A `free` box of 24 bytes, then `moov` and `mdat`. The compact and
+        // the extended size forms give the same results.
+        let moov = b"\0\0\0\x10moov\0\0\0\x08mvhd";
+        let mdat = b"\0\0\0\x08mdat";
+        let mut compact = b"\0\0\0\x18free".to_vec();
+        compact.resize(24, 0);
+        let mut extended = b"\0\0\0\x01free\0\0\0\0\0\0\0\x18".to_vec();
+        extended.resize(24, 0);
+        for mut data in [compact, extended] {
+            data.extend(moov);
+            data.extend(mdat);
+            assert_eq!(detect(&data), Some(VideoFormat::Mov));
+            assert_eq!(
+                crate::detect(&data),
+                Some(crate::Format::Video(VideoFormat::Mov))
+            );
+            assert_eq!(
+                detect_source(&mut data.as_slice()).unwrap(),
+                Some(VideoFormat::Mov)
+            );
+        }
+
+        // A box that is larger than the data, here 4 GiB and 8 bytes.
+        let mut large = b"\0\0\0\x01free\0\0\0\x01\0\0\0\x08".to_vec();
+        large.resize(64, 0);
+        assert_eq!(detect(&large), Some(VideoFormat::Mov));
+
+        // An extended `moov` box with its usual first child, and without it.
+        let moov = b"\0\0\0\x01moov\0\0\0\0\0\0\0\x18\0\0\0\x08mvhd";
+        assert_eq!(detect(moov), Some(VideoFormat::Mov));
+        let moov = b"\0\0\0\x01moov\0\0\0\0\0\0\0\x18\0\0\0\x08abcd";
+        assert_eq!(detect(moov), None);
+
+        // The extended size must cover the header, and the header must be
+        // complete.
+        let mut data = b"\0\0\0\x01free\0\0\0\0\0\0\0\x08".to_vec();
+        data.extend(mdat);
+        assert_eq!(detect(&data), None);
+        assert_eq!(detect(b"\0\0\0\x01free\0\0\0\0"), None);
+        let mut data = b"\0\0\0\x01free\0\0\0\0\0\0\0\x18".to_vec();
+        data.resize(24, 0);
+        data.extend(b"\0\0\0\x08abcd");
+        assert_eq!(detect(&data), None);
     }
 
     #[test]
