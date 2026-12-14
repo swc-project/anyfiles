@@ -209,6 +209,77 @@ fn splice_cells_preserves_existing_data_on_out_of_bounds_error() {
 }
 
 #[test]
+fn splice_axis_keeps_axis_metadata_inside_excel_bounds() {
+    use anyfiles_office::xlsx::address::{MAX_COL, MAX_ROW};
+    use anyfiles_office::xlsx::worksheet::{ColAxisData, RowAxisData};
+
+    let hidden_row = RowAxisData {
+        hidden: Some(true),
+        ..RowAxisData::default()
+    };
+    let hidden_col = ColAxisData {
+        hidden: Some(true),
+        ..ColAxisData::default()
+    };
+
+    // Inserted axes that would end past the last row or column are cut at the bound.
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.row_axes.insert(MAX_ROW - 1, hidden_row.clone());
+        ws.col_axes.insert(MAX_COL - 1, hidden_col.clone());
+        ws.splice_axis(true, MAX_ROW, 0, 2, "before", true).unwrap();
+        ws.splice_axis(false, MAX_COL, 0, 2, "before", true)
+            .unwrap();
+        assert_eq!(ws.row_axes.keys().next_back(), Some(&MAX_ROW));
+        assert_eq!(ws.col_axes.keys().next_back(), Some(&MAX_COL));
+        assert_eq!(ws.row_axes.get(&MAX_ROW).and_then(|a| a.hidden), Some(true));
+        assert_eq!(ws.col_axes.get(&MAX_COL).and_then(|a| a.hidden), Some(true));
+    }
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx2 = wb2
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let ws2 = wb2.worksheet_at(idx2).unwrap();
+    assert!(ws2.row_axes.keys().all(|&r| r <= MAX_ROW));
+    assert!(ws2.col_axes.keys().all(|&c| c <= MAX_COL));
+
+    // An insertion that ends exactly at the bound stays whole.
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    ws.row_axes.insert(MAX_ROW - 2, hidden_row.clone());
+    ws.col_axes.insert(MAX_COL - 2, hidden_col.clone());
+    ws.splice_axis(true, MAX_ROW - 1, 0, 2, "before", true)
+        .unwrap();
+    ws.splice_axis(false, MAX_COL - 1, 0, 2, "before", true)
+        .unwrap();
+    for i in [MAX_ROW - 1, MAX_ROW] {
+        assert_eq!(ws.row_axes.get(&i).and_then(|a| a.hidden), Some(true));
+    }
+    for i in [MAX_COL - 1, MAX_COL] {
+        assert_eq!(ws.col_axes.get(&i).and_then(|a| a.hidden), Some(true));
+    }
+
+    // Existing axis metadata that a splice pushes past the bound is dropped, not serialized.
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    ws.row_axes.insert(MAX_ROW, hidden_row);
+    ws.col_axes.insert(MAX_COL, hidden_col);
+    ws.splice_axis(true, 1, 0, 1, "none", true).unwrap();
+    ws.splice_axis(false, 1, 0, 1, "none", true).unwrap();
+    assert!(ws.row_axes.keys().all(|&r| r <= MAX_ROW));
+    assert!(ws.col_axes.keys().all(|&c| c <= MAX_COL));
+}
+
+#[test]
 fn wide_col_span_preserves_all_covered_columns_across_roundtrip() {
     let mut wb = XlsxWorkbook::new();
     let sid = wb.add_sheet("Wide", SheetCollision::Error).unwrap();
