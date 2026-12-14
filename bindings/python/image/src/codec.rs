@@ -264,8 +264,9 @@ pub(crate) fn with_loaded(
 
 #[inline(never)]
 pub(crate) fn detect_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
-    let data = arg_bytes(args, 0)?;
-    detected_to_py(py, anyfiles::image::detect(data.as_bytes()))
+    let data = arg(args, 0)?;
+    let prefix = anyfiles_pyo3::prefix_of(&data, anyfiles::image::detect_prefix_len)?;
+    detected_to_py(py, anyfiles::image::detect(&prefix))
 }
 
 #[inline(never)]
@@ -273,10 +274,11 @@ pub(crate) fn detect_prefix_len_op(
     py: Python<'_>,
     args: &Bound<'_, PyTuple>,
 ) -> PyResult<Py<PyAny>> {
-    let data = arg_bytes(args, 0)?;
+    let data = arg(args, 0)?;
+    let prefix = anyfiles_pyo3::prefix_of(&data, anyfiles::image::detect_prefix_len)?;
     Ok(py_u64(
         py,
-        anyfiles::image::detect_prefix_len(data.as_bytes()) as u64,
+        anyfiles::image::detect_prefix_len(&prefix) as u64,
     ))
 }
 
@@ -308,13 +310,24 @@ pub(crate) fn format_support_op(py: Python<'_>) -> PyResult<Py<PyAny>> {
 
 #[inline(never)]
 pub(crate) fn read_image_info_op(py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
-    let data = arg_bytes(args, 0)?;
+    let data = arg(args, 0)?;
     let mut options = anyfiles_image::ReadInfoOptions::default();
     options.formats = parse_formats(arg(args, 1)?)?;
-    let bytes = data.as_bytes();
-    let info = py
-        .detach(|| anyfiles_image::read_info(bytes, &options))
-        .map_err(|error| to_py_err(py, error))?;
+    let info = if let Ok(data) = data.cast::<PyBytes>() {
+        let bytes = data.as_bytes();
+        py.detach(|| anyfiles_image::read_info(bytes, &options))
+    } else {
+        // Read the ranges that the parser needs, not a copy of the whole
+        // buffer. This needs the GIL.
+        let mut source = anyfiles_pyo3::BufferSource::new(&data)?;
+        match anyfiles_image::read_info_source(&mut source, &options) {
+            Ok(result) => result,
+            Err(error) => {
+                return Err(anyfiles_pyo3::py_err_of(error).unwrap_or_else(PyErr::from));
+            }
+        }
+    }
+    .map_err(|error| to_py_err(py, error))?;
     info_to_py(py, info)
 }
 
