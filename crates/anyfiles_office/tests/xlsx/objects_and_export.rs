@@ -695,3 +695,86 @@ fn sheet_ranges_export_materializes_partial_shared_formula_group() {
         other => panic!("expected standalone formula in B3, got {other:?}"),
     }
 }
+
+fn letters_visible_records(
+    hidden: &[u32],
+    range: Option<&str>,
+    visible_only: bool,
+) -> Vec<Vec<(String, anyfiles_office::xlsx::XlsxValue)>> {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Let", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        for row in 1..=2u32 {
+            for col in 1..=4u32 {
+                ws.set(
+                    CellCoord::new(row, col).unwrap(),
+                    num(f64::from(row * 10 + col)),
+                    &mut styles,
+                )
+                .unwrap();
+            }
+        }
+        for &col in hidden {
+            ws.col_axes.entry(col).or_default().hidden = Some(true);
+        }
+    }
+    wb.styles = styles;
+
+    let ws = wb.worksheet_at(0).unwrap();
+    ws.records(
+        &anyfiles_office::xlsx::XlsxRecordOptions {
+            header_mode: anyfiles_office::xlsx::HeaderMode::Letters,
+            visible_only,
+            range: range.map(str::to_owned),
+            ..Default::default()
+        },
+        wb.date_system,
+        &wb.styles,
+        false,
+    )
+    .unwrap()
+    .into_iter()
+    .map(|r| r.values)
+    .collect()
+}
+
+#[test]
+fn records_letters_visible_only_keys_use_physical_columns() {
+    let recs = letters_visible_records(&[1], None, true);
+    assert_eq!(
+        recs[0],
+        vec![
+            ("B".to_owned(), num(12.0)),
+            ("C".to_owned(), num(13.0)),
+            ("D".to_owned(), num(14.0)),
+        ]
+    );
+
+    let recs = letters_visible_records(&[2], None, true);
+    assert_eq!(
+        recs[1],
+        vec![
+            ("A".to_owned(), num(21.0)),
+            ("C".to_owned(), num(23.0)),
+            ("D".to_owned(), num(24.0)),
+        ]
+    );
+
+    let recs = letters_visible_records(&[3], Some("B1:D2"), true);
+    assert_eq!(
+        recs[0],
+        vec![("B".to_owned(), num(12.0)), ("D".to_owned(), num(14.0))]
+    );
+}
+
+#[test]
+fn records_letters_without_visible_only_keep_hidden_columns() {
+    let recs = letters_visible_records(&[1], None, false);
+    assert_eq!(recs[0].len(), 4);
+    assert_eq!(recs[0][0], ("A".to_owned(), num(11.0)));
+    let recs = letters_visible_records(&[1], Some("B1:D2"), false);
+    assert_eq!(recs[0][0], ("B".to_owned(), num(12.0)));
+}
