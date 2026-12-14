@@ -163,7 +163,14 @@ fn split_path_segments(path: &str) -> Result<Vec<&str>> {
 }
 
 fn parse_step(seg: &str) -> Result<PathStep> {
-    if let Some(bracket) = seg.rfind('[') {
+    // A Clark namespace URI may contain '[' (for example an IPv6 host), so only look for an
+    // occurrence predicate after the closing '}' of the namespace.
+    let name_start = if seg.starts_with('{') {
+        seg.find('}').map_or(0, |end| end + 1)
+    } else {
+        0
+    };
+    if let Some(bracket) = seg[name_start..].rfind('[').map(|i| i + name_start) {
         if !seg.ends_with(']') {
             return Err(Error::value(
                 Some(ErrorReason::InvalidPath),
