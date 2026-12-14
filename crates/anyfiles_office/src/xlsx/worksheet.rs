@@ -17,7 +17,7 @@ use crate::ooxml::part_name::PartName;
 use crate::ooxml::relationships::Relationships;
 use crate::ooxml::xml::{QName, XmlElement};
 use crate::xlsx::address::{CellCoord, CellRange, col_to_letters, quote_sheet_name};
-use crate::xlsx::error::{XlsxError, XlsxResult};
+use crate::xlsx::error::{XlsxError, XlsxLimits, XlsxResult};
 use crate::xlsx::formula::{parse_repeat_columns, parse_repeat_rows};
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
@@ -122,6 +122,8 @@ pub struct Worksheet {
     pub(crate) preserved_drawing_part: Option<PartName>,
     /// Original drawing relationships for `preserved_drawing_anchors`.
     pub(crate) preserved_drawing_rels: Relationships,
+    /// Maximum number of stored cells that a range style edit may leave in `cells`.
+    pub(crate) max_cells: u64,
 }
 
 impl Worksheet {
@@ -150,6 +152,7 @@ impl Worksheet {
             preserved_drawing_anchors: Vec::new(),
             preserved_drawing_part: None,
             preserved_drawing_rels: Relationships::new(),
+            max_cells: XlsxLimits::default().max_cells,
         }
     }
 
