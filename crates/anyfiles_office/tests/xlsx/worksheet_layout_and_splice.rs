@@ -769,6 +769,28 @@ fn style_ranges_are_bounded_by_the_cell_budget() {
 }
 
 #[test]
+fn styling_stored_cells_passes_when_other_edits_exceeded_the_budget() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("St", SheetCollision::Error).unwrap();
+    let mut wb = reopen_with_max_cells(&wb, 100);
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(0).unwrap();
+    ws.set_style("A1:J10", &bold(), &mut styles).unwrap();
+    // `set` does not enforce the budget, so the sheet now holds 101 cells.
+    ws.set(CellCoord::parse_a1("K1").unwrap(), num(1.0), &mut styles)
+        .unwrap();
+    assert_eq!(ws.cells.len(), 101);
+
+    // Stored cells need no new entry, so these edits pass.
+    ws.set_style("A1", &bold(), &mut styles).unwrap();
+    ws.set_style_name("A1:K1", "Normal", &mut styles).unwrap();
+    // A range that needs a new entry still fails.
+    let err = ws.set_style("A1:K11", &bold(), &mut styles).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    assert_eq!(ws.cells.len(), 101);
+}
+
+#[test]
 fn full_grid_style_edits_return_a_limit_error() {
     let mut wb = XlsxWorkbook::new();
     let sid = wb.add_sheet("St", SheetCollision::Error).unwrap();

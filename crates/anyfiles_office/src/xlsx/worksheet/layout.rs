@@ -13,7 +13,7 @@ use crate::xlsx::types::{
 
 impl Worksheet {
     /// Fails with a limit error when styling `range` would store more than `max_cells` cells.
-    /// Only the cells that the range adds count, so styling stored cells again always passes.
+    /// Only the cells that the range adds count, so a range that adds none always passes.
     fn check_style_range_budget(&self, range: CellRange) -> XlsxResult<()> {
         let area = u64::from(range.height()) * u64::from(range.width());
         let stored_in_range = self
@@ -29,7 +29,13 @@ impl Worksheet {
             )
             .filter(|(coord, _)| coord.col >= range.start.col && coord.col <= range.end.col)
             .count() as u64;
-        let total = (self.cells.len() as u64) + (area - stored_in_range);
+        let added = area - stored_in_range;
+        if added == 0 {
+            // No new entry: restyling stored cells stays allowed even when other edits already
+            // took the worksheet over its budget.
+            return Ok(());
+        }
+        let total = (self.cells.len() as u64) + added;
         if total > self.max_cells {
             return Err(XlsxError::limit(format!(
                 "styling {} would store {total} cells, which exceeds the limit of {}",
