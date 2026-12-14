@@ -832,3 +832,58 @@ fn stream_writer_serializes_headers_and_footers() {
     assert_eq!(hf.different_first, Some(true));
     assert_eq!(hf.different_odd_even, Some(true));
 }
+
+fn declare_frozen_stream_sheet(
+    freeze_rows: Option<u32>,
+    freeze_columns: Option<u32>,
+) -> anyfiles_office::xlsx::XlsxResult<StreamWorkbookBuilder> {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    w.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        layout: Some(XlsxLayout {
+            freeze_rows,
+            freeze_columns,
+            ..Default::default()
+        }),
+        ..Default::default()
+    })?;
+    Ok(w)
+}
+
+#[test]
+fn stream_writer_rejects_freeze_panes_outside_the_worksheet_grid() {
+    for (rows, columns) in [
+        (Some(1_048_576), None),
+        (None, Some(16_384)),
+        (None, Some(1_000_000)),
+    ] {
+        let err = declare_frozen_stream_sheet(rows, columns)
+            .err()
+            .expect("freeze pane outside the grid must be rejected");
+        assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Value);
+    }
+}
+
+#[test]
+fn stream_writer_keeps_in_grid_freeze_pane_references() {
+    for (rows, columns, top_left) in [
+        (Some(1_048_575), Some(16_383), "XFD1048576"),
+        (Some(1), None, "A2"),
+        (None, Some(1), "B1"),
+    ] {
+        let w = declare_frozen_stream_sheet(rows, columns).unwrap();
+        let bytes = w.finish_into_writer(Vec::new()).unwrap();
+        let pkg = anyfiles_office::ooxml::Package::open(
+            ZipSource::from_bytes(bytes),
+            anyfiles_office::ooxml::Limits::default(),
+        )
+        .unwrap();
+        let part = anyfiles_office::ooxml::PartName::parse("/xl/worksheets/sheet1.xml").unwrap();
+        let xml = String::from_utf8(pkg.read_part_bytes(&part).unwrap()).unwrap();
+        assert!(
+            xml.contains(&format!("topLeftCell=\"{top_left}\"")),
+            "{xml}"
+        );
+    }
+}

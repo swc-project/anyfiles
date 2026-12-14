@@ -569,3 +569,64 @@ fn unfreezing_opened_sheet_clears_stored_pane_state() {
             .is_none_or(|v| v.state.is_none() && v.split_x.is_none() && v.split_y.is_none())
     );
 }
+
+fn frozen_sheet_xml(freeze_rows: Option<u32>, freeze_columns: Option<u32>) -> String {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .set_layout(&anyfiles_office::xlsx::XlsxLayout {
+            freeze_rows,
+            freeze_columns,
+            ..Default::default()
+        })
+        .unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let pkg = anyfiles_office::ooxml::Package::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::ooxml::Limits::default(),
+    )
+    .unwrap();
+    let part = anyfiles_office::ooxml::PartName::parse("/xl/worksheets/sheet1.xml").unwrap();
+    String::from_utf8(pkg.read_part_bytes(&part).unwrap()).unwrap()
+}
+
+#[test]
+fn freeze_panes_outside_the_worksheet_grid_are_value_errors() {
+    for (rows, columns) in [
+        (Some(1_048_576), None),
+        (Some(u32::MAX), None),
+        (None, Some(16_384)),
+        (None, Some(1_000_000)),
+        (None, Some(u32::MAX)),
+    ] {
+        let mut wb = XlsxWorkbook::new();
+        let sid = wb.add_sheet("S", SheetCollision::Error).unwrap();
+        let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        let err = ws
+            .set_layout(&anyfiles_office::xlsx::XlsxLayout {
+                freeze_rows: rows,
+                freeze_columns: columns,
+                ..Default::default()
+            })
+            .expect_err("freeze pane outside the grid must be rejected");
+        assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Value);
+        assert_eq!(ws.layout.freeze_rows, None);
+        assert_eq!(ws.layout.freeze_columns, None);
+        wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    }
+}
+
+#[test]
+fn freeze_panes_at_the_grid_boundary_keep_in_grid_references() {
+    let xml = frozen_sheet_xml(Some(1_048_575), Some(16_383));
+    assert!(xml.contains("topLeftCell=\"XFD1048576\""), "{xml}");
+    let xml = frozen_sheet_xml(Some(1), Some(1));
+    assert!(xml.contains("xSplit=\"1\""), "{xml}");
+    assert!(xml.contains("ySplit=\"1\""), "{xml}");
+    assert!(xml.contains("topLeftCell=\"B2\""), "{xml}");
+    let xml = frozen_sheet_xml(None, Some(1));
+    assert!(xml.contains("topLeftCell=\"B1\""), "{xml}");
+}
