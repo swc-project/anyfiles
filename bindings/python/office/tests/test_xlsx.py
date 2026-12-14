@@ -828,3 +828,44 @@ def test_scanned_records_retain_headers_and_defer_late_errors() -> None:
         with pytest.raises(XlsxDataError) as error:
             list(records)
         assert error.value.code == "ERR_XLSX_LIMIT"
+
+
+def test_concurrent_reciprocal_copy_sheet_between_workbooks_completes() -> None:
+    import threading
+
+    first = XlsxWorkbook()
+    first.add_sheet("Source").set("A1", "first")
+    second = XlsxWorkbook()
+    second.add_sheet("Source").set("A1", "second")
+    rounds = 300
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def copy_all(target: XlsxWorkbook, source: XlsxWorkbook) -> None:
+        try:
+            barrier.wait(timeout=30)
+            for i in range(rounds):
+                target.copy_sheet(source.sheet("Source"), f"Copy{i}")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=copy_all, args=(first, second), daemon=True),
+        threading.Thread(target=copy_all, args=(second, first), daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not any(thread.is_alive() for thread in threads), "reciprocal copies deadlocked"
+    assert not errors
+    assert first.sheet("Copy0").get("A1") == "second"
+    assert second.sheet("Copy0").get("A1") == "first"
+    assert first.sheet(f"Copy{rounds - 1}").get("A1") == "second"
+    assert second.sheet(f"Copy{rounds - 1}").get("A1") == "first"
+    assert first.sheet("Source").get("A1") == "first"
+    assert second.sheet("Source").get("A1") == "second"
+
+    # Same-workbook and single-threaded cross-workbook copies keep working.
+    first.copy_sheet(first.sheet("Source"), "Same")
+    assert first.sheet("Same").get("A1") == "first"
