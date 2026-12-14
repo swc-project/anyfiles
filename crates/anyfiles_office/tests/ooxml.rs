@@ -64,6 +64,36 @@ fn part_name_normalization_and_relative_resolution() {
 }
 
 #[test]
+fn part_name_parse_applies_segment_rules_to_decoded_segments() {
+    for rejected in [
+        "/xl/%2e%2e/evil.xml",
+        "/xl/%2E/evil.xml",
+        "/xl/sheet1%2E",
+        "/xl/%2e%2e",
+        "/xl/%00evil.xml",
+        "/xl/a%3Fb.xml",
+        "/xl/a%23b.xml",
+        "/xl/a%5Cb.xml",
+        "/xl/%2f/evil.xml",
+    ] {
+        assert!(
+            PartName::parse(rejected).is_err(),
+            "{rejected} must be rejected"
+        );
+    }
+
+    // Every accepted name round-trips through the ZIP writer and reader.
+    let encoded = PartName::parse("/xl/my%20data%2Bx.xml").unwrap();
+    assert_eq!(encoded.as_str(), "/xl/my data+x.xml");
+    let mut pkg = Package::new(Dialect::Transitional);
+    pkg.set_part_bytes(encoded.clone(), content_type::XML, b"<a/>".to_vec())
+        .unwrap();
+    let bytes = pkg.save_to_bytes(&ZipWriteOptions::default()).unwrap();
+    let reopened = Package::open(ZipSource::from_bytes(bytes), Limits::default()).unwrap();
+    assert_eq!(reopened.read_part_bytes(&encoded).unwrap(), b"<a/>");
+}
+
+#[test]
 fn xml_reader_rejects_dtd_entities_and_malformed_input() {
     let cases = [
         // DTD / XXE
