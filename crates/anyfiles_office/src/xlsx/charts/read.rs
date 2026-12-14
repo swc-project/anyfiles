@@ -12,11 +12,77 @@ use crate::xlsx::types::{
 // ---------------------------------------------------------------------------
 // Parsing `<c:chartSpace>` back into `XlsxChart` and `Vec<XlsxChartCache>`
 
+/// Limits the number of points that the caches of one chart may retain.
+///
+/// A cache declares its extent in `ptCount` and in the `idx` of its points, and the retained
+/// vectors are sized from that metadata, so the declared extent must be checked before it is
+/// used to allocate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct CacheBudget {
+    /// Largest extent of one cache. The default is the number of rows of a worksheet.
+    per_cache: usize,
+    /// Points that the remaining caches of the chart may still retain.
+    remaining: usize,
+}
+
+impl Default for CacheBudget {
+    fn default() -> Self {
+        Self {
+            per_cache: 1 << 20,
+            remaining: 4 << 20,
+        }
+    }
+}
+
+impl CacheBudget {
+    #[cfg(test)]
+    pub(crate) fn new(per_cache: usize, total: usize) -> Self {
+        Self {
+            per_cache,
+            remaining: total,
+        }
+    }
+
+    /// Returns the checked extent of a `strCache`, `numCache`, `strLit`, or `numLit` element,
+    /// and charges it to the budget.
+    fn charge(&mut self, cache_el: &XmlElement) -> XlsxResult<usize> {
+        let mut extent = cache_el
+            .child(Some(CHART), "ptCount")
+            .and_then(|e| e.attr("val"))
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0);
+        for pt in cache_el.children_named(Some(CHART), "pt") {
+            if let Some(idx) = pt.attr("idx").and_then(|s| s.parse::<usize>().ok())
+                && pt.child(Some(CHART), "v").is_some()
+            {
+                extent = extent.max(idx.saturating_add(1));
+            }
+        }
+        if extent > self.per_cache || extent > self.remaining {
+            return Err(XlsxError::limit(format!(
+                "chart cache extent of {extent} points exceeds the limit of {} points",
+                self.per_cache.min(self.remaining)
+            )));
+        }
+        self.remaining -= extent;
+        Ok(extent)
+    }
+}
+
 /// Parses a DrawingML `<c:chartSpace>` document into an [`XlsxChart`].
 pub fn parse_chart_xml(
     doc: &XmlDocument,
     name: String,
     anchor: XlsxAnchorSpec,
+) -> XlsxResult<XlsxChart> {
+    parse_chart_xml_with_budget(doc, name, anchor, &mut CacheBudget::default())
+}
+
+pub(crate) fn parse_chart_xml_with_budget(
+    doc: &XmlDocument,
+    name: String,
+    anchor: XlsxAnchorSpec,
+    budget: &mut CacheBudget,
 ) -> XlsxResult<XlsxChart> {
     let root = &doc.root;
     if !root.name.matches(Some(CHART), "chartSpace") {
@@ -158,7 +224,7 @@ pub fn parse_chart_xml(
         let is_secondary = !grp_ax_ids.is_empty() && grp_ax_ids != first_ax_ids;
 
         for ser_el in ch.children_named(Some(CHART), "ser") {
-            let mut s = parse_series_element(ser_el);
+            let mut s = parse_series_element(ser_el, budget)?;
             if is_secondary {
                 s.axis = Some("secondary".to_owned());
             }
@@ -286,13 +352,22 @@ fn split_axis_groups(plot_area: &XmlElement, secondary_looking: &[u32]) -> (Vec<
 }
 
 /// Extracts cached category/value/x-value arrays from each series of a `<c:chartSpace>` document.
-pub fn extract_chart_caches(doc: &XmlDocument) -> Vec<XlsxChartCache> {
+///
+/// Returns a limit error when the declared extent of a cache exceeds the cache budget.
+pub fn extract_chart_caches(doc: &XmlDocument) -> XlsxResult<Vec<XlsxChartCache>> {
+    extract_chart_caches_with_budget(doc, &mut CacheBudget::default())
+}
+
+pub(crate) fn extract_chart_caches_with_budget(
+    doc: &XmlDocument,
+    budget: &mut CacheBudget,
+) -> XlsxResult<Vec<XlsxChartCache>> {
     let mut out = Vec::new();
     let Some(chart_el) = doc.root.child(Some(CHART), "chart") else {
-        return out;
+        return Ok(out);
     };
     let Some(plot_area) = chart_el.child(Some(CHART), "plotArea") else {
-        return out;
+        return Ok(out);
     };
     for grp in plot_area.child_elements() {
         for ser in grp.children_named(Some(CHART), "ser") {
@@ -313,14 +388,22 @@ pub fn extract_chart_caches(doc: &XmlDocument) -> Vec<XlsxChartCache> {
                 })
                 .unwrap_or_default();
 
-            let categories = ser.child(Some(CHART), "cat").and_then(extract_scalar_cache);
+            let categories = ser
+                .child(Some(CHART), "cat")
+                .map(|c| extract_scalar_cache(c, budget))
+                .transpose()?
+                .flatten();
             let values = ser
                 .child(Some(CHART), "val")
                 .or_else(|| ser.child(Some(CHART), "yVal"))
-                .and_then(extract_scalar_cache);
+                .map(|c| extract_scalar_cache(c, budget))
+                .transpose()?
+                .flatten();
             let x_values = ser
                 .child(Some(CHART), "xVal")
-                .and_then(extract_scalar_cache);
+                .map(|c| extract_scalar_cache(c, budget))
+                .transpose()?
+                .flatten();
 
             out.push(XlsxChartCache {
                 name,
@@ -330,35 +413,37 @@ pub fn extract_chart_caches(doc: &XmlDocument) -> Vec<XlsxChartCache> {
             });
         }
     }
-    out
+    Ok(out)
 }
 
-fn extract_scalar_cache(container: &XmlElement) -> Option<Vec<XlsxScalar>> {
+fn extract_scalar_cache(
+    container: &XmlElement,
+    budget: &mut CacheBudget,
+) -> XlsxResult<Option<Vec<XlsxScalar>>> {
     if let Some(sr) = container.child(Some(CHART), "strRef")
         && let Some(sc) = sr.child(Some(CHART), "strCache")
     {
-        return Some(parse_str_cache_scalars(sc));
+        return parse_str_cache_scalars(sc, budget).map(Some);
     }
     if let Some(sl) = container.child(Some(CHART), "strLit") {
-        return Some(parse_str_cache_scalars(sl));
+        return parse_str_cache_scalars(sl, budget).map(Some);
     }
     if let Some(nr) = container.child(Some(CHART), "numRef")
         && let Some(nc) = nr.child(Some(CHART), "numCache")
     {
-        return Some(parse_num_cache_scalars(nc));
+        return parse_num_cache_scalars(nc, budget).map(Some);
     }
     if let Some(nl) = container.child(Some(CHART), "numLit") {
-        return Some(parse_num_cache_scalars(nl));
+        return parse_num_cache_scalars(nl, budget).map(Some);
     }
-    None
+    Ok(None)
 }
 
-fn parse_str_cache_scalars(cache_el: &XmlElement) -> Vec<XlsxScalar> {
-    let count = cache_el
-        .child(Some(CHART), "ptCount")
-        .and_then(|e| e.attr("val"))
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0);
+fn parse_str_cache_scalars(
+    cache_el: &XmlElement,
+    budget: &mut CacheBudget,
+) -> XlsxResult<Vec<XlsxScalar>> {
+    let count = budget.charge(cache_el)?;
     let mut vals = vec![XlsxScalar::Null; count];
     for pt in cache_el.children_named(Some(CHART), "pt") {
         if let Some(idx) = pt.attr("idx").and_then(|s| s.parse::<usize>().ok())
@@ -370,15 +455,14 @@ fn parse_str_cache_scalars(cache_el: &XmlElement) -> Vec<XlsxScalar> {
             vals[idx] = XlsxScalar::String(v.text_content());
         }
     }
-    vals
+    Ok(vals)
 }
 
-fn parse_num_cache_scalars(cache_el: &XmlElement) -> Vec<XlsxScalar> {
-    let count = cache_el
-        .child(Some(CHART), "ptCount")
-        .and_then(|e| e.attr("val"))
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0);
+fn parse_num_cache_scalars(
+    cache_el: &XmlElement,
+    budget: &mut CacheBudget,
+) -> XlsxResult<Vec<XlsxScalar>> {
+    let count = budget.charge(cache_el)?;
     let mut vals = vec![XlsxScalar::Null; count];
     for pt in cache_el.children_named(Some(CHART), "pt") {
         if let Some(idx) = pt.attr("idx").and_then(|s| s.parse::<usize>().ok())
@@ -397,7 +481,7 @@ fn parse_num_cache_scalars(cache_el: &XmlElement) -> Vec<XlsxScalar> {
             }
         }
     }
-    vals
+    Ok(vals)
 }
 
 fn parse_title_element(el: &XmlElement) -> (Option<String>, Option<XlsxPointLabel>) {
@@ -494,7 +578,7 @@ fn parse_axis_element(
     (cfg, title, title_ref)
 }
 
-fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
+fn parse_series_element(ser: &XmlElement, budget: &mut CacheBudget) -> XlsxResult<XlsxSeries> {
     let mut name = None;
     let mut name_ref = None;
     if let Some(tx) = ser.child(Some(CHART), "tx") {
@@ -522,12 +606,16 @@ fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
         if let Some(sr) = cat.child(Some(CHART), "strRef") {
             categories = sr.child(Some(CHART), "f").map(XmlElement::text_content);
             if let Some(sc) = sr.child(Some(CHART), "strCache") {
-                category_cache = Some(XlsxCategoryCache::Strings(parse_str_cache_opts(sc)));
+                category_cache = Some(XlsxCategoryCache::Strings(parse_str_cache_opts(
+                    sc, budget,
+                )?));
             }
         } else if let Some(nr) = cat.child(Some(CHART), "numRef") {
             categories = nr.child(Some(CHART), "f").map(XmlElement::text_content);
             if let Some(nc) = nr.child(Some(CHART), "numCache") {
-                category_cache = Some(XlsxCategoryCache::Numbers(parse_num_cache_opts(nc)));
+                category_cache = Some(XlsxCategoryCache::Numbers(parse_num_cache_opts(
+                    nc, budget,
+                )?));
             }
         }
     }
@@ -540,7 +628,9 @@ fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
         if category_cache.is_none()
             && let Some(nc) = nr.child(Some(CHART), "numCache")
         {
-            category_cache = Some(XlsxCategoryCache::Numbers(parse_num_cache_opts(nc)));
+            category_cache = Some(XlsxCategoryCache::Numbers(parse_num_cache_opts(
+                nc, budget,
+            )?));
         }
     }
 
@@ -555,7 +645,7 @@ fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
             values = f.text_content();
         }
         if let Some(nc) = nr.child(Some(CHART), "numCache") {
-            value_cache = Some(parse_num_cache_opts(nc));
+            value_cache = Some(parse_num_cache_opts(nc, budget)?);
         }
     }
 
@@ -741,7 +831,7 @@ fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
     }
 
     let _ = quote_sheet_name;
-    XlsxSeries {
+    Ok(XlsxSeries {
         values,
         name,
         name_ref,
@@ -766,15 +856,14 @@ fn parse_series_element(ser: &XmlElement) -> XlsxSeries {
         } else {
             Some(points)
         },
-    }
+    })
 }
 
-fn parse_str_cache_opts(cache_el: &XmlElement) -> Vec<Option<String>> {
-    let count = cache_el
-        .child(Some(CHART), "ptCount")
-        .and_then(|e| e.attr("val"))
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0);
+fn parse_str_cache_opts(
+    cache_el: &XmlElement,
+    budget: &mut CacheBudget,
+) -> XlsxResult<Vec<Option<String>>> {
+    let count = budget.charge(cache_el)?;
     let mut vals: Vec<Option<String>> = vec![None; count];
     for pt in cache_el.children_named(Some(CHART), "pt") {
         if let Some(idx) = pt.attr("idx").and_then(|s| s.parse::<usize>().ok())
@@ -786,15 +875,14 @@ fn parse_str_cache_opts(cache_el: &XmlElement) -> Vec<Option<String>> {
             vals[idx] = Some(v.text_content());
         }
     }
-    vals
+    Ok(vals)
 }
 
-fn parse_num_cache_opts(cache_el: &XmlElement) -> Vec<Option<f64>> {
-    let count = cache_el
-        .child(Some(CHART), "ptCount")
-        .and_then(|e| e.attr("val"))
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0);
+fn parse_num_cache_opts(
+    cache_el: &XmlElement,
+    budget: &mut CacheBudget,
+) -> XlsxResult<Vec<Option<f64>>> {
+    let count = budget.charge(cache_el)?;
     let mut vals: Vec<Option<f64>> = vec![None; count];
     for pt in cache_el.children_named(Some(CHART), "pt") {
         if let Some(idx) = pt.attr("idx").and_then(|s| s.parse::<usize>().ok())
@@ -808,5 +896,5 @@ fn parse_num_cache_opts(cache_el: &XmlElement) -> Vec<Option<f64>> {
             vals[idx] = Some(num);
         }
     }
-    vals
+    Ok(vals)
 }
