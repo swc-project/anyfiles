@@ -1,11 +1,11 @@
 //! Shared cell value projection, record building, and bulk input coercion engines.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
 use crate::ooxml::xml::chars::{strip_discouraged_xml_chars, strip_illegal_xml_chars};
-use crate::xlsx::address::{CellCoord, apply_long_text_policy, col_to_letters};
+use crate::xlsx::address::{CellCoord, MAX_COL, apply_long_text_policy, col_to_letters};
 use crate::xlsx::dates::{
     DateSystem, DurationMode, InvalidDatesMode, LeapDay1900Mode, NativeDateValue,
     ParsedIsoTemporal, PrecisionMode, TemporalKind, is_1900_leap_day, iso_temporal_to_serial,
@@ -505,6 +505,22 @@ pub struct CoercedCell {
     pub auto_style: Option<XlsxStyle>,
 }
 
+/// Rejects a formula whose cached numeric result is NaN or infinite.
+///
+/// A non-finite number has no valid spelling in a numeric `<v>` element, so the write must fail
+/// instead of saving it. Callers add the cell address to the error.
+pub(crate) fn validate_formula_cache_finite(val: &XlsxValue) -> XlsxResult<()> {
+    if let XlsxValue::Formula(f) = val
+        && let Some(XlsxScalar::Number(n)) = f.cached.as_deref()
+        && !n.is_finite()
+    {
+        return Err(XlsxError::value(format!(
+            "formula cached number {n} must be finite"
+        )));
+    }
+    Ok(())
+}
+
 /// Applies [`XlsxCoercion`] rules to a single incoming value at `coord`.
 pub fn coerce_input_value(
     val: XlsxValue,
@@ -512,6 +528,7 @@ pub fn coerce_input_value(
     coercion: &XlsxCoercion,
     default_date_format: Option<&str>,
 ) -> XlsxResult<CoercedCell> {
+    validate_formula_cache_finite(&val).map_err(|e| e.with_address(coord.to_a1()))?;
     match val {
         XlsxValue::Scalar(XlsxScalar::Null) => match coercion.nulls {
             NullWritePolicy::Skip => Ok(CoercedCell {
@@ -806,10 +823,27 @@ fn is_recognized_uri(s: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Record projection (`sheet.records(options)` / `scannedSheet.records(options)`)
 
+/// Returns the column letters of the first `width` columns at or after `col_start` that are not
+/// in `hidden_cols`.
+///
+/// Projected rows drop the hidden columns when `visibleOnly` is set, so the value at offset `i`
+/// of a row comes from the `i`-th remaining physical column, not from column `col_start + i`.
+pub fn letter_headers(col_start: u32, hidden_cols: &BTreeSet<u32>, width: usize) -> Vec<String> {
+    (col_start..=MAX_COL)
+        .filter(|col| !hidden_cols.contains(col))
+        .take(width)
+        .map(col_to_letters)
+        .collect()
+}
+
 /// Builds header keys and converts projected rows into [`XlsxRecord`] entries.
+///
+/// `hidden_cols` lists the columns that the projection omitted from every row, so that
+/// `HeaderMode::Letters` names each value after its physical column.
 pub fn build_records_from_rows(
     rows: Vec<(u32, Vec<XlsxValue>, Vec<Option<String>>)>,
     col_start: u32,
+    hidden_cols: &BTreeSet<u32>,
     opts: &XlsxRecordOptions,
 ) -> XlsxResult<Vec<XlsxRecord>> {
     if rows.is_empty() {
@@ -819,10 +853,7 @@ pub fn build_records_from_rows(
     let (raw_headers, data_start_idx): (Vec<String>, usize) =
         if opts.header_mode == HeaderMode::Letters {
             let max_w = rows.iter().map(|(_, v, _)| v.len()).max().unwrap_or(0);
-            let hdrs = (0..max_w)
-                .map(|i| col_to_letters(col_start + i as u32))
-                .collect();
-            (hdrs, 0)
+            (letter_headers(col_start, hidden_cols, max_w), 0)
         } else if let Some(explicit) = &opts.headers {
             (explicit.clone(), 0)
         } else {
