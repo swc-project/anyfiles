@@ -377,6 +377,7 @@ fn decode_protection(v: &Json) -> XlsxResult<XlsxProtection> {
     };
     Ok(XlsxProtection {
         password: get_string(obj, "password"),
+        legacy_password_hash: None,
         hash_algorithm: None,
         hash_value: None,
         salt_value: None,
