@@ -12,7 +12,10 @@ const INVALID = [Infinity, -Infinity, NaN, -1, 2.5, 2 ** 64, '10', true]
 function workbook() {
   const book = new XlsxWorkbook()
   book.addSheet('One').set('A1', 'original')
-  return writeXlsxSync(book, { strings: 'shared' })
+  // `writeXlsxSync` returns a view of the linear memory of the WebAssembly
+  // module. The module copies the whole memory each time that it gets such a
+  // view back, until it runs out of memory, so the tests use their own copy.
+  return new Uint8Array(writeXlsxSync(book, { strings: 'shared' }))
 }
 
 // Sources that count how much the reader consumes.
