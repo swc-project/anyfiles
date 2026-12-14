@@ -3,6 +3,7 @@
 mod anchor_extent;
 mod array_group_scalar_write;
 mod autofilter;
+mod cf_integer_attrs;
 mod cf_x14_links;
 mod conditional_formats;
 mod drawing_marker_bounds;

@@ -94,32 +94,38 @@ pub(crate) struct ParseOptions {
 #[derive(Debug, PartialEq)]
 pub(crate) struct TooLarge(pub(crate) u64);
 
-/// Parses a whole ID3v2 tag, from its header to its end. Returns `None` when
-/// `data` is not an ID3v2 tag or its version is not 2, 3, or 4. A frame that
-/// is not valid ends the tag; the frames before it are kept.
+/// Parses a whole ID3v2 tag, from its header to its end, with a new budget.
+/// See [`parse_with_budget`].
+#[cfg(test)]
 pub(crate) fn parse(
     data: &[u8],
     options: ParseOptions,
 ) -> std::result::Result<Option<ParsedBlock>, TooLarge> {
-    let mut budget = Budget {
-        max: options.max_tag_bytes,
-        left: options.max_tag_bytes,
-        genre_left: options.max_tag_bytes,
-        text_left: options.max_tag_bytes,
-        too_large: None,
-    };
-    let parsed = parse_frames(data, options, &mut budget);
-    let too_large = budget.too_large;
-    match too_large {
+    parse_with_budget(data, options, &mut Budget::new(options.max_tag_bytes))
+}
+
+/// Parses a whole ID3v2 tag, from its header to its end. Returns `None` when
+/// `data` is not an ID3v2 tag or its version is not 2, 3, or 4. A frame that
+/// is not valid ends the tag; the frames before it are kept. The tags of one
+/// file share `budget`, so that the limit covers all of them.
+pub(crate) fn parse_with_budget(
+    data: &[u8],
+    options: ParseOptions,
+    budget: &mut Budget,
+) -> std::result::Result<Option<ParsedBlock>, TooLarge> {
+    budget.too_large = None;
+    let parsed = parse_frames(data, options, budget);
+    match budget.too_large {
         Some(size) => Err(TooLarge(size)),
         None => Ok(parsed),
     }
 }
 
-/// The decompressed bytes that the frames of a tag can still use. All the
-/// frames share one budget, so that a small tag cannot fill the memory
-/// with many compressed frames.
-struct Budget {
+/// The decompressed bytes that the frames of the tags of a file can still
+/// use. All the frames share one budget, so that a small tag cannot fill the
+/// memory with many compressed frames, and many tags cannot add up to more
+/// than the limit.
+pub(crate) struct Budget {
     max: u64,
     left: u64,
     /// The budget for the normalized genre strings and their vector entries.
@@ -131,6 +137,17 @@ struct Budget {
 }
 
 impl Budget {
+    /// Makes a budget of `max` bytes for each kind of storage.
+    pub(crate) fn new(max: u64) -> Self {
+        Self {
+            max,
+            left: max,
+            genre_left: max,
+            text_left: max,
+            too_large: None,
+        }
+    }
+
     fn charge_text(&mut self, size: u64) -> std::result::Result<(), TooLarge> {
         self.text_left = self
             .text_left

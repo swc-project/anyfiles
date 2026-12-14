@@ -213,6 +213,94 @@ fn keeps_ape_cover_art_under_a_small_limit() {
 }
 
 #[test]
+fn limits_decoded_text_across_leading_id3v2_tags() {
+    let tag = |text| id3::tag(4, &[id3::text_frame(4, "TPE1", text)], 0);
+    // Four values with three copies each, in each tag.
+    let size = (4 * 3 * (1 + size_of::<String>())) as u64;
+    let mut one = tag("A\0B\0C\0D");
+    one.extend(frames(2));
+    let mut two = tag("A\0B\0C\0D");
+    two.extend(tag("E\0F\0G\0H"));
+    two.extend(frames(2));
+    let options = |max_tag_bytes| ReadInfoOptions {
+        max_tag_bytes,
+        ..ReadInfoOptions::default()
+    };
+    assert!(read_info(&one, &options(size)).is_ok());
+    assert!(matches!(
+        read_info(&one, &options(size - 1)),
+        Err(crate::AudioError::Limit { .. })
+    ));
+    // The limit covers all the leading tags of the file.
+    assert!(matches!(
+        read_info(&two, &options(size)),
+        Err(crate::AudioError::Limit { .. })
+    ));
+    let info = read_info(&two, &options(2 * size)).unwrap();
+    assert_eq!(info.tag_blocks.len(), 2);
+    assert_eq!(info.tag_blocks[0].entries[0].values, ["A", "B", "C", "D"]);
+    assert_eq!(info.tag_blocks[1].entries[0].values, ["E", "F", "G", "H"]);
+    assert_eq!(info.tags[&TagKey::Artist], ["A", "B", "C", "D"]);
+}
+
+#[test]
+fn limits_picture_data_across_leading_id3v2_tags() {
+    let mut apic = vec![0];
+    apic.extend(b"image/png\0\x03\0");
+    apic.extend([0x89; 100]);
+    let tag = || id3::tag(4, &[id3::frame(4, "APIC", &apic)], 0);
+    let size = tag().len() as u64;
+    let mut one = tag();
+    one.extend(frames(2));
+    let mut two = tag();
+    two.extend(tag());
+    two.extend(frames(2));
+    let options = |max_tag_bytes| ReadInfoOptions {
+        max_tag_bytes,
+        pictures: PictureMode::Data,
+        ..ReadInfoOptions::default()
+    };
+    let info = read_info(&one, &options(size)).unwrap();
+    assert_eq!(info.pictures[0].data.as_deref(), Some(&[0x89; 100][..]));
+    assert!(matches!(
+        read_info(&two, &options(size)),
+        Err(crate::AudioError::Limit { .. })
+    ));
+    let info = read_info(&two, &options(2 * size)).unwrap();
+    assert_eq!(info.pictures.len(), 2);
+}
+
+#[test]
+fn does_not_charge_unselected_pictures_across_leading_id3v2_tags() {
+    let picture = |fill: u8| {
+        let mut apic = vec![0];
+        apic.extend(b"image/png\0\x03\0");
+        apic.extend([fill; 100]);
+        id3::tag(4, &[id3::frame(4, "APIC", &apic)], 0)
+    };
+    let one = picture(0x11);
+    let size = one.len() as u64;
+    let mut data = one;
+    data.extend(picture(0x22));
+    data.extend(frames(2));
+    let options = |picture_index| ReadInfoOptions {
+        max_tag_bytes: size,
+        picture_index: Some(picture_index),
+        ..ReadInfoOptions::default()
+    };
+    // Each tag fits the limit, and only the selected picture keeps data.
+    let info = read_info(&data, &options(1)).unwrap();
+    assert_eq!(info.pictures.len(), 2);
+    assert_eq!(info.pictures[0].data, None);
+    assert_eq!(info.pictures[1].data.as_deref(), Some(&[0x22; 100][..]));
+    let info = read_info(&data, &options(0)).unwrap();
+    assert_eq!(info.pictures[0].data.as_deref(), Some(&[0x11; 100][..]));
+    assert_eq!(info.pictures[1].data, None);
+    let info = read_info(&data, &options(2)).unwrap();
+    assert!(info.pictures.iter().all(|picture| picture.data.is_none()));
+}
+
+#[test]
 fn limits_decoded_tcon_values() {
     let mut data = id3::tag(4, &[id3::text_frame(4, "TCON", "Shoegaze")], 0);
     assert_eq!(data.len(), 29);
@@ -469,6 +557,71 @@ fn reads_appended_id3v2_tags() {
         let expected = 41_700.0 * 8.0 / 128_000.0;
         assert!((info.duration.unwrap() - expected).abs() < 1e-9);
     }
+}
+
+#[test]
+fn selects_pictures_in_file_order_for_a_guessed_stream_with_an_appended_tag() {
+    let picture = |fill: u8| {
+        let mut apic = vec![0];
+        apic.extend(b"image/png\0\x03\0");
+        apic.extend([fill; 100]);
+        id3::frame(4, "APIC", &apic)
+    };
+    let mut data = id3::tag(4, &[picture(0x11)], 0);
+    let frame_start = data.len() + SYNC_SEARCH_LENS[1] as usize - 1;
+    data.resize(frame_start, 0);
+    data.extend(frames(100));
+    let mut appended = id3::tag(4, &[picture(0x22)], 0);
+    appended[5] |= 0x10;
+    let mut footer = appended[..10].to_vec();
+    footer[..3].copy_from_slice(b"3DI");
+    appended.extend(footer);
+    data.extend(appended);
+    let options = |picture_index| ReadInfoOptions {
+        picture_index: Some(picture_index),
+        ..ReadInfoOptions::default()
+    };
+    let info = read_info(&data, &options(1)).unwrap();
+    assert_eq!(info.pictures.len(), 2);
+    assert_eq!(info.pictures[0].data, None);
+    assert_eq!(info.pictures[1].data.as_deref(), Some(&[0x22; 100][..]));
+    let info = read_info(&data, &options(0)).unwrap();
+    assert_eq!(info.pictures[0].data.as_deref(), Some(&[0x11; 100][..]));
+    assert_eq!(info.pictures[1].data, None);
+}
+
+#[test]
+fn selects_a_picture_of_an_appended_tag_that_follows_an_ape_picture() {
+    // [audio][APE with a cover][ID3v2.4 with a footer and a picture]: the APE tag is
+    // parsed after the ID3v2 tag, but its picture comes first in the file.
+    let mut apic = vec![0];
+    apic.extend(b"image/png\0\x03\0");
+    apic.extend([0x22; 100]);
+    let mut appended = id3::tag(4, &[id3::frame(4, "APIC", &apic)], 0);
+    appended[5] |= 0x10;
+    let mut footer = appended[..10].to_vec();
+    footer[..3].copy_from_slice(b"3DI");
+    appended.extend(footer);
+    let mut data = frames(100);
+    data.extend(crate::ape::tests::tag(&[(
+        "Cover Art (Front)",
+        b"cover.jpg\0\xff\xd8\xff\xe0",
+    )]));
+    data.extend(appended);
+    let options = |picture_index| ReadInfoOptions {
+        picture_index: Some(picture_index),
+        ..ReadInfoOptions::default()
+    };
+    let info = read_info(&data, &options(1)).unwrap();
+    assert_eq!(info.pictures.len(), 2);
+    assert_eq!(info.pictures[0].data, None);
+    assert_eq!(info.pictures[1].data.as_deref(), Some(&[0x22; 100][..]));
+    let info = read_info(&data, &options(0)).unwrap();
+    assert_eq!(
+        info.pictures[0].data.as_deref(),
+        Some(&b"\xff\xd8\xff\xe0"[..])
+    );
+    assert_eq!(info.pictures[1].data, None);
 }
 
 #[test]

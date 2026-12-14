@@ -163,7 +163,10 @@ pub fn parse_conditional_formatting(
 
         let mut cond = XlsxCondition::default();
         let mut has_cond = false;
-        if let Some(r) = rule.attr("rank").and_then(|s| s.parse::<f64>().ok()) {
+        if let Some(r) = rule
+            .attr("rank")
+            .and_then(|s| parse_cf_integer(s, 0.0, U32_MAX))
+        {
             cond.rank = Some(r);
             has_cond = true;
         }
@@ -191,7 +194,10 @@ pub fn parse_conditional_formatting(
             cond.equal_average = Some(ea);
             has_cond = true;
         }
-        if let Some(sd) = rule.attr("stdDev").and_then(|s| s.parse::<f64>().ok()) {
+        if let Some(sd) = rule
+            .attr("stdDev")
+            .and_then(|s| parse_cf_integer(s, I32_MIN, I32_MAX))
+        {
             cond.std_dev = Some(sd);
             has_cond = true;
         }
@@ -219,8 +225,12 @@ pub fn parse_conditional_formatting(
                 .child(Some(SPREADSHEETML), "color")
                 .and_then(parse_color_element);
             cond.show_value = db.attr("showValue").map(|v| v == "1" || v == "true");
-            cond.min_length = db.attr("minLength").and_then(|s| s.parse::<f64>().ok());
-            cond.max_length = db.attr("maxLength").and_then(|s| s.parse::<f64>().ok());
+            cond.min_length = db
+                .attr("minLength")
+                .and_then(|s| parse_cf_integer(s, 0.0, U32_MAX));
+            cond.max_length = db
+                .attr("maxLength")
+                .and_then(|s| parse_cf_integer(s, 0.0, U32_MAX));
         }
         if let Some(is) = rule.child(Some(SPREADSHEETML), "iconSet") {
             has_cond = true;
@@ -341,6 +351,30 @@ pub fn merge_preserved_x14_conditional_formattings(
     true
 }
 
+const U32_MAX: f64 = u32::MAX as f64;
+const I32_MIN: f64 = i32::MIN as f64;
+const I32_MAX: f64 = i32::MAX as f64;
+
+/// Parses a conditional-format attribute that SpreadsheetML types as an integer.
+///
+/// A value that is not an integer within `min..=max` is not kept, so a later save does not
+/// have to write it back.
+fn parse_cf_integer(text: &str, min: f64, max: f64) -> Option<f64> {
+    let v = text.trim().parse::<f64>().ok()?;
+    (v.is_finite() && v.fract() == 0.0 && (min..=max).contains(&v)).then_some(v)
+}
+
+/// Formats a number for a conditional-format attribute that SpreadsheetML types as an integer
+/// (`unsignedInt` or `int`), and rejects a value that the type cannot hold.
+fn format_cf_integer(attr: &str, value: f64, min: f64, max: f64) -> XlsxResult<String> {
+    if !value.is_finite() || value.fract() != 0.0 || !(min..=max).contains(&value) {
+        return Err(XlsxError::value(format!(
+            "conditional format {attr} must be an integer from {min} to {max}, got {value}"
+        )));
+    }
+    Ok((value as i64).to_string())
+}
+
 fn parse_cfvo_list(parent: &XmlElement) -> Vec<XlsxThreshold> {
     parent
         .children_named(Some(SPREADSHEETML), "cfvo")
@@ -414,7 +448,10 @@ pub fn build_conditional_formattings_avoiding(
         let mut base_rule_guid: Option<String> = None;
         if let Some(cond) = &r.condition {
             if let Some(rank) = cond.rank {
-                rule_el.set_attr(QName::local("rank"), rank.to_string());
+                rule_el.set_attr(
+                    QName::local("rank"),
+                    format_cf_integer("rank", rank, 0.0, U32_MAX)?,
+                );
             }
             if cond.percent == Some(true) {
                 rule_el.set_attr(QName::local("percent"), "1");
@@ -435,7 +472,10 @@ pub fn build_conditional_formattings_avoiding(
                 rule_el.set_attr(QName::local("equalAverage"), "1");
             }
             if let Some(sd) = cond.std_dev {
-                rule_el.set_attr(QName::local("stdDev"), sd.to_string());
+                rule_el.set_attr(
+                    QName::local("stdDev"),
+                    format_cf_integer("stdDev", sd, I32_MIN, I32_MAX)?,
+                );
             }
 
             match r.rule_type.as_str() {
@@ -471,10 +511,16 @@ pub fn build_conditional_formattings_avoiding(
                         db.set_attr(QName::local("showValue"), if sv { "1" } else { "0" });
                     }
                     if let Some(ml) = cond.min_length {
-                        db.set_attr(QName::local("minLength"), ml.to_string());
+                        db.set_attr(
+                            QName::local("minLength"),
+                            format_cf_integer("minLength", ml, 0.0, U32_MAX)?,
+                        );
                     }
                     if let Some(ml) = cond.max_length {
-                        db.set_attr(QName::local("maxLength"), ml.to_string());
+                        db.set_attr(
+                            QName::local("maxLength"),
+                            format_cf_integer("maxLength", ml, 0.0, U32_MAX)?,
+                        );
                     }
                     let thresholds = cond.thresholds.as_deref().unwrap_or(&[]);
                     if thresholds.is_empty() {
