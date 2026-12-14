@@ -121,6 +121,9 @@ impl Worksheet {
                         if coord == range.start {
                             continue;
                         }
+                        // Surviving members of a shared formula group must not depend on a
+                        // master that this merge discards.
+                        self.dissolve_formula_group_at(coord);
                         if let Some(cell) = self.cells.get_mut(&coord) {
                             cell.value = XlsxValue::Scalar(XlsxScalar::Null);
                             cell.shared_string_index = None;
