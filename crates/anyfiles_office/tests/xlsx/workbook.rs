@@ -3,10 +3,11 @@ use anyfiles_office::xlsx::address::{CellCoord, SheetCollision};
 use anyfiles_office::xlsx::dates::DateSystem;
 use anyfiles_office::xlsx::error::{XlsxErrorCode, XlsxErrorReason, XlsxLimits};
 use anyfiles_office::xlsx::types::{
-    DisplayFormatMode, SheetSelector, XlsxAnchorSpec, XlsxCellWrite, XlsxCoercion,
-    XlsxCustomPropValue, XlsxFont, XlsxFormula, XlsxFormulaKind, XlsxImage, XlsxInputCell,
-    XlsxLink, XlsxNote, XlsxNoteEntry, XlsxObject, XlsxProjection, XlsxReadOptions, XlsxRun,
-    XlsxScalar, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxValue, XlsxWriteOptions,
+    DisplayFormatMode, SheetSelector, XlsxAnchorSpec, XlsxCellWrite, XlsxChart, XlsxCoercion,
+    XlsxCondition, XlsxCustomPropValue, XlsxErrorBars, XlsxFont, XlsxFormula, XlsxFormulaKind,
+    XlsxImage, XlsxInputCell, XlsxLink, XlsxNote, XlsxNoteEntry, XlsxObject, XlsxPointLabel,
+    XlsxProjection, XlsxReadOptions, XlsxRule, XlsxRun, XlsxScalar, XlsxSeriesPoint, XlsxStyle,
+    XlsxTable, XlsxTableColumn, XlsxThreshold, XlsxValue, XlsxWriteOptions,
 };
 use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
 
@@ -443,6 +444,104 @@ fn remove_sheet_rejects_retained_chart_and_chartsheet_references() {
     assert!(wb2.tabs.iter().any(|t| t.name() == "Data"));
 }
 
+fn expression_rule(name: &str, kind: &str, formula: &str) -> XlsxRule {
+    XlsxRule {
+        kind: kind.to_owned(),
+        name: name.to_owned(),
+        range: "A1".to_owned(),
+        rule_type: "expression".to_owned(),
+        operator: None,
+        formulas: vec![formula.to_owned()],
+        style: None,
+        allow_blank: None,
+        message: None,
+        prompt_title: None,
+        prompt: None,
+        error_title: None,
+        error_text: None,
+        show_prompt: None,
+        show_error: None,
+        show_dropdown: None,
+        error_style: None,
+        priority: None,
+        stop_if_true: None,
+        condition: None,
+    }
+}
+
+fn workbook_with_rule_on_summary(rule: XlsxRule) -> XlsxWorkbook {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    wb.add_sheet("Other", SheetCollision::Error).unwrap();
+    let summary_id = wb.add_sheet("Summary", SheetCollision::Error).unwrap();
+    let summary_idx = wb.resolve_worksheet_by_id(summary_id).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(summary_idx)
+        .unwrap()
+        .put_object(XlsxObject::Rule(rule), &mut styles)
+        .unwrap();
+    wb.styles = styles;
+    wb
+}
+
+#[test]
+fn remove_sheet_rejects_retained_conditional_format_references() {
+    let mut threshold_rule = expression_rule("Bars", "conditionalFormat", "");
+    threshold_rule.rule_type = "dataBar".to_owned();
+    threshold_rule.formulas.clear();
+    threshold_rule.condition = Some(XlsxCondition {
+        thresholds: Some(vec![
+            XlsxThreshold {
+                threshold_type: "min".to_owned(),
+                value: None,
+                color: None,
+            },
+            XlsxThreshold {
+                threshold_type: "formula".to_owned(),
+                value: Some("Data!$A$1".to_owned()),
+                color: None,
+            },
+        ]),
+        ..Default::default()
+    });
+    for rule in [
+        expression_rule("Cf", "conditionalFormat", "Data!$A$1>0"),
+        expression_rule("Cf", "conditionalFormat", "'Data'!$A$1:$A$3>0"),
+        threshold_rule,
+    ] {
+        let mut wb = workbook_with_rule_on_summary(rule);
+        let err = wb.remove_sheet("Data").unwrap_err();
+        assert_eq!(err.code, XlsxErrorCode::Unsupported);
+        // The rejected removal leaves the workbook unchanged.
+        let names: Vec<_> = wb.tabs.iter().map(|t| t.name().to_owned()).collect();
+        assert_eq!(names, ["Data", "Other", "Summary"]);
+    }
+}
+
+#[test]
+fn remove_sheet_ignores_conditional_formats_without_references_to_it() {
+    let mut wb =
+        workbook_with_rule_on_summary(expression_rule("Cf", "conditionalFormat", "Other!$A$1>0"));
+    wb.remove_sheet("Data").unwrap();
+    let names: Vec<_> = wb.tabs.iter().map(|t| t.name().to_owned()).collect();
+    assert_eq!(names, ["Other", "Summary"]);
+    let rule_formulas: Vec<_> = wb
+        .worksheet_at(1)
+        .unwrap()
+        .objects
+        .iter()
+        .filter_map(|o| match o {
+            XlsxObject::Rule(r) => Some(r.formulas.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rule_formulas, [vec!["Other!$A$1>0".to_owned()]]);
+
+    // A data-validation formula is outside the conditional-format guard.
+    let mut wb = workbook_with_rule_on_summary(expression_rule("Dv", "validation", "Data!$A$1>0"));
+    wb.remove_sheet("Data").unwrap();
+}
+
 #[test]
 fn remove_sheet_prunes_deleted_worksheet_and_owned_parts_from_saved_package() {
     let mut wb = XlsxWorkbook::new();
@@ -856,6 +955,87 @@ fn opaque_tables_and_charts_survive_open_save_roundtrip() {
     );
 }
 
+#[test]
+fn secondary_first_combination_chart_keeps_axes_through_workbook_save() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let mut sec = make_series("Sec", "Data!$B$2:$B$4", None);
+    sec.axis = Some("secondary".to_owned());
+    let pri = make_series("Pri", "Data!$C$2:$C$4", None);
+    wb.add_chart_sheet(
+        "Combo",
+        make_chart(
+            "Combo",
+            "column",
+            XlsxAnchorSpec::Range("A1:H10".to_owned()),
+            vec![sec, pri],
+        ),
+    )
+    .unwrap();
+
+    let mut current = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    for _ in 0..2 {
+        let reopened =
+            XlsxWorkbook::open(ZipSource::from_bytes(current), &XlsxReadOptions::default())
+                .unwrap();
+        let chart = &reopened.chart_sheet("Combo").unwrap().chart;
+        assert_eq!(chart.series[0].axis.as_deref(), Some("secondary"));
+        assert_eq!(chart.series[1].axis, None);
+        current = reopened
+            .save_to_bytes(&XlsxWriteOptions::default())
+            .unwrap();
+    }
+}
+
+#[test]
+fn chart_axis_numbers_must_be_finite() {
+    use anyfiles_office::xlsx::types::XlsxChartAxis;
+
+    type Setter = fn(&mut XlsxChartAxis, f64);
+    let setters: [(&str, Setter); 5] = [
+        ("min", |a, v| a.min = Some(v)),
+        ("max", |a, v| a.max = Some(v)),
+        ("majorUnit", |a, v| a.major_unit = Some(v)),
+        ("minorUnit", |a, v| a.minor_unit = Some(v)),
+        ("logBase", |a, v| a.log_base = Some(v)),
+    ];
+    let build = |axis_slot: usize, set: Setter, value: f64| {
+        let mut chart = make_chart(
+            "Trend",
+            "line",
+            XlsxAnchorSpec::Range("A1:H10".to_owned()),
+            vec![make_series("V", "Data!$A$1:$A$3", None)],
+        );
+        let mut axis = XlsxChartAxis::default();
+        set(&mut axis, value);
+        match axis_slot {
+            0 => chart.x_axis = Some(axis),
+            1 => chart.y_axis = Some(axis),
+            2 => chart.secondary_x_axis = Some(axis),
+            _ => chart.secondary_y_axis = Some(axis),
+        }
+        chart
+    };
+
+    for slot in 0..4 {
+        for (field, set) in setters {
+            for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+                let mut wb = XlsxWorkbook::new();
+                wb.add_sheet("Data", SheetCollision::Error).unwrap();
+                let err = wb
+                    .add_chart_sheet("Tab", build(slot, set, bad))
+                    .expect_err(&format!("{field} {bad} slot {slot}"));
+                assert_eq!(err.code, XlsxErrorCode::Value);
+            }
+            // Finite values keep working and the workbook still saves.
+            let mut wb = XlsxWorkbook::new();
+            wb.add_sheet("Data", SheetCollision::Error).unwrap();
+            wb.add_chart_sheet("Tab", build(slot, set, 10.0)).unwrap();
+            wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+        }
+    }
+}
+
 fn formula_table(columns: Vec<XlsxTableColumn>, range: &str, totals: bool) -> XlsxTable {
     XlsxTable {
         name: "Calc".to_owned(),
@@ -996,4 +1176,83 @@ fn remove_sheet_rejects_a_reference_kept_only_in_table_formulas() {
     wb.styles = styles;
     wb.remove_sheet("Data").unwrap();
     assert!(!wb.tabs.iter().any(|t| t.name() == "Data"));
+}
+
+fn custom_error_bar_and_label_chart(name: &str, sheet: &str) -> XlsxChart {
+    let mut ser = make_series("S", &format!("{sheet}!$B$2:$B$4"), None);
+    ser.error_bars = Some(vec![XlsxErrorBars {
+        axis: "y".to_owned(),
+        err_type: "custom".to_owned(),
+        direction: Some("both".to_owned()),
+        value: None,
+        plus: Some(format!("{sheet}!$C$2:$C$4")),
+        minus: Some(format!("={sheet}!$D$2:$D$4")),
+    }]);
+    ser.points = Some(vec![XlsxSeriesPoint {
+        index: 1,
+        label: Some(XlsxPointLabel {
+            cell: format!("{sheet}!$E$3"),
+            cached: Some("label".to_owned()),
+            position: None,
+        }),
+        fill: None,
+        border: None,
+    }]);
+    make_chart(
+        name,
+        "column",
+        XlsxAnchorSpec::Range("G1:L10".to_owned()),
+        vec![ser],
+    )
+}
+
+#[test]
+fn rename_sheet_rewrites_chart_error_bar_and_point_label_references() {
+    let mut wb = XlsxWorkbook::new();
+    let data_id = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let rep_id = wb.add_sheet("Report", SheetCollision::Error).unwrap();
+    let rep_idx = wb.resolve_worksheet_by_id(rep_id).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(rep_idx)
+        .unwrap()
+        .put_object(
+            XlsxObject::Chart(custom_error_bar_and_label_chart("Embedded", "Data")),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    wb.add_chart_sheet(
+        "ChartTab",
+        custom_error_bar_and_label_chart("OnSheet", "Data"),
+    )
+    .unwrap();
+
+    wb.rename_sheet(data_id, "Renamed Data").unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let reopened =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+
+    let idx = reopened
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Report".to_owned()), false)
+        .unwrap();
+    let embedded = reopened
+        .worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .find_map(|o| match o {
+            XlsxObject::Chart(c) => Some(c),
+            _ => None,
+        })
+        .unwrap();
+    let on_sheet = &reopened.chart_sheet("ChartTab").unwrap().chart;
+    for chart in [embedded, on_sheet] {
+        let ser = &chart.series[0];
+        assert_eq!(ser.values, "'Renamed Data'!$B$2:$B$4");
+        let eb = &ser.error_bars.as_ref().unwrap()[0];
+        assert_eq!(eb.plus.as_deref(), Some("'Renamed Data'!$C$2:$C$4"));
+        assert_eq!(eb.minus.as_deref(), Some("'Renamed Data'!$D$2:$D$4"));
+        let label = ser.points.as_ref().unwrap()[0].label.as_ref().unwrap();
+        assert_eq!(label.cell, "'Renamed Data'!$E$3");
+    }
 }

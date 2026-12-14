@@ -89,11 +89,21 @@ fn has_prefix(text: &str, prefix: &str) -> bool {
     }
 }
 
-/// Makes `path` absolute and removes `.` and `..` components without
-/// reading the file system, as `os.path.abspath` does, so that `in.pdf`,
-/// `./in.pdf`, and `dir/../in.pdf` are the same source. Symbolic links are
-/// not resolved.
+/// The identity of the file that `path` names: its canonical path, which
+/// resolves symbolic links as the operating system does, so that `in.pdf`,
+/// `./in.pdf`, and `dir/../in.pdf` are the same source when `dir` is a
+/// directory, and `link/../in.pdf` is another source when `link` is a
+/// symbolic link to a directory somewhere else.
+///
+/// A path that cannot be resolved (the file does not exist) gets a lexical
+/// key: [`lexical_key`]. Reading it fails later.
 pub(crate) fn source_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| lexical_key(path))
+}
+
+/// Makes `path` absolute and removes `.` and `..` components without
+/// reading the file system, as `os.path.abspath` does.
+fn lexical_key(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut key = PathBuf::new();
     for component in absolute.components() {
@@ -205,7 +215,7 @@ pub(crate) fn with_source<T: Send>(
             py.detach(|| run(bytes))
         }
         Source::Path(path) => py
-            .detach(|| std::fs::read(&path).map(|bytes| run(&bytes)))
+            .detach(|| anyfiles_pdf::read_file(&path).map(|bytes| run(&bytes)))
             .map_err(|error| io_error(error, data))?,
     };
     result.map_err(|error| pdf_error(py, error))

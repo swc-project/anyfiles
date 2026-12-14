@@ -1,6 +1,9 @@
 //! Character maps, variation sequences and nominal horizontal advances.
 
-use super::{Error, FaceSelector, FontCoverage, FontFile, NominalGlyph, Result, VariationCoverage};
+use super::{
+    ALLOC_OVERHEAD, Budget, Error, FaceSelector, FontCoverage, FontFile, NominalGlyph, Result,
+    VariationCoverage,
+};
 use fontoxide_ttlib::{
     Font, Tag,
     tables::{
@@ -209,11 +212,20 @@ impl FontFile {
         text: Option<&str>,
         resolve_variations: bool,
     ) -> Result<Vec<NominalGlyph>> {
-        if text.is_some_and(|s| {
-            s.chars().count() > super::MAX_OUTPUT / std::mem::size_of::<NominalGlyph>()
-        }) {
-            return Err(Error::Limit);
-        }
+        self.glyphs_within(face, policy, text, resolve_variations, super::MAX_OUTPUT)
+    }
+
+    /// Like [`Self::glyphs`], but fails with [`Error::Limit`] once the records
+    /// retain more than `limit` bytes.
+    fn glyphs_within(
+        &self,
+        face: Option<&FaceSelector>,
+        policy: CmapPolicy,
+        text: Option<&str>,
+        resolve_variations: bool,
+        limit: usize,
+    ) -> Result<Vec<NominalGlyph>> {
+        let mut budget = Budget::new(limit);
         if resolve_variations && text.is_none() {
             return Err(Error::Value("resolveVariations requires text".into()));
         }
@@ -270,7 +282,9 @@ impl FontFile {
                         .into(),
                     );
                 }
-                out.push(record(id, points, variation));
+                let glyph = record(id, points, variation);
+                budget.charge(retained_bytes(&glyph))?;
+                out.push(glyph);
             }
             return Ok(out);
         }
@@ -283,12 +297,25 @@ impl FontFile {
                 list.push(cp);
             }
         }
-        Ok(points
-            .into_iter()
-            .enumerate()
-            .map(|(id, chars)| record(Some(id as u32), chars, None))
-            .collect())
+        // A loop with a known capacity: collecting into `Result<Vec<_>>`
+        // starts from a small capacity and reallocates as the list grows.
+        let mut out = Vec::with_capacity(points.len());
+        for (id, chars) in points.into_iter().enumerate() {
+            let glyph = record(Some(id as u32), chars, None);
+            budget.charge(retained_bytes(&glyph))?;
+            out.push(glyph);
+        }
+        Ok(out)
     }
+}
+
+/// The bytes that a record retains, including its nested allocations.
+fn retained_bytes(glyph: &NominalGlyph) -> usize {
+    let heap = |len: usize| len.saturating_add(ALLOC_OVERHEAD);
+    std::mem::size_of::<NominalGlyph>()
+        + heap(glyph.code_points.len() * std::mem::size_of::<u32>())
+        + glyph.name.as_ref().map_or(0, |s| heap(s.len()))
+        + glyph.variation.as_ref().map_or(0, |s| heap(s.len()))
 }
 
 fn is_selector(cp: u32) -> bool {
@@ -315,6 +342,29 @@ mod tests {
                 .id('Ğ' as u32),
             Some(1)
         );
+    }
+
+    #[test]
+    fn text_glyphs_stop_at_the_retained_byte_limit() {
+        let data = include_bytes!("../tests/fixtures/web.ttf");
+        let file = FontFile::from_bytes(data.as_slice().into()).unwrap();
+        let text = "한한?";
+        let glyphs = file
+            .glyphs(None, CmapPolicy::Unicode, Some(text), false)
+            .unwrap();
+        assert_eq!(
+            glyphs.iter().map(|g| g.id).collect::<Vec<_>>(),
+            [Some(2), Some(2), None]
+        );
+        let used: usize = glyphs.iter().map(retained_bytes).sum();
+        // A record retains more than its inline fields.
+        assert!(used > glyphs.len() * std::mem::size_of::<NominalGlyph>());
+        let run = |limit| file.glyphs_within(None, CmapPolicy::Unicode, Some(text), false, limit);
+        assert_eq!(run(used).unwrap().len(), 3);
+        assert!(matches!(run(used - 1), Err(Error::Limit)));
+        let all = |limit| file.glyphs_within(None, CmapPolicy::Unicode, None, false, limit);
+        assert!(all(crate::MAX_OUTPUT).unwrap().len() > 1);
+        assert!(matches!(all(1), Err(Error::Limit)));
     }
 
     #[test]

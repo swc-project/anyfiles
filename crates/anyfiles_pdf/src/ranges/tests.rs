@@ -356,6 +356,61 @@ fn rejects_page_counts_above_the_limit() {
 }
 
 #[test]
+fn counts_only_the_pages_that_parity_keeps() {
+    // `:even` keeps the pages at the odd positions of the whole list.
+    assert_eq!(indices("1-3,3-1,2:even", 3), [1, 2, 0]);
+    assert_eq!(indices("1-3,3-1,2:odd", 3), [0, 2, 1, 1]);
+    assert_eq!(indices("1-2,1-3,3:even", 3), [1, 1, 2]);
+    // The pages before the parity filter are over the limit, but the result
+    // is not.
+    let text = format!("{}:even", ["all"; 5].join(","));
+    let pages = parse_page_ranges(&text, Some(1 << 20)).unwrap();
+    assert_eq!(pages.len(), 5 * (1 << 20) / 2);
+    // Exactly at the limit after the filter.
+    let text = format!("{}:odd", ["all"; 8].join(","));
+    let pages = parse_page_ranges(&text, Some(1 << 20)).unwrap();
+    assert_eq!(pages.len(), MAX_SELECTED_PAGES);
+    // A result over the limit still fails.
+    let text = format!("{}:even", ["all"; 9].join(","));
+    let error = parse_page_ranges(&text, Some(1 << 20)).unwrap_err();
+    assert_eq!(error.kind(), &ErrorKind::InvalidArgument);
+}
+
+#[test]
+fn bounds_the_length_of_the_expanded_selection() {
+    // Repeated groups give the pages of each group, in order, with repeats.
+    assert_eq!(indices("all,all", 3), [0, 1, 2, 0, 1, 2]);
+    assert_eq!(indices("1-3,3-1", 3), [0, 1, 2, 2, 1, 0]);
+    // Exactly at the limit, then one page more.
+    let at_limit = ["all"; MAX_SELECTED_PAGES / MAX_PAGE_COUNT].join(",");
+    assert_eq!(
+        parse_page_ranges(&at_limit, Some(MAX_PAGE_COUNT))
+            .unwrap()
+            .len(),
+        MAX_SELECTED_PAGES
+    );
+    let over = format!("{at_limit},1");
+    let error = parse_page_ranges(&over, Some(MAX_PAGE_COUNT)).unwrap_err();
+    assert_eq!(error.kind(), &ErrorKind::InvalidArgument);
+    assert!(error.message().contains("more than"), "{error}");
+    // A text that repeats a broad group many times fails without a large
+    // allocation, and a small text still parses in the same process.
+    let many = ["all"; 5000].join(",");
+    let error = parse_page_ranges(&many, Some(MAX_PAGE_COUNT)).unwrap_err();
+    assert_eq!(error.kind(), &ErrorKind::InvalidArgument);
+    assert_eq!(indices("2,all", 3), [1, 0, 1, 2]);
+    // A reference outside the document keeps its error.
+    let error = parse_page_ranges("all,all,13", Some(12)).unwrap_err();
+    assert_eq!(
+        error.kind(),
+        &ErrorKind::PageIndex {
+            page: 12,
+            page_count: 12
+        }
+    );
+}
+
+#[test]
 fn ignores_spaces_and_case() {
     assert_eq!(compact_of(" 1 - 3 ,\t5 , 8 -"), compact_of("1-3,5,8-"));
     assert_eq!(

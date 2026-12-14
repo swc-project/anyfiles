@@ -168,6 +168,19 @@ impl XlsxWorkbook {
                                 .sources
                                 .iter()
                                 .any(|s| formula_references_sheet(s, &exact_name)),
+                            XlsxObject::Rule(r) if r.kind == "conditionalFormat" => {
+                                r.formulas
+                                    .iter()
+                                    .any(|f| formula_references_sheet(f, &exact_name))
+                                    || r.condition
+                                        .as_ref()
+                                        .and_then(|c| c.thresholds.as_deref())
+                                        .unwrap_or_default()
+                                        .iter()
+                                        .filter(|t| t.threshold_type == "formula")
+                                        .filter_map(|t| t.value.as_deref())
+                                        .any(|v| formula_references_sheet(v, &exact_name))
+                            }
                             XlsxObject::Table(tb) => tb.columns.iter().any(|c| {
                                 [&c.formula, &c.total_formula]
                                     .into_iter()
@@ -754,6 +767,16 @@ fn rewrite_chart_on_rename(ch: &mut XlsxChart, old_name: &str, new_name: &str) {
         }
         if let Some(nr) = &mut s.name_ref {
             nr.cell = rewrite_formula_on_sheet_rename(&nr.cell, old_name, new_name);
+        }
+        for eb in s.error_bars.iter_mut().flatten() {
+            for r in [&mut eb.plus, &mut eb.minus].into_iter().flatten() {
+                *r = rewrite_formula_on_sheet_rename(r, old_name, new_name);
+            }
+        }
+        for pt in s.points.iter_mut().flatten() {
+            if let Some(label) = &mut pt.label {
+                label.cell = rewrite_formula_on_sheet_rename(&label.cell, old_name, new_name);
+            }
         }
     }
 }

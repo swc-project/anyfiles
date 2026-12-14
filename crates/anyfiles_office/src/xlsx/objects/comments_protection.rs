@@ -2,9 +2,10 @@ use sha2::{Digest, Sha512};
 
 use crate::ooxml::ns::{self, Dialect, SPREADSHEETML};
 use crate::ooxml::xml::{QName, XmlDocument, XmlElement, XmlNode};
-use crate::xlsx::address::CellCoord;
+use crate::xlsx::address::{CellCoord, CellRange};
 use crate::xlsx::error::XlsxResult;
-use crate::xlsx::types::{XlsxNote, XlsxNoteEntry, XlsxProtection, XlsxRun};
+use crate::xlsx::objects::{EMU_PER_PIXEL, marker_to_emu};
+use crate::xlsx::types::{XlsxNote, XlsxNoteBox, XlsxNoteEntry, XlsxProtection, XlsxRun};
 
 // ---------------------------------------------------------------------------
 // Legacy Notes / Comments (`xl/commentsN.xml` + VML)
@@ -182,8 +183,163 @@ pub fn build_comments_xml(notes: &[(CellCoord, &XlsxNote)], dialect: Dialect) ->
     XmlDocument::new(root)
 }
 
+/// Reads the note boxes of a legacy VML drawing and applies their visibility and size to the
+/// parsed notes of the same worksheet.
+///
+/// A shape with `ObjectType="Note"` belongs to the note at its `x:Row` and `x:Column`. A shown
+/// note gets `visible = Some(true)`. A width or height in the shape style is stored in 96-DPI
+/// pixels, as the note box API uses them. A size that equals the default of the VML writer, and
+/// a note without a shape, stay as parsed.
+pub fn apply_comments_vml(doc: &XmlDocument, notes: &mut [(CellCoord, XlsxNote)]) {
+    fn shapes<'a>(el: &'a XmlElement, out: &mut Vec<&'a XmlElement>) {
+        for ch in el.child_elements() {
+            if ch.name.matches_local("shape") {
+                out.push(ch);
+            } else {
+                shapes(ch, out);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    shapes(&doc.root, &mut found);
+    for shape in found {
+        let Some(data) = shape
+            .child_elements()
+            .find(|c| c.name.matches_local("ClientData") && c.attr("ObjectType") == Some("Note"))
+        else {
+            continue;
+        };
+        let index = |name: &str| {
+            data.child_elements()
+                .find(|c| c.name.matches_local(name))
+                .and_then(|c| c.text_content().trim().parse::<u32>().ok())
+        };
+        let (Some(row0), Some(col0)) = (index("Row"), index("Column")) else {
+            continue;
+        };
+        let Ok(coord) = CellCoord::new(row0.saturating_add(1), col0.saturating_add(1)) else {
+            continue;
+        };
+        let Some((_, note)) = notes.iter_mut().find(|(c, _)| *c == coord) else {
+            continue;
+        };
+        let style = shape.attr("style").unwrap_or_default();
+        let shown = data.child_elements().any(|c| {
+            c.name.matches_local("Visible")
+                && !matches!(
+                    c.text_content().trim().to_ascii_lowercase().as_str(),
+                    "false" | "f" | "0"
+                )
+        }) || style_property(style, "visibility") == Some("visible");
+        if shown {
+            note.visible = Some(true);
+        }
+        let width = style_property(style, "width").and_then(vml_length_pt);
+        let height = style_property(style, "height").and_then(vml_length_pt);
+        let is_default =
+            |v: Option<f64>, default: f64| v.is_none_or(|v| (v - default).abs() < 1e-6);
+        if is_default(width, DEFAULT_NOTE_WIDTH_PT) && is_default(height, DEFAULT_NOTE_HEIGHT_PT) {
+            continue;
+        }
+        let geom = note.box_geom.get_or_insert_with(XlsxNoteBox::default);
+        geom.width = width.map(pt_to_px);
+        geom.height = height.map(pt_to_px);
+    }
+}
+
+/// Returns the value of a CSS-like property in a VML `style` attribute.
+fn style_property<'a>(style: &'a str, name: &str) -> Option<&'a str> {
+    style.split(';').find_map(|decl| {
+        let (key, value) = decl.split_once(':')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+/// Converts a VML length (`108pt`, `144px`, `1.5in`, `3cm`, `20mm`) to points.
+fn vml_length_pt(value: &str) -> Option<f64> {
+    let value = value.trim();
+    let split = value
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+'))
+        .unwrap_or(value.len());
+    let (number, unit) = value.split_at(split);
+    let number: f64 = number
+        .parse()
+        .ok()
+        .filter(|n: &f64| n.is_finite() && *n >= 0.0)?;
+    let factor = match unit.trim().to_ascii_lowercase().as_str() {
+        "pt" | "" => 1.0,
+        "px" => 0.75,
+        "in" => 72.0,
+        "cm" => 72.0 / 2.54,
+        "mm" => 72.0 / 25.4,
+        _ => return None,
+    };
+    Some(number * factor)
+}
+
+/// Default width of a legacy note box in the saved VML, in points.
+const DEFAULT_NOTE_WIDTH_PT: f64 = 144.0;
+/// Default height of a legacy note box in the saved VML, in points.
+const DEFAULT_NOTE_HEIGHT_PT: f64 = 72.0;
+
+/// Converts 96-DPI pixels to points.
+fn px_to_pt(px: f64) -> f64 {
+    px * 0.75
+}
+
+/// Converts points to 96-DPI pixels, dropping floating-point noise.
+fn pt_to_px(pt: f64) -> f64 {
+    (pt / 0.75 * 1e4).round() / 1e4
+}
+
+/// Returns the VML `<x:Anchor>` value (`left column, left offset, top row, top offset, right column,
+/// right offset, bottom row, bottom offset`; offsets in pixels) of the note at `coord`.
+///
+/// A note without an explicit anchor keeps the default placement next to its cell. An explicit
+/// anchor gives the box position: a `from` marker, or an A1 range in `from.cell`, with an optional
+/// `to` marker. Without a `to` marker, the box keeps its default extent from the start.
+fn note_vml_anchor(coord: CellCoord, note: &XlsxNote) -> XlsxResult<String> {
+    let default = |col0: u32, row0: u32| {
+        format!(
+            "{}, 15, {}, 2, {}, 15, {}, 10",
+            col0 + 1,
+            row0,
+            col0 + 3,
+            row0 + 4
+        )
+    };
+    let Some(anchor) = note.box_geom.as_ref().and_then(|b| b.anchor.as_ref()) else {
+        return Ok(default(coord.col - 1, coord.row - 1));
+    };
+    let Some(from) = &anchor.from else {
+        return Ok(default(coord.col - 1, coord.row - 1));
+    };
+    let px = |emu: i64| (emu as f64 / EMU_PER_PIXEL).round() as i64;
+    let mut end = None;
+    let (left, left_off, top, top_off) = match from.cell.as_deref() {
+        // A range string: the end is exclusive, as in a two-cell drawing anchor.
+        Some(cell) if cell.contains(':') => {
+            let range = CellRange::parse_a1(cell)?;
+            end = Some((range.end.col, 0, range.end.row, 0));
+            (range.start.col - 1, 0, range.start.row - 1, 0)
+        }
+        _ => {
+            let (c, c_off, r, r_off) = marker_to_emu(from, None, None)?;
+            (c, px(c_off), r, px(r_off))
+        }
+    };
+    if let Some(to) = &anchor.to {
+        let (c, c_off, r, r_off) = marker_to_emu(to, None, None)?;
+        end = Some((c, px(c_off), r, px(r_off)));
+    }
+    let (right, right_off, bottom, bottom_off) = end.unwrap_or((left + 2, 15, top + 4, 10));
+    Ok(format!(
+        "{left}, {left_off}, {top}, {top_off}, {right}, {right_off}, {bottom}, {bottom_off}"
+    ))
+}
+
 /// Builds a companion VML drawing XML string (`xl/drawings/vmlDrawingN.vml`) for legacy comments.
-pub fn build_comments_vml(notes: &[(CellCoord, &XlsxNote)]) -> Vec<u8> {
+pub fn build_comments_vml(notes: &[(CellCoord, &XlsxNote)]) -> XlsxResult<Vec<u8>> {
     let mut s = String::from(
         r#"<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout><v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>"#,
     );
@@ -195,16 +351,17 @@ pub fn build_comments_vml(notes: &[(CellCoord, &XlsxNote)]) -> Vec<u8> {
         };
         let row0 = coord.row - 1;
         let col0 = coord.col - 1;
+        // The note box size is in 96-DPI pixels; VML sizes are in points.
         let width = note
             .box_geom
             .as_ref()
             .and_then(|b| b.width)
-            .unwrap_or(144.0);
+            .map_or(DEFAULT_NOTE_WIDTH_PT, px_to_pt);
         let height = note
             .box_geom
             .as_ref()
             .and_then(|b| b.height)
-            .unwrap_or(72.0);
+            .map_or(DEFAULT_NOTE_HEIGHT_PT, px_to_pt);
         let visible_tag = if note.visible == Some(true) {
             "<x:Visible/>"
         } else {
@@ -220,16 +377,13 @@ pub fn build_comments_vml(notes: &[(CellCoord, &XlsxNote)]) -> Vec<u8> {
             _ => "",
         };
         s.push_str(&format!(
-            r##"<v:shape id="_x0000_s{id}" type="#_x0000_t202" style="position:absolute;width:{width}pt;height:{height}pt;visibility:{vis}" fillcolor="#ffffe1" o:insetmode="auto"><x:ClientData ObjectType="Note">{move_with_cells}<x:Anchor>{c1}, 15, {r1}, 2, {c2}, 15, {r2}, 10</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>{row0}</x:Row><x:Column>{col0}</x:Column>{visible_tag}</x:ClientData></v:shape>"##,
+            r##"<v:shape id="_x0000_s{id}" type="#_x0000_t202" style="position:absolute;width:{width}pt;height:{height}pt;visibility:{vis}" fillcolor="#ffffe1" o:insetmode="auto"><x:ClientData ObjectType="Note">{move_with_cells}<x:Anchor>{anchor}</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>{row0}</x:Row><x:Column>{col0}</x:Column>{visible_tag}</x:ClientData></v:shape>"##,
             id = 1025 + idx,
-            c1 = col0 + 1,
-            r1 = row0,
-            c2 = col0 + 3,
-            r2 = row0 + 4,
+            anchor = note_vml_anchor(coord, note)?,
         ));
     }
     s.push_str("</xml>");
-    s.into_bytes()
+    Ok(s.into_bytes())
 }
 
 // ---------------------------------------------------------------------------

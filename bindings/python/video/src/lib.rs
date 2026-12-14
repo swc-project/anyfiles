@@ -43,8 +43,8 @@ impl DetectedFormat {
 /// Returns `None` when the format is not recognized.
 #[pyfunction]
 fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
-    let bytes = anyfiles_pyo3::bytes_of(data)?;
-    Ok(anyfiles::video::detect(bytes.as_bytes()).map(DetectedFormat::from))
+    let prefix = anyfiles_pyo3::prefix_of(data, anyfiles::video::detect_prefix_len)?;
+    Ok(anyfiles::video::detect(&prefix).map(DetectedFormat::from))
 }
 
 /// The number of leading bytes that `detect` needs to give its final result
@@ -52,8 +52,8 @@ fn detect(data: &Bound<'_, PyAny>) -> PyResult<Option<DetectedFormat>> {
 /// maximum value is 16 MiB.
 #[pyfunction]
 fn detect_prefix_len(data: &Bound<'_, PyAny>) -> PyResult<usize> {
-    let bytes = anyfiles_pyo3::bytes_of(data)?;
-    Ok(anyfiles::video::detect_prefix_len(bytes.as_bytes()))
+    let prefix = anyfiles_pyo3::prefix_of(data, anyfiles::video::detect_prefix_len)?;
+    Ok(anyfiles::video::detect_prefix_len(&prefix))
 }
 
 /// Identifies the video format of the file at `path`. Reads only the leading
@@ -201,12 +201,23 @@ fn movie_result(
 }
 #[pyfunction]
 fn _movie(data: &Bound<'_, PyAny>) -> PyResult<String> {
-    let bytes = anyfiles_pyo3::bytes_of(data)?;
-    let mut input = bytes.as_bytes();
-    movie_result(
-        data.py().detach(|| anyfiles_video::read_info(&mut input)),
-        None,
-    )
+    if let Ok(bytes) = data.cast::<PyBytes>() {
+        let mut input = bytes.as_bytes();
+        return movie_result(
+            data.py().detach(|| anyfiles_video::read_info(&mut input)),
+            None,
+        );
+    }
+    // Read the ranges that the parser needs, not a copy of the whole buffer.
+    // This needs the GIL.
+    let mut source = anyfiles_pyo3::BufferSource::new(data)?;
+    match anyfiles_video::read_info(&mut source) {
+        Err(error) => match anyfiles_pyo3::py_err_of(error) {
+            Ok(error) => Err(error),
+            Err(error) => movie_result(Err(error), None),
+        },
+        result => movie_result(result, None),
+    }
 }
 #[pyfunction]
 fn _movie_file(path: &Bound<'_, PyAny>) -> PyResult<String> {

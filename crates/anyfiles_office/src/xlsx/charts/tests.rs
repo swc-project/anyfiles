@@ -1,7 +1,8 @@
 use super::*;
 use crate::ooxml::ns::Dialect;
 use crate::xlsx::types::{
-    XlsxAnchorSpec, XlsxCategoryCache, XlsxChart, XlsxChartMarker, XlsxSeries, XlsxSeriesPoint,
+    XlsxAnchorSpec, XlsxCategoryCache, XlsxChart, XlsxChartAxis, XlsxChartMarker, XlsxSeries,
+    XlsxSeriesPoint,
 };
 
 fn sample_anchor() -> XlsxAnchorSpec {
@@ -211,6 +212,66 @@ fn chart_theme_tints_survive_save_reopen_save() {
     }
 }
 
+fn assert_axes_survive_roundtrip(chart: &XlsxChart, expected: &[(&str, Option<&str>)]) {
+    let doc = build_chart_xml(chart, Dialect::Transitional, None).unwrap();
+    let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+    let axes = |c: &XlsxChart| -> Vec<(String, Option<String>)> {
+        c.series
+            .iter()
+            .map(|s| (s.values.clone(), s.axis.clone()))
+            .collect()
+    };
+    let want: Vec<(String, Option<String>)> = expected
+        .iter()
+        .map(|(v, a)| ((*v).to_owned(), a.map(str::to_owned)))
+        .collect();
+    assert_eq!(axes(&parsed), want);
+
+    // A second save must keep the assignment as well.
+    let doc2 = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
+    let parsed2 = parse_chart_xml(&doc2, chart.name.clone(), sample_anchor()).unwrap();
+    assert_eq!(axes(&parsed2), want);
+    assert_eq!(parsed2.x_axis, parsed.x_axis);
+    assert_eq!(parsed2.y_axis, parsed.y_axis);
+    assert_eq!(parsed2.secondary_x_axis, parsed.secondary_x_axis);
+    assert_eq!(parsed2.secondary_y_axis, parsed.secondary_y_axis);
+}
+
+#[test]
+fn secondary_first_combination_chart_keeps_series_axes() {
+    for (first_type, second_type) in [(None, None), (Some("line"), None), (None, Some("line"))] {
+        let mut s_sec = base_series("Sheet1!$B$2:$B$4");
+        s_sec.axis = Some("secondary".to_owned());
+        s_sec.series_type = first_type.map(str::to_owned);
+        let mut s_pri = base_series("Sheet1!$C$2:$C$4");
+        s_pri.series_type = second_type.map(str::to_owned);
+        let mut chart = base_chart("SecFirst", "column", vec![s_sec, s_pri]);
+        chart.y_axis = Some(XlsxChartAxis {
+            max: Some(10.0),
+            ..Default::default()
+        });
+        chart.secondary_y_axis = Some(XlsxChartAxis {
+            max: Some(500.0),
+            ..Default::default()
+        });
+        assert_axes_survive_roundtrip(
+            &chart,
+            &[
+                ("Sheet1!$B$2:$B$4", Some("secondary")),
+                ("Sheet1!$C$2:$C$4", None),
+            ],
+        );
+
+        let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+        let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+        assert_eq!(parsed.y_axis.as_ref().and_then(|a| a.max), Some(10.0));
+        assert_eq!(
+            parsed.secondary_y_axis.as_ref().and_then(|a| a.max),
+            Some(500.0)
+        );
+    }
+}
+
 #[test]
 fn chart_rgb_and_indexed_colors_roundtrip_unchanged() {
     let mut ser = base_series("Sheet1!$B$2:$B$4");
@@ -318,5 +379,21 @@ fn opaque_chart_colors_get_no_alpha_transform() {
     assert_eq!(
         validate::parse_solid_fill_color(&source.root).as_deref(),
         Some("00FF00")
+    );
+}
+
+#[test]
+fn primary_first_combination_chart_keeps_series_axes() {
+    let s_pri = base_series("Sheet1!$B$2:$B$4");
+    let mut s_sec = base_series("Sheet1!$C$2:$C$4");
+    s_sec.axis = Some("secondary".to_owned());
+    s_sec.series_type = Some("line".to_owned());
+    let chart = base_chart("PriFirst", "column", vec![s_pri, s_sec]);
+    assert_axes_survive_roundtrip(
+        &chart,
+        &[
+            ("Sheet1!$B$2:$B$4", None),
+            ("Sheet1!$C$2:$C$4", Some("secondary")),
+        ],
     );
 }

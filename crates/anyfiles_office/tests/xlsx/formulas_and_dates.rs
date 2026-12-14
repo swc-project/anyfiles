@@ -558,6 +558,179 @@ fn native_temporal_scalars_serialize_and_roundtrip_without_blanking() {
     }
 }
 
+fn formula_with_number_cache(cached: f64) -> XlsxValue {
+    XlsxValue::Formula(anyfiles_office::xlsx::types::XlsxFormula {
+        formula: "1+1".to_owned(),
+        kind: XlsxFormulaKind::Normal,
+        cached: Some(Box::new(XlsxScalar::Number(cached))),
+        range: None,
+    })
+}
+
+#[test]
+fn non_finite_formula_cache_is_rejected_on_every_write_path() {
+    use anyfiles_office::xlsx::stream::StreamWorkbookBuilder;
+    use anyfiles_office::xlsx::types::{SheetVisibility, XlsxStreamSheet};
+
+    let a1 = CellCoord::parse_a1("A1").unwrap();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut wb = XlsxWorkbook::new();
+        let sid = wb.add_sheet("S1", SheetCollision::Error).unwrap();
+        let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+        let mut styles = std::mem::take(&mut wb.styles);
+
+        let err = wb
+            .worksheet_at_mut(idx)
+            .unwrap()
+            .set(a1, formula_with_number_cache(bad), &mut styles)
+            .unwrap_err();
+        assert_eq!(err.code, XlsxErrorCode::Value, "set {bad}");
+
+        let err = wb
+            .worksheet_at_mut(idx)
+            .unwrap()
+            .write_rows(
+                a1,
+                &[row_cells(vec![XlsxInputCell::Value(
+                    formula_with_number_cache(bad),
+                )])],
+                &XlsxCoercion::default(),
+                &mut styles,
+            )
+            .unwrap_err();
+        assert_eq!(err.code, XlsxErrorCode::Value, "write_rows {bad}");
+
+        let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+        writer
+            .declare_sheet(XlsxStreamSheet {
+                name: "S1".to_owned(),
+                visibility: SheetVisibility::Visible,
+                ..Default::default()
+            })
+            .unwrap();
+        let err = writer
+            .push_row(
+                "S1",
+                row_cells(vec![XlsxInputCell::Value(formula_with_number_cache(bad))]),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, XlsxErrorCode::Value, "push_row {bad}");
+    }
+}
+
+#[test]
+fn finite_formula_cache_and_direct_non_finite_values_keep_their_behavior() {
+    let a1 = CellCoord::parse_a1("A1").unwrap();
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S1", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+
+    ws.set(a1, formula_with_number_cache(2.0), &mut styles)
+        .unwrap();
+    let err = ws.set(a1, num(f64::NAN), &mut styles).unwrap_err();
+    assert_eq!(err.code, XlsxErrorCode::Value);
+    wb.styles = styles;
+
+    match wb
+        .worksheet_at(idx)
+        .unwrap()
+        .get(
+            a1,
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            true,
+        )
+        .unwrap()
+    {
+        XlsxValue::Formula(f) => assert_eq!(f.cached.as_deref(), Some(&XlsxScalar::Number(2.0))),
+        other => panic!("expected formula, got {other:?}"),
+    }
+}
+
+/// Builds sheet `S` with the shared formula group `B1:C1` (master `B1`, formula `B2*2`).
+fn shared_group_workbook() -> XlsxWorkbook {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+        master: "B1".to_owned(),
+        range: "B1:C1".to_owned(),
+        kind: "shared".to_owned(),
+        formula: Some("B2*2".to_owned()),
+        input1: None,
+        input2: None,
+        row_input: None,
+        two_dimensional: None,
+        deleted1: None,
+        deleted2: None,
+    })
+    .unwrap();
+    wb
+}
+
+/// Saves and reopens `wb` and returns the value of `a1` with formulas projected as formulas.
+fn reopened_formula_value(wb: &XlsxWorkbook, a1: &str) -> XlsxValue {
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let proj = XlsxProjection {
+        formulas: anyfiles_office::xlsx::FormulaProjection::Formula,
+        ..XlsxProjection::default()
+    };
+    wb2.worksheet_at(0)
+        .unwrap()
+        .get(
+            CellCoord::parse_a1(a1).unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+}
+
+fn formula_text(value: &XlsxValue) -> &str {
+    match value {
+        XlsxValue::Formula(f) => &f.formula,
+        other => panic!("expected a formula, got {other:?}"),
+    }
+}
+
+#[test]
+fn merge_discard_of_shared_formula_master_keeps_surviving_followers() {
+    let mut wb = shared_group_workbook();
+    wb.worksheet_at_mut(0)
+        .unwrap()
+        .merge("A1:B1", "discard")
+        .unwrap();
+    assert_eq!(
+        reopened_formula_value(&wb, "B1"),
+        XlsxValue::Scalar(XlsxScalar::Null)
+    );
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "C1")), "C2*2");
+}
+
+#[test]
+fn shared_formula_group_without_merge_and_rejected_merge_keep_formulas() {
+    let mut wb = shared_group_workbook();
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "B1")), "B2*2");
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "C1")), "C2*2");
+
+    // `reject` still refuses to merge over the nonblank covered cell and changes nothing.
+    assert!(
+        wb.worksheet_at_mut(0)
+            .unwrap()
+            .merge("A1:B1", "reject")
+            .is_err()
+    );
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "B1")), "B2*2");
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "C1")), "C2*2");
+}
+
 #[test]
 fn non_finite_error_formula_recalculates_to_the_cached_error() {
     let mut wb = XlsxWorkbook::new();

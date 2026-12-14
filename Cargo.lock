@@ -243,6 +243,7 @@ dependencies = [
  "anyfiles",
  "anyfiles_image",
  "anyfiles_malloc",
+ "anyfiles_pyo3",
  "pyo3",
  "pyo3-build-config",
 ]
