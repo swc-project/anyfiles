@@ -73,6 +73,9 @@ pub(super) struct OutField {
     pub(super) kids: Vec<OutKid>,
     /// The number of fields and of widgets in `kids`.
     counts: (usize, usize),
+    /// The first kid field with each name, by the [`name_key`] of the name,
+    /// so that a lookup by name does not scan `kids`.
+    kid_names: HashMap<Vec<u8>, usize>,
     /// The copy of the widget of a field that is its own widget.
     pub(super) widget: Option<ObjectId>,
     /// true when `'join'` splits the field from its own widget.
@@ -297,25 +300,28 @@ impl<'s, 'a> Form<'s, 'a> {
             .or_else(|| self.node_title(field.instance, field.node))
     }
 
-    /// The kid of an output field with the partial name `name`, compared
-    /// as text.
+    /// The first kid of an output field with the partial name `name`,
+    /// compared as text.
     fn kid_named(&self, field: usize, name: &[u8]) -> Option<usize> {
-        let name = name_key(name);
-        self.fields[field].kids.iter().find_map(|&kid| match kid {
-            OutKid::Field(kid)
-                if self.title(kid).map(|title| name_key(&title)) == Some(name.clone()) =>
-            {
-                Some(kid)
-            }
-            _ => None,
-        })
+        self.fields[field].kid_names.get(&name_key(name)).copied()
     }
 
     /// Adds a kid to an output field.
     fn push_kid(&mut self, field: usize, kid: OutKid) {
+        // The title of a kid field does not change after it is a kid: only
+        // the titles of top-level fields are set, and they have no parent.
+        let key = match kid {
+            OutKid::Field(kid) => self.title(kid).map(|title| name_key(&title)),
+            OutKid::Widget(..) => None,
+        };
         let field = &mut self.fields[field];
         match kid {
-            OutKid::Field(_) => field.counts.0 += 1,
+            OutKid::Field(kid) => {
+                field.counts.0 += 1;
+                if let Some(key) = key {
+                    field.kid_names.entry(key).or_insert(kid);
+                }
+            }
             OutKid::Widget(..) => field.counts.1 += 1,
         }
         field.kids.push(kid);
@@ -474,6 +480,7 @@ impl<'s, 'a> Form<'s, 'a> {
                     parent,
                     kids: Vec::new(),
                     counts: (0, 0),
+                    kid_names: HashMap::new(),
                     widget,
                     split: false,
                     joined: None,
