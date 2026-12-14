@@ -273,6 +273,28 @@ pub(super) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
     None
 }
 
+/// Reads a DrawingML `a:solidFill` color as a color token, keeping the tint of a theme color that
+/// [`build_drawingml_color`] writes as `lumMod` and `lumOff`.
+pub(crate) fn parse_drawingml_fill_token(sf: &XmlElement) -> Option<String> {
+    let token = parse_solid_fill_color(sf)?;
+    let Some(scheme) = sf.child(Some(DRAWINGML), "schemeClr") else {
+        return Some(token);
+    };
+    let val = |name: &str| {
+        scheme
+            .child(Some(DRAWINGML), name)
+            .and_then(|e| e.attr("val"))
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|v| v / 100_000.0)
+    };
+    let tint = match (val("lumMod"), val("lumOff")) {
+        (Some(_), Some(off)) if off > 0.0 => off,
+        (Some(m), None) if m < 1.0 => m - 1.0,
+        _ => return Some(token),
+    };
+    Some(format!("{token}:{}", (tint * 1e5).round() / 1e5))
+}
+
 pub(super) fn c_elem(local: &str, c_ns: &str) -> XmlElement {
     XmlElement::new(QName::new(Some(c_ns), Some("c"), local))
 }

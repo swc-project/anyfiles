@@ -127,6 +127,34 @@ fn finds_the_last_page_before_a_long_trailer() {
 }
 
 #[test]
+fn ignores_the_granule_of_an_incomplete_last_page() {
+    let data = opus_file();
+    let last = page_offset(&data, 4);
+    let full = read_info(&data, &ReadInfoOptions::default()).unwrap();
+    assert_eq!(full.sample_frames, Some(144_000));
+    assert!(full.duration_exact);
+    // The last page has a 27-byte header, one lacing value, and 100 bytes.
+    // Each prefix stops inside the last page, so its audio is not available.
+    // The previous page of the stream ends at 2 seconds.
+    for cut in [
+        last + PAGE_HEADER_LEN,
+        last + PAGE_HEADER_LEN + 1,
+        last + PAGE_HEADER_LEN + 1 + 50,
+        data.len() - 1,
+    ] {
+        let info = read_info(&data[..cut], &ReadInfoOptions::default()).unwrap();
+        assert_eq!(info.sample_frames, Some(48_000 * 2 - 312), "{cut}");
+        assert_eq!(info.duration, Some((48_000.0 * 2.0 - 312.0) / 48_000.0));
+        assert!(info.duration_exact);
+    }
+    // When the file ends inside the first audio page, only the header pages
+    // are complete, and they have no audio.
+    let first_audio = page_offset(&data, 3);
+    let info = read_info(&data[..first_audio + 10], &ReadInfoOptions::default()).unwrap();
+    assert_eq!(info.sample_frames, Some(0));
+}
+
+#[test]
 fn reads_the_first_audio_stream() {
     // A video stream before the audio stream.
     let mut data = page(0x02, 0, 5, &[b"\x80theora"]);
