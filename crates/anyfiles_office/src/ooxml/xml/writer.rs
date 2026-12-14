@@ -3,7 +3,7 @@
 use std::io::Write;
 
 use crate::ooxml::error::{Error, Result};
-use crate::ooxml::xml::chars::is_xml_char;
+use crate::ooxml::xml::chars::{is_valid_name, is_xml_char};
 use crate::ooxml::xml::reader::NsDecl;
 
 /// Streaming XML 1.0 writer writing directly to any `io::Write`.
@@ -115,11 +115,25 @@ impl<W: Write> XmlWriter<W> {
     }
 
     /// Writes a processing instruction (`<?target data?>`).
+    ///
+    /// The target must be an XML 1.0 `Name` other than `xml` (in any case), and the target
+    /// and data must contain only XML 1.0 `Char`s.
     pub fn write_pi(&mut self, target: &str, data: Option<&str>) -> Result<()> {
-        if let Some(d) = data
-            && d.contains("?>")
-        {
-            return Err(Error::xml("processing instruction cannot contain '?>'"));
+        if !is_valid_name(target) || target.eq_ignore_ascii_case("xml") {
+            return Err(Error::xml(format!(
+                "invalid processing instruction target {target:?}"
+            )));
+        }
+        if let Some(d) = data {
+            if d.contains("?>") {
+                return Err(Error::xml("processing instruction cannot contain '?>'"));
+            }
+            if let Some(c) = d.chars().find(|&c| !is_xml_char(c)) {
+                return Err(Error::xml(format!(
+                    "cannot write illegal XML 1.0 character U+{:04X} in processing instruction",
+                    c as u32
+                )));
+            }
         }
         self.writer.write_all(b"<?")?;
         self.writer.write_all(target.as_bytes())?;
