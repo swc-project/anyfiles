@@ -214,7 +214,11 @@ exclude tuples from `Iterable`, but the function rejects them at runtime.
 ## `selectPages`
 
 Makes a copy of the document with only the selected pages, in the order of
-the selection. Use it to extract, reorder, reverse, or duplicate pages. The
+the selection. Use it to extract, reorder, reverse, or duplicate pages. A
+selection can give at most 4,194,304 pages (2^22), or one page per page of the
+document when that is larger. A longer selection fails with
+`ERR_INVALID_ARG_VALUE` (Python: `ValueError`). The same limit applies to a
+selection in `mergePdfs`, `splitPdf`, `rotatePages`, and `removePages`. The
 output keeps all [document data](/api/pdf/file-handling#document-data-of-a-base-document).
 `selectPages(data, pages)` is the same as
 `mergePdfs([{ data, pages }], { base: 0 })`.
@@ -471,11 +475,16 @@ out = anyfiles_pdf.merge_pdfs([PdfPart(data, pages=[]), other, PdfPart(data, pag
 
 The functions read and parse each source once. Two parts have the same
 source when their `data` is the same object (Node.js: the same `Uint8Array`
-or `ArrayBuffer`; Python: `is`), or the same path after it is made absolute.
-The `.` and `..` segments are removed, as `path.resolve` and
-`os.path.abspath` do, but symbolic links are not resolved, so `in.pdf`,
-`./in.pdf`, and `dir/../in.pdf` are the same source. Different buffer
-objects are different sources, also when their bytes are equal.
+or `ArrayBuffer`; Python: `is`), or the same file after its path is resolved
+(`fs.realpathSync.native` in Node.js, `realpath` in Python). The `.` and
+`..` segments and symbolic links are resolved as the operating system does,
+so `in.pdf`, `./in.pdf`, and `dir/../in.pdf` are the same source, but
+`link/../in.pdf` is another source when `link` is a symbolic link to a
+directory somewhere else. In the [WebAssembly build](/guide/node/webassembly#limits),
+the runtime removes `..` segments before it follows a symbolic link, so it
+reads `in.pdf` for `link/../in.pdf`. A path that does not exist is not resolved, and
+reading it fails. Different buffer objects are different sources, also when
+their bytes are equal.
 
 The copies of the pages of one source share their content streams and
 resources in the output.
@@ -803,9 +812,10 @@ The text needs `pageCount` when its result depends on the page count:
 Without `pageCount`, the length of the result is at most linear in the
 length of the text: `"1-1000000000,x5"` gives two ranges, not a large array.
 With `pageCount`, the result is an array of page indices, and each group can
-give up to `pageCount` indices. For text from untrusted users, pass
-`pageCount`, and limit the length of the text or check the length of the
-result.
+give up to `pageCount` indices. The result can have at most 4,194,304 pages
+(2^22), and a text that gives more fails with `ERR_INVALID_ARG_VALUE` (Python:
+`ValueError`) before the function builds the result. For text from untrusted
+users, pass `pageCount`, and limit the length of the text.
 
 With `pageCount`, a page number past the end, and an `rk` before the first
 page, fail with `ERR_PDF_PAGE_INDEX`. Its `page` is the index that the

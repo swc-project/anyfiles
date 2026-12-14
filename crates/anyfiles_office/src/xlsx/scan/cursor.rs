@@ -323,6 +323,11 @@ impl ActiveSheetCursor {
         &self.tab
     }
 
+    /// Returns the hidden columns of the sheet, which `visibleOnly` projections omit.
+    pub(super) fn hidden_cols(&self) -> &BTreeSet<u32> {
+        &self.hidden_cols
+    }
+
     /// Returns the `<dimension ref="..."/>` string parsed before the first row, or `None`.
     pub fn declared_range_str(&self) -> Option<String> {
         self.declared_range.map(|r| r.to_a1())

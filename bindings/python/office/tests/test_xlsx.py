@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import math
 import tempfile
@@ -295,6 +296,24 @@ def test_streaming_writers_and_scanners() -> None:
     wb_ev = read_xlsx(ev_raw)
     assert wb_ev.sheet("First").get("B1") == 1.0
     assert wb_ev.sheet("Second").get("B1") == 2.0
+
+
+def test_non_finite_formula_caches_are_rejected() -> None:
+    wb = XlsxWorkbook()
+    sheet = wb.add_sheet("Cache")
+    for cached in (math.nan, math.inf, -math.inf):
+        for write in (
+            lambda c=cached: sheet.set("A1", XlsxFormula("1+1", cached=c)),
+            lambda c=cached: sheet.write_rows("A1", [[XlsxFormula("1+1", cached=c)]]),
+        ):
+            try:
+                write()
+                raise AssertionError("expected a non-finite cache error")
+            except XlsxDataError as exc:
+                assert "must be finite" in str(exc)
+    sheet.set("A1", XlsxFormula("1+1", cached=2.0))
+    reread = read_xlsx(write_xlsx(wb))
+    assert reread.sheet("Cache").get("A1") == XlsxFormula("1+1", cached=2.0)
 
 
 def test_structured_errors() -> None:
@@ -860,6 +879,40 @@ def test_scanned_records_retain_headers_and_defer_late_errors() -> None:
         with pytest.raises(XlsxDataError) as error:
             list(records)
         assert error.value.code == "ERR_XLSX_LIMIT"
+
+
+def test_put_image_source_override_preserves_fallback_png() -> None:
+    svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'><rect width='1' height='1' fill='red'/></svg>"
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+    )
+
+    def saved_fallback(put: str) -> bytes | None:
+        book = XlsxWorkbook()
+        sheet = book.add_sheet("Img")
+        image = XlsxImage(
+            name="Logo",
+            anchor="B2",
+            data=svg,
+            media_type="image/svg+xml",
+            alt="logo",
+            fallback_png=png if put != "no-fallback" else None,
+        )
+        if put == "object":
+            sheet.put_object(image)
+        else:
+            sheet.put_image(image, source=svg)
+        saved = [
+            o for o in read_xlsx(write_xlsx(book)).sheet("Img").objects if isinstance(o, XlsxImage)
+        ]
+        assert len(saved) == 1
+        assert saved[0].alt == "logo"
+        return saved[0].fallback_png
+
+    assert saved_fallback("object") == png
+    assert saved_fallback("source") == png
+    placeholder = saved_fallback("no-fallback")
+    assert placeholder is not None and placeholder != png
 
 
 def test_write_records_reads_attributes_with_explicit_keys() -> None:

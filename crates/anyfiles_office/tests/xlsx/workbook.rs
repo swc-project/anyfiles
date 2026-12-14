@@ -3,11 +3,11 @@ use anyfiles_office::xlsx::address::{CellCoord, SheetCollision};
 use anyfiles_office::xlsx::dates::DateSystem;
 use anyfiles_office::xlsx::error::{XlsxErrorCode, XlsxErrorReason, XlsxLimits};
 use anyfiles_office::xlsx::types::{
-    DisplayFormatMode, SheetSelector, XlsxAnchorSpec, XlsxCellWrite, XlsxCoercion, XlsxCondition,
-    XlsxCustomPropValue, XlsxFont, XlsxFormula, XlsxFormulaKind, XlsxImage, XlsxInputCell,
-    XlsxLink, XlsxNote, XlsxNoteEntry, XlsxObject, XlsxProjection, XlsxReadOptions, XlsxRule,
-    XlsxRun, XlsxScalar, XlsxStyle, XlsxTable, XlsxTableColumn, XlsxThreshold, XlsxValue,
-    XlsxWriteOptions,
+    DisplayFormatMode, SheetSelector, XlsxAnchorSpec, XlsxCellWrite, XlsxChart, XlsxCoercion,
+    XlsxCondition, XlsxCustomPropValue, XlsxErrorBars, XlsxFont, XlsxFormula, XlsxFormulaKind,
+    XlsxImage, XlsxInputCell, XlsxLink, XlsxNote, XlsxNoteEntry, XlsxObject, XlsxPointLabel,
+    XlsxProjection, XlsxReadOptions, XlsxRule, XlsxRun, XlsxScalar, XlsxSeriesPoint, XlsxStyle,
+    XlsxTable, XlsxTableColumn, XlsxThreshold, XlsxValue, XlsxWriteOptions,
 };
 use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
 
@@ -1032,6 +1032,38 @@ fn chart_sheet_save_keeps_preserved_worksheet_drawings_in_either_tab_order() {
 }
 
 #[test]
+fn secondary_first_combination_chart_keeps_axes_through_workbook_save() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let mut sec = make_series("Sec", "Data!$B$2:$B$4", None);
+    sec.axis = Some("secondary".to_owned());
+    let pri = make_series("Pri", "Data!$C$2:$C$4", None);
+    wb.add_chart_sheet(
+        "Combo",
+        make_chart(
+            "Combo",
+            "column",
+            XlsxAnchorSpec::Range("A1:H10".to_owned()),
+            vec![sec, pri],
+        ),
+    )
+    .unwrap();
+
+    let mut current = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    for _ in 0..2 {
+        let reopened =
+            XlsxWorkbook::open(ZipSource::from_bytes(current), &XlsxReadOptions::default())
+                .unwrap();
+        let chart = &reopened.chart_sheet("Combo").unwrap().chart;
+        assert_eq!(chart.series[0].axis.as_deref(), Some("secondary"));
+        assert_eq!(chart.series[1].axis, None);
+        current = reopened
+            .save_to_bytes(&XlsxWriteOptions::default())
+            .unwrap();
+    }
+}
+
+#[test]
 fn chart_axis_numbers_must_be_finite() {
     use anyfiles_office::xlsx::types::XlsxChartAxis;
 
@@ -1220,4 +1252,83 @@ fn remove_sheet_rejects_a_reference_kept_only_in_table_formulas() {
     wb.styles = styles;
     wb.remove_sheet("Data").unwrap();
     assert!(!wb.tabs.iter().any(|t| t.name() == "Data"));
+}
+
+fn custom_error_bar_and_label_chart(name: &str, sheet: &str) -> XlsxChart {
+    let mut ser = make_series("S", &format!("{sheet}!$B$2:$B$4"), None);
+    ser.error_bars = Some(vec![XlsxErrorBars {
+        axis: "y".to_owned(),
+        err_type: "custom".to_owned(),
+        direction: Some("both".to_owned()),
+        value: None,
+        plus: Some(format!("{sheet}!$C$2:$C$4")),
+        minus: Some(format!("={sheet}!$D$2:$D$4")),
+    }]);
+    ser.points = Some(vec![XlsxSeriesPoint {
+        index: 1,
+        label: Some(XlsxPointLabel {
+            cell: format!("{sheet}!$E$3"),
+            cached: Some("label".to_owned()),
+            position: None,
+        }),
+        fill: None,
+        border: None,
+    }]);
+    make_chart(
+        name,
+        "column",
+        XlsxAnchorSpec::Range("G1:L10".to_owned()),
+        vec![ser],
+    )
+}
+
+#[test]
+fn rename_sheet_rewrites_chart_error_bar_and_point_label_references() {
+    let mut wb = XlsxWorkbook::new();
+    let data_id = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let rep_id = wb.add_sheet("Report", SheetCollision::Error).unwrap();
+    let rep_idx = wb.resolve_worksheet_by_id(rep_id).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(rep_idx)
+        .unwrap()
+        .put_object(
+            XlsxObject::Chart(custom_error_bar_and_label_chart("Embedded", "Data")),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    wb.add_chart_sheet(
+        "ChartTab",
+        custom_error_bar_and_label_chart("OnSheet", "Data"),
+    )
+    .unwrap();
+
+    wb.rename_sheet(data_id, "Renamed Data").unwrap();
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let reopened =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+
+    let idx = reopened
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Report".to_owned()), false)
+        .unwrap();
+    let embedded = reopened
+        .worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .find_map(|o| match o {
+            XlsxObject::Chart(c) => Some(c),
+            _ => None,
+        })
+        .unwrap();
+    let on_sheet = &reopened.chart_sheet("ChartTab").unwrap().chart;
+    for chart in [embedded, on_sheet] {
+        let ser = &chart.series[0];
+        assert_eq!(ser.values, "'Renamed Data'!$B$2:$B$4");
+        let eb = &ser.error_bars.as_ref().unwrap()[0];
+        assert_eq!(eb.plus.as_deref(), Some("'Renamed Data'!$C$2:$C$4"));
+        assert_eq!(eb.minus.as_deref(), Some("'Renamed Data'!$D$2:$D$4"));
+        let label = ser.points.as_ref().unwrap()[0].label.as_ref().unwrap();
+        assert_eq!(label.cell, "'Renamed Data'!$E$3");
+    }
 }
