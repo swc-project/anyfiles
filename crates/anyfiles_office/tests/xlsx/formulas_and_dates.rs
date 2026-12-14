@@ -558,6 +558,87 @@ fn native_temporal_scalars_serialize_and_roundtrip_without_blanking() {
     }
 }
 
+/// Builds sheet `S` with the shared formula group `B1:C1` (master `B1`, formula `B2*2`).
+fn shared_group_workbook() -> XlsxWorkbook {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("S", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    ws.set_formula_group(anyfiles_office::xlsx::XlsxFormulaGroup {
+        master: "B1".to_owned(),
+        range: "B1:C1".to_owned(),
+        kind: "shared".to_owned(),
+        formula: Some("B2*2".to_owned()),
+        input1: None,
+        input2: None,
+        row_input: None,
+        two_dimensional: None,
+        deleted1: None,
+        deleted2: None,
+    })
+    .unwrap();
+    wb
+}
+
+/// Saves and reopens `wb` and returns the value of `a1` with formulas projected as formulas.
+fn reopened_formula_value(wb: &XlsxWorkbook, a1: &str) -> XlsxValue {
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let wb2 =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let proj = XlsxProjection {
+        formulas: anyfiles_office::xlsx::FormulaProjection::Formula,
+        ..XlsxProjection::default()
+    };
+    wb2.worksheet_at(0)
+        .unwrap()
+        .get(
+            CellCoord::parse_a1(a1).unwrap(),
+            &proj,
+            wb2.date_system,
+            &wb2.styles,
+            false,
+        )
+        .unwrap()
+}
+
+fn formula_text(value: &XlsxValue) -> &str {
+    match value {
+        XlsxValue::Formula(f) => &f.formula,
+        other => panic!("expected a formula, got {other:?}"),
+    }
+}
+
+#[test]
+fn merge_discard_of_shared_formula_master_keeps_surviving_followers() {
+    let mut wb = shared_group_workbook();
+    wb.worksheet_at_mut(0)
+        .unwrap()
+        .merge("A1:B1", "discard")
+        .unwrap();
+    assert_eq!(
+        reopened_formula_value(&wb, "B1"),
+        XlsxValue::Scalar(XlsxScalar::Null)
+    );
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "C1")), "C2*2");
+}
+
+#[test]
+fn shared_formula_group_without_merge_and_rejected_merge_keep_formulas() {
+    let mut wb = shared_group_workbook();
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "B1")), "B2*2");
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "C1")), "C2*2");
+
+    // `reject` still refuses to merge over the nonblank covered cell and changes nothing.
+    assert!(
+        wb.worksheet_at_mut(0)
+            .unwrap()
+            .merge("A1:B1", "reject")
+            .is_err()
+    );
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "B1")), "B2*2");
+    assert_eq!(formula_text(&reopened_formula_value(&wb, "C1")), "C2*2");
+}
+
 #[test]
 fn non_finite_error_formula_recalculates_to_the_cached_error() {
     let mut wb = XlsxWorkbook::new();
