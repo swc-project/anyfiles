@@ -225,3 +225,60 @@ fn preserved_extended_rules_with_declared_prefixes_stay_readable_after_adding_a_
     );
     assert!(again.contains(r#"direction="rightToLeft""#), "{again}");
 }
+
+#[test]
+fn a_generated_x14_id_never_repeats_the_id_of_a_rule_that_was_read() {
+    let extended = |name: &str, range: &str, priority: u32| {
+        data_bar_rule(
+            name,
+            range,
+            priority,
+            XlsxCondition {
+                direction: Some("rightToLeft".to_owned()),
+                ..Default::default()
+            },
+        )
+    };
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(0)
+        .unwrap()
+        .put_object(
+            XlsxObject::Rule(extended("first", "A1:A10", 1)),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    let saved = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    // The library saved the first id. Opening the file and adding another extended rule must
+    // not give the new rule the same id.
+    let mut wb = open(saved);
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(0)
+        .unwrap()
+        .put_object(
+            XlsxObject::Rule(extended("second", "C1:C10", 2)),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    let xml = sheet_xml(wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap());
+    let ids: Vec<&str> = xml
+        .match_indices(r#"<x14:cfRule type="dataBar" id=""#)
+        .map(|(at, m)| {
+            let rest = &xml[at + m.len()..];
+            &rest[..rest.find('"').unwrap()]
+        })
+        .collect();
+    assert_eq!(ids.len(), 2, "{xml}");
+    assert_ne!(ids[0], ids[1], "{xml}");
+    for id in ids {
+        assert_eq!(
+            xml.matches(&format!("<x14:id>{id}</x14:id>")).count(),
+            1,
+            "{xml}"
+        );
+    }
+}

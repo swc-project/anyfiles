@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::ooxml::ns::{SPREADSHEETML, X14, XM};
 use crate::ooxml::xml::{QName, XmlElement, XmlNode};
 use crate::xlsx::address::CellRange;
@@ -269,6 +271,30 @@ fn parse_x14_rule_id(rule: &XmlElement) -> Option<String> {
         .filter(|id| !id.is_empty())
 }
 
+/// Collects the ids of the extended rules in the preserved extended conditional-formatting
+/// extensions of a worksheet.
+pub fn preserved_x14_rule_ids(preserved: &[XmlElement]) -> BTreeSet<String> {
+    fn collect(el: &XmlElement, out: &mut BTreeSet<String>) {
+        for child in el.child_elements() {
+            if child.name.local == "cfRule"
+                && child.name.namespace.as_deref() == Some(X14)
+                && let Some(id) = child.attr("id")
+            {
+                out.insert(id.trim().to_owned());
+            }
+            collect(child, out);
+        }
+    }
+    let mut ids = BTreeSet::new();
+    for ext in preserved.iter().filter(|e| {
+        e.attr("uri")
+            .is_some_and(|u| u.eq_ignore_ascii_case(X14_CF_GROUP_URI))
+    }) {
+        collect(ext, &mut ids);
+    }
+    ids
+}
+
 /// Moves the extended conditional-formatting rules of a preserved worksheet extension into the
 /// generated extension of the same kind, so that base rules keep the rules that they link to.
 ///
@@ -334,8 +360,31 @@ pub fn build_conditional_formattings(
     styles: &mut StyleSheet,
     s_ns: &str,
 ) -> XlsxResult<(Vec<XmlElement>, Option<XmlElement>)> {
+    build_conditional_formattings_avoiding(rules, styles, s_ns, &BTreeSet::new())
+}
+
+/// Like [`build_conditional_formattings`], but generated `x14:id` values never equal an id of
+/// `reserved_x14_ids` (see [`preserved_x14_rule_ids`]) or the `x14_id` of a rule, so that rules
+/// that were read keep their links when both groups share one extension.
+pub fn build_conditional_formattings_avoiding(
+    rules: &[&XlsxRule],
+    styles: &mut StyleSheet,
+    s_ns: &str,
+    reserved_x14_ids: &BTreeSet<String>,
+) -> XlsxResult<(Vec<XmlElement>, Option<XmlElement>)> {
     let mut cfs = Vec::new();
     let mut x14_entries = Vec::new();
+    let mut taken: BTreeSet<String> = reserved_x14_ids
+        .iter()
+        .map(|id| id.to_ascii_uppercase())
+        .chain(
+            rules
+                .iter()
+                .filter_map(|r| r.condition.as_ref()?.x14_id.as_deref())
+                .map(str::to_ascii_uppercase),
+        )
+        .collect();
+    let mut next_guid = 1u64;
 
     for (idx, r) in rules.iter().enumerate() {
         let ranges = CellRange::parse_sqref(&r.range)?;
@@ -471,8 +520,13 @@ pub fn build_conditional_formattings(
                         || cond.axis_color.is_some()
                         || cond.gradient.is_some()
                     {
-                        let rule_guid =
-                            format!("{{A1B2C3D4-0001-4000-8000-{:012X}}}", x14_entries.len() + 1);
+                        let rule_guid = loop {
+                            let guid = format!("{{A1B2C3D4-0001-4000-8000-{next_guid:012X}}}");
+                            next_guid += 1;
+                            if taken.insert(guid.to_ascii_uppercase()) {
+                                break guid;
+                            }
+                        };
                         let mut xcf = XmlElement::new(QName::new(
                             Some(X14),
                             Some("x14"),

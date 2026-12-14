@@ -9,9 +9,9 @@ use crate::xlsx::address::{CellCoord, CellRange, MAX_COL};
 use crate::xlsx::dates::DateSystem;
 use crate::xlsx::error::{XlsxError, XlsxResult};
 use crate::xlsx::objects::{
-    build_autofilter_element, build_conditional_formattings, build_data_validations,
+    build_autofilter_element, build_conditional_formattings_avoiding, build_data_validations,
     build_sheet_protection_element, build_sparklines_ext,
-    merge_preserved_x14_conditional_formattings,
+    merge_preserved_x14_conditional_formattings, preserved_x14_rule_ids,
 };
 use crate::xlsx::shared_strings::SharedStringTable;
 use crate::xlsx::styles::StyleSheet;
@@ -438,7 +438,9 @@ impl Worksheet {
             .collect();
         let mut ext_children: Vec<XmlElement> = Vec::new();
         if !cf_rules.is_empty() {
-            let (cf_els, x14_cf) = build_conditional_formattings(&cf_rules, styles, s_ns)?;
+            let reserved_ids = preserved_x14_rule_ids(&self.preserved_extensions);
+            let (cf_els, x14_cf) =
+                build_conditional_formattings_avoiding(&cf_rules, styles, s_ns, &reserved_ids)?;
             for el in cf_els {
                 root.children.push(XmlNode::Element(el));
             }
