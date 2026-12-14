@@ -723,6 +723,84 @@ fn style_patches_inherit_effective_column_and_row_style() {
     assert_eq!(st2.font.as_ref().and_then(|f| f.italic), Some(true));
 }
 
+fn merge_test_sheet() -> (XlsxWorkbook, usize) {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("M", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    (wb, idx)
+}
+
+fn set_number(wb: &mut XlsxWorkbook, idx: usize, a1: &str, v: f64) {
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .set(CellCoord::parse_a1(a1).unwrap(), num(v), &mut styles)
+        .unwrap();
+    wb.styles = styles;
+}
+
+#[test]
+fn merge_of_the_whole_grid_on_an_empty_sheet_does_not_visit_empty_cells() {
+    // A regression here takes minutes: the range covers 2^34 coordinates.
+    for covered in ["reject", "discard", "preserve"] {
+        let (mut wb, idx) = merge_test_sheet();
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.merge("A1:XFD1048576", covered).unwrap();
+        assert_eq!(ws.merges.len(), 1, "{covered}");
+    }
+}
+
+#[test]
+fn merge_of_the_whole_grid_reports_or_clears_a_distant_nonblank_cell() {
+    let (mut wb, idx) = merge_test_sheet();
+    set_number(&mut wb, idx, "XFD1048576", 5.0);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    let err = ws.merge("A1:XFD1048576", "reject").unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Value);
+    assert!(ws.merges.is_empty());
+
+    ws.merge("A1:XFD1048576", "discard").unwrap();
+    assert_eq!(ws.merges.len(), 1);
+    let cell = ws.cells.get(&CellCoord::parse_a1("XFD1048576").unwrap());
+    assert!(cell.is_none_or(|c| c.value.is_null()));
+}
+
+#[test]
+fn merge_keeps_the_anchor_and_ignores_cells_outside_the_range() {
+    let (mut wb, idx) = merge_test_sheet();
+    for (a1, v) in [("A1", 1.0), ("C1", 3.0), ("B2", 4.0), ("A3", 5.0)] {
+        set_number(&mut wb, idx, a1, v);
+    }
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    // A1 is the anchor; C1, B2 and A3 lie outside A1:B1.
+    ws.merge("A1:B1", "reject").unwrap();
+    assert_eq!(ws.merges.len(), 1);
+    assert!(ws.merge("A1:B1", "reject").is_err(), "overlap is rejected");
+
+    let (mut wb, idx) = merge_test_sheet();
+    set_number(&mut wb, idx, "A1", 1.0);
+    set_number(&mut wb, idx, "B1", 2.0);
+    set_number(&mut wb, idx, "C2", 9.0);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    assert!(ws.merge("A1:B1", "reject").is_err());
+    assert!(ws.merges.is_empty());
+    ws.merge("A1:B1", "preserve").unwrap();
+    assert_eq!(ws.merges.len(), 1);
+
+    let (mut wb, idx) = merge_test_sheet();
+    set_number(&mut wb, idx, "A1", 1.0);
+    set_number(&mut wb, idx, "B1", 2.0);
+    set_number(&mut wb, idx, "C2", 9.0);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    ws.merge("A1:B2", "discard").unwrap();
+    let a1 = ws.cells.get(&CellCoord::parse_a1("A1").unwrap()).unwrap();
+    assert!(!a1.value.is_null());
+    let b1 = ws.cells.get(&CellCoord::parse_a1("B1").unwrap()).unwrap();
+    assert!(b1.value.is_null());
+    let c2 = ws.cells.get(&CellCoord::parse_a1("C2").unwrap()).unwrap();
+    assert!(!c2.value.is_null());
+}
+
 #[test]
 fn hyperlink_range_expansion_is_bounded_by_max_cells() {
     let mut wb = XlsxWorkbook::new();
