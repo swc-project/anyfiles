@@ -341,6 +341,14 @@ pub(crate) fn encode_indexed(
     }
 }
 
+/// The number of bytes of a row without the filter type byte. A row of a
+/// valid image fits in `usize`, but the number of its bits does not on a
+/// 32-bit target, so the product is in 64 bits.
+pub(super) fn row_stride(width: u32, bits_per_pixel: usize) -> usize {
+    let bits = u64::from(width) * bits_per_pixel as u64;
+    usize::try_from(bits.div_ceil(8)).expect("a row of the image fits in memory")
+}
+
 /// Filters, compresses, and writes the packed pixels as a PNG file.
 fn write_png(
     width: u32,
@@ -349,7 +357,7 @@ fn write_png(
     options: &PngEncodeOptions,
 ) -> Result<Vec<u8>, ImageError> {
     let bits_per_pixel = packed.color_type.samples() * packed.bit_depth as usize;
-    let stride = (width as usize * bits_per_pixel).div_ceil(8);
+    let stride = row_stride(width, bits_per_pixel);
     // Like libpng, do not filter indexed data or samples of fewer than 8
     // bits by default: the filters seldom make such data smaller.
     let default_filter = if packed.color_type == ColorType::Indexed || (packed.bit_depth as u8) < 8
