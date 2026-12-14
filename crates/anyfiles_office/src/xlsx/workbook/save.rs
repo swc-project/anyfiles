@@ -704,6 +704,35 @@ impl XlsxWorkbook {
                 WorkbookTab::ChartSheet(cs) => {
                     let cdoc =
                         build_chart_xml(&cs.chart, self.dialect, Some(&resolve_cell_display))?;
+                    // The chart sheet regenerates its drawing and chart below. Drop the parts it
+                    // referenced before, so that they do not stay behind as orphans (and block
+                    // the names they used) on every save.
+                    let mut stale: Vec<PartName> = Vec::new();
+                    let mut stale_queue: Vec<PartName> = vec![cs.part_name.clone()];
+                    while let Some(part) = stale_queue.pop() {
+                        let Ok(rels) = snap.part_rels(&part) else {
+                            continue;
+                        };
+                        for rel in rels.all() {
+                            if rel.target_mode == TargetMode::Internal
+                                && let Ok(target) = rel.resolve_internal(Some(&part))
+                                && target != self.workbook_part
+                                && !preserved_parts.contains(&target)
+                                && !stale.contains(&target)
+                                && !self.tabs.iter().any(|t| match t {
+                                    WorkbookTab::Worksheet(w) => w.part_name == target,
+                                    WorkbookTab::ChartSheet(c) => c.part_name == target,
+                                    WorkbookTab::Opaque(_) => false,
+                                })
+                            {
+                                stale.push(target.clone());
+                                stale_queue.push(target);
+                            }
+                        }
+                    }
+                    for part in stale {
+                        snap.remove_part(&part)?;
+                    }
                     while part_is_taken(
                         &snap,
                         &PartName::parse(&format!("/xl/charts/chart{next_chart_num}.xml"))?,

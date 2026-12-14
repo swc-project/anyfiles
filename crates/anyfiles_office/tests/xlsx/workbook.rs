@@ -1,4 +1,4 @@
-use anyfiles_office::ooxml::ZipSource;
+use anyfiles_office::ooxml::{Limits, ZipContainer, ZipSource};
 use anyfiles_office::xlsx::address::{CellCoord, SheetCollision};
 use anyfiles_office::xlsx::dates::DateSystem;
 use anyfiles_office::xlsx::error::{XlsxErrorCode, XlsxErrorReason, XlsxLimits};
@@ -1331,4 +1331,63 @@ fn rename_sheet_rewrites_chart_error_bar_and_point_label_references() {
         let label = ser.points.as_ref().unwrap()[0].label.as_ref().unwrap();
         assert_eq!(label.cell, "'Renamed Data'!$E$3");
     }
+}
+
+#[test]
+fn chart_sheet_resave_with_opaque_option_does_not_accumulate_parts() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_chart_sheet(
+        "ChartTab",
+        make_chart(
+            "OnSheet",
+            "line",
+            XlsxAnchorSpec::Range("A1".to_owned()),
+            vec![make_series("Sheet", "Data!$B$2:$B$4", None)],
+        ),
+    )
+    .unwrap();
+    wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let mut bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let part_count = |bytes: &[u8]| {
+        ZipContainer::open(ZipSource::from_bytes(bytes.to_vec()), Limits::default())
+            .unwrap()
+            .entries()
+            .len()
+    };
+    let initial = part_count(&bytes);
+
+    for _ in 0..3 {
+        let opened = XlsxWorkbook::open(
+            ZipSource::from_bytes(bytes),
+            &XlsxReadOptions {
+                opaque: vec!["table".to_owned()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        bytes = opened.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+        assert_eq!(part_count(&bytes), initial);
+    }
+
+    // Repeated model syncs of one workbook instance keep the part set stable too.
+    let mut opened = XlsxWorkbook::open(
+        ZipSource::from_bytes(bytes),
+        &XlsxReadOptions {
+            opaque: vec!["table".to_owned()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for _ in 0..3 {
+        opened.sync_model_to_package().unwrap();
+    }
+    let synced = opened.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    assert_eq!(part_count(&synced), initial);
+    let reopened =
+        XlsxWorkbook::open(ZipSource::from_bytes(synced), &XlsxReadOptions::default()).unwrap();
+    assert_eq!(
+        reopened.chart_sheet("ChartTab").unwrap().chart.series[0].values,
+        "Data!$B$2:$B$4"
+    );
 }
