@@ -1159,6 +1159,46 @@ fn zip_stored_mode_crc_verification_and_stream_source() {
     assert_eq!(err.reason, Some(ErrorReason::InvalidZip));
 }
 
+#[test]
+fn xml_start_tag_with_many_attributes_keeps_names_values_and_order() {
+    const COUNT: usize = 40_000;
+    let mut xml = String::from("<r xmlns:p=\"urn:p\" xmlns:q=\"urn:q\"");
+    for i in 0..COUNT {
+        let prefix = if i % 2 == 0 { "p:" } else { "" };
+        xml.push_str(&format!(" {prefix}a{i}=\"v{i}\""));
+    }
+    xml.push_str("/>");
+
+    let started = std::time::Instant::now();
+    let doc = XmlDocument::parse_slice(xml.as_bytes()).unwrap();
+    // Quadratic duplicate checks take about 30s here in a debug build.
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "parsing {COUNT} unique attributes took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(doc.root.attributes.len(), COUNT);
+    for (i, attr) in doc.root.attributes.iter().enumerate() {
+        assert_eq!(attr.name.local, format!("a{i}"));
+        assert_eq!(
+            attr.name.namespace.as_deref(),
+            (i % 2 == 0).then_some("urn:p")
+        );
+        assert_eq!(attr.value, format!("v{i}"));
+    }
+
+    // Duplicates are still found when the repeated name is far from the first use.
+    let dup_raw = xml.replace("/>", " p:a0=\"x\"/>");
+    let dup_expanded = xml
+        .replace("/>", " q:a0=\"x\" />")
+        .replace("xmlns:q=\"urn:q\"", "xmlns:q=\"urn:p\"");
+    for bad in [dup_raw, dup_expanded] {
+        let err = XmlDocument::parse_slice(bad.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+        assert_eq!(err.reason, Some(ErrorReason::InvalidXml));
+    }
+}
+
 fn first_pi(xml: &str) -> (String, Option<String>) {
     let doc = XmlDocument::parse_slice(xml.as_bytes()).expect(xml);
     doc.root

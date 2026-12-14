@@ -9,7 +9,8 @@ use crate::xlsx::formula::{
 };
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
-    XlsxCoercion, XlsxFormula, XlsxFormulaGroup, XlsxInputCell, XlsxRowWrite, XlsxScalar, XlsxValue,
+    XlsxCoercion, XlsxFormula, XlsxFormulaGroup, XlsxInputCell, XlsxObject, XlsxRowWrite,
+    XlsxScalar, XlsxTable, XlsxValue,
 };
 
 impl Worksheet {
@@ -455,6 +456,10 @@ impl Worksheet {
             }
         }
 
+        // Keep table ranges on the cells that they covered before the splice. A table that the
+        // splice cannot keep fails here, before any axis map changes.
+        let new_objects = self.splice_table_objects(is_row, first, delete_count, insert_count)?;
+
         // Inserted axes past the last row or column are cut at the bound.
         let inserted_in_bounds = insert_count.min(max - first + 1);
 
@@ -532,7 +537,221 @@ impl Worksheet {
         self.links = new_links;
         self.notes = new_notes;
         self.merges = new_merges;
+        self.objects = new_objects;
         self.dirty = true;
+        Ok(())
+    }
+
+    /// Returns the objects of this worksheet with table ranges that follow a whole row or
+    /// column splice.
+    ///
+    /// A splice before a table shifts the table. A row splice inside a table grows or shrinks
+    /// it. A table that the splice removes completely is dropped. A column splice inside a table
+    /// leaves the table unchanged, because the table columns are not part of the splice.
+    fn splice_table_objects(
+        &self,
+        is_row: bool,
+        first: u32,
+        delete_count: u32,
+        insert_count: u32,
+    ) -> XlsxResult<Vec<XlsxObject>> {
+        let max = if is_row { MAX_ROW } else { MAX_COL };
+        let mut objects = Vec::with_capacity(self.objects.len());
+        for obj in &self.objects {
+            let XlsxObject::Table(table) = obj else {
+                objects.push(obj.clone());
+                continue;
+            };
+            let Ok(range) = CellRange::parse_a1(&table.range) else {
+                objects.push(obj.clone());
+                continue;
+            };
+            let (s, e) = if is_row {
+                (range.start.row, range.end.row)
+            } else {
+                (range.start.col, range.end.col)
+            };
+            let del_end = first.saturating_add(delete_count);
+            let remap = |s: u32, e: u32| -> XlsxResult<SpanRemap> {
+                remap_span(s, e, first, del_end, insert_count, max)
+            };
+            let span = match remap(s, e)? {
+                SpanRemap::Removed => continue,
+                SpanRemap::Cut if !is_row => {
+                    objects.push(obj.clone());
+                    continue;
+                }
+                SpanRemap::Cut if table.header == Some(false) => {
+                    // A table without a header row survives with the body rows that the
+                    // splice does not delete.
+                    let new_s = i64::from(first) + i64::from(insert_count);
+                    let new_e = i64::from(e) - i64::from(del_end) + new_s;
+                    if new_e > i64::from(max) {
+                        return Err(XlsxError::value("splice shifts cells out of Excel bounds"));
+                    }
+                    (new_s as u32, new_e as u32)
+                }
+                SpanRemap::Cut => {
+                    return Err(XlsxError::value(format!(
+                        "splice would remove the header row of table {:?} without removing the table",
+                        table.name
+                    ))
+                    .with_sheet(&self.name));
+                }
+                SpanRemap::Kept(span) => span,
+            };
+            if span == (s, e) {
+                objects.push(obj.clone());
+                continue;
+            }
+            if !is_row && (first <= e && del_end > s) {
+                // The splice crosses the table columns; keep the table as it is.
+                objects.push(obj.clone());
+                continue;
+            }
+            let to_range = |(ns, ne): (u32, u32)| -> CellRange {
+                if is_row {
+                    CellRange {
+                        start: CellCoord {
+                            row: ns,
+                            col: range.start.col,
+                        },
+                        end: CellCoord {
+                            row: ne,
+                            col: range.end.col,
+                        },
+                    }
+                } else {
+                    CellRange {
+                        start: CellCoord {
+                            row: range.start.row,
+                            col: ns,
+                        },
+                        end: CellCoord {
+                            row: range.end.row,
+                            col: ne,
+                        },
+                    }
+                }
+            };
+            let mut table: XlsxTable = table.clone();
+            let has_header = table.header.unwrap_or(true);
+            let mut has_totals = table.totals.unwrap_or(false);
+            if is_row && has_totals && e >= first && e < del_end {
+                // The splice deletes the totals row; the table keeps its body rows.
+                has_totals = false;
+                table.totals = Some(false);
+                for col in &mut table.columns {
+                    col.total_function = None;
+                    col.total_label = None;
+                    col.total_formula = None;
+                    col.total_cached = None;
+                }
+            }
+            let min_rows = u32::from(has_header) + u32::from(has_totals) + 1;
+            if is_row && span.1 - span.0 + 1 < min_rows {
+                return Err(XlsxError::value(format!(
+                    "splice would remove every body row of table {:?} without removing the table",
+                    table.name
+                ))
+                .with_sheet(&self.name));
+            }
+            table.range = to_range(span).to_a1();
+            if let Some(fs) = &mut table.filter_settings {
+                let filter_span = CellRange::parse_a1(&fs.range).ok().and_then(|fr| {
+                    let (fs_s, fs_e) = if is_row {
+                        (fr.start.row, fr.end.row)
+                    } else {
+                        (fr.start.col, fr.end.col)
+                    };
+                    match remap(fs_s, fs_e) {
+                        Ok(SpanRemap::Kept((ns, mut ne))) => {
+                            // Rows inserted right before the totals row join the body, so a
+                            // filter that ended on the last body row grows with them.
+                            if is_row
+                                && has_totals
+                                && insert_count > 0
+                                && first == e
+                                && fs_e + 1 == e
+                            {
+                                ne = span.1 - 1;
+                            }
+                            Some((fr, (ns, ne)))
+                        }
+                        _ => None,
+                    }
+                });
+                fs.range = match filter_span {
+                    Some((fr, (ns, ne))) => if is_row {
+                        CellRange {
+                            start: CellCoord {
+                                row: ns,
+                                col: fr.start.col,
+                            },
+                            end: CellCoord {
+                                row: ne,
+                                col: fr.end.col,
+                            },
+                        }
+                    } else {
+                        CellRange {
+                            start: CellCoord {
+                                row: fr.start.row,
+                                col: ns,
+                            },
+                            end: CellCoord {
+                                row: fr.end.row,
+                                col: ne,
+                            },
+                        }
+                    }
+                    .to_a1(),
+                    None => {
+                        let (a_s, a_e) = (span.0, span.1 - u32::from(has_totals && is_row));
+                        to_range((a_s, a_e.max(a_s))).to_a1()
+                    }
+                };
+            }
+            objects.push(XlsxObject::Table(table));
+        }
+        self.reject_new_table_overlaps(&objects)?;
+        Ok(objects)
+    }
+
+    /// Rejects a splice that makes two tables overlap. A column splice that crosses one table
+    /// keeps that table as it is while a later table shifts, so the two can meet.
+    fn reject_new_table_overlaps(&self, objects: &[XlsxObject]) -> XlsxResult<()> {
+        let tables_with_ranges = |objs: &[XlsxObject]| -> Vec<(String, CellRange)> {
+            objs.iter()
+                .filter_map(|o| match o {
+                    XlsxObject::Table(t) => CellRange::parse_a1(&t.range)
+                        .ok()
+                        .map(|r| (t.name.clone(), r)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let before = tables_with_ranges(&self.objects);
+        let after = tables_with_ranges(objects);
+        for (i, (name_a, range_a)) in after.iter().enumerate() {
+            for (name_b, range_b) in &after[i + 1..] {
+                if !range_a.intersects(*range_b) {
+                    continue;
+                }
+                // Tables that already overlapped before the splice are not this splice's doing.
+                let overlapped_before = before
+                    .iter()
+                    .find(|(n, _)| n == name_a)
+                    .zip(before.iter().find(|(n, _)| n == name_b))
+                    .is_some_and(|((_, a), (_, b))| a.intersects(*b));
+                if !overlapped_before {
+                    return Err(XlsxError::value(format!(
+                        "splice would make table {name_a:?} overlap table {name_b:?}"
+                    ))
+                    .with_sheet(&self.name));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -779,6 +998,53 @@ impl Worksheet {
         self.dirty = true;
         Ok((src, target))
     }
+}
+
+/// Result of mapping the extent of a table on one axis through a whole row or column splice.
+enum SpanRemap {
+    /// The splice leaves the first line of the extent in place or moves it; the new extent.
+    Kept((u32, u32)),
+    /// The splice deletes the first line of the extent but not the whole extent.
+    Cut,
+    /// The splice deletes the whole extent.
+    Removed,
+}
+
+/// Maps the 1-based extent `s..=e` through a splice that deletes `first..del_end` and then
+/// inserts `insert_count` lines at `first`.
+fn remap_span(
+    s: u32,
+    e: u32,
+    first: u32,
+    del_end: u32,
+    insert_count: u32,
+    max: u32,
+) -> XlsxResult<SpanRemap> {
+    let delta = i64::from(insert_count) - i64::from(del_end - first);
+    let shift = |v: u32| -> XlsxResult<u32> {
+        let nv = i64::from(v) + delta;
+        if nv < 1 || nv > i64::from(max) {
+            return Err(XlsxError::value("splice shifts cells out of Excel bounds"));
+        }
+        Ok(nv as u32)
+    };
+    if first > e {
+        return Ok(SpanRemap::Kept((s, e)));
+    }
+    if del_end <= s {
+        return Ok(SpanRemap::Kept((shift(s)?, shift(e)?)));
+    }
+    if first <= s {
+        // The deleted lines include the first line of the extent.
+        return Ok(if del_end > e {
+            SpanRemap::Removed
+        } else {
+            SpanRemap::Cut
+        });
+    }
+    // The splice starts inside the extent after its first line.
+    let ne = if e < del_end { first - 1 } else { shift(e)? };
+    Ok(SpanRemap::Kept((s, ne)))
 }
 
 /// Moves the array or dynamic-array range of a copied or moved formula with its cell.

@@ -1024,3 +1024,96 @@ fn put_object_keeps_range_and_width_validation_for_valid_table_names() {
         .is_err()
     );
 }
+
+fn scanned_letters_records(
+    hidden: &[u32],
+    range: Option<&str>,
+    visible_only: bool,
+    missing_as_null: bool,
+) -> Vec<Vec<(String, XlsxValue)>> {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Let", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        for row in 1..=2u32 {
+            for col in 1..=4u32 {
+                ws.set(
+                    CellCoord::new(row, col).unwrap(),
+                    num(f64::from(row * 10 + col)),
+                    &mut styles,
+                )
+                .unwrap();
+            }
+        }
+        for &col in hidden {
+            ws.col_axes.entry(col).or_default().hidden = Some(true);
+        }
+    }
+    wb.styles = styles;
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    let mut scanner = XlsxSheetScanner::open(
+        ZipSource::from_bytes(bytes),
+        XlsxScanOptions::default(),
+        false,
+    )
+    .unwrap();
+    assert!(scanner.next_sheet().unwrap().is_some());
+    scanner
+        .collect_records(
+            &anyfiles_office::xlsx::XlsxRecordOptions {
+                header_mode: anyfiles_office::xlsx::HeaderMode::Letters,
+                visible_only,
+                range: range.map(str::to_owned),
+                missing_as_null,
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|r| r.values)
+        .collect()
+}
+
+#[test]
+fn scanned_records_letters_visible_only_keys_use_physical_columns() {
+    let recs = scanned_letters_records(&[1], None, true, false);
+    assert_eq!(
+        recs[0],
+        vec![
+            ("B".to_owned(), num(12.0)),
+            ("C".to_owned(), num(13.0)),
+            ("D".to_owned(), num(14.0)),
+        ]
+    );
+
+    let recs = scanned_letters_records(&[2], None, true, false);
+    assert_eq!(
+        recs[1],
+        vec![
+            ("A".to_owned(), num(21.0)),
+            ("C".to_owned(), num(23.0)),
+            ("D".to_owned(), num(24.0)),
+        ]
+    );
+
+    let recs = scanned_letters_records(&[3], Some("B1:D2"), true, false);
+    assert_eq!(
+        recs[0],
+        vec![("B".to_owned(), num(12.0)), ("D".to_owned(), num(14.0))]
+    );
+
+    // The padded-header path measures the width first and must also skip hidden columns.
+    let recs = scanned_letters_records(&[1], None, true, true);
+    assert_eq!(recs[0][0], ("B".to_owned(), num(12.0)));
+}
+
+#[test]
+fn scanned_records_letters_without_visible_only_keep_hidden_columns() {
+    let recs = scanned_letters_records(&[1], None, false, false);
+    assert_eq!(recs[0].len(), 4);
+    assert_eq!(recs[0][0], ("A".to_owned(), num(11.0)));
+}

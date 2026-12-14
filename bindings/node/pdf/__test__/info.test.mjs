@@ -280,6 +280,15 @@ test('parsePageRanges with pageCount gives the pages of qpdf', () => {
   assert.ok(result.every((item) => typeof item === 'number'))
 })
 
+test('parsePageRanges keeps repeated groups in order and bounds their total length', () => {
+  assert.deepEqual(parsePageRanges('all,all', { pageCount: 3 }), [0, 1, 2, 0, 1, 2])
+  assert.throws(() => parsePageRanges(Array(5000).fill('all').join(','), { pageCount: 2 ** 20 }), INVALID_VALUE)
+  assert.throws(() => parsePageRanges(Array(5).fill('all').join(','), { pageCount: 2 ** 20 }), INVALID_VALUE)
+  // The error does not change the result of a small selection in the same process.
+  assert.deepEqual(parsePageRanges('2,all', { pageCount: 3 }), [1, 0, 1, 2])
+  assert.throws(() => parsePageRanges('all,all,13', { pageCount: 12 }), { code: 'ERR_PDF_PAGE_INDEX', page: 12 })
+})
+
 test('parsePageRanges reports a page outside the document', () => {
   assert.throws(() => parsePageRanges('13', { pageCount: 12 }), {
     code: 'ERR_PDF_PAGE_INDEX',
