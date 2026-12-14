@@ -828,3 +828,22 @@ def test_scanned_records_retain_headers_and_defer_late_errors() -> None:
         with pytest.raises(XlsxDataError) as error:
             list(records)
         assert error.value.code == "ERR_XLSX_LIMIT"
+
+
+def test_write_records_places_column_widths_at_the_start_column() -> None:
+    for start in ("$C$5", "C5", "$C5", "C$5", "c5", (5, 3)):
+        book = XlsxWorkbook()
+        sheet = book.add_sheet("Data")
+        sheet.write_records(
+            [{"name": "Ada", "age": 36}],
+            start=start,
+            header=False,
+            columns=[
+                {"key": "name", "width": 24},
+                {"key": "age", "width": 12},
+            ],
+        )
+        assert sheet.get("C5") == "Ada", start
+        assert sheet.axis("column", 1).get("size") is None, start
+        assert sheet.axis("column", 3)["size"] == 24, start
+        assert sheet.axis("column", 4)["size"] == 12, start
