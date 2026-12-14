@@ -13,8 +13,8 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
  * Identifies the format of `data` from its leading bytes, on the thread
  * pool. Tries the families in the order image, video, audio, font, archive,
  * pdf, office, and returns the first match. Copies the prefix for the
- * thread pool. Checks the XLSX central directory before returning when
- * a ZIP data descriptor stops prefix detection.
+ * thread pool. When a ZIP data descriptor stops prefix detection, copies the
+ * whole input, so that the thread pool can check the central directory.
  *
  * `families` limits the detection to these families. Returns `null` when
  * the format is not recognized.

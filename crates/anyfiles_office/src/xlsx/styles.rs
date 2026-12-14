@@ -595,16 +595,28 @@ impl StyleSheet {
 
     /// Replaces or updates the workbook named styles map (always keeping `Normal`).
     pub fn set_named_styles(&mut self, styles: &BTreeMap<String, XlsxStyle>) -> XlsxResult<()> {
+        // Reject a dangling style reference before any change.
         for (name, st) in styles {
             validate_style_patch(st)?;
+            if let Some(existing) = self.cell_styles.iter().find(|cs| cs.name == *name)
+                && existing.xf_id as usize >= self.cell_style_xfs.len()
+            {
+                return Err(XlsxError::invalid(
+                    None,
+                    format!(
+                        "named style {name:?} refers to missing style record {}",
+                        existing.xf_id
+                    ),
+                ));
+            }
+        }
+        for (name, st) in styles {
             let xf_idx = self.patch_xf(Some(0), st)?;
             let mut master = self.cell_xfs[xf_idx as usize].clone();
             master.xf_id = None;
             if let Some(existing) = self.cell_styles.iter().find(|cs| cs.name == *name) {
                 let id = existing.xf_id as usize;
-                if id < self.cell_style_xfs.len() {
-                    self.cell_style_xfs[id] = master;
-                }
+                self.cell_style_xfs[id] = master;
                 if name == "Normal"
                     && let Some(first) = self.cell_xfs.first_mut()
                 {

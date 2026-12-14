@@ -9,9 +9,43 @@ use crate::simd::dispatch;
 
 use super::engine::ActiveMetric;
 
+/// A counter of the different pixels in one column of a window.
+pub(super) trait Counter: Copy + Default {
+    /// Adds a change of one pixel or less, and wraps on overflow.
+    fn add_signed(self, delta: i16) -> Self;
+    fn get(self) -> u64;
+}
+
+macro_rules! impl_counter {
+    ($($counter:ty => $signed:ty),*) => {$(
+        impl Counter for $counter {
+            #[inline(always)]
+            fn add_signed(self, delta: i16) -> Self {
+                self.wrapping_add_signed(delta as $signed)
+            }
+
+            #[inline(always)]
+            fn get(self) -> u64 {
+                u64::from(self)
+            }
+        }
+    )*};
+}
+
+impl_counter!(u16 => i16, u32 => i32);
+#[cfg(test)]
+impl_counter!(u8 => i8);
+
+/// Whether a column of a window of `n` rows can have more different pixels
+/// than a 16-bit counter holds.
+pub(super) fn needs_wide_counters(n: usize) -> bool {
+    n > usize::from(u16::MAX)
+}
+
 /// Returns the largest number of different pixels (mask value 1) in any
-/// `n` x `n` window. A port of the windowed pass of pixelmatch 8, including
-/// its 16-bit column sums.
+/// `n` x `n` window. A port of the windowed pass of pixelmatch 8. The column
+/// sums have 16 bits, as in pixelmatch, when a window has at most 65535 rows,
+/// so that they cannot wrap. A larger window uses 32 bits.
 pub(super) fn max_window_count(
     mask: &[u8],
     width: usize,
@@ -21,7 +55,24 @@ pub(super) fn max_window_count(
     last_diff_y: usize,
 ) -> u64 {
     let n = window_size.max(1).min(width).min(height);
-    let mut col_sum = vec![0u16; width];
+    if needs_wide_counters(n) {
+        max_window_count_with::<u32>(mask, width, height, n, first_diff_y, last_diff_y)
+    } else {
+        max_window_count_with::<u16>(mask, width, height, n, first_diff_y, last_diff_y)
+    }
+}
+
+/// `max_window_count` with the column sums of type `C`. `n` is the size of
+/// the window, from 1 to the width and the height.
+pub(super) fn max_window_count_with<C: Counter>(
+    mask: &[u8],
+    width: usize,
+    height: usize,
+    n: usize,
+    first_diff_y: usize,
+    last_diff_y: usize,
+) -> u64 {
+    let mut col_sum = vec![C::default(); width];
     let mut max_count: u64 = 0;
     let mut band_total: i64 = 0;
     let y_end = (height - 1).min(last_diff_y + n - 1);
@@ -44,11 +95,11 @@ pub(super) fn max_window_count(
             continue;
         }
 
-        let mut window_sum: u64 = col_sum[..n - 1].iter().map(|&v| u64::from(v)).sum();
+        let mut window_sum: u64 = col_sum[..n - 1].iter().map(|&v| v.get()).sum();
         for x in n - 1..width {
-            window_sum += u64::from(col_sum[x]);
+            window_sum += col_sum[x].get();
             max_count = max_count.max(window_sum);
-            window_sum -= u64::from(col_sum[x + 1 - n]);
+            window_sum -= col_sum[x + 1 - n].get();
         }
     }
     max_count
@@ -56,11 +107,11 @@ pub(super) fn max_window_count(
 
 /// Adds an entering row of mask bits to `col_sum` and returns the row sum.
 /// Runs only for the first `window_size` rows, so kept outside `dispatch!`.
-fn add_window_cols(col_sum: &mut [u16], entering: &[u8]) -> i64 {
+fn add_window_cols<C: Counter>(col_sum: &mut [C], entering: &[u8]) -> i64 {
     let mut delta = 0i64;
     for (sum, &e) in col_sum.iter_mut().zip(entering) {
         let bit = e & 1;
-        *sum = sum.wrapping_add(u16::from(bit));
+        *sum = sum.add_signed(i16::from(bit));
         delta += i64::from(bit);
     }
     delta
@@ -71,16 +122,16 @@ fn add_window_cols(col_sum: &mut [u16], entering: &[u8]) -> i64 {
 /// the CPU. All operations are on integers, so each level gives the same
 /// result.
 #[inline(always)]
-fn update_window_cols<S: Simd>(
+fn update_window_cols<S: Simd, C: Counter>(
     _simd: S,
-    col_sum: &mut [u16],
+    col_sum: &mut [C],
     entering: &[u8],
     leaving: &[u8],
 ) -> i64 {
     let mut delta = 0i64;
     for ((sum, &e), &l) in col_sum.iter_mut().zip(entering).zip(leaving) {
         let d = i16::from(e & 1) - i16::from(l & 1);
-        *sum = sum.wrapping_add_signed(d);
+        *sum = sum.add_signed(d);
         delta += i64::from(d);
     }
     delta
