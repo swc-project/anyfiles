@@ -9,6 +9,10 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyTuple, PyType};
 
+/// The error number `EFBIG` ("File too large"). It is 27 on Unix and in the
+/// C runtime of Windows.
+const EFBIG: i32 = 27;
+
 /// Makes the `OSError` subclass for an I/O error on the file at `path`, as
 /// `open` does. For example, a missing file gives `FileNotFoundError`, and
 /// the `filename` of the exception is `path`.
@@ -27,6 +31,9 @@ pub(crate) fn io_error(error: io::Error, path: &Bound<'_, PyAny>) -> PyErr {
                 class.call1((code, strerror, path))
             }
         }
+        // The read budget of `anyfiles_pdf::read_file` fails without an error
+        // code on Windows. Give it the `errno` of `EFBIG` as on other systems.
+        None if error.kind() == io::ErrorKind::FileTooLarge => class.call1((EFBIG, message, path)),
         None => class.call1((message, path)),
     };
     match result {
