@@ -76,16 +76,12 @@ pub fn rewrite_formula_on_splice(
                                     if let Some(p) = prefix_opt {
                                         out.push_str(p);
                                     }
-                                    out.push_str(&format_a1_with_abs(
-                                        nr.start.row,
-                                        nr.start.col,
-                                        ca1,
-                                        ra1,
-                                    ));
-                                    out.push(':');
-                                    out.push_str(&format_a1_with_abs(
-                                        nr.end.row, nr.end.col, ca2, ra2,
-                                    ));
+                                    push_range_with_flags(
+                                        &mut out,
+                                        nr,
+                                        (c1, ca1, ra1),
+                                        (c2, ca2, ra2),
+                                    );
                                 }
                                 None => out.push_str("#REF!"),
                             }
@@ -265,16 +261,12 @@ pub fn rewrite_formula_on_row_splice_cells(
                                     if let Some(p) = prefix_opt {
                                         out.push_str(p);
                                     }
-                                    out.push_str(&format_a1_with_abs(
-                                        nr.start.row,
-                                        nr.start.col,
-                                        ca1,
-                                        ra1,
-                                    ));
-                                    out.push(':');
-                                    out.push_str(&format_a1_with_abs(
-                                        nr.end.row, nr.end.col, ca2, ra2,
-                                    ));
+                                    push_range_with_flags(
+                                        &mut out,
+                                        nr,
+                                        (c1, ca1, ra1),
+                                        (c2, ca2, ra2),
+                                    );
                                 }
                                 None => out.push_str("#REF!"),
                             }
@@ -501,6 +493,45 @@ fn splice_axis_interval(
         return None;
     }
     Some((ns as u32, ne as u32))
+}
+
+/// Writes the rewritten range `nr` (normalized corners) and keeps each `$` flag with the row or
+/// column it came from, even when the source range names its corners in reverse order.
+fn push_range_with_flags(
+    out: &mut String,
+    nr: CellRange,
+    first: (CellCoord, bool, bool),
+    second: (CellCoord, bool, bool),
+) {
+    let (c1, ca1, ra1) = first;
+    let (c2, ca2, ra2) = second;
+    // When both corners share a row or column, the other axis decides which corner is first, so
+    // the flags of one corner stay together.
+    let row_first = if c1.row != c2.row {
+        c1.row < c2.row
+    } else {
+        c1.col <= c2.col
+    };
+    let col_first = if c1.col != c2.col {
+        c1.col < c2.col
+    } else {
+        c1.row <= c2.row
+    };
+    let (start_col_abs, end_col_abs) = if col_first { (ca1, ca2) } else { (ca2, ca1) };
+    let (start_row_abs, end_row_abs) = if row_first { (ra1, ra2) } else { (ra2, ra1) };
+    out.push_str(&format_a1_with_abs(
+        nr.start.row,
+        nr.start.col,
+        start_col_abs,
+        start_row_abs,
+    ));
+    out.push(':');
+    out.push_str(&format_a1_with_abs(
+        nr.end.row,
+        nr.end.col,
+        end_col_abs,
+        end_row_abs,
+    ));
 }
 
 fn splice_range_coords(

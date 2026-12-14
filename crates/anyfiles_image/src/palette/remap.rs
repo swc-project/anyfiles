@@ -106,7 +106,7 @@ pub struct DitherOptions {
     pub gimp_error: bool,
     /// The queue size of 'riemersma', from 2.
     pub queue_size: u32,
-    /// The error propagation of 'riemersma', 0 or more.
+    /// The error propagation of 'riemersma', a finite number of 0 or more.
     pub propagation: f64,
 }
 
@@ -176,7 +176,7 @@ pub fn nearest_color(palette: &[Color], color: Color, distance: ColorDistance) -
 ///
 /// Fails with [`ImageError::InvalidArgument`] when `palette` is empty,
 /// `strength` or `min_distance` is not from 0 to 1, `queue_size` is less
-/// than 2, or `propagation` is negative or NaN. Fails with
+/// than 2, or `propagation` is negative, NaN, or infinite. Fails with
 /// [`ImageError::InvalidImage`] when the number of pixels is not
 /// `width * height`.
 pub(crate) fn remap(
@@ -263,9 +263,10 @@ fn validate(palette: &[Color], dither: &DitherOptions) -> Result<(), ImageError>
             dither.queue_size
         )));
     }
-    if dither.propagation.is_nan() || dither.propagation < 0.0 {
+    // An infinite weight turns the zero errors of the queue into NaN.
+    if !(dither.propagation >= 0.0 && dither.propagation.is_finite()) {
         return Err(ImageError::invalid_argument(format!(
-            "propagation must be 0 or more, not {}",
+            "propagation must be a finite number of 0 or more, not {}",
             Float(dither.propagation)
         )));
     }

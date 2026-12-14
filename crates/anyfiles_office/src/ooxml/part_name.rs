@@ -87,10 +87,17 @@ impl PartName {
             } else {
                 percent_decode_segment(seg)?
             };
-            if decoded.contains('/') || decoded.contains('\\') || decoded.contains('\0') {
+            // A decoded segment becomes the ZIP entry name, so it must obey the same rules as a
+            // literal segment that the ZIP reader validates when the package is reopened.
+            if decoded.contains(['/', '\\', '\0', '?', '#'])
+                || decoded.is_empty()
+                || decoded == "."
+                || decoded == ".."
+                || decoded.ends_with('.')
+            {
                 return Err(Error::value(
                     Some(ErrorReason::InvalidPartName),
-                    format!("forbidden encoded separator in OPC part name: {raw:?}"),
+                    format!("invalid decoded segment {decoded:?} in OPC part name: {raw:?}"),
                 ));
             }
             out.push('/');
