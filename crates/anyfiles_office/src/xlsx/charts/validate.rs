@@ -218,6 +218,16 @@ pub(crate) fn build_drawingml_color(token: &str, a_ns: &str) -> XlsxResult<XmlEl
         let rgb = &hex[hex.len() - 6..];
         let mut clr = XmlElement::new(QName::new(Some(a_ns), Some("a"), "srgbClr"));
         clr.set_attr(QName::local("val"), rgb.to_ascii_uppercase());
+        if hex.len() == 8 {
+            // `AARRGGBB`: DrawingML expresses the opacity as an `alpha` transform.
+            let alpha = u8::from_str_radix(&hex[..2], 16).unwrap_or(u8::MAX);
+            if alpha != u8::MAX {
+                let mut a = XmlElement::new(QName::new(Some(a_ns), Some("a"), "alpha"));
+                let thousandths = (f64::from(alpha) / 255.0 * 100_000.0).round() as u32;
+                a.set_attr(QName::local("val"), thousandths.to_string());
+                clr.children.push(XmlNode::Element(a));
+            }
+        }
         return Ok(clr);
     }
 
@@ -241,7 +251,12 @@ pub(super) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
     if let Some(srgb) = sf.child(Some(DRAWINGML), "srgbClr")
         && let Some(val) = srgb.attr("val")
     {
-        return Some(val.to_owned());
+        return Some(match srgb_alpha(srgb) {
+            Some(alpha) if val.len() == 6 && val.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                format!("{alpha:02X}{}", val.to_ascii_uppercase())
+            }
+            _ => val.to_owned(),
+        });
     }
     if let Some(scheme) = sf.child(Some(DRAWINGML), "schemeClr")
         && let Some(val) = scheme.attr("val")
@@ -253,6 +268,15 @@ pub(super) fn parse_solid_fill_color(sf: &XmlElement) -> Option<String> {
         });
     }
     None
+}
+
+/// Returns the `AA` byte of a non-opaque `alpha` transform, or `None` when the color is opaque.
+fn srgb_alpha(srgb: &XmlElement) -> Option<u8> {
+    let opacity = srgb
+        .child(Some(DRAWINGML), "alpha")
+        .and_then(percentage_attr)?;
+    let byte = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+    (byte != u8::MAX).then_some(byte)
 }
 
 /// Converts the `lumMod`/`lumOff` transforms of a scheme color back to the tint that

@@ -232,3 +232,91 @@ fn chart_rgb_and_indexed_colors_roundtrip_unchanged() {
     let doc2 = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
     assert_eq!(doc2.to_xml_string().unwrap(), doc.to_xml_string().unwrap());
 }
+
+#[test]
+fn chart_color_alpha_is_written_and_survives_roundtrip() {
+    let mut ser = base_series("Sheet1!$B$2:$B$4");
+    ser.color = Some("8000FF00".to_owned());
+    ser.marker = Some(XlsxChartMarker {
+        symbol: "circle".to_owned(),
+        size: None,
+        fill: Some("#80ff00ff".to_owned()),
+        border: Some("8000FF00".to_owned()),
+    });
+    ser.points = Some(vec![XlsxSeriesPoint {
+        index: 1,
+        label: None,
+        fill: Some("8000FF00".to_owned()),
+        border: Some("8000FF00".to_owned()),
+    }]);
+    let chart = base_chart("Alpha", "line", vec![ser]);
+    let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+    let xml = doc.to_xml_string().unwrap();
+    // Series color, marker fill and border, point fill and border.
+    assert_eq!(
+        xml.matches(r#"<a:srgbClr val="00FF00"><a:alpha val="50196"/></a:srgbClr>"#)
+            .count(),
+        4
+    );
+    assert!(xml.contains(r#"<a:srgbClr val="FF00FF"><a:alpha val="50196"/></a:srgbClr>"#));
+
+    let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+    let ser = &parsed.series[0];
+    let marker = ser.marker.as_ref().unwrap();
+    let point = &ser.points.as_ref().unwrap()[0];
+    assert_eq!(ser.color.as_deref(), Some("8000FF00"));
+    assert_eq!(marker.fill.as_deref(), Some("80FF00FF"));
+    assert_eq!(marker.border.as_deref(), Some("8000FF00"));
+    assert_eq!(point.fill.as_deref(), Some("8000FF00"));
+    assert_eq!(point.border.as_deref(), Some("8000FF00"));
+    let doc2 = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
+    assert_eq!(doc2.to_xml_string().unwrap(), xml);
+}
+
+#[test]
+fn chart_color_alpha_transform_is_kept_when_reading_drawingml() {
+    let chart = base_chart("Read", "line", vec![base_series("Sheet1!$B$2:$B$4")]);
+    let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+    let xml = doc.to_xml_string().unwrap().replace(
+        "<c:val>",
+        concat!(
+            r#"<c:spPr><a:solidFill><a:srgbClr val="00FF00"><a:alpha val="50000"/></a:srgbClr>"#,
+            "</a:solidFill></c:spPr><c:val>"
+        ),
+    );
+    let source = crate::ooxml::xml::XmlDocument::parse_slice(xml.as_bytes()).unwrap();
+    let parsed = parse_chart_xml(&source, chart.name.clone(), sample_anchor()).unwrap();
+    assert_eq!(parsed.series[0].color.as_deref(), Some("8000FF00"));
+    let saved = build_chart_xml(&parsed, Dialect::Transitional, None).unwrap();
+    // 50000 reads as the nearest alpha byte (0x80) and is written as 50196.
+    assert!(
+        saved
+            .to_xml_string()
+            .unwrap()
+            .contains(r#"<a:alpha val="50196"/>"#)
+    );
+}
+
+#[test]
+fn opaque_chart_colors_get_no_alpha_transform() {
+    for token in ["00FF00", "FF00FF00", "#00ff00"] {
+        let mut ser = base_series("Sheet1!$B$2:$B$4");
+        ser.color = Some(token.to_owned());
+        let chart = base_chart("Opaque", "line", vec![ser]);
+        let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+        let xml = doc.to_xml_string().unwrap();
+        assert!(!xml.contains("alpha"), "{token}");
+        let parsed = parse_chart_xml(&doc, chart.name.clone(), sample_anchor()).unwrap();
+        assert_eq!(parsed.series[0].color.as_deref(), Some("00FF00"));
+    }
+
+    // An explicit full-opacity transform from another producer is dropped as redundant.
+    let source = crate::ooxml::xml::XmlDocument::parse_slice(
+        br#"<a:solidFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:srgbClr val="00FF00"><a:alpha val="100000"/></a:srgbClr></a:solidFill>"#,
+    )
+    .unwrap();
+    assert_eq!(
+        validate::parse_solid_fill_color(&source.root).as_deref(),
+        Some("00FF00")
+    );
+}
