@@ -114,11 +114,10 @@ fn detect(
     families: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Option<DetectedFile>> {
     let families = parse_families(families)?;
-    let data = anyfiles_pyo3::bytes_of(data)?;
-    let format = match families {
-        None => anyfiles::detect(data.as_bytes()),
-        Some(families) => anyfiles::detect_in(data.as_bytes(), &families),
-    };
+    let families = families.as_deref().unwrap_or(Family::ALL);
+    let data =
+        anyfiles_pyo3::prefix_of(data, |data| anyfiles::detect_prefix_len_in(data, families))?;
+    let format = anyfiles::detect_in(&data, families);
     Ok(format.map(DetectedFile::from))
 }
 
@@ -135,8 +134,9 @@ fn detect_prefix_len(
     families: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<usize> {
     let families = parse_families(families)?.unwrap_or_else(|| Family::ALL.to_vec());
-    let data = anyfiles_pyo3::bytes_of(data)?;
-    Ok(anyfiles::detect_prefix_len_in(data.as_bytes(), &families))
+    let data =
+        anyfiles_pyo3::prefix_of(data, |data| anyfiles::detect_prefix_len_in(data, &families))?;
+    Ok(anyfiles::detect_prefix_len_in(&data, &families))
 }
 
 /// Identifies the format of the file at `path`. Reads the prefix and may
