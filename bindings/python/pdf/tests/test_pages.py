@@ -680,6 +680,25 @@ def test_parse_page_ranges_without_page_count() -> None:
     assert parse("r1-z:even") == []
 
 
+def test_parse_page_ranges_bounds_repeated_groups() -> None:
+    parse = anyfiles_pdf.parse_page_ranges
+    assert parse("all,all", page_count=3) == [0, 1, 2, 0, 1, 2]
+    with pytest.raises(ValueError):
+        parse(",".join(["all"] * 5000), page_count=2**20)
+    with pytest.raises(ValueError):
+        parse(",".join(["all"] * 5), page_count=2**20)
+    # A small selection still works in the same process.
+    assert parse("2,all", page_count=3) == [1, 0, 1, 2]
+    with pytest.raises(PageIndexError):
+        parse("all,all,13", page_count=12)
+
+
+def test_select_pages_bounds_a_repeated_selection() -> None:
+    assert page_count(anyfiles_pdf.select_pages(DOC, [slice(None)] * 3)) == 9
+    with pytest.raises(ValueError):
+        anyfiles_pdf.select_pages(DOC, [slice(None)] * 1_500_000)
+
+
 def test_parse_page_ranges_with_page_count() -> None:
     parse = anyfiles_pdf.parse_page_ranges
     assert parse("4-10,x7-9,12-8,xr5", page_count=15) == [3, 4, 5, 9, 11, 9, 8, 7]
@@ -966,6 +985,22 @@ def test_source_identity_by_absolute_path(tmp_path: Path, monkeypatch: pytest.Mo
     )
     assert page_count(out) == 5
     assert count_streams(out, "path") == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_source_identity_follows_symbolic_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "destination" / "nested").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "destination" / "nested", target_is_directory=True)
+    (tmp_path / "destination" / "input.pdf").write_bytes(make_pdf(((100, 200),)))
+    (tmp_path / "input.pdf").write_bytes(make_pdf(((300, 400),)))
+    # `link/../input.pdf` is `destination/input.pdf`, not `input.pdf`.
+    out = anyfiles_pdf.merge_pdfs(["link/../input.pdf", "input.pdf"], object_streams=False)
+    info = anyfiles_pdf.read_pdf_info(out)
+    assert [page.width for page in info.pages] == [100, 300]
+    # The same file under two names is still one source.
+    out = anyfiles_pdf.merge_pdfs(["input.pdf", "./input.pdf", "destination/../input.pdf"], object_streams=False)
+    assert [page.width for page in anyfiles_pdf.read_pdf_info(out).pages] == [300, 300, 300]
 
 
 def test_separate_parts() -> None:

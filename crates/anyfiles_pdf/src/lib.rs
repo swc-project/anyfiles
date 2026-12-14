@@ -32,6 +32,8 @@ pub use merge::{
 };
 pub use ranges::{MAX_PAGE_COUNT, parse_page_ranges};
 pub use rotate::{PageAngles, RotateMode, check_angle, rotate_pages};
-pub use selection::{PageRange, SelectionItem, has_page_index, resolve_selection};
+pub use selection::{
+    MAX_SELECTED_PAGES, PageRange, SelectionItem, has_page_index, resolve_selection,
+};
 pub use split::{SplitBy, SplitOptions, split_pdf};
 pub use write::WriteOptions;
