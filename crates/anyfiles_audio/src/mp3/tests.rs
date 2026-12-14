@@ -149,6 +149,36 @@ fn limits_picture_data_across_leading_id3v2_tags() {
 }
 
 #[test]
+fn does_not_charge_unselected_pictures_across_leading_id3v2_tags() {
+    let picture = |fill: u8| {
+        let mut apic = vec![0];
+        apic.extend(b"image/png\0\x03\0");
+        apic.extend([fill; 100]);
+        id3::tag(4, &[id3::frame(4, "APIC", &apic)], 0)
+    };
+    let one = picture(0x11);
+    let size = one.len() as u64;
+    let mut data = one;
+    data.extend(picture(0x22));
+    data.extend(frames(2));
+    let options = |picture_index| ReadInfoOptions {
+        max_tag_bytes: size,
+        picture_index: Some(picture_index),
+        ..ReadInfoOptions::default()
+    };
+    // Each tag fits the limit, and only the selected picture keeps data.
+    let info = read_info(&data, &options(1)).unwrap();
+    assert_eq!(info.pictures.len(), 2);
+    assert_eq!(info.pictures[0].data, None);
+    assert_eq!(info.pictures[1].data.as_deref(), Some(&[0x22; 100][..]));
+    let info = read_info(&data, &options(0)).unwrap();
+    assert_eq!(info.pictures[0].data.as_deref(), Some(&[0x11; 100][..]));
+    assert_eq!(info.pictures[1].data, None);
+    let info = read_info(&data, &options(2)).unwrap();
+    assert!(info.pictures.iter().all(|picture| picture.data.is_none()));
+}
+
+#[test]
 fn limits_decoded_tcon_values() {
     let mut data = id3::tag(4, &[id3::text_frame(4, "TCON", "Shoegaze")], 0);
     assert_eq!(data.len(), 29);

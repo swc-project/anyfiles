@@ -372,6 +372,7 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         blocks: Vec::new(),
         id3v2_budget: None,
         picture_bytes: 0,
+        leading_blocks: 0,
     };
     if guess && format == AudioFormat::M4a && !crate::mp4::has_only_audio(&mut cx, id3_len)? {
         return unknown();
@@ -389,6 +390,7 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
     };
     if guess {
         let trailing = cx.blocks.len();
+        cx.leading_blocks = trailing;
         for &(offset, len) in &id3_tags {
             cx.read_id3v2(offset, len)?;
         }
@@ -465,6 +467,10 @@ pub(crate) struct Context<'i, 'a> {
     pub(crate) id3v2_budget: Option<id3v2::Budget>,
     /// The size of the picture data that the ID3v2 tags kept.
     pub(crate) picture_bytes: u64,
+    /// The index in `blocks` of the first block that is in the order of the
+    /// file without a rotation: the ID3v2 blocks that a guessed format
+    /// reads after its stream come first in the file.
+    pub(crate) leading_blocks: usize,
 }
 
 impl Context<'_, '_> {
@@ -560,6 +566,20 @@ impl Context<'_, '_> {
             .get_or_insert_with(|| id3v2::Budget::new(options.max_tag_bytes));
         match id3v2::parse_with_budget(&data, options, budget) {
             Ok(Some(mut parsed)) => {
+                if let Some(index) = self.options.picture_index {
+                    // Keep the data of a picture only when it can be the
+                    // selected one, so that the other pictures do not use
+                    // the limit.
+                    let before: usize = self.blocks[self.leading_blocks..]
+                        .iter()
+                        .map(|block| block.pictures.len())
+                        .sum();
+                    for (i, picture) in parsed.pictures.iter_mut().enumerate() {
+                        if (before + i) as u64 != u64::from(index) {
+                            picture.data = None;
+                        }
+                    }
+                }
                 parsed.pictures.extend(pictures);
                 // The tags of a file can each have picture data.
                 for picture in &parsed.pictures {
