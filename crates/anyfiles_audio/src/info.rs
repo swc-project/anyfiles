@@ -373,6 +373,7 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
         id3v2_budget: None,
         picture_bytes: 0,
         leading_blocks: 0,
+        leading_unread: guess,
     };
     if guess && format == AudioFormat::M4a && !crate::mp4::has_only_audio(&mut cx, id3_len)? {
         return unknown();
@@ -391,6 +392,7 @@ fn read(input: &mut Input<'_>, options: &ReadInfoOptions) -> Result<AudioInfo> {
     if guess {
         let trailing = cx.blocks.len();
         cx.leading_blocks = trailing;
+        cx.leading_unread = false;
         for &(offset, len) in &id3_tags {
             cx.read_id3v2(offset, len)?;
         }
@@ -471,6 +473,10 @@ pub(crate) struct Context<'i, 'a> {
     /// file without a rotation: the ID3v2 blocks that a guessed format
     /// reads after its stream come first in the file.
     pub(crate) leading_blocks: usize,
+    /// A guessed format has not read the ID3v2 tags at the start of the file
+    /// yet, so the file-order index of a picture in a tag that it read from
+    /// the stream is not known.
+    pub(crate) leading_unread: bool,
 }
 
 impl Context<'_, '_> {
@@ -566,7 +572,13 @@ impl Context<'_, '_> {
             .get_or_insert_with(|| id3v2::Budget::new(options.max_tag_bytes));
         match id3v2::parse_with_budget(&data, options, budget) {
             Ok(Some(mut parsed)) => {
-                if let Some(index) = self.options.picture_index {
+                // A tag that a guessed format reads before the leading tags
+                // keeps its picture data and does not charge it, because the
+                // index of its pictures is not known yet. `read_info` drops
+                // the data of the unselected pictures. The size of the tag
+                // limits the data.
+                let deferred = self.leading_unread && self.options.picture_index.is_some();
+                if let Some(index) = self.options.picture_index.filter(|_| !deferred) {
                     // Keep the data of a picture only when it can be the
                     // selected one, so that the other pictures do not use
                     // the limit.
@@ -582,7 +594,7 @@ impl Context<'_, '_> {
                 }
                 parsed.pictures.extend(pictures);
                 // The tags of a file can each have picture data.
-                for picture in &parsed.pictures {
+                for picture in parsed.pictures.iter().filter(|_| !deferred) {
                     let kept = picture.data.as_ref().map_or(0, Vec::len);
                     self.picture_bytes = self.picture_bytes.saturating_add(kept as u64);
                 }

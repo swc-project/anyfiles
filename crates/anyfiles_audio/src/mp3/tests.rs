@@ -560,6 +560,37 @@ fn reads_appended_id3v2_tags() {
 }
 
 #[test]
+fn selects_pictures_in_file_order_for_a_guessed_stream_with_an_appended_tag() {
+    let picture = |fill: u8| {
+        let mut apic = vec![0];
+        apic.extend(b"image/png\0\x03\0");
+        apic.extend([fill; 100]);
+        id3::frame(4, "APIC", &apic)
+    };
+    let mut data = id3::tag(4, &[picture(0x11)], 0);
+    let frame_start = data.len() + SYNC_SEARCH_LENS[1] as usize - 1;
+    data.resize(frame_start, 0);
+    data.extend(frames(100));
+    let mut appended = id3::tag(4, &[picture(0x22)], 0);
+    appended[5] |= 0x10;
+    let mut footer = appended[..10].to_vec();
+    footer[..3].copy_from_slice(b"3DI");
+    appended.extend(footer);
+    data.extend(appended);
+    let options = |picture_index| ReadInfoOptions {
+        picture_index: Some(picture_index),
+        ..ReadInfoOptions::default()
+    };
+    let info = read_info(&data, &options(1)).unwrap();
+    assert_eq!(info.pictures.len(), 2);
+    assert_eq!(info.pictures[0].data, None);
+    assert_eq!(info.pictures[1].data.as_deref(), Some(&[0x22; 100][..]));
+    let info = read_info(&data, &options(0)).unwrap();
+    assert_eq!(info.pictures[0].data.as_deref(), Some(&[0x11; 100][..]));
+    assert_eq!(info.pictures[1].data, None);
+}
+
+#[test]
 fn estimates_cbr_duration() {
     let mut data = id3::tag(4, &[id3::text_frame(4, "TIT2", "Song")], 50);
     data.extend(frames(100));

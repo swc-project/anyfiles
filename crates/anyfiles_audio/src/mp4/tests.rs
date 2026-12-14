@@ -392,6 +392,7 @@ fn sums_full_width_sample_sizes_across_parts() {
         id3v2_budget: None,
         picture_bytes: 0,
         leading_blocks: 0,
+        leading_unread: false,
     };
     let expected = sizes.into_iter().map(u64::from).sum::<u64>() * u64::from(repeats);
     assert_eq!(sample_bytes(&mut cx, &[stsz]).unwrap(), expected);
