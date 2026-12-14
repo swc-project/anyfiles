@@ -7,7 +7,7 @@ use anyfiles_office::xlsx::types::{
 };
 use anyfiles_office::xlsx::workbook::{XlsxWorkbook, XlsxXmlTarget};
 
-use crate::{num, row_cells};
+use crate::{num, row_cells, str_val};
 
 #[test]
 fn structural_edits_splice_and_cached_values_save() {
@@ -568,4 +568,142 @@ fn unfreezing_opened_sheet_clears_stored_pane_state() {
             .as_ref()
             .is_none_or(|v| v.state.is_none() && v.split_x.is_none() && v.split_y.is_none())
     );
+}
+
+fn value_of(wb: &XlsxWorkbook, idx: usize, a1: &str) -> XlsxValue {
+    wb.worksheet_at(idx)
+        .unwrap()
+        .get(
+            CellCoord::parse_a1(a1).unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+}
+
+/// Builds a sheet with `A1 = "source"` and a stale value at `AZ1048576`.
+fn sparse_range_workbook() -> (XlsxWorkbook, usize) {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(
+            CellCoord::parse_a1("A1").unwrap(),
+            str_val("source"),
+            &mut styles,
+        )
+        .unwrap();
+        ws.set(
+            CellCoord::parse_a1("AZ1048576").unwrap(),
+            str_val("stale"),
+            &mut styles,
+        )
+        .unwrap();
+    }
+    wb.styles = styles;
+    (wb, idx)
+}
+
+#[test]
+fn copy_range_over_a_large_sparse_range_visits_only_stored_cells() {
+    let (mut wb, idx) = sparse_range_workbook();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .copy_range("A1:Z1048576", CellCoord::parse_a1("AA1").unwrap(), true)
+        .unwrap();
+    assert_eq!(value_of(&wb, idx, "AA1"), str_val("source"));
+    assert_eq!(value_of(&wb, idx, "A1"), str_val("source"));
+    assert_eq!(
+        value_of(&wb, idx, "AZ1048576"),
+        XlsxValue::Scalar(XlsxScalar::Null)
+    );
+}
+
+#[test]
+fn move_range_over_a_large_sparse_range_visits_only_stored_cells() {
+    let (mut wb, idx) = sparse_range_workbook();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .move_range(
+            "A1:Z1048576",
+            CellCoord::parse_a1("AA1").unwrap(),
+            true,
+            true,
+        )
+        .unwrap();
+    assert_eq!(value_of(&wb, idx, "AA1"), str_val("source"));
+    assert_eq!(
+        value_of(&wb, idx, "A1"),
+        XlsxValue::Scalar(XlsxScalar::Null)
+    );
+    assert_eq!(
+        value_of(&wb, idx, "AZ1048576"),
+        XlsxValue::Scalar(XlsxScalar::Null)
+    );
+}
+
+/// Builds `A1 = 1`, `A2 = 3`, `B2 = 4`, a stale `C2 = 99`, and a hyperlink on `B2`.
+fn overlap_range_workbook() -> (XlsxWorkbook, usize) {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        for (a1, v) in [("A1", 1.0), ("A2", 3.0), ("B2", 4.0), ("C2", 99.0)] {
+            ws.set(CellCoord::parse_a1(a1).unwrap(), num(v), &mut styles)
+                .unwrap();
+        }
+        ws.links.insert(
+            CellCoord::parse_a1("B2").unwrap(),
+            anyfiles_office::xlsx::types::XlsxLink {
+                target: Some("https://example.com/".to_owned()),
+                location: None,
+                tooltip: None,
+            },
+        );
+    }
+    wb.styles = styles;
+    (wb, idx)
+}
+
+#[test]
+fn copy_and_move_range_keep_overlap_and_blank_source_semantics() {
+    let blank = XlsxValue::Scalar(XlsxScalar::Null);
+    let b2 = CellCoord::parse_a1("B2").unwrap();
+
+    let (mut wb, idx) = overlap_range_workbook();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .copy_range("A1:B2", b2, true)
+        .unwrap();
+    assert_eq!(value_of(&wb, idx, "A1"), num(1.0));
+    assert_eq!(value_of(&wb, idx, "A2"), num(3.0));
+    assert_eq!(value_of(&wb, idx, "B2"), num(1.0));
+    // The blank source position B1 clears the stale destination C2.
+    assert_eq!(value_of(&wb, idx, "C2"), blank);
+    assert_eq!(value_of(&wb, idx, "B3"), num(3.0));
+    assert_eq!(value_of(&wb, idx, "C3"), num(4.0));
+    let ws = wb.worksheet_at(idx).unwrap();
+    assert!(!ws.links.contains_key(&b2));
+    assert!(ws.links.contains_key(&CellCoord::parse_a1("C3").unwrap()));
+
+    let (mut wb, idx) = overlap_range_workbook();
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .move_range("A1:B2", b2, true, true)
+        .unwrap();
+    assert_eq!(value_of(&wb, idx, "A1"), blank);
+    assert_eq!(value_of(&wb, idx, "A2"), blank);
+    assert_eq!(value_of(&wb, idx, "B2"), num(1.0));
+    assert_eq!(value_of(&wb, idx, "C2"), blank);
+    assert_eq!(value_of(&wb, idx, "B3"), num(3.0));
+    assert_eq!(value_of(&wb, idx, "C3"), num(4.0));
+    let ws = wb.worksheet_at(idx).unwrap();
+    assert!(!ws.links.contains_key(&b2));
+    assert!(ws.links.contains_key(&CellCoord::parse_a1("C3").unwrap()));
 }
