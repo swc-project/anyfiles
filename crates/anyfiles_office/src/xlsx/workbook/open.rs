@@ -173,7 +173,7 @@ impl XlsxWorkbook {
                 let id = s_el
                     .attr("sheetId")
                     .and_then(|s| s.parse::<u32>().ok())
-                    .unwrap_or(max_sheet_id + 1);
+                    .unwrap_or(max_sheet_id.saturating_add(1));
                 max_sheet_id = max_sheet_id.max(id);
                 let visibility = match s_el.attr("state") {
                     Some("hidden") => SheetVisibility::Hidden,
@@ -411,7 +411,7 @@ impl XlsxWorkbook {
             date_system,
             styles,
             tabs,
-            next_sheet_id: max_sheet_id + 1,
+            next_sheet_id: max_sheet_id.saturating_add(1),
             active_tab,
             selected_tabs,
             view,
