@@ -353,6 +353,51 @@ fn stream_writer_serializes_requested_selected_tabs() {
     assert_eq!(wb.selected_tabs, vec!["S1".to_owned(), "S3".to_owned()]);
 }
 
+fn stream_active_tab_workbook(
+    active_tab: &str,
+    sheets: &[(&str, SheetVisibility)],
+) -> anyfiles_office::xlsx::error::XlsxResult<Vec<u8>> {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        active_tab: Some(active_tab.to_owned()),
+        ..Default::default()
+    })
+    .unwrap();
+    for (name, visibility) in sheets {
+        w.declare_sheet(XlsxStreamSheet {
+            name: (*name).to_owned(),
+            visibility: *visibility,
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    w.finish_into_writer(Vec::new())
+}
+
+#[test]
+fn stream_writer_matches_active_tab_names_case_insensitively() {
+    let sheets = [
+        ("First", SheetVisibility::Visible),
+        ("Data", SheetVisibility::Visible),
+    ];
+    for requested in ["data", "Data", "DATA"] {
+        let bytes = stream_active_tab_workbook(requested, &sheets).unwrap();
+        let wb =
+            XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+        assert_eq!(wb.active_tab, "Data", "{requested}");
+        assert_eq!(wb.selected_tabs, vec!["Data".to_owned()], "{requested}");
+    }
+}
+
+#[test]
+fn stream_writer_rejects_missing_or_hidden_active_tab_names() {
+    let sheets = [
+        ("Data", SheetVisibility::Visible),
+        ("Hidden", SheetVisibility::Hidden),
+    ];
+    assert!(stream_active_tab_workbook("Missing", &sheets).is_err());
+    assert!(stream_active_tab_workbook("hidden", &sheets).is_err());
+}
+
 #[test]
 fn stream_writer_converts_native_temporal_inputs_without_blanking() {
     let mut sw = anyfiles_office::xlsx::bridge::BridgeStreamWriter::new(None).unwrap();
@@ -782,6 +827,115 @@ fn stream_writer_span_borders_copy_does_not_duplicate_written_rows() {
     );
 }
 
+fn stream_span_with_sheet_range(
+    range: &str,
+    span_borders: Option<&str>,
+    span_rows: u32,
+    span_cols: u32,
+) -> anyfiles_office::xlsx::error::XlsxResult<Vec<u8>> {
+    let thin = Some(XlsxBorder {
+        style: "thin".to_owned(),
+        color: Some("#000000".to_owned()),
+    });
+    let border_style = XlsxStyle {
+        borders: Some(XlsxBorders {
+            top: thin.clone(),
+            bottom: thin.clone(),
+            left: thin.clone(),
+            right: thin,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut ranges = BTreeMap::new();
+    ranges.insert("S".to_owned(), range.to_owned());
+    let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions {
+        sheet_ranges: Some(ranges),
+        ..Default::default()
+    })
+    .unwrap();
+    writer
+        .declare_sheet(XlsxStreamSheet {
+            name: "S".to_owned(),
+            visibility: SheetVisibility::Visible,
+            ..Default::default()
+        })
+        .unwrap();
+    writer
+        .push_row(
+            "S",
+            row_cells(vec![XlsxInputCell::Write(Box::new(XlsxCellWrite {
+                value: Some(str_val("Group")),
+                style: Some(border_style),
+                row_span: Some(span_rows),
+                column_span: Some(span_cols),
+                span_borders: span_borders.map(str::to_owned),
+                ..Default::default()
+            }))]),
+        )
+        .unwrap();
+    writer
+        .push_row(
+            "S",
+            anyfiles_office::xlsx::types::XlsxRowWrite {
+                index: Some(4),
+                ..row_cells(vec![XlsxInputCell::Skip, XlsxInputCell::Value(num(4.0))])
+            },
+        )
+        .unwrap();
+    writer.finish_into_writer(Vec::new())
+}
+
+fn stream_sheet_xml_cells_and_merges(bytes: Vec<u8>) -> (Vec<String>, Vec<String>) {
+    let mut wb =
+        XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("S".to_owned()), false)
+        .unwrap();
+    let (part, base_path) = wb
+        .resolve_sheet_xml_target(wb.worksheet_at(idx).unwrap().id, None, None)
+        .unwrap();
+    let target = XlsxXmlTarget { part, base_path };
+    let cells = wb.xml_nodes(&target, "sheetData/row/c").unwrap();
+    let merges = wb.xml_nodes(&target, "mergeCells/mergeCell").unwrap();
+    (cells, merges)
+}
+
+#[test]
+fn stream_writer_rejects_span_merges_that_partially_intersect_sheet_ranges() {
+    // A1:B3 is a styled span. B2:B2 selects part of it.
+    for span_borders in [Some("copy"), None] {
+        let err = stream_span_with_sheet_range("B2:B2", span_borders, 3, 2)
+            .expect_err("a partial merge must fail");
+        assert_eq!(
+            err.code,
+            anyfiles_office::xlsx::XlsxErrorCode::Value,
+            "{span_borders:?}"
+        );
+    }
+}
+
+#[test]
+fn stream_writer_keeps_span_merges_inside_sheet_ranges_and_drops_outside_ones() {
+    // The merge A1:B3 lies inside A1:C4: it stays with its copied border cells.
+    let bytes = stream_span_with_sheet_range("A1:C4", Some("copy"), 3, 2).unwrap();
+    let (cells, merges) = stream_sheet_xml_cells_and_merges(bytes);
+    assert_eq!(merges.len(), 1);
+    assert!(merges[0].contains("A1:B3"));
+    assert!(cells.iter().any(|c| c.contains("r=\"B2\"")));
+
+    // The merge A1:B3 lies outside C1:D4: it is dropped, and so are its copied border cells.
+    let bytes = stream_span_with_sheet_range("C1:D4", Some("copy"), 3, 2).unwrap();
+    let (cells, merges) = stream_sheet_xml_cells_and_merges(bytes);
+    assert!(merges.is_empty());
+    for c in &cells {
+        assert!(
+            !c.contains("r=\"A") && !c.contains("r=\"B"),
+            "cell outside the selected range: {c}"
+        );
+    }
+}
+
 #[test]
 fn stream_writer_serializes_headers_and_footers() {
     let mut writer = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
@@ -935,5 +1089,60 @@ fn column_break_spans_without_last_cover_every_row_and_keep_explicit_spans() {
         assert_eq!(cols[0].last, Some(1_048_575));
         assert_eq!((cols[1].first, cols[1].last), (Some(4), Some(9)));
         assert_eq!((rows[1].first, rows[1].last), (Some(1), Some(7)));
+    }
+}
+
+fn declare_frozen_stream_sheet(
+    freeze_rows: Option<u32>,
+    freeze_columns: Option<u32>,
+) -> anyfiles_office::xlsx::XlsxResult<StreamWorkbookBuilder> {
+    let mut w = StreamWorkbookBuilder::new(XlsxWriteOptions::default()).unwrap();
+    w.declare_sheet(XlsxStreamSheet {
+        name: "S".to_owned(),
+        visibility: SheetVisibility::Visible,
+        layout: Some(XlsxLayout {
+            freeze_rows,
+            freeze_columns,
+            ..Default::default()
+        }),
+        ..Default::default()
+    })?;
+    Ok(w)
+}
+
+#[test]
+fn stream_writer_rejects_freeze_panes_outside_the_worksheet_grid() {
+    for (rows, columns) in [
+        (Some(1_048_576), None),
+        (None, Some(16_384)),
+        (None, Some(1_000_000)),
+    ] {
+        let err = declare_frozen_stream_sheet(rows, columns)
+            .err()
+            .expect("freeze pane outside the grid must be rejected");
+        assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Value);
+    }
+}
+
+#[test]
+fn stream_writer_keeps_in_grid_freeze_pane_references() {
+    for (rows, columns, top_left) in [
+        (Some(1_048_575), Some(16_383), "XFD1048576"),
+        (Some(1), None, "A2"),
+        (None, Some(1), "B1"),
+    ] {
+        let w = declare_frozen_stream_sheet(rows, columns).unwrap();
+        let bytes = w.finish_into_writer(Vec::new()).unwrap();
+        let pkg = anyfiles_office::ooxml::Package::open(
+            ZipSource::from_bytes(bytes),
+            anyfiles_office::ooxml::Limits::default(),
+        )
+        .unwrap();
+        let part = anyfiles_office::ooxml::PartName::parse("/xl/worksheets/sheet1.xml").unwrap();
+        let xml = String::from_utf8(pkg.read_part_bytes(&part).unwrap()).unwrap();
+        assert!(
+            xml.contains(&format!("topLeftCell=\"{top_left}\"")),
+            "{xml}"
+        );
     }
 }

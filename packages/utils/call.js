@@ -38,7 +38,10 @@ function normalizeError(error) {
 // Replaces the stack frames of an error with the frames of the call.
 function withStack(error, stack) {
   if (error instanceof Error && typeof stack === 'string') {
-    const frames = stack.slice(stack.indexOf('\n'))
+    // The stack has no frames when `Error.stackTraceLimit` is 0, so it has
+    // no line break.
+    const newline = stack.indexOf('\n')
+    const frames = newline < 0 ? '' : stack.slice(newline)
     error.stack = `${error.name}: ${error.message}${frames}`
   }
   return error
