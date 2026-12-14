@@ -1,5 +1,6 @@
 """Tests of the page functions of anyfiles_pdf."""
 
+import errno
 import hashlib
 import io
 import mmap
@@ -886,6 +887,30 @@ def test_merge_pdfs_file_errors_have_the_input(tmp_path: Path) -> None:
         anyfiles_pdf.merge_pdfs([path, DOC, missing, PdfPart(missing, pages=0)])
     assert error.value.filename == missing
     assert getattr(error.value, "input", None) == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows writes the zeros of a sparse file")
+def test_a_path_over_the_read_budget_fails(tmp_path: Path) -> None:
+    # The file is sparse and 1 GiB + 1 byte long: it fails before it is read.
+    huge = tmp_path / "huge.pdf"
+    with open(huge, "wb") as file:
+        file.truncate(2**30 + 1)
+    with pytest.raises(OSError) as error:
+        anyfiles_pdf.select_pages(huge, 0)
+    assert error.value.errno == errno.EFBIG
+    assert error.value.filename == huge
+    with pytest.raises(OSError) as error:
+        anyfiles_pdf.read_pdf_info(str(huge))
+    assert error.value.errno == errno.EFBIG
+    path = tmp_path / "in.pdf"
+    path.write_bytes(DOC)
+    with pytest.raises(OSError) as error:
+        anyfiles_pdf.merge_pdfs([path, DOC, huge])
+    assert error.value.errno == errno.EFBIG
+    assert error.value.filename == huge
+    assert getattr(error.value, "input", None) == 2
+    # Regular inputs keep their results.
+    assert page_count(anyfiles_pdf.merge_pdfs([path, DOC])) == 6
 
 
 def test_password_of_a_source_is_given_once() -> None:
