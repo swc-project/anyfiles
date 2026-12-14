@@ -723,6 +723,140 @@ fn style_patches_inherit_effective_column_and_row_style() {
     assert_eq!(st2.font.as_ref().and_then(|f| f.italic), Some(true));
 }
 
+fn bold() -> XlsxStyle {
+    XlsxStyle {
+        font: Some(XlsxFont {
+            bold: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn reopen_with_max_cells(wb: &XlsxWorkbook, max_cells: u64) -> XlsxWorkbook {
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let mut opts = XlsxReadOptions::default();
+    opts.limits.max_cells = max_cells;
+    XlsxWorkbook::open(ZipSource::from_bytes(bytes), &opts).unwrap()
+}
+
+#[test]
+fn style_ranges_are_bounded_by_the_cell_budget() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("St", SheetCollision::Error).unwrap();
+    let mut wb = reopen_with_max_cells(&wb, 100);
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(0).unwrap();
+
+    // 26 x 100 cells would need 2,600 stored entries.
+    let err = ws.set_style("A1:Z100", &bold(), &mut styles).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    let err = ws
+        .set_style_name("A1:Z100", "Normal", &mut styles)
+        .unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    assert!(ws.cells.is_empty(), "a failed style edit stores nothing");
+
+    // A range within the budget works, and styling stored cells again needs no new entries.
+    ws.set_style("A1:J10", &bold(), &mut styles).unwrap();
+    assert_eq!(ws.cells.len(), 100);
+    ws.set_style("A1:J10", &bold(), &mut styles).unwrap();
+    ws.set_style_name("A1:J10", "Normal", &mut styles).unwrap();
+    // One more row needs ten new entries above the budget.
+    let err = ws.set_style("A1:J11", &bold(), &mut styles).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    assert_eq!(ws.cells.len(), 100);
+}
+
+#[test]
+fn styling_stored_cells_passes_when_other_edits_exceeded_the_budget() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("St", SheetCollision::Error).unwrap();
+    let mut wb = reopen_with_max_cells(&wb, 100);
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(0).unwrap();
+    ws.set_style("A1:J10", &bold(), &mut styles).unwrap();
+    // `set` does not enforce the budget, so the sheet now holds 101 cells.
+    ws.set(CellCoord::parse_a1("K1").unwrap(), num(1.0), &mut styles)
+        .unwrap();
+    assert_eq!(ws.cells.len(), 101);
+
+    // Stored cells need no new entry, so these edits pass.
+    ws.set_style("A1", &bold(), &mut styles).unwrap();
+    ws.set_style_name("A1:K1", "Normal", &mut styles).unwrap();
+    // A range that needs a new entry still fails.
+    let err = ws.set_style("A1:K11", &bold(), &mut styles).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    assert_eq!(ws.cells.len(), 101);
+}
+
+#[test]
+fn style_budget_counts_only_the_stored_cells_inside_the_range() {
+    let mut wb = XlsxWorkbook::new();
+    wb.add_sheet("St", SheetCollision::Error).unwrap();
+    let mut wb = reopen_with_max_cells(&wb, 100);
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(0).unwrap();
+    // Fill the budget with cells on rows 1 to 10, columns A to J.
+    ws.set_style("A1:J10", &bold(), &mut styles).unwrap();
+
+    // Cells beside the range do not count as stored inside it: the first range holds 3 stored
+    // cells in each of 2 rows (6 stored), and the second holds none.
+    ws.set_style("C1:E2", &bold(), &mut styles).unwrap();
+    let err = ws.set_style("K1:M2", &bold(), &mut styles).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    // A range that mixes stored and new cells counts only the new ones.
+    let err = ws.set_style("J10:K10", &bold(), &mut styles).unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    assert_eq!(ws.cells.len(), 100);
+    // Single stored cells in a full sheet still pass.
+    ws.set_style("J10", &bold(), &mut styles).unwrap();
+}
+
+#[test]
+fn full_grid_style_edits_return_a_limit_error() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("St", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    let ws = wb.worksheet_at_mut(idx).unwrap();
+    let err = ws
+        .set_style("A1:XFD1048576", &bold(), &mut styles)
+        .unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    let err = ws
+        .set_style_name("A1:XFD1048576", "Normal", &mut styles)
+        .unwrap_err();
+    assert_eq!(err.code, anyfiles_office::xlsx::XlsxErrorCode::Limit);
+    assert!(ws.cells.is_empty());
+}
+
+#[test]
+fn style_ranges_within_the_budget_keep_values_and_style_blank_cells() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("St", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        ws.set(CellCoord::parse_a1("A1").unwrap(), num(7.0), &mut styles)
+            .unwrap();
+        ws.set_style("A1:B2", &bold(), &mut styles).unwrap();
+        ws.set_style_name("C1:C2", "Normal", &mut styles).unwrap();
+        let a1 = ws.get_style(CellCoord::parse_a1("A1").unwrap(), &styles);
+        let b2 = ws.get_style(CellCoord::parse_a1("B2").unwrap(), &styles);
+        assert_eq!(a1.font.as_ref().and_then(|f| f.bold), Some(true));
+        assert_eq!(b2.font.as_ref().and_then(|f| f.bold), Some(true));
+        assert_eq!(ws.cells.len(), 6);
+        assert!(
+            !ws.cells[&CellCoord::parse_a1("A1").unwrap()]
+                .value
+                .is_null()
+        );
+    }
+    wb.styles = styles;
+}
+
 fn merge_test_sheet() -> (XlsxWorkbook, usize) {
     let mut wb = XlsxWorkbook::new();
     let sid = wb.add_sheet("M", SheetCollision::Error).unwrap();
@@ -946,6 +1080,148 @@ fn unfreezing_opened_sheet_clears_stored_pane_state() {
             .as_ref()
             .is_none_or(|v| v.state.is_none() && v.split_x.is_none() && v.split_y.is_none())
     );
+}
+
+fn atomic_column(name: &str) -> XlsxTableColumn {
+    XlsxTableColumn {
+        name: name.to_owned(),
+        formula: None,
+        total_function: None,
+        total_label: None,
+        total_formula: None,
+        total_cached: None,
+        filter_button: None,
+        body_style: None,
+    }
+}
+
+fn atomic_table(name: &str, range: &str, columns: Vec<XlsxTableColumn>) -> XlsxTable {
+    XlsxTable {
+        name: name.to_owned(),
+        range: range.to_owned(),
+        columns,
+        header: Some(true),
+        totals: None,
+        style: None,
+        filter: None,
+        filter_settings: None,
+        stripes: None,
+        row_bands: None,
+        column_bands: None,
+        first_column: None,
+        last_column: None,
+    }
+}
+
+fn atomic_cell(wb: &XlsxWorkbook, idx: usize, a1: &str) -> XlsxValue {
+    wb.worksheet_at(idx)
+        .unwrap()
+        .get(
+            CellCoord::parse_a1(a1).unwrap(),
+            &XlsxProjection::default(),
+            wb.date_system,
+            &wb.styles,
+            false,
+        )
+        .unwrap()
+}
+
+fn atomic_strings(wb: &XlsxWorkbook, idx: usize, cells: &[&str]) -> Vec<Option<String>> {
+    cells
+        .iter()
+        .map(|a1| match atomic_cell(wb, idx, a1) {
+            XlsxValue::Scalar(XlsxScalar::String(s)) => Some(s),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn failed_table_upsert_keeps_existing_cells_and_objects() {
+    let mut wb = XlsxWorkbook::new();
+    let sid = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(sid).unwrap();
+    let mut styles = std::mem::take(&mut wb.styles);
+    {
+        let ws = wb.worksheet_at_mut(idx).unwrap();
+        for (a1, v) in [("A1", "old A"), ("B1", "old B"), ("A2", "keep 2")] {
+            ws.set(
+                CellCoord::parse_a1(a1).unwrap(),
+                XlsxValue::Scalar(XlsxScalar::String(v.to_owned())),
+                &mut styles,
+            )
+            .unwrap();
+        }
+        ws.put_object(
+            XlsxObject::Table(atomic_table(
+                "Existing",
+                "E1:F2",
+                vec![atomic_column("E"), atomic_column("F")],
+            )),
+            &mut styles,
+        )
+        .unwrap();
+        // C1 becomes a subordinate cell of the merged range B1:C1.
+        ws.merge("B1:C1", "reject").unwrap();
+
+        // The header write to C1 fails after A1 and B1 would have been overwritten.
+        let err = ws
+            .put_object(
+                XlsxObject::Table(atomic_table(
+                    "Wide",
+                    "A1:C3",
+                    vec![atomic_column("X"), atomic_column("Y"), atomic_column("Z")],
+                )),
+                &mut styles,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("subordinate merged cell"), "{err}");
+        assert_eq!(ws.objects.len(), 1);
+
+        // A calculated column that reaches a subordinate cell of a merged body also fails.
+        ws.merge("A3:A4", "reject").unwrap();
+        let mut calc = atomic_column("Calc");
+        calc.formula = Some("1+1".to_owned());
+        let err = ws
+            .put_object(
+                XlsxObject::Table(atomic_table("Calc", "A1:A4", vec![calc])),
+                &mut styles,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("subordinate merged cell"), "{err}");
+        assert_eq!(ws.objects.len(), 1);
+    }
+    wb.styles = styles;
+    assert_eq!(
+        atomic_strings(&wb, idx, &["A1", "B1", "A2"]),
+        vec![
+            Some("old A".to_owned()),
+            Some("old B".to_owned()),
+            Some("keep 2".to_owned())
+        ]
+    );
+    assert!(atomic_cell(&wb, idx, "C1").is_null());
+    assert!(atomic_cell(&wb, idx, "A3").is_null());
+
+    // A valid upsert still writes its headers and installs the table.
+    let mut styles = std::mem::take(&mut wb.styles);
+    wb.worksheet_at_mut(idx)
+        .unwrap()
+        .put_object(
+            XlsxObject::Table(atomic_table(
+                "Fine",
+                "H1:I2",
+                vec![atomic_column("P"), atomic_column("Q")],
+            )),
+            &mut styles,
+        )
+        .unwrap();
+    wb.styles = styles;
+    assert_eq!(
+        atomic_strings(&wb, idx, &["H1", "I1"]),
+        vec![Some("P".to_owned()), Some("Q".to_owned())]
+    );
+    assert_eq!(wb.worksheet_at(idx).unwrap().objects.len(), 2);
 }
 
 /// Builds a workbook with a header at row 2 and two data rows at rows 3-4 of a table `T`

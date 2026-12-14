@@ -168,6 +168,19 @@ impl XlsxWorkbook {
                                 .sources
                                 .iter()
                                 .any(|s| formula_references_sheet(s, &exact_name)),
+                            XlsxObject::Rule(r) if r.kind == "conditionalFormat" => {
+                                r.formulas
+                                    .iter()
+                                    .any(|f| formula_references_sheet(f, &exact_name))
+                                    || r.condition
+                                        .as_ref()
+                                        .and_then(|c| c.thresholds.as_deref())
+                                        .unwrap_or_default()
+                                        .iter()
+                                        .filter(|t| t.threshold_type == "formula")
+                                        .filter_map(|t| t.value.as_deref())
+                                        .any(|v| formula_references_sheet(v, &exact_name))
+                            }
                             XlsxObject::Table(tb) => tb.columns.iter().any(|c| {
                                 [&c.formula, &c.total_formula]
                                     .into_iter()

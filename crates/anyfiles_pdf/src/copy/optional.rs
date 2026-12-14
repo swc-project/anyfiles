@@ -27,7 +27,9 @@
 //! - In `/Order`, a label (a string at the start of an array) stays with
 //!   its array when the array keeps a group; an array without groups is
 //!   removed. Nested arrays deeper than [`MAX_ORDER_DEPTH`] and arrays that
-//!   contain themselves are removed.
+//!   contain themselves are removed. An array that two positions share keeps
+//!   its groups at both positions; the walk stops after [`MAX_ORDER_VISITS`]
+//!   arrays and items.
 
 use std::collections::HashSet;
 
@@ -39,6 +41,21 @@ use crate::tree::{get, resolve};
 
 /// The deepest nesting of `/Order` arrays that the engine copies.
 const MAX_ORDER_DEPTH: usize = 64;
+
+/// The most arrays and items that [`filter_order`] visits for one `/Order`,
+/// so that arrays that many positions share cannot make the walk grow
+/// without a limit.
+const MAX_ORDER_VISITS: usize = 1 << 16;
+
+/// The state of [`filter_order`].
+#[derive(Default)]
+struct OrderWalk {
+    /// The indirect arrays that the walk is inside of: an array that
+    /// contains itself ends there, but a later position can use an array
+    /// again after the walk has left it.
+    inside: HashSet<ObjectId>,
+    visits: usize,
+}
 
 /// The optional content of a source.
 pub(crate) struct OptionalContent<'a> {
@@ -122,9 +139,9 @@ impl Copier<'_, '_> {
                     .collect()
             };
             let d = default_config(doc, content.properties);
-            let order = d
-                .and_then(|d| d.get(b"Order").ok())
-                .map(|order| filter_order(doc, order, &groups, &all, 0, &mut HashSet::new()).0);
+            let order = d.and_then(|d| d.get(b"Order").ok()).map(|order| {
+                filter_order(doc, order, &groups, &all, 0, &mut OrderWalk::default()).0
+            });
             // The parents of used groups in `/Order`.
             if let Some(order) = &order {
                 collect_groups(order, &mut groups);
@@ -323,7 +340,9 @@ fn filter_config(
                 .collect(),
             b"Order" => match (&order, config.get(key)) {
                 (Some(order), _) => order.clone(),
-                (None, Ok(raw)) => filter_order(doc, raw, kept, kept, 0, &mut HashSet::new()).0,
+                (None, Ok(raw)) => {
+                    filter_order(doc, raw, kept, kept, 0, &mut OrderWalk::default()).0
+                }
                 (None, Err(_)) => Vec::new(),
             },
             b"RBGroups" => match value {
@@ -378,12 +397,16 @@ fn filter_order(
     kept: &HashSet<ObjectId>,
     all: &HashSet<ObjectId>,
     depth: usize,
-    seen: &mut HashSet<ObjectId>,
+    walk: &mut OrderWalk,
 ) -> (Vec<Object>, bool) {
     let (id, Object::Array(items)) = resolve(doc, order) else {
         return (Vec::new(), false);
     };
-    if depth > MAX_ORDER_DEPTH || id.is_some_and(|id| !seen.insert(id)) {
+    walk.visits += 1;
+    if depth > MAX_ORDER_DEPTH
+        || walk.visits > MAX_ORDER_VISITS
+        || id.is_some_and(|id| !walk.inside.insert(id))
+    {
         return (Vec::new(), false);
     }
     let mut out = Vec::new();
@@ -391,6 +414,12 @@ fn filter_order(
     let mut index = 0;
     while let Some(item) = items.get(index) {
         index += 1;
+        // Each item uses the budget, so that a wide array that many
+        // positions share cannot make the walk copy its items without a limit.
+        walk.visits += 1;
+        if walk.visits > MAX_ORDER_VISITS {
+            break;
+        }
         match item {
             Object::Reference(group) if all.contains(group) => {
                 // The children of the group follow it in an array.
@@ -400,7 +429,7 @@ fn filter_order(
                 let (kids, kids_have_group) = match children {
                     Some(children) => {
                         index += 1;
-                        filter_order(doc, children, kept, all, depth + 1, seen)
+                        filter_order(doc, children, kept, all, depth + 1, walk)
                     }
                     None => (Vec::new(), false),
                 };
@@ -414,12 +443,15 @@ fn filter_order(
             }
             Object::String(..) if index == 1 => out.push(item.clone()),
             _ => {
-                if let (kids, true) = filter_order(doc, item, kept, all, depth + 1, seen) {
+                if let (kids, true) = filter_order(doc, item, kept, all, depth + 1, walk) {
                     out.push(Object::Array(kids));
                     has_group = true;
                 }
             }
         }
+    }
+    if let Some(id) = id {
+        walk.inside.remove(&id);
     }
     if !has_group {
         out.clear();
@@ -629,6 +661,77 @@ mod tests {
         };
         let out = select_pages(&data, &pages, None, &options).unwrap();
         assert_eq!(lopdf::Document::load_mem(&out).unwrap().version, "1.4");
+    }
+
+    /// A document whose one page uses the group 10, and whose `/Order` is
+    /// object 20; `extra` are more objects.
+    fn ordered(extra: &[(u32, String)]) -> Vec<u8> {
+        let mut builder = PdfBuilder::new("1.7")
+            .object(
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [10 0 R] \
+                 /D << /Order 20 0 R >> >> >>",
+            )
+            .object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .object(
+                3,
+                "<< /Type /Page /Parent 2 0 R /Resources << /Properties << /P 10 0 R >> >> >>",
+            )
+            .object(10, "<< /Type /OCG /Name (G) >>");
+        for (number, body) in extra {
+            builder = builder.object(*number, body);
+        }
+        builder.build("/Root 1 0 R")
+    }
+
+    fn order(data: &[u8]) -> String {
+        let out = merge(&[data], &[part(0, &[0])], None);
+        let output = Output::new(&out);
+        let properties = output
+            .catalog_entry(b"OCProperties")
+            .unwrap()
+            .as_dict()
+            .unwrap();
+        let d = properties.get(b"D").unwrap().as_dict().unwrap();
+        show(&output, d.get(b"Order").unwrap())
+    }
+
+    #[test]
+    fn keeps_every_position_of_a_shared_order_array() {
+        let data = ordered(&[
+            (20, "[30 0 R 30 0 R [30 0 R]]".to_owned()),
+            (30, "[(Label) 10 0 R]".to_owned()),
+        ]);
+        assert_eq!(order(&data), "[[(Label) G] [(Label) G] [[(Label) G]]]");
+        // A group that is followed by a shared array of children.
+        let data = ordered(&[
+            (20, "[10 0 R 30 0 R 10 0 R 30 0 R]".to_owned()),
+            (30, "[10 0 R]".to_owned()),
+        ]);
+        assert_eq!(order(&data), "[G [G] G [G]]");
+    }
+
+    #[test]
+    fn limits_the_work_for_shared_order_arrays() {
+        // Each array lists the next one twice.
+        let mut extra = vec![(20, "[21 0 R 21 0 R]".to_owned())];
+        for number in 21..60 {
+            extra.push((number, format!("[{} 0 R {} 0 R]", number + 1, number + 1)));
+        }
+        extra.push((60, "[10 0 R]".to_owned()));
+        let data = ordered(&extra);
+        let out = merge(&[&data], &[part(0, &[0])], None);
+        assert!(Output::new(&out).catalog_entry(b"OCProperties").is_some());
+    }
+
+    #[test]
+    fn counts_the_items_of_shared_order_arrays() {
+        // One wide array of groups that a longer array lists many times.
+        let wide = format!("[{}]", "10 0 R ".repeat(1000));
+        let top = format!("[{}]", "30 0 R ".repeat(5000));
+        let data = ordered(&[(20, top), (30, wide)]);
+        let order = order(&data);
+        assert!(order.matches('G').count() <= MAX_ORDER_VISITS);
     }
 
     #[test]

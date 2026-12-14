@@ -4,6 +4,7 @@ import random
 import sys
 import sysconfig
 import threading
+import tracemalloc
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -266,3 +267,78 @@ def test_zip_directory_from_current_position() -> None:
         assert stream.tell() == 4
     detected = anyfiles.detect_stream(stream)
     assert detected is not None and detected.format == "xlsx"
+
+
+def _peak_allocation(call: Callable[[], object]) -> int:
+    """Returns the most memory that `call` holds at once, in bytes."""
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        call()
+        return tracemalloc.get_traced_memory()[1] - before
+    finally:
+        tracemalloc.stop()
+
+
+def _zip(*names: str) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for name in names:
+            archive.writestr(name, b"x" * 100)
+    return out.getvalue()
+
+
+def test_buffers_give_the_results_of_bytes() -> None:
+    samples = [
+        b"",
+        PNG,
+        MP4,
+        M4A,
+        PDF,
+        b"ID3\x03\0\0\0\0\x20\0" + bytes(0x20) + b"\xff\xfb\x90\0" + bytes(5000),
+        b"\0\0\0\x20ftypisom" + bytes(2000),
+        _zip("[Content_Types].xml", "word/document.xml"),
+        _zip("a.txt", "b.txt"),
+        bytes(10000),
+    ]
+    family_sets = [None, ["video"], ["image", "video"], ["office", "archive"], []]
+    for data in samples:
+        backing = bytearray(2 * len(data))
+        backing[::2] = data
+        buffers = [bytearray(data), memoryview(data), memoryview(backing)[::2]]
+        for families in family_sets:
+            detected = anyfiles.detect(data, families=families)
+            prefix_len = anyfiles.detect_prefix_len(data, families=families)
+            for buffer in buffers:
+                assert anyfiles.detect(buffer, families=families) == detected
+                assert anyfiles.detect_prefix_len(buffer, families=families) == prefix_len
+
+
+def test_buffers_use_the_zip_directory_after_data_descriptors() -> None:
+    class Writer(io.BytesIO):
+        def seek(self, *args: int) -> int:
+            raise io.UnsupportedOperation
+
+    output = Writer()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("[Content_Types].xml", bytes(4096))
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+    data = output.getvalue()
+    for families in (None, ["office"], ["archive"]):
+        detected = anyfiles.detect(data, families=families)
+        for buffer in (bytearray(data), memoryview(data), memoryview(data)[:]):
+            assert anyfiles.detect(buffer, families=families) == detected
+    detected = anyfiles.detect(bytearray(data))
+    assert detected is not None and detected.format == "xlsx"
+
+
+def test_detection_copies_only_the_prefix_of_large_buffers() -> None:
+    data = bytearray(MP4 + bytes(16 << 20))
+    view = memoryview(data)
+    for families in (None, ["video"]):
+        detected = anyfiles.detect(view, families=families)
+        assert detected is not None and detected.format == "mp4"
+        assert anyfiles.detect(bytes(data), families=families) == detected
+        assert _peak_allocation(lambda: anyfiles.detect(view, families=families)) < 1 << 20
+        assert _peak_allocation(lambda: anyfiles.detect_prefix_len(view, families=families)) < 1 << 20

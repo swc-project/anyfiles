@@ -205,7 +205,7 @@ pub(crate) fn with_source<T: Send>(
             py.detach(|| run(bytes))
         }
         Source::Path(path) => py
-            .detach(|| std::fs::read(&path).map(|bytes| run(&bytes)))
+            .detach(|| anyfiles_pdf::read_file(&path).map(|bytes| run(&bytes)))
             .map_err(|error| io_error(error, data))?,
     };
     result.map_err(|error| pdf_error(py, error))
