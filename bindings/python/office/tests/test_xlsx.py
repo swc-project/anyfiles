@@ -862,6 +862,53 @@ def test_scanned_records_retain_headers_and_defer_late_errors() -> None:
         assert error.value.code == "ERR_XLSX_LIMIT"
 
 
+def test_write_records_reads_attributes_with_explicit_keys() -> None:
+    from dataclasses import dataclass
+
+    @dataclass
+    class Person:
+        name: str
+        age: int
+
+    book = XlsxWorkbook()
+    sheet = book.add_sheet("People")
+    keys = sheet.write_records([Person("Ada", 36), Person("Bob", 25)], keys=["name", "age"])
+    assert keys == ["name", "age"]
+    assert [sheet.get(a) for a in ("A1", "B1")] == ["name", "age"]
+    assert [sheet.get(a) for a in ("A2", "B2")] == ["Ada", 36]
+    assert [sheet.get(a) for a in ("A3", "B3")] == ["Bob", 25]
+
+    # Without a header, both records are data rows, and duplicate keys collapse.
+    plain = book.add_sheet("Plain")
+    keys = plain.write_records(
+        [Person("Ada", 36), Person("Bob", 25)], keys=["age", "name", "age"], header=False
+    )
+    assert keys == ["age", "name"]
+    assert [plain.get(a) for a in ("A1", "B1")] == [36, "Ada"]
+    assert [plain.get(a) for a in ("A2", "B2")] == [25, "Bob"]
+
+    # Mappings keep their behavior, and a missing key stays skipped.
+    mapped = book.add_sheet("Mapped")
+    mapped.set("B1", "keep")
+    mapped.write_records(
+        [{"name": "Ada"}], keys=["name", "age"], header=False, start="A1"
+    )
+    assert mapped.get("A1") == "Ada"
+    assert mapped.get("B1") == "keep"
+
+    # A key that is not an attribute is skipped, and `columns` still reads attributes.
+    skipped = book.add_sheet("Skipped")
+    skipped.set("B1", "keep")
+    skipped.write_records(
+        [Person("Ada", 36)], keys=["name", "missing"], header=False, start="A1"
+    )
+    assert skipped.get("A1") == "Ada"
+    assert skipped.get("B1") == "keep"
+    cols = book.add_sheet("Cols")
+    cols.write_records([Person("Ada", 36)], columns=[{"key": "name"}], header=False)
+    assert cols.get("A1") == "Ada"
+
+
 def test_write_records_places_column_widths_at_the_start_column() -> None:
     for start in ("$C$5", "C5", "$C5", "C$5", "c5", (5, 3)):
         book = XlsxWorkbook()

@@ -443,6 +443,9 @@ impl ActiveSheetCursor {
                                     xml,
                                     row_num,
                                     &mut self.shared_templates,
+                                    &mut self.visited_cells,
+                                    ctx.max_cells,
+                                    &self.tab.name,
                                 )
                                 .map_err(|e| e.with_sheet(&self.tab.name))?;
                                 continue;
@@ -472,6 +475,9 @@ impl ActiveSheetCursor {
                                 xml,
                                 row_num,
                                 &mut self.shared_templates,
+                                &mut self.visited_cells,
+                                ctx.max_cells,
+                                &self.tab.name,
                             )
                             .map_err(|e| e.with_sheet(&self.tab.name))?;
                             continue;

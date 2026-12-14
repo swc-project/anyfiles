@@ -62,6 +62,11 @@ export type XlsxPath = string | URL
 /** Async reads snapshot the supplied bytes before the call returns. */
 export type XlsxSource = ArrayBufferLike | ArrayBufferView | XlsxPath
 export type XlsxStream = AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>
+/**
+ * Each limit must be a non-negative integer below 2 ** 64. A function that
+ * reads the input rejects any other value, for example `Infinity` or `NaN`,
+ * before it reads the source.
+ */
 export interface XlsxLimits { maxInputBytes?: number; maxExpandedBytes?: number; maxCells?: number }
 /** Open an editable workbook. Stream input can spool to disk. */
 export declare function readXlsx(source: XlsxSource | Blob | XlsxStream, options?: XlsxReadOptions): Promise<XlsxWorkbook>

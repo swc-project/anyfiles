@@ -21,7 +21,9 @@ use source::DecodedSource;
 
 use crate::ooxml::error::{Error, Result};
 use crate::ooxml::ns::{self, XML, XMLNS};
-use crate::ooxml::xml::chars::{is_valid_ncname, is_valid_qname, is_xml_whitespace_byte};
+use crate::ooxml::xml::chars::{
+    is_valid_name, is_valid_ncname, is_valid_qname, is_xml_whitespace_byte,
+};
 
 /// A namespace-resolved XML qualified name.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -370,12 +372,13 @@ impl<R: Read> XmlReader<R> {
         let s = validate_xml_utf8(&content)?;
 
         // Split target and optional data.
-        let (target, data) = match s.find(|c: char| is_xml_whitespace_byte(c as u8)) {
+        let (target, data) = match s.find(is_xml_ws_char) {
             Some(pos) => (&s[..pos], Some(s[pos..].trim_start_matches(is_xml_ws_char))),
             None => (s.as_str(), None),
         };
 
-        if !is_valid_ncname(target) {
+        // XML 1.0 `PITarget` is a `Name`, which allows ':'.
+        if !is_valid_name(target) {
             return Err(Error::xml(format!(
                 "invalid processing instruction target {target:?}"
             )));
