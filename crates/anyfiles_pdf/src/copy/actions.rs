@@ -218,8 +218,9 @@ impl Targets<'_, '_> {
     /// each place that refers to it. `None` when no action is dead.
     ///
     /// A chain that comes back to an array or action that it is inside of
-    /// stops there. The walk stops after [`MAX_NEXT_VISITS`] objects, so
-    /// that shared arrays cannot make the output grow without a limit.
+    /// stops there. The walk stops after [`MAX_NEXT_VISITS`] objects, live
+    /// actions included, so that shared arrays cannot make the work or the
+    /// output grow without a limit.
     fn next(&self, next: &Object) -> Option<Vec<Object>> {
         enum Step<'a> {
             Visit(&'a Object),
@@ -229,7 +230,8 @@ impl Targets<'_, '_> {
 
         let doc = self.source.doc;
         let mut changed = false;
-        let mut visits = 0usize;
+        // The first object is the `/Next` entry itself.
+        let mut visits = 1usize;
         // The arrays and actions that the walk is inside of.
         let mut inside = HashSet::new();
         let mut live = Vec::new();
@@ -255,8 +257,15 @@ impl Targets<'_, '_> {
                 live.push(object.clone());
                 continue;
             };
-            visits += 1;
-            if visits > MAX_NEXT_VISITS || id.is_some_and(|id| inside.contains(&id)) {
+            if id.is_some_and(|id| inside.contains(&id)) {
+                changed = true;
+                continue;
+            }
+            // Each object that the walk will reach uses the budget, also a
+            // live action that it only keeps, so that a wide array that many
+            // places share cannot make the walk copy its items without a limit.
+            visits += items.len();
+            if visits > MAX_NEXT_VISITS {
                 changed = true;
                 continue;
             }
@@ -270,8 +279,7 @@ impl Targets<'_, '_> {
     }
 }
 
-/// The most arrays and dead actions that [`Targets::next`] expands for one
-/// `/Next` entry.
+/// The most objects that [`Targets::next`] reaches for one `/Next` entry.
 const MAX_NEXT_VISITS: usize = 1 << 16;
 
 #[cfg(test)]
@@ -407,6 +415,38 @@ mod tests {
         let mut action = dict("<< /S /URI /URI (a) /Next 10 0 R >>");
         targets.apply(&mut action);
         assert!(!action.has(b"Next"));
+    }
+
+    #[test]
+    fn counts_live_actions_against_the_walk_limit() {
+        // One wide array of live actions that a longer array lists many times.
+        let wide = format!("[{}]", "7 0 R ".repeat(1000));
+        let top = format!("[{}]", "10 0 R ".repeat(5000));
+        let data = PdfBuilder::new("1.7")
+            .object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .object(2, "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>")
+            .object(3, "<< /Type /Page /Parent 2 0 R >>")
+            .object(4, "<< /S /GoTo /D [5 0 R /Fit] >>")
+            .object(5, "<< /Type /Page /Parent 2 0 R >>")
+            .object(7, "<< /S /URI /URI (u) >>")
+            .object(10, &wide)
+            .object(11, &top)
+            .object(12, "<< /S /URI /URI (a) /Next [4 0 R 11 0 R] >>")
+            .build("/Root 1 0 R");
+        let loaded = load(&data, None).unwrap();
+        let source = Source::new(&loaded);
+        let pages = HashMap::from([((3, 0), (100, 0))]);
+        let targets = Targets {
+            source: &source,
+            pages: &pages,
+            renames: &HashMap::new(),
+        };
+        let mut action = loaded.document.get_dictionary((12, 0)).unwrap().clone();
+        targets.apply(&mut action);
+        let Object::Array(items) = action.get(b"Next").unwrap() else {
+            panic!("the live actions stay");
+        };
+        assert!(items.len() <= MAX_NEXT_VISITS);
     }
 
     #[test]
