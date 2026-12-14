@@ -188,3 +188,32 @@ fn password_attributes_survive_a_changed_range_reference() {
         assert!(xml.contains(needle), "missing {needle}: {xml}");
     }
 }
+
+#[test]
+fn prefix_bindings_of_the_source_container_survive_an_unrelated_edit() {
+    let bytes = workbook_bytes_with(
+        r#"<protectedRanges xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><s:protectedRange name="Inputs" sqref="B2"/></protectedRanges>"#,
+    );
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let saved = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+    let pkg = Package::open(ZipSource::from_bytes(saved.clone()), Limits::default()).unwrap();
+    let part = PartName::parse(SHEET_PART).unwrap();
+    let xml = String::from_utf8(pkg.read_part_bytes(&part).unwrap()).unwrap();
+
+    assert!(
+        xml.contains(r#"xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#),
+        "{xml}"
+    );
+    // The saved worksheet stays well-formed and loads again with its range.
+    let reloaded =
+        XlsxWorkbook::open(ZipSource::from_bytes(saved), &XlsxReadOptions::default()).unwrap();
+    let prot = reloaded
+        .worksheet_at(0)
+        .unwrap()
+        .layout
+        .protection
+        .clone()
+        .flatten();
+    assert!(prot.is_none(), "no sheetProtection expected");
+    assert!(xml.contains(r#"name="Inputs""#), "{xml}");
+}

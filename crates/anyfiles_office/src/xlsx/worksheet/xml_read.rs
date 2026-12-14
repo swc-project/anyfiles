@@ -263,7 +263,21 @@ impl Worksheet {
                 }
                 "protectedRanges" => {
                     for pr in child.children_named(Some(SPREADSHEETML), "protectedRange") {
-                        ws.protected_range_sources.push(pr.clone());
+                        let mut source = pr.clone();
+                        // The writer builds a new container, so keep the prefix bindings that the
+                        // element inherits from the source container and the worksheet root.
+                        for decl in child.ns_decls.iter().chain(&root.ns_decls) {
+                            if let Some(prefix) = decl.prefix.as_deref()
+                                && prefix != "r"
+                                && !source
+                                    .ns_decls
+                                    .iter()
+                                    .any(|d| d.prefix.as_deref() == Some(prefix))
+                            {
+                                source.ensure_ns_decl(Some(prefix), &decl.uri);
+                            }
+                        }
+                        ws.protected_range_sources.push(source);
                     }
                 }
                 "dataValidations" => {
