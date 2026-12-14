@@ -441,6 +441,9 @@ impl Worksheet {
             }
         }
 
+        // Inserted axes past the last row or column are cut at the bound.
+        let inserted_in_bounds = insert_count.min(max - first + 1);
+
         // Shift row/column axes
         if is_row {
             let mut next_axes = BTreeMap::new();
@@ -448,11 +451,15 @@ impl Worksheet {
                 if r < first {
                     next_axes.insert(r, ax.clone());
                 } else if r >= del_end {
-                    next_axes.insert((i64::from(r) + delta) as u32, ax.clone());
+                    // Metadata shifted past the last row falls off the grid.
+                    let shifted = i64::from(r) + delta;
+                    if shifted <= i64::from(max) {
+                        next_axes.insert(shifted as u32, ax.clone());
+                    }
                 }
             }
             if let Some(inh) = inherited_row_axis {
-                for offset in 0..insert_count {
+                for offset in 0..inserted_in_bounds {
                     next_axes.insert(first + offset, inh.clone());
                 }
             }
@@ -463,11 +470,15 @@ impl Worksheet {
                 if c < first {
                     next_axes.insert(c, ax.clone());
                 } else if c >= del_end {
-                    next_axes.insert((i64::from(c) + delta) as u32, ax.clone());
+                    // Metadata shifted past the last column falls off the grid.
+                    let shifted = i64::from(c) + delta;
+                    if shifted <= i64::from(max) {
+                        next_axes.insert(shifted as u32, ax.clone());
+                    }
                 }
             }
             if let Some(inh) = inherited_col_axis {
-                for offset in 0..insert_count {
+                for offset in 0..inserted_in_bounds {
                     next_axes.insert(first + offset, inh.clone());
                 }
             }
@@ -476,7 +487,7 @@ impl Worksheet {
 
         // Apply inherited styled blank cells onto inserted rows/columns
         if !inherited_cell_styles.is_empty() && insert_count > 0 {
-            for offset in 0..insert_count {
+            for offset in 0..inserted_in_bounds {
                 let new_i = first + offset;
                 for &(orth, sid) in &inherited_cell_styles {
                     let coord = if is_row {
