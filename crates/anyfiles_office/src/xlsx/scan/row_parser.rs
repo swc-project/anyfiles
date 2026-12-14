@@ -140,11 +140,15 @@ pub(super) fn load_worksheet_hyperlinks(
 }
 
 /// Scans an excluded `<row>` solely to record any `<f t="shared" si="..." ref="...">` master
-/// definitions so follower cells in subsequent included rows can expand their formulas.
+/// definitions so follower cells in subsequent included rows can expand their formulas. Every
+/// visited cell counts toward `max_cells`, like the cells of included rows.
 pub(super) fn scan_excluded_row_shared_masters(
     xml: &mut XmlReader<ZipPartReader>,
     row_num: u32,
     shared_templates: &mut BTreeMap<u32, (CellCoord, CellRange, String)>,
+    visited_cells: &mut u64,
+    max_cells: u64,
+    sheet_name: &str,
 ) -> XlsxResult<()> {
     let mut implicit_col = 0u32;
     loop {
@@ -162,6 +166,14 @@ pub(super) fn scan_excluded_row_shared_masters(
                     }
                 };
                 implicit_col = coord.col;
+
+                *visited_cells += 1;
+                if *visited_cells > max_cells {
+                    return Err(XlsxError::limit(format!(
+                        "populated cell count exceeds limit of {max_cells}"
+                    ))
+                    .with_cell(sheet_name, coord.to_a1()));
+                }
 
                 let mut depth = 1usize;
                 while depth > 0 {
