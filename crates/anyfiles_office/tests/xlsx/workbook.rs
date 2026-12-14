@@ -955,6 +955,55 @@ fn opaque_tables_and_charts_survive_open_save_roundtrip() {
     );
 }
 
+#[test]
+fn chart_axis_numbers_must_be_finite() {
+    use anyfiles_office::xlsx::types::XlsxChartAxis;
+
+    type Setter = fn(&mut XlsxChartAxis, f64);
+    let setters: [(&str, Setter); 5] = [
+        ("min", |a, v| a.min = Some(v)),
+        ("max", |a, v| a.max = Some(v)),
+        ("majorUnit", |a, v| a.major_unit = Some(v)),
+        ("minorUnit", |a, v| a.minor_unit = Some(v)),
+        ("logBase", |a, v| a.log_base = Some(v)),
+    ];
+    let build = |axis_slot: usize, set: Setter, value: f64| {
+        let mut chart = make_chart(
+            "Trend",
+            "line",
+            XlsxAnchorSpec::Range("A1:H10".to_owned()),
+            vec![make_series("V", "Data!$A$1:$A$3", None)],
+        );
+        let mut axis = XlsxChartAxis::default();
+        set(&mut axis, value);
+        match axis_slot {
+            0 => chart.x_axis = Some(axis),
+            1 => chart.y_axis = Some(axis),
+            2 => chart.secondary_x_axis = Some(axis),
+            _ => chart.secondary_y_axis = Some(axis),
+        }
+        chart
+    };
+
+    for slot in 0..4 {
+        for (field, set) in setters {
+            for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+                let mut wb = XlsxWorkbook::new();
+                wb.add_sheet("Data", SheetCollision::Error).unwrap();
+                let err = wb
+                    .add_chart_sheet("Tab", build(slot, set, bad))
+                    .expect_err(&format!("{field} {bad} slot {slot}"));
+                assert_eq!(err.code, XlsxErrorCode::Value);
+            }
+            // Finite values keep working and the workbook still saves.
+            let mut wb = XlsxWorkbook::new();
+            wb.add_sheet("Data", SheetCollision::Error).unwrap();
+            wb.add_chart_sheet("Tab", build(slot, set, 10.0)).unwrap();
+            wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+        }
+    }
+}
+
 fn formula_table(columns: Vec<XlsxTableColumn>, range: &str, totals: bool) -> XlsxTable {
     XlsxTable {
         name: "Calc".to_owned(),
