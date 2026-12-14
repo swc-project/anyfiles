@@ -157,6 +157,17 @@ fn palettes(font: &mut Font) -> Result<Vec<FontPalette>> {
         .collect())
 }
 
+/// Split a comma-separated language list, charging each retained label to `budget`.
+fn language_list(text: &str, budget: &mut Budget) -> Result<Vec<String>> {
+    let mut languages = Vec::new();
+    for language in text.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        budget.charge(std::mem::size_of::<String>())?;
+        budget.charge_heap(language.len())?;
+        languages.push(language.to_owned());
+    }
+    Ok(languages)
+}
+
 impl FontFile {
     /// List the collection members in source order.
     pub fn faces(&self, language: Option<&str>) -> Result<Vec<FontFace>> {
@@ -235,17 +246,13 @@ impl FontFile {
             }));
         }
         let meta = font.get::<Meta>()?;
-        let languages = |tag| match meta.as_ref().and_then(|m| m.data.get(tag)) {
-            Some(MetaValue::Text(s)) => s
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect(),
-            _ => Vec::new(),
+        let languages = |tag, budget: &mut Budget| match meta.as_ref().and_then(|m| m.data.get(tag))
+        {
+            Some(MetaValue::Text(s)) => language_list(s, budget),
+            _ => Ok(Vec::new()),
         };
-        let design_languages = languages("dlng");
-        let supported_languages = languages("slng");
+        let design_languages = languages("dlng", &mut budget)?;
+        let supported_languages = languages("slng", &mut budget)?;
         let (layout, features) = super::layout::features(&mut font, options)?;
         let stat = super::layout::stat(&mut font)?;
         let outline = if font.contains(Tag::new(b"glyf")) {
@@ -375,6 +382,59 @@ mod tests {
         assert_eq!(again.len(), names.len());
         let result = name_records(&mut file.load(0).unwrap(), &mut Budget::new(used - 1));
         assert!(matches!(result, Err(Error::Limit)));
+    }
+
+    #[test]
+    fn language_lists_keep_values_and_stop_at_the_budget() {
+        let mut budget = Budget::new(MAX_OUTPUT);
+        assert_eq!(
+            language_list(" Latn, Arab ,,Cyrl", &mut budget).unwrap(),
+            ["Latn", "Arab", "Cyrl"]
+        );
+        assert!(language_list("", &mut budget).unwrap().is_empty());
+        let used = MAX_OUTPUT - budget.0;
+        let text = "Latn,Arab,Cyrl";
+        let mut exact = Budget::new(used);
+        assert_eq!(language_list(text, &mut exact).unwrap().len(), 3);
+        let mut short = Budget::new(used - 1);
+        assert!(matches!(language_list(text, &mut short), Err(Error::Limit)));
+        // Many one-byte labels cost far more than the bytes of the text.
+        let dense = "a,".repeat(1 << 16);
+        assert!(matches!(
+            language_list(&dense, &mut Budget::new(dense.len())),
+            Err(Error::Limit)
+        ));
+    }
+
+    fn with_languages(design: Option<&str>, supported: Option<&str>) -> FontInfo {
+        let data = include_bytes!("../tests/fixtures/web.ttf");
+        let file = FontFile::from_bytes(data.as_slice().into()).unwrap();
+        let mut font = file.load(0).unwrap();
+        let mut meta = Meta::default();
+        for (tag, value) in [("dlng", design), ("slng", supported)] {
+            if let Some(value) = value {
+                meta.data.insert(tag.into(), MetaValue::Text(value.into()));
+            }
+        }
+        font.insert(Box::new(meta));
+        let bytes = font.write(&Default::default()).unwrap();
+        let file = FontFile::from_bytes(bytes.into()).unwrap();
+        file.info(&FontInfoOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn language_metadata_lists_each_tag_independently() {
+        let info = with_languages(Some("Latn, Grek"), None);
+        assert_eq!(info.design_languages, ["Latn", "Grek"]);
+        assert!(info.supported_languages.is_empty());
+        let info = with_languages(None, Some("en-US,fr"));
+        assert!(info.design_languages.is_empty());
+        assert_eq!(info.supported_languages, ["en-US", "fr"]);
+        let info = with_languages(Some("Latn"), Some("Latn,Cyrl"));
+        assert_eq!(info.design_languages, ["Latn"]);
+        assert_eq!(info.supported_languages, ["Latn", "Cyrl"]);
+        let info = with_languages(None, None);
+        assert!(info.design_languages.is_empty() && info.supported_languages.is_empty());
     }
 
     #[test]
