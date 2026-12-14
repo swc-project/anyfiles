@@ -3,6 +3,7 @@
 mod anchor_extent;
 mod array_group_scalar_write;
 mod autofilter;
+mod conditional_formats;
 mod drawing_marker_bounds;
 mod formula_group_edit_errors;
 mod formulas_and_dates;
