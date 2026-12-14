@@ -437,6 +437,13 @@ test('mergePdfs reads the file that a path names through a symbolic link', { ski
       assert.deepEqual(pagesOf(mergePdfsSync(inputs)), [0, 1, 0, 1, 2])
       assert.deepEqual(pagesOf(await mergePdfs(inputs)), [0, 1, 0, 1, 2])
     }
+    // The same rule holds for absolute paths, which the WebAssembly build
+    // passes on unchanged: `join` would remove the `..` segment, so the
+    // path is joined by hand.
+    const absolute = [`${root}/link/../input.pdf`, join(root, 'destination', 'input.pdf')]
+    const absolutePages = wasi ? [0, 1, 2, 0, 1] : [0, 1, 0, 1]
+    assert.deepEqual(pagesOf(mergePdfsSync(absolute)), absolutePages)
+    assert.deepEqual(pagesOf(await mergePdfs(absolute)), absolutePages)
     // The same file under two names is still one source.
     const same = ['input.pdf', './input.pdf', 'destination/../input.pdf']
     assert.deepEqual(pagesOf(mergePdfsSync(same)), [0, 1, 2, 0, 1, 2, 0, 1, 2])

@@ -101,11 +101,14 @@ const NOT_A_PATH = [
 // path string) with the key of its identity: the same Uint8Array or
 // ArrayBuffer object, or the same file after `fs.realpathSync.native`, which
 // resolves symbolic links as the operating system does (the JavaScript
-// `fs.realpathSync` removes `..` segments before it follows a link). A path
-// that does not exist is keyed by `path.resolve`.
+// `fs.realpathSync` removes `..` segments before it follows a link). The
+// WebAssembly runtime removes `..` segments before it follows a link, so
+// its key resolves the path with `path.resolve` first. A path that does not
+// exist is keyed by `path.resolve`.
 function pathKey(path) {
+  const wasi = binding.__napiBindingTarget === 'wasm32-wasi'
   try {
-    return `path:${realpathSync.native(path)}`
+    return `path:${realpathSync.native(wasi ? resolve(path) : path)}`
   } catch {
     return `path:${resolve(path)}`
   }
