@@ -6,8 +6,10 @@ pub mod stream_writer;
 pub mod workbook;
 
 use anyfiles::source::errno_name;
-use anyfiles_office::xlsx::bridge_codec::error_to_json;
-use anyfiles_office::xlsx::error::{XlsxError, XlsxErrorCode};
+use anyfiles_office::xlsx::bridge_codec::{
+    decode_read_options, decode_scan_options, error_to_json,
+};
+use anyfiles_office::xlsx::error::{XlsxError, XlsxErrorCode, XlsxLimits, XlsxResult};
 use napi::bindgen_prelude::*;
 
 pub use io::{
@@ -23,6 +25,33 @@ pub use scanners::{
 };
 pub use stream_writer::NativeXlsxStreamWriter;
 pub use workbook::NativeXlsxWorkbook;
+
+/// Copies `bytes` for a reader, unless they are larger than `maxInputBytes`.
+/// A reader checks the size too, but only after it owns the bytes. This check
+/// returns the same errors in the same order, and it does not allocate the
+/// copy of an input that the reader rejects.
+fn copy_input(bytes: &[u8], limits: XlsxResult<XlsxLimits>) -> XlsxResult<Vec<u8>> {
+    let limits = limits?;
+    limits.validate()?;
+    let len = bytes.len() as u64;
+    if len > limits.max_input_bytes {
+        return Err(XlsxError::limit(format!(
+            "input size {len} exceeds limit of {} bytes",
+            limits.max_input_bytes
+        )));
+    }
+    Ok(bytes.to_vec())
+}
+
+/// Copies the input of a workbook reader or an inspector. See [`copy_input`].
+pub(super) fn copy_read_input(bytes: &[u8], options_json: Option<&str>) -> XlsxResult<Vec<u8>> {
+    copy_input(bytes, decode_read_options(options_json).map(|o| o.limits))
+}
+
+/// Copies the input of a row or sheet scanner. See [`copy_input`].
+pub(super) fn copy_scan_input(bytes: &[u8], options_json: Option<&str>) -> XlsxResult<Vec<u8>> {
+    copy_input(bytes, decode_scan_options(options_json).map(|o| o.limits))
+}
 
 /// Converts an [`XlsxError`] into a JS `Error` carrying the exact structured metadata
 /// (`code`, `reason`, `sheet`, `address`, `requested`, `available`, and Node errno `code`/`path`

@@ -286,6 +286,13 @@ fn is_white_space(byte: u8) -> bool {
     matches!(byte, b'\0' | b'\t' | b'\n' | b'\x0C' | b'\r' | b' ')
 }
 
+fn is_delimiter(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+    )
+}
+
 /// Reads `n g obj`, treating whitespace and line comments as token separators.
 fn object_header(data: &[u8]) -> Option<ObjectId> {
     let mut rest = data;
@@ -317,7 +324,8 @@ fn object_header(data: &[u8]) -> Option<ObjectId> {
     skip_space(&mut rest, true).then_some(())?;
     let keyword = rest.get(..3)?;
     let after = rest.get(3).copied();
-    (keyword == b"obj" && after.is_none_or(|b| !b.is_ascii_alphanumeric()))
+    // `obj` is a token: white space or a delimiter must end it.
+    (keyword == b"obj" && after.is_none_or(|b| is_white_space(b) || is_delimiter(b)))
         .then_some((object_number, generation))
 }
 

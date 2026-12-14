@@ -30,6 +30,9 @@ const EOCD_SIG: u32 = 0x0605_4B50;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Zip64Mode {
     /// Emit ZIP64 records automatically when any field overflows 32-bit / 16-bit limits.
+    ///
+    /// A streamed entry has no known size when it starts. In this mode, a streamed entry that is
+    /// larger than [`AUTO_STREAM_PROBE_BYTES`] therefore gets a ZIP64 header.
     #[default]
     Auto,
     /// Always emit ZIP64 records for every entry and the central directory.
@@ -132,7 +135,8 @@ impl ZipSource {
     }
 
     fn read_prefix(&self, max_len: usize) -> Result<Vec<u8>> {
-        let n = (self.len as usize).min(max_len);
+        // A length beyond the address space is longer than any `max_len`.
+        let n = usize::try_from(self.len).map_or(max_len, |len| len.min(max_len));
         let mut buf = vec![0u8; n];
         if n > 0 {
             self.reader
@@ -557,67 +561,21 @@ impl<W: Write> ZipPackageWriter<W> {
 
     /// Writes a complete OPC part whose bytes are already in memory.
     pub fn write_entry(&mut self, part: &PartName, bytes: &[u8]) -> Result<()> {
-        let method: u16 = if self.options.compression == 0 {
-            CompressionMethod::STORE.as_u16()
-        } else {
-            CompressionMethod::DEFLATE.as_u16()
-        };
-        let uncompressed_size = bytes.len() as u64;
-        let crc32 = crc32fast::hash(bytes);
-
-        let compressed_buf;
-        let payload: &[u8] = if method == 8 {
-            let mut enc = DeflateEncoder::new(
-                Vec::with_capacity(bytes.len().min(64 * 1024)),
-                Compression::new(self.options.compression),
-            );
-            enc.write_all(bytes)?;
-            compressed_buf = enc.finish()?;
-            &compressed_buf
-        } else {
-            bytes
-        };
-        let compressed_size = payload.len() as u64;
-
-        let local_offset = self.out.written;
-        let needs_zip64_sizes =
-            uncompressed_size >= u64::from(u32::MAX) || compressed_size >= u64::from(u32::MAX);
-        let needs_zip64_offset = local_offset >= u64::from(u32::MAX);
-        if self.options.zip64 == Zip64Mode::Never && (needs_zip64_sizes || needs_zip64_offset) {
-            return Err(Error::limit(
-                "ZIP entry exceeds 32-bit limits while zip64 is set to 'never'",
-            ));
-        }
-        let use_zip64 = self.options.zip64 == Zip64Mode::Always || needs_zip64_sizes;
-        let name = part.to_zip_name().as_bytes().to_vec();
-        let flags: u16 = 0x0800; // UTF-8 filename flag.
-
-        write_local_header(
+        write_buffered_entry(
             &mut self.out,
-            &name,
-            method,
-            flags,
-            crc32,
-            compressed_size,
-            uncompressed_size,
-            use_zip64,
-        )?;
-        self.out.write_all(payload)?;
-
-        self.records.push(CentralRecord {
-            name,
-            method,
-            flags,
-            crc32,
-            compressed_size,
-            uncompressed_size,
-            local_offset,
-            use_zip64: use_zip64 || needs_zip64_offset,
-        });
-        Ok(())
+            &mut self.records,
+            &self.options,
+            part.to_zip_name().as_bytes().to_vec(),
+            bytes,
+        )
     }
 
     /// Starts streaming a new OPC part directly to the ZIP output using a data descriptor.
+    ///
+    /// The entry size is unknown when the local header is written. In [`Zip64Mode::Auto`] the
+    /// writer therefore holds back up to [`AUTO_STREAM_PROBE_BYTES`] bytes before it chooses the
+    /// header. An entry that ends within the probe is written like a buffered entry. A larger
+    /// entry gets a ZIP64 header, so it can grow past the classic 32-bit size limit.
     ///
     /// Call [`ZipEntryWriter::finish`] when all bytes for the part have been written.
     pub fn begin_entry(&mut self, part: &PartName) -> Result<ZipEntryWriter<'_, W>> {
@@ -637,22 +595,32 @@ impl<W: Write> ZipPackageWriter<W> {
         let name = part.to_zip_name().as_bytes().to_vec();
         let flags: u16 = 0x0800 | 0x0008; // UTF-8 + data descriptor.
 
-        write_local_header(&mut self.out, &name, method, flags, 0, 0, 0, use_zip64)?;
-        let data_start = self.out.written;
-
-        let sink = if method == 8 {
-            EntrySink::Deflate(DeflateEncoder::new(
-                &mut self.out,
-                Compression::new(self.options.compression),
-            ))
+        let probe = self.options.zip64 == Zip64Mode::Auto && !use_zip64;
+        let (state, data_start) = if probe {
+            (
+                EntryState::Probing {
+                    out: &mut self.out,
+                    held: Vec::new(),
+                },
+                0,
+            )
         } else {
-            EntrySink::Stored(&mut self.out)
+            write_local_header(&mut self.out, &name, method, flags, 0, 0, 0, use_zip64)?;
+            let data_start = self.out.written;
+            (
+                EntryState::Streaming(open_entry_sink(
+                    &mut self.out,
+                    method,
+                    self.options.compression,
+                )),
+                data_start,
+            )
         };
 
         Ok(ZipEntryWriter {
-            sink: Some(sink),
+            state,
             records: &mut self.records,
-            zip64_mode: self.options.zip64,
+            options: &self.options,
             name,
             method,
             flags,
@@ -722,16 +690,42 @@ impl<W: Write> ZipPackageWriter<W> {
     }
 }
 
+/// Number of bytes that an `Auto` streamed entry holds back before it chooses its header.
+pub const AUTO_STREAM_PROBE_BYTES: usize = 1 << 20;
+
 enum EntrySink<'a, W: Write> {
     Stored(&'a mut CountingWriter<W>),
     Deflate(DeflateEncoder<&'a mut CountingWriter<W>>),
 }
 
+fn open_entry_sink<W: Write>(
+    out: &mut CountingWriter<W>,
+    method: u16,
+    compression: u32,
+) -> EntrySink<'_, W> {
+    if method == 8 {
+        EntrySink::Deflate(DeflateEncoder::new(out, Compression::new(compression)))
+    } else {
+        EntrySink::Stored(out)
+    }
+}
+
+enum EntryState<'a, W: Write> {
+    /// Nothing has reached the output yet; the entry bytes are held back in `held`.
+    Probing {
+        out: &'a mut CountingWriter<W>,
+        held: Vec<u8>,
+    },
+    /// The local header is written and the entry bytes go to the output.
+    Streaming(EntrySink<'a, W>),
+    Finished,
+}
+
 /// Streaming writer for a single OPC part inside a [`ZipPackageWriter`].
 pub struct ZipEntryWriter<'a, W: Write> {
-    sink: Option<EntrySink<'a, W>>,
+    state: EntryState<'a, W>,
     records: &'a mut Vec<CentralRecord>,
-    zip64_mode: Zip64Mode,
+    options: &'a ZipWriteOptions,
     name: Vec<u8>,
     method: u16,
     flags: u16,
@@ -742,12 +736,52 @@ pub struct ZipEntryWriter<'a, W: Write> {
     hasher: crc32fast::Hasher,
 }
 
+impl<W: Write> ZipEntryWriter<'_, W> {
+    /// Leaves the probing state: writes a ZIP64 local header and replays the held bytes.
+    fn start_zip64_streaming(&mut self) -> io::Result<()> {
+        let EntryState::Probing { out, held } =
+            std::mem::replace(&mut self.state, EntryState::Finished)
+        else {
+            return Ok(());
+        };
+        self.use_zip64 = true;
+        write_local_header(
+            out,
+            &self.name,
+            self.method,
+            self.flags,
+            0,
+            0,
+            0,
+            self.use_zip64,
+        )
+        .map_err(|e| io::Error::other(e.to_string()))?;
+        self.data_start = out.written;
+        let mut sink = open_entry_sink(out, self.method, self.options.compression);
+        match &mut sink {
+            EntrySink::Deflate(enc) => enc.write_all(&held)?,
+            EntrySink::Stored(w) => w.write_all(&held)?,
+        }
+        self.hasher.update(&held);
+        self.uncompressed_size = held.len() as u64;
+        self.state = EntryState::Streaming(sink);
+        Ok(())
+    }
+}
+
 impl<W: Write> Write for ZipEntryWriter<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = match self.sink.as_mut() {
-            Some(EntrySink::Deflate(enc)) => enc.write(buf)?,
-            Some(EntrySink::Stored(w)) => w.write(buf)?,
-            None => return Ok(0),
+        if let EntryState::Probing { held, .. } = &mut self.state {
+            if held.len() + buf.len() <= AUTO_STREAM_PROBE_BYTES {
+                held.extend_from_slice(buf);
+                return Ok(buf.len());
+            }
+            self.start_zip64_streaming()?;
+        }
+        let n = match &mut self.state {
+            EntryState::Streaming(EntrySink::Deflate(enc)) => enc.write(buf)?,
+            EntryState::Streaming(EntrySink::Stored(w)) => w.write(buf)?,
+            EntryState::Probing { .. } | EntryState::Finished => return Ok(0),
         };
         self.hasher.update(&buf[..n]);
         self.uncompressed_size = self.uncompressed_size.saturating_add(n as u64);
@@ -755,10 +789,10 @@ impl<W: Write> Write for ZipEntryWriter<'_, W> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        match self.sink.as_mut() {
-            Some(EntrySink::Deflate(enc)) => enc.flush(),
-            Some(EntrySink::Stored(w)) => w.flush(),
-            None => Ok(()),
+        match &mut self.state {
+            EntryState::Streaming(EntrySink::Deflate(enc)) => enc.flush(),
+            EntryState::Streaming(EntrySink::Stored(w)) => w.flush(),
+            EntryState::Probing { .. } | EntryState::Finished => Ok(()),
         }
     }
 }
@@ -767,10 +801,16 @@ impl<W: Write> ZipEntryWriter<'_, W> {
     /// Finishes compressing this entry, writes its data descriptor, and records it in the
     /// central directory.
     pub fn finish(mut self) -> Result<()> {
-        let out: &mut CountingWriter<W> = match self.sink.take().expect("active entry sink") {
-            EntrySink::Deflate(enc) => enc.finish()?,
-            EntrySink::Stored(w) => w,
-        };
+        let out: &mut CountingWriter<W> =
+            match std::mem::replace(&mut self.state, EntryState::Finished) {
+                EntryState::Probing { out, held } => {
+                    // The whole entry fits in the probe, so write it as a buffered entry.
+                    return write_buffered_entry(out, self.records, self.options, self.name, &held);
+                }
+                EntryState::Streaming(EntrySink::Deflate(enc)) => enc.finish()?,
+                EntryState::Streaming(EntrySink::Stored(w)) => w,
+                EntryState::Finished => unreachable!("an active entry has a state"),
+            };
 
         let compressed_size = out.written - self.data_start;
         let crc32 = self.hasher.finalize();
@@ -778,12 +818,9 @@ impl<W: Write> ZipEntryWriter<'_, W> {
         let overflow_32 =
             self.uncompressed_size >= u64::from(u32::MAX) || compressed_size >= u64::from(u32::MAX);
         if overflow_32 && !self.use_zip64 {
-            let msg = if self.zip64_mode == Zip64Mode::Never {
-                "streamed ZIP entry exceeds 32-bit size limit while zip64 is 'never'"
-            } else {
-                "streamed ZIP entry exceeded 4 GiB without zip64='always'"
-            };
-            return Err(Error::limit(msg));
+            return Err(Error::limit(
+                "streamed ZIP entry exceeds 32-bit size limit while zip64 is 'never'",
+            ));
         }
 
         let mut desc = Vec::with_capacity(24);
@@ -827,6 +864,73 @@ pub fn write_atomic_file(
     write_fn(temp.as_file_mut())?;
     temp.as_file_mut().flush()?;
     temp.persist(dest).map_err(|e| Error::from(e.error))?;
+    Ok(())
+}
+
+/// Writes a complete ZIP entry whose uncompressed bytes are already in memory.
+fn write_buffered_entry<W: Write>(
+    out: &mut CountingWriter<W>,
+    records: &mut Vec<CentralRecord>,
+    options: &ZipWriteOptions,
+    name: Vec<u8>,
+    bytes: &[u8],
+) -> Result<()> {
+    let method: u16 = if options.compression == 0 {
+        CompressionMethod::STORE.as_u16()
+    } else {
+        CompressionMethod::DEFLATE.as_u16()
+    };
+    let uncompressed_size = bytes.len() as u64;
+    let crc32 = crc32fast::hash(bytes);
+
+    let compressed_buf;
+    let payload: &[u8] = if method == 8 {
+        let mut enc = DeflateEncoder::new(
+            Vec::with_capacity(bytes.len().min(64 * 1024)),
+            Compression::new(options.compression),
+        );
+        enc.write_all(bytes)?;
+        compressed_buf = enc.finish()?;
+        &compressed_buf
+    } else {
+        bytes
+    };
+    let compressed_size = payload.len() as u64;
+
+    let local_offset = out.written;
+    let needs_zip64_sizes =
+        uncompressed_size >= u64::from(u32::MAX) || compressed_size >= u64::from(u32::MAX);
+    let needs_zip64_offset = local_offset >= u64::from(u32::MAX);
+    if options.zip64 == Zip64Mode::Never && (needs_zip64_sizes || needs_zip64_offset) {
+        return Err(Error::limit(
+            "ZIP entry exceeds 32-bit limits while zip64 is set to 'never'",
+        ));
+    }
+    let use_zip64 = options.zip64 == Zip64Mode::Always || needs_zip64_sizes;
+    let flags: u16 = 0x0800; // UTF-8 filename flag.
+
+    write_local_header(
+        out,
+        &name,
+        method,
+        flags,
+        crc32,
+        compressed_size,
+        uncompressed_size,
+        use_zip64,
+    )?;
+    out.write_all(payload)?;
+
+    records.push(CentralRecord {
+        name,
+        method,
+        flags,
+        crc32,
+        compressed_size,
+        uncompressed_size,
+        local_offset,
+        use_zip64: use_zip64 || needs_zip64_offset,
+    });
     Ok(())
 }
 

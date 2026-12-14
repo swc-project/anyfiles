@@ -10,7 +10,9 @@ use crate::ooxml::xml::{XmlElement, XmlEvent, XmlReader};
 use crate::ooxml::{PackageReader, ZipPartReader, ZipSource};
 use crate::xlsx::address::{CellCoord, CellRange, MAX_ROW, sheet_names_eq};
 use crate::xlsx::dates::DateSystem;
-use crate::xlsx::error::{RequestedKey, XlsxError, XlsxErrorReason, XlsxLimits, XlsxResult};
+use crate::xlsx::error::{
+    RequestedKey, XlsxError, XlsxErrorCode, XlsxErrorReason, XlsxLimits, XlsxResult,
+};
 use crate::xlsx::objects::parse_comments_xml;
 use crate::xlsx::shared_strings::SharedStringTable;
 use crate::xlsx::styles::StyleSheet;
@@ -283,8 +285,10 @@ impl ActiveSheetCursor {
                     notes.insert(coord, note);
                 }
             }
-            if let Ok(parsed_links) = load_worksheet_hyperlinks(ctx, part, ws_rels.as_ref()) {
-                links = parsed_links;
+            match load_worksheet_hyperlinks(ctx, part, ws_rels.as_ref(), &tab.name) {
+                Ok(parsed_links) => links = parsed_links,
+                Err(e) if e.code == XlsxErrorCode::Limit => return Err(e),
+                Err(_) => {}
             }
         }
 
@@ -317,6 +321,11 @@ impl ActiveSheetCursor {
     /// Returns the sheet's tab descriptor.
     pub fn tab(&self) -> &XlsxTab {
         &self.tab
+    }
+
+    /// Returns the hidden columns of the sheet, which `visibleOnly` projections omit.
+    pub(super) fn hidden_cols(&self) -> &BTreeSet<u32> {
+        &self.hidden_cols
     }
 
     /// Returns the `<dimension ref="..."/>` string parsed before the first row, or `None`.
@@ -439,7 +448,11 @@ impl ActiveSheetCursor {
                                     xml,
                                     row_num,
                                     &mut self.shared_templates,
-                                )?;
+                                    &mut self.visited_cells,
+                                    ctx.max_cells,
+                                    &self.tab.name,
+                                )
+                                .map_err(|e| e.with_sheet(&self.tab.name))?;
                                 continue;
                             }
                             if row_num > er.end.row {
@@ -467,7 +480,11 @@ impl ActiveSheetCursor {
                                 xml,
                                 row_num,
                                 &mut self.shared_templates,
-                            )?;
+                                &mut self.visited_cells,
+                                ctx.max_cells,
+                                &self.tab.name,
+                            )
+                            .map_err(|e| e.with_sheet(&self.tab.name))?;
                             continue;
                         }
 

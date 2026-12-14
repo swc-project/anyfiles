@@ -5,7 +5,7 @@ use super::{ColAxisData, Worksheet, s_elem};
 use crate::ooxml::ns::{self, Dialect, OFFICE_RELS, SPREADSHEETML};
 use crate::ooxml::relationships::Relationships;
 use crate::ooxml::xml::{QName, XmlDocument, XmlElement, XmlNode};
-use crate::xlsx::address::{CellCoord, CellRange, MAX_COL};
+use crate::xlsx::address::{CellCoord, CellRange, MAX_COL, default_page_break_max};
 use crate::xlsx::dates::DateSystem;
 use crate::xlsx::error::{XlsxError, XlsxResult};
 use crate::xlsx::objects::{
@@ -373,13 +373,43 @@ impl Worksheet {
             {
                 let mut pr = s_elem("protectedRanges", s_ns);
                 for er in ers {
-                    let mut r_el = s_elem("protectedRange", s_ns);
-                    r_el.set_attr(QName::local("name"), &er.name);
-                    r_el.set_attr(QName::local("sqref"), &er.range);
+                    // Reuse the loaded element of a range of the same name to keep its other
+                    // attributes, such as password hashes, also when only its reference changed.
+                    let loaded = self
+                        .protected_range_sources
+                        .iter()
+                        .find(|src| {
+                            src.attr("name") == Some(er.name.as_str())
+                                && src.attr("sqref") == Some(er.range.as_str())
+                        })
+                        .or_else(|| {
+                            self.protected_range_sources
+                                .iter()
+                                .find(|src| src.attr("name") == Some(er.name.as_str()))
+                        });
+                    let r_el = if let Some(src) = loaded {
+                        let mut r_el = src.clone();
+                        if r_el.attr("sqref") != Some(er.range.as_str()) {
+                            r_el.set_attr(QName::local("sqref"), &er.range);
+                        }
+                        r_el
+                    } else {
+                        let mut r_el = s_elem("protectedRange", s_ns);
+                        r_el.set_attr(QName::local("name"), &er.name);
+                        r_el.set_attr(QName::local("sqref"), &er.range);
+                        r_el
+                    };
                     pr.children.push(XmlNode::Element(r_el));
                 }
                 root.children.push(XmlNode::Element(pr));
             }
+        } else if self.layout.protection.is_none() && !self.protected_range_sources.is_empty() {
+            // The source had `<protectedRanges>` without `<sheetProtection>`.
+            let mut pr = s_elem("protectedRanges", s_ns);
+            for src in &self.protected_range_sources {
+                pr.children.push(XmlNode::Element(src.clone()));
+            }
+            root.children.push(XmlNode::Element(pr));
         }
 
         // 8. <autoFilter>
@@ -764,11 +794,13 @@ fn build_page_breaks(tag: &str, spans: &[XlsxPageBreak], s_ns: &str) -> XmlEleme
         if let Some(f) = sp.first {
             brk.set_attr(QName::local("min"), f.to_string());
         }
-        if let Some(l) = sp.last {
-            brk.set_attr(QName::local("max"), l.to_string());
-        } else {
-            brk.set_attr(QName::local("max"), "16383");
-        }
+        brk.set_attr(
+            QName::local("max"),
+            sp.last.map_or_else(
+                || default_page_break_max(tag).to_string(),
+                |l| l.to_string(),
+            ),
+        );
         brk.set_attr(QName::local("man"), "1");
         el.children.push(XmlNode::Element(brk));
     }

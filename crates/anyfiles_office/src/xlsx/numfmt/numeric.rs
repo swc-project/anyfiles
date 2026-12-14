@@ -137,12 +137,20 @@ fn format_scientific_section(
     } else {
         let log10 = abs.log10().floor() as i32;
         // Engineering notation when int_digits > 1 (e.g. ##0.0E+0)
-        let e = if int_digits > 1 {
-            log10.div_euclid(int_digits as i32) * (int_digits as i32)
+        let step = if int_digits > 1 { int_digits as i32 } else { 1 };
+        let mut e = if int_digits > 1 {
+            log10.div_euclid(step) * step
         } else {
             log10
         };
-        let m = abs / 10f64.powi(e);
+        let mut m = abs / 10f64.powi(e);
+        // Rounding the mantissa to the displayed decimals can carry into one more integer digit
+        // (for example 9.96 -> 10.0). Move the carry into the exponent.
+        let (rounded_int, _) = round_half_away_from_zero_decimal(m, frac_digits);
+        if rounded_int.len() > int_digits {
+            e += step;
+            m = abs / 10f64.powi(e);
+        }
         (m, e)
     };
 
@@ -155,7 +163,6 @@ fn format_scientific_section(
     } else {
         ""
     };
-    let _ = frac_digits;
     format!(
         "{sign_prefix}{mant_str}E{exp_sign}{:0width$}",
         exp.abs(),
@@ -173,11 +180,13 @@ fn format_fraction_section(value: f64, clean: &str) -> String {
     let fixed_denom = parse_literal_fraction_denominator(after);
     let has_whole = before.contains(' ');
 
-    let whole = if has_whole { abs.floor() as u64 } else { 0 };
-    let frac = if has_whole { abs - (whole as f64) } else { abs };
+    // Keep the whole part and the numerator as `f64` so that large finite values keep their
+    // magnitude and a carry cannot overflow an integer. `{:.0}` prints the exact integer value.
+    let whole = if has_whole { abs.floor() } else { 0.0 };
+    let frac = if has_whole { abs - whole } else { abs };
 
     let (best_num, best_den) = if let Some(d) = fixed_denom {
-        let n = (frac * (d as f64)).round() as u64;
+        let n = (frac * (d as f64)).round();
         (n, d)
     } else {
         let denom_digits = after
@@ -188,12 +197,12 @@ fn format_fraction_section(value: f64, clean: &str) -> String {
         let max_denom: u64 = 10u64.pow(denom_digits as u32) - 1;
 
         // Best rational approximation with denominator <= max_denom.
-        let mut num = 0u64;
+        let mut num = 0.0_f64;
         let mut den = 1u64;
         let mut best_err = frac;
         for d in 1..=max_denom {
-            let n = (frac * (d as f64)).round() as u64;
-            let err = (frac - (n as f64) / (d as f64)).abs();
+            let n = (frac * (d as f64)).round();
+            let err = (frac - n / (d as f64)).abs();
             if err + 1e-12 < best_err {
                 best_err = err;
                 num = n;
@@ -208,17 +217,17 @@ fn format_fraction_section(value: f64, clean: &str) -> String {
 
     let sign = if neg { "-" } else { "" };
     if has_whole {
-        if best_num == 0 {
-            format!("{sign}{whole}")
-        } else if best_num == best_den {
-            format!("{sign}{}", whole + 1)
-        } else if whole == 0 {
-            format!("{sign}{best_num}/{best_den}")
+        if best_num == 0.0 {
+            format!("{sign}{whole:.0}")
+        } else if best_num == best_den as f64 {
+            format!("{sign}{:.0}", whole + 1.0)
+        } else if whole == 0.0 {
+            format!("{sign}{best_num:.0}/{best_den}")
         } else {
-            format!("{sign}{whole} {best_num}/{best_den}")
+            format!("{sign}{whole:.0} {best_num:.0}/{best_den}")
         }
     } else {
-        format!("{sign}{best_num}/{best_den}")
+        format!("{sign}{best_num:.0}/{best_den}")
     }
 }
 

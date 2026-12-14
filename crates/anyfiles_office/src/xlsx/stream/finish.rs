@@ -55,7 +55,7 @@ impl StreamWorkbookBuilder {
 
         // Validate activeTab & selectedTabs
         let active_tab_idx = if let Some(at) = &self.options.active_tab {
-            let Some(idx) = self.tabs.iter().position(|t| t.name() == at) else {
+            let Some(idx) = self.tabs.iter().position(|t| sheet_names_eq(t.name(), at)) else {
                 return Err(XlsxError::lookup(
                     RequestedKey::Name(at.clone()),
                     self.tabs.iter().map(|t| t.name().to_owned()).collect(),
@@ -404,7 +404,7 @@ impl StreamWorkbookBuilder {
                         pkg.write_part(
                             &vpart,
                             content_type::VML_DRAWING,
-                            &build_comments_vml(&notes_vec),
+                            &build_comments_vml(&notes_vec)?,
                         )?;
                         pkg.part_rels_mut(&ws.part_name).add(
                             rel_type::COMMENTS,

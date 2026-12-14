@@ -63,6 +63,9 @@ pub fn encode_note(n: &XlsxNote) -> Json {
         if let Some(v) = b.height {
             bm.insert("height".into(), json!(v));
         }
+        if let Some(v) = &b.margins {
+            bm.insert("margins".into(), super::layout::encode_margins(v));
+        }
         if let Some(v) = b.locked {
             bm.insert("locked".into(), json!(v));
         }

@@ -16,8 +16,8 @@ use crate::xlsx::objects::{
 use crate::xlsx::shared_strings::SharedStringTable;
 use crate::xlsx::styles::StyleSheet;
 use crate::xlsx::types::{
-    SheetVisibility, XlsxHeaders, XlsxIgnoredError, XlsxLink, XlsxMargins, XlsxObject,
-    XlsxPageBreak, XlsxView,
+    SheetVisibility, XlsxEditableRange, XlsxHeaders, XlsxIgnoredError, XlsxLink, XlsxMargins,
+    XlsxObject, XlsxPageBreak, XlsxView,
 };
 
 impl Worksheet {
@@ -51,6 +51,7 @@ impl Worksheet {
         let mut ws = Self::new(id, name.clone(), part_name);
         ws.visibility = visibility;
         ws.dirty = false;
+        ws.max_cells = max_cells;
         ws.opaque_kinds = opaque_kinds.clone();
 
         // Shared formula templates indexed by `si`
@@ -261,6 +262,27 @@ impl Worksheet {
                 "sheetProtection" => {
                     ws.layout.protection = Some(Some(parse_sheet_protection_element(child)));
                 }
+                "protectedRanges" => {
+                    for pr in child.children_named(Some(SPREADSHEETML), "protectedRange") {
+                        let mut source = pr.clone();
+                        // The writer builds a new container, so keep the prefix bindings that the
+                        // element inherits from the source container and the worksheet root. The
+                        // writer declares `r` as the relationships namespace itself, so only a
+                        // different binding of `r` needs to stay on the element.
+                        for decl in child.ns_decls.iter().chain(&root.ns_decls) {
+                            if let Some(prefix) = decl.prefix.as_deref()
+                                && !(prefix == "r" && decl.uri == OFFICE_RELS)
+                                && !source
+                                    .ns_decls
+                                    .iter()
+                                    .any(|d| d.prefix.as_deref() == Some(prefix))
+                            {
+                                source.ensure_ns_decl(Some(prefix), &decl.uri);
+                            }
+                        }
+                        ws.protected_range_sources.push(source);
+                    }
+                }
                 "dataValidations" => {
                     if opaque_kinds.contains("validation") {
                         ws.opaque_xml.push(child.clone());
@@ -445,6 +467,24 @@ impl Worksheet {
                 _ => {
                     ws.preserved_extra.push(child.clone());
                 }
+            }
+        }
+
+        // Expose the protected ranges through the protection model.
+        if let Some(Some(prot)) = &mut ws.layout.protection {
+            let ranges: Vec<XlsxEditableRange> = ws
+                .protected_range_sources
+                .iter()
+                .filter_map(|pr| {
+                    Some(XlsxEditableRange {
+                        name: pr.attr("name")?.to_owned(),
+                        range: pr.attr("sqref")?.to_owned(),
+                        password: None,
+                    })
+                })
+                .collect();
+            if !ranges.is_empty() {
+                prot.editable_ranges = Some(ranges);
             }
         }
 
