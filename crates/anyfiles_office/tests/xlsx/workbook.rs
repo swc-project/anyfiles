@@ -855,3 +855,128 @@ fn opaque_tables_and_charts_survive_open_save_roundtrip() {
             .any(|o| matches!(o, XlsxObject::Image(i) if i.name == "TypedImg"))
     );
 }
+
+/// Saves a workbook whose chart sheet and worksheet chart each cache three categories, then
+/// declares `declared_count` points in every cache of the saved chart parts. `kinds` selects the
+/// charts that the workbook has: `"worksheet"`, `"chartsheet"`, or both.
+fn workbook_with_declared_chart_cache(declared_count: &str, kinds: &[&str]) -> Vec<u8> {
+    use anyfiles_office::ooxml::{Package, ZipWriteOptions};
+    use anyfiles_office::xlsx::types::XlsxCategoryCache;
+
+    let cached_chart = |name: &str, anchor: XlsxAnchorSpec| {
+        let mut series = make_series("S", "Data!$B$2:$B$4", Some("Data!$A$2:$A$4"));
+        series.category_cache = Some(XlsxCategoryCache::Strings(vec![
+            Some("a".to_owned()),
+            None,
+            Some("c".to_owned()),
+        ]));
+        series.value_cache = Some(vec![Some(1.0), None, Some(3.0)]);
+        make_chart(name, "column", anchor, vec![series])
+    };
+    let mut wb = XlsxWorkbook::new();
+    let data_id = wb.add_sheet("Data", SheetCollision::Error).unwrap();
+    let idx = wb.resolve_worksheet_by_id(data_id).unwrap();
+    if kinds.contains(&"worksheet") {
+        let mut styles = std::mem::take(&mut wb.styles);
+        wb.worksheet_at_mut(idx)
+            .unwrap()
+            .put_object(
+                XlsxObject::Chart(cached_chart(
+                    "Embedded",
+                    XlsxAnchorSpec::Range("D1:H10".to_owned()),
+                )),
+                &mut styles,
+            )
+            .unwrap();
+        wb.styles = styles;
+    }
+    if kinds.contains(&"chartsheet") {
+        wb.add_chart_sheet(
+            "ChartTab",
+            cached_chart("OnSheet", XlsxAnchorSpec::Range("A1".to_owned())),
+        )
+        .unwrap();
+    }
+    let bytes = wb.save_to_bytes(&XlsxWriteOptions::default()).unwrap();
+
+    if declared_count == "3" {
+        return bytes;
+    }
+    let mut pkg = Package::open(
+        ZipSource::from_bytes(bytes),
+        anyfiles_office::ooxml::Limits::default(),
+    )
+    .unwrap();
+    let mut patched = 0;
+    for part in pkg.part_names() {
+        if !part.as_str().starts_with("/xl/charts/chart") {
+            continue;
+        }
+        let xml = String::from_utf8(pkg.read_part_bytes(&part).unwrap()).unwrap();
+        assert!(xml.contains(r#"<c:ptCount val="3"/>"#));
+        let xml = xml.replace(
+            r#"<c:ptCount val="3"/>"#,
+            &format!(r#"<c:ptCount val="{declared_count}"/>"#),
+        );
+        let ct = pkg
+            .content_types()
+            .content_type_of(&part)
+            .unwrap()
+            .to_owned();
+        pkg.set_part_bytes(part, &ct, xml.into_bytes()).unwrap();
+        patched += 1;
+    }
+    assert_eq!(patched, kinds.len());
+    pkg.save_to_bytes(&ZipWriteOptions::default()).unwrap()
+}
+
+#[test]
+fn open_loads_sparse_chart_caches_of_worksheet_charts_and_chart_sheets() {
+    let bytes = workbook_with_declared_chart_cache("3", &["worksheet", "chartsheet"]);
+    let wb = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default()).unwrap();
+    let cs = wb.chart_sheet("ChartTab").unwrap();
+    assert_eq!(
+        cs.cache[0].categories,
+        Some(vec![
+            XlsxScalar::String("a".to_owned()),
+            XlsxScalar::Null,
+            XlsxScalar::String("c".to_owned()),
+        ])
+    );
+    assert_eq!(
+        cs.cache[0].values,
+        Some(vec![
+            XlsxScalar::Number(1.0),
+            XlsxScalar::Null,
+            XlsxScalar::Number(3.0),
+        ])
+    );
+    let idx = wb
+        .resolve_worksheet_tab_index(&SheetSelector::Name("Data".to_owned()), false)
+        .unwrap();
+    let chart = wb
+        .worksheet_at(idx)
+        .unwrap()
+        .objects
+        .iter()
+        .find_map(|o| match o {
+            XlsxObject::Chart(c) => Some(c),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        chart.series[0].value_cache,
+        Some(vec![Some(1.0), None, Some(3.0)])
+    );
+}
+
+#[test]
+fn open_rejects_chart_caches_with_oversized_declared_extent() {
+    for kind in ["worksheet", "chartsheet"] {
+        let bytes = workbook_with_declared_chart_cache("4294967295", &[kind]);
+        let err = XlsxWorkbook::open(ZipSource::from_bytes(bytes), &XlsxReadOptions::default())
+            .err()
+            .unwrap_or_else(|| panic!("oversized {kind} chart cache must be rejected"));
+        assert_eq!(err.code, XlsxErrorCode::Limit, "{kind}");
+    }
+}

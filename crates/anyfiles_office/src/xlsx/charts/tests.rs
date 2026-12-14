@@ -1,7 +1,7 @@
 use super::*;
 use crate::ooxml::ns::Dialect;
 use crate::xlsx::types::{
-    XlsxAnchorSpec, XlsxCategoryCache, XlsxChart, XlsxChartMarker, XlsxSeries,
+    XlsxAnchorSpec, XlsxCategoryCache, XlsxChart, XlsxChartMarker, XlsxScalar, XlsxSeries,
 };
 
 fn sample_anchor() -> XlsxAnchorSpec {
@@ -165,4 +165,90 @@ fn combo_chart_normalizes_bar_grouping_for_line_and_area_groups() {
     assert!(xml2.contains(r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>"#));
     assert!(xml2.contains(r#"<c:lineChart><c:grouping val="standard"/>"#));
     assert!(!xml2.contains(r#"<c:lineChart><c:grouping val="clustered"/>"#));
+}
+
+fn chart_xml_with_cache(cache: &str) -> crate::ooxml::xml::XmlDocument {
+    let chart = base_chart("Cache", "line", vec![base_series("Sheet1!$B$2:$B$4")]);
+    let doc = build_chart_xml(&chart, Dialect::Transitional, None).unwrap();
+    let xml = doc.to_xml_string().unwrap();
+    let xml = xml.replace(
+        "<c:val>",
+        &format!("<c:cat><c:numRef><c:f>Sheet1!$A$2:$A$4</c:f>{cache}</c:numRef></c:cat><c:val>"),
+    );
+    crate::ooxml::xml::XmlDocument::parse_slice(xml.as_bytes()).unwrap()
+}
+
+fn num_cache(count: &str, points: &[(usize, &str)]) -> String {
+    let pts: String = points
+        .iter()
+        .map(|(i, v)| format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#))
+        .collect();
+    format!(
+        r#"<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{count}"/>{pts}</c:numCache>"#
+    )
+}
+
+#[test]
+fn chart_cache_keeps_sparse_positions_within_the_budget() {
+    let doc = chart_xml_with_cache(&num_cache("5", &[(1, "2.5"), (3, "4")]));
+    let parsed = parse_chart_xml(&doc, "Cache".to_owned(), sample_anchor()).unwrap();
+    assert_eq!(
+        parsed.series[0].category_cache,
+        Some(XlsxCategoryCache::Numbers(vec![
+            None,
+            Some(2.5),
+            None,
+            Some(4.0),
+            None
+        ]))
+    );
+    let caches = read::extract_chart_caches(&doc).unwrap();
+    assert_eq!(
+        caches[0].categories,
+        Some(vec![
+            XlsxScalar::Null,
+            XlsxScalar::Number(2.5),
+            XlsxScalar::Null,
+            XlsxScalar::Number(4.0),
+            XlsxScalar::Null
+        ])
+    );
+}
+
+#[test]
+fn chart_cache_extent_beyond_the_limit_is_a_limit_error() {
+    // The extent comes from `ptCount` or from the highest point index.
+    for cache in [
+        num_cache("4294967295", &[]),
+        num_cache(&usize::MAX.to_string(), &[(0, "1")]),
+        num_cache("2", &[(1_000_000_000_000, "1")]),
+        num_cache(&((1usize << 20) + 1).to_string(), &[]),
+    ] {
+        let doc = chart_xml_with_cache(&cache);
+        let err = parse_chart_xml(&doc, "Cache".to_owned(), sample_anchor()).unwrap_err();
+        assert_eq!(err.code, crate::xlsx::XlsxErrorCode::Limit, "{cache}");
+        let err = read::extract_chart_caches(&doc).unwrap_err();
+        assert_eq!(err.code, crate::xlsx::XlsxErrorCode::Limit, "{cache}");
+    }
+}
+
+#[test]
+fn chart_cache_budget_is_shared_by_the_caches_of_one_chart() {
+    let doc = chart_xml_with_cache(&num_cache("5", &[(0, "1")]));
+    let parse = |budget: &mut read::CacheBudget| {
+        read::parse_chart_xml_with_budget(&doc, "Cache".to_owned(), sample_anchor(), budget)
+    };
+    // The chart has one category cache of five points.
+    assert!(parse(&mut read::CacheBudget::new(5, 5)).is_ok());
+    let err = parse(&mut read::CacheBudget::new(4, 100)).unwrap_err();
+    assert_eq!(err.code, crate::xlsx::XlsxErrorCode::Limit);
+    let err = parse(&mut read::CacheBudget::new(100, 4)).unwrap_err();
+    assert_eq!(err.code, crate::xlsx::XlsxErrorCode::Limit);
+
+    let three_points = chart_xml_with_cache(&num_cache("3", &[]));
+    let mut budget = read::CacheBudget::new(3, 5);
+    assert!(read::extract_chart_caches_with_budget(&three_points, &mut budget).is_ok());
+    let mut budget = read::CacheBudget::new(3, 2);
+    let err = read::extract_chart_caches_with_budget(&three_points, &mut budget).unwrap_err();
+    assert_eq!(err.code, crate::xlsx::XlsxErrorCode::Limit);
 }
