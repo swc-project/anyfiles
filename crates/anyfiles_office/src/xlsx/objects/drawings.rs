@@ -161,6 +161,19 @@ pub fn marker_to_emu(
     Ok((coord.col - 1, col_off, coord.row - 1, row_off))
 }
 
+/// Converts an anchor extent in pixels to EMUs.
+///
+/// `xdr:ext/@cx` and `@cy` are `ST_PositiveCoordinate` values, so a negative or NaN size is
+/// invalid input.
+fn extent_emu(px: f64, axis: &str) -> XlsxResult<i64> {
+    if px.is_nan() || px < 0.0 {
+        return Err(XlsxError::value(format!(
+            "anchor {axis} must be a non-negative number of pixels, got {px}"
+        )));
+    }
+    Ok((px * EMU_PER_PIXEL).round() as i64)
+}
+
 /// Wraps a drawing payload element (`xdr:pic`, `xdr:graphicFrame`, or `xdr:sp`) in the appropriate
 /// anchor element (`xdr:twoCellAnchor`, `xdr:oneCellAnchor`, or `xdr:absoluteAnchor`).
 pub fn wrap_in_anchor(
@@ -239,8 +252,8 @@ pub fn wrap_in_anchor(
             } else if let Some(from) = &anc.from {
                 let (fc, fco, fr, fro) = marker_to_emu(from, None, None)?;
                 let (dw, dh) = default_ext_px.unwrap_or((100.0, 100.0));
-                let cx = (anc.width.unwrap_or(dw) * EMU_PER_PIXEL).round() as i64;
-                let cy = (anc.height.unwrap_or(dh) * EMU_PER_PIXEL).round() as i64;
+                let cx = extent_emu(anc.width.unwrap_or(dw), "width")?;
+                let cy = extent_emu(anc.height.unwrap_or(dh), "height")?;
                 let mut a = XmlElement::new(QName::new(Some(xdr_ns), Some("xdr"), "oneCellAnchor"));
                 a.children
                     .push(XmlNode::Element(build_marker_el("from", fc, fco, fr, fro)));
@@ -259,8 +272,8 @@ pub fn wrap_in_anchor(
                 let x = (anc.x.unwrap_or(0.0) * EMU_PER_PIXEL).round() as i64;
                 let y = (anc.y.unwrap_or(0.0) * EMU_PER_PIXEL).round() as i64;
                 let (dw, dh) = default_ext_px.unwrap_or((100.0, 100.0));
-                let cx = (anc.width.unwrap_or(dw) * EMU_PER_PIXEL).round() as i64;
-                let cy = (anc.height.unwrap_or(dh) * EMU_PER_PIXEL).round() as i64;
+                let cx = extent_emu(anc.width.unwrap_or(dw), "width")?;
+                let cy = extent_emu(anc.height.unwrap_or(dh), "height")?;
                 let mut a =
                     XmlElement::new(QName::new(Some(xdr_ns), Some("xdr"), "absoluteAnchor"));
                 let mut pos = XmlElement::new(QName::new(Some(xdr_ns), Some("xdr"), "pos"));
