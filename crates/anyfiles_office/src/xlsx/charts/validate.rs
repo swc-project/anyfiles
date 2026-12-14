@@ -3,7 +3,7 @@ use crate::ooxml::xml::{QName, XmlElement, XmlNode};
 use crate::xlsx::address::parse_internal_single_cell_ref;
 use crate::xlsx::error::{XlsxError, XlsxResult};
 use crate::xlsx::styles::DEFAULT_INDEXED_COLORS;
-use crate::xlsx::types::{XlsxCategoryCache, XlsxChart, XlsxPointLabel};
+use crate::xlsx::types::{XlsxCategoryCache, XlsxChart, XlsxChartAxis, XlsxPointLabel};
 
 /// Validates an [`XlsxChart`] specification before writing.
 pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
@@ -53,6 +53,17 @@ pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
     }
     if let Some(tr) = &chart.y_title_ref {
         validate_cell_ref_label(tr, "yTitleRef")?;
+    }
+
+    for (axis, label) in [
+        (&chart.x_axis, "xAxis"),
+        (&chart.y_axis, "yAxis"),
+        (&chart.secondary_x_axis, "secondaryXAxis"),
+        (&chart.secondary_y_axis, "secondaryYAxis"),
+    ] {
+        if let Some(axis) = axis {
+            validate_axis_numbers(axis, label)?;
+        }
     }
 
     let is_surface = matches!(chart.chart_type.as_str(), "surface3D" | "contour");
@@ -129,6 +140,27 @@ pub fn validate_chart(chart: &XlsxChart) -> XlsxResult<()> {
                     ));
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// Rejects non-finite axis numbers: Rust spells infinity `inf`, which is not an XML Schema
+/// `double`, so such a value cannot be written to the chart part.
+fn validate_axis_numbers(axis: &XlsxChartAxis, label: &str) -> XlsxResult<()> {
+    for (value, field) in [
+        (axis.min, "min"),
+        (axis.max, "max"),
+        (axis.major_unit, "majorUnit"),
+        (axis.minor_unit, "minorUnit"),
+        (axis.log_base, "logBase"),
+    ] {
+        if let Some(v) = value
+            && !v.is_finite()
+        {
+            return Err(XlsxError::value(format!(
+                "chart {label}.{field} {v} must be finite"
+            )));
         }
     }
     Ok(())
