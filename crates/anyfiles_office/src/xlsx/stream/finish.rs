@@ -404,7 +404,7 @@ impl StreamWorkbookBuilder {
                         pkg.write_part(
                             &vpart,
                             content_type::VML_DRAWING,
-                            &build_comments_vml(&notes_vec),
+                            &build_comments_vml(&notes_vec)?,
                         )?;
                         pkg.part_rels_mut(&ws.part_name).add(
                             rel_type::COMMENTS,
