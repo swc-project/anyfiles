@@ -8,7 +8,7 @@ pub(crate) mod algorithm;
 mod api;
 mod color;
 mod distance;
-mod fdlibm;
+pub(crate) mod fdlibm;
 mod indexed;
 mod quality;
 mod remap;

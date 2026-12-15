@@ -356,43 +356,10 @@ static TABLES: LazyLock<Box<Tables>> = LazyLock::new(|| {
     })
 });
 
-/// `Math.cbrt` of V8, which is the `cbrt` of FreeBSD msun. A port gives the
-/// same bits on every platform.
+/// `Math.cbrt` of V8, which is the `cbrt` of FreeBSD msun. The port in
+/// `palette::fdlibm` gives the same bits on every platform.
 fn js_cbrt(x: f64) -> f64 {
-    const B1: u32 = 715_094_163;
-    const B2: u32 = 696_219_795;
-    const P0: f64 = f64::from_bits(0x3ffe_03e6_0f61_e692);
-    const P1: f64 = f64::from_bits(0xbffe_28e0_92f0_2420);
-    const P2: f64 = f64::from_bits(0x3ff9_f160_4a49_d6c2);
-    const P3: f64 = f64::from_bits(0xbfe8_44cb_bee7_51d9);
-    const P4: f64 = f64::from_bits(0x3fc2_b000_d4e4_edd7);
-
-    let bits = x.to_bits();
-    let mut hx = (bits >> 32) as u32;
-    let low = bits as u32;
-    let sign = hx & 0x8000_0000;
-    hx ^= sign;
-    if hx >= 0x7ff0_0000 {
-        return x + x;
-    }
-    let mut t = if hx < 0x0010_0000 {
-        if (hx | low) == 0 {
-            return x;
-        }
-        let t = f64::from_bits(0x4350_0000_u64 << 32) * x;
-        let high = (t.to_bits() >> 32) as u32;
-        f64::from_bits(u64::from(sign | ((high & 0x7fff_ffff) / 3 + B2)) << 32)
-    } else {
-        f64::from_bits(u64::from(sign | (hx / 3 + B1)) << 32)
-    };
-    let r = (t * t) * (t / x);
-    t *= (P0 + r * (P1 + r * P2)) + ((r * r) * r) * (P3 + r * P4);
-    t = f64::from_bits(t.to_bits().wrapping_add(0x8000_0000) & 0xffff_ffff_c000_0000);
-    let s = t * t;
-    let r = x / s;
-    let w = t + t;
-    let r = (r - t) / (w + r);
-    t + t * r
+    crate::palette::fdlibm::cbrt(x)
 }
 
 impl Tables {
