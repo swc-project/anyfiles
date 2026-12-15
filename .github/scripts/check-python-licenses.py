@@ -14,8 +14,14 @@ def check(path, metadata, read_license):
     if metadata["License-Expression"] != "Apache-2.0":
         raise ValueError(f"{path}: expected License-Expression: Apache-2.0")
     required = [ROOT / "LICENSE"]
-    if metadata["Name"] == "anyfiles-image":
-        required.append(ROOT / "crates/anyfiles_image/THIRD_PARTY_NOTICES.md")
+    # The family crate of the package, for example crates/anyfiles_image for
+    # anyfiles-image. Its port notices must ship in the package.
+    crate = ROOT / "crates" / metadata["Name"].replace("-", "_")
+    if not crate.is_dir():
+        raise ValueError(f"{path}: no family crate {crate} for {metadata['Name']}")
+    notices = crate / "THIRD_PARTY_NOTICES.md"
+    if notices.exists():
+        required.append(notices)
     for source in required:
         if source.name not in metadata.get_all("License-File", []):
             raise ValueError(f"{path}: missing License-File: {source.name}")
