@@ -289,23 +289,35 @@ jobs:
               # optionalDependencies of the main package.
               pnpm napi create-npm-dirs
               pnpm napi artifacts --output-dir ../../../artifacts
+
+              # Copy the license files into each platform package: LICENSE,
+              # THIRD_PARTY_LICENSES.md (the licenses of the Rust crates in
+              # the native module, written by
+              # .github/scripts/third-party-licenses.mjs), and
+              # THIRD_PARTY_NOTICES.md when the family ports code from other
+              # projects. Check that each packed tarball has the same files.
+              notices=(THIRD_PARTY_LICENSES.md)
+              if [ -f THIRD_PARTY_NOTICES.md ]; then
+                notices+=(THIRD_PARTY_NOTICES.md)
+              fi
               for platform in npm/*/; do
-                cp "$GITHUB_WORKSPACE/LICENSE" "$platform"
-                if [ -f THIRD_PARTY_NOTICES.md ]; then
-                  cp THIRD_PARTY_NOTICES.md "$platform"
-                  node -e '
-                    const fs = require("fs")
-                    const file = process.argv[1] + "package.json"
-                    const pkg = JSON.parse(fs.readFileSync(file, "utf8"))
-                    pkg.files = [...(pkg.files ?? []), "THIRD_PARTY_NOTICES.md"]
-                    fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n")
-                  ' "$platform"
-                fi
+                cp "$GITHUB_WORKSPACE/LICENSE" "${notices[@]}" "$platform"
+                node -e '
+                  const fs = require("fs")
+                  const [dir, ...names] = process.argv.slice(1)
+                  const file = dir + "package.json"
+                  const pkg = JSON.parse(fs.readFileSync(file, "utf8"))
+                  pkg.files = [...(pkg.files ?? []), ...names]
+                  fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n")
+                ' "$platform" "${notices[@]}"
               done
               pnpm napi prepublish --tag-style npm --no-gh-release --skip-optional-publish
               for platform in npm/*/; do
                 tarball=$(cd "$platform" && npm pack --pack-destination "$TARBALLS/platform")
                 tar -xOzf "$TARBALLS/platform/$tarball" package/LICENSE | cmp "$GITHUB_WORKSPACE/LICENSE" -
+                for notice in "${notices[@]}"; do
+                  tar -xOzf "$TARBALLS/platform/$tarball" "package/$notice" | cmp "$notice" -
+                done
               done
               pnpm pack --out "$TARBALLS/binding/$family.tgz"
               tar -tzf "$TARBALLS/binding/$family.tgz"

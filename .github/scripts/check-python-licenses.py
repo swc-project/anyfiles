@@ -22,9 +22,15 @@ def check(path, metadata, read_license):
     notices = crate / "THIRD_PARTY_NOTICES.md"
     if notices.exists():
         required.append(notices)
+    # The licenses of the Rust crates in the extension module, from the
+    # binding directory, for example bindings/python/image for anyfiles-image.
+    family = metadata["Name"].removeprefix("anyfiles-")
+    required.append(ROOT / "bindings/python" / family / "THIRD_PARTY_LICENSES.md")
     for source in required:
         if source.name not in metadata.get_all("License-File", []):
             raise ValueError(f"{path}: missing License-File: {source.name}")
+        if not source.exists():
+            raise ValueError(f"{path}: {source} does not exist")
         if read_license(source.name) != source.read_bytes():
             raise ValueError(f"{path}: packaged {source.name} differs from {source}")
 

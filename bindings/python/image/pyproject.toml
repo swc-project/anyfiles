@@ -9,7 +9,9 @@ readme = "README.md"
 license = "Apache-2.0"
 # The notices of the code that the crate ports from other projects. A copy of
 # crates/anyfiles_image/THIRD_PARTY_NOTICES.md; a test checks that it is the same.
-license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+# THIRD_PARTY_LICENSES.md gives the licenses of the Rust crates in the
+# extension module. .github/scripts/third-party-licenses.mjs writes it.
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.md"]
 requires-python = ">=3.10"
 keywords = [
     "image",
@@ -69,6 +71,7 @@ exclude = ["python/**/__pycache__/**"]
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "LICENSE" },
+    { file = "THIRD_PARTY_LICENSES.md" },
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
     { file = "THIRD_PARTY_NOTICES.md" },

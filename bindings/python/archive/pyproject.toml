@@ -7,7 +7,9 @@ name = "anyfiles-archive"
 description = "Archive and compression format detection for Python, written in Rust: ZIP, tar, gzip, bzip2, XZ, Zstandard, LZ4, 7z, and RAR"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+# THIRD_PARTY_LICENSES.md gives the licenses of the Rust crates in the
+# extension module. .github/scripts/third-party-licenses.mjs writes it.
+license-files = ["LICENSE", "THIRD_PARTY_LICENSES.md"]
 requires-python = ">=3.10"
 keywords = [
     "archive",
@@ -60,6 +62,7 @@ exclude = ["python/**/__pycache__/**"]
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "LICENSE" },
+    { file = "THIRD_PARTY_LICENSES.md" },
     { file = "Cargo.toml" },
     { file = "src/**/*.rs" },
     { file = "../../../Cargo.toml" },
