@@ -47,6 +47,9 @@ fn layout_records(
     records
 }
 
+// The script fallback (`DFLT`, `dflt`, `latn`) and the `kern` entry for a font
+// with a `kern` table follow `getAvailableFeatures` of fontkit 3.0.0 (MIT). See
+// THIRD_PARTY_NOTICES.md.
 pub(super) fn features(
     font: &mut Font,
     options: &FontInfoOptions,
@@ -204,7 +207,10 @@ pub(super) fn stat(font: &mut Font) -> Result<Option<FontStat>> {
     }))
 }
 
-// Apple feature type and selector pairs with OpenType equivalents.
+// Apple feature type and selector pairs with OpenType equivalents. This is the
+// inverse of `OTMapping` in `src/aat/AATFeatureMap.js` of fontkit 3.0.0 (MIT),
+// with the same entry where several tags map to one pair. See
+// THIRD_PARTY_NOTICES.md.
 fn aat_feature(kind: u16, selector: u16) -> Option<String> {
     let tag = match (kind, selector) {
         (1, 0) => "rlig",
