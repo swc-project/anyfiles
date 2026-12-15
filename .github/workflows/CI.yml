@@ -246,10 +246,45 @@ jobs:
             node .github/scripts/policy.mjs --no-base
           fi
 
+  # The THIRD_PARTY_LICENSES.md file of each binding must match Cargo.lock,
+  # the binding manifests, and about.toml. The check is fast, so it runs for
+  # every change. Keep the version the same as CARGO_ABOUT_VERSION in
+  # .github/scripts/third-party-licenses.mjs.
+  licenses:
+    name: Third-party licenses
+    runs-on: ubuntu-latest
+    env:
+      CARGO_ABOUT_VERSION: 0.9.3
+      # cargo-about runs `cargo metadata`, which works with the stable
+      # toolchain of the runner. This skips the install of the nightly
+      # toolchain in rust-toolchain.toml.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26.15.0
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/cargo-about
+          key: cargo-about-${{ env.CARGO_ABOUT_VERSION }}-${{ runner.os }}
+      - name: Install cargo-about
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          CARGO_INSTALL_ROOT: ${{ runner.temp }}/cargo-about
+        run: cargo install cargo-about --version "$CARGO_ABOUT_VERSION" --locked --features cli
+      - name: Check the THIRD_PARTY_LICENSES.md files
+        env:
+          CARGO_ABOUT: ${{ runner.temp }}/cargo-about/bin/cargo-about
+        run: node .github/scripts/third-party-licenses.mjs --check
+
   done:
     name: CI Done
     if: always()
-    needs: [changes, rust, node, node-wasm, python, docs, changeset]
+    needs: [changes, rust, node, node-wasm, python, docs, changeset, licenses]
     runs-on: ubuntu-latest
     steps:
       # A job that the change does not need is skipped. Skipped jobs pass,

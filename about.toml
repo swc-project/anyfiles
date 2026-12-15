@@ -1,0 +1,263 @@
+# The configuration of cargo-about, which finds the licenses of the Rust
+# crates that each binding compiles into its native module. Run
+# `node .github/scripts/third-party-licenses.mjs` to write the
+# THIRD_PARTY_LICENSES.md file of each binding from it.
+
+# The licenses that the bindings accept, in priority order. For a crate with
+# a choice of licenses, cargo-about uses the first license in this list. MIT
+# comes first because its text holds the copyright notice of each crate.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unicode-3.0",
+    "IJG",
+    "PSF-2.0",
+]
+
+# The release targets of the Node.js and Python packages (see the napi
+# targets in bindings/node/*/package.json and .github/workflows/publish.yml).
+# A crate that only one target uses is in the list of every binding.
+targets = [
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "i686-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "armv7-unknown-linux-gnueabihf",
+    "aarch64-linux-android",
+    "armv7-linux-androideabi",
+    "x86_64-unknown-freebsd",
+    "wasm32-wasip1-threads",
+]
+
+# Build scripts and their dependencies, and the dependencies of tests and
+# benchmarks, are not in the binaries.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# The crates of this workspace are licensed under Apache-2.0 (see LICENSE).
+private = { ignore = true }
+
+# The crates below do not package a license file that cargo-about can use.
+# Each clarification gives the license file and the SHA-256 checksum of the
+# text that it uses (the part between `start` and `end`). If the text
+# changes, cargo-about does not use the clarification, and the generator
+# script fails because the license text has no copyright notice.
+
+# Both licenses are in one file, LICENSE.txt. The MIT part starts at the top
+# of the file, which has the copyright notice.
+[chrono.clarify]
+license = "MIT OR Apache-2.0"
+
+[[chrono.clarify.files]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "8f62e89f5d579c48175357a870e1e8096ad2c3ef95b0655d9344d1e112a4d207"
+end = "THE SOFTWARE."
+
+[[chrono.clarify.files]]
+path = "LICENSE.txt"
+license = "Apache-2.0"
+checksum = "769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb"
+start = "                              Apache License"
+end = "limitations under the License."
+
+# The official Rust crate of mimalloc is in contrib/rust of the mimalloc
+# repository. The license of mimalloc, which also covers the C sources that
+# mimalloc-sys compiles, is at the root of the repository.
+[mimalloc.clarify]
+license = "MIT"
+
+[[mimalloc.clarify.files]]
+path = "../../LICENSE"
+checksum = "82ade5d7d9b029044b5fbbc326207fc47c2d44ee4dd71e8a559c36d728217de9"
+
+[mimalloc-sys.clarify]
+license = "MIT"
+
+[[mimalloc-sys.clarify.files]]
+path = "../../../LICENSE"
+checksum = "82ade5d7d9b029044b5fbbc326207fc47c2d44ee4dd71e8a559c36d728217de9"
+
+# The crate offers BSD-3-Clause or MIT, and packages only the text of
+# BSD-3-Clause. The bindings use it under BSD-3-Clause.
+[brotli-decompressor.clarify]
+license = "BSD-3-Clause"
+
+[[brotli-decompressor.clarify.files]]
+path = "LICENSE"
+checksum = "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+
+# cargo-about does not identify LICENSE-IJG, which documents the IJG terms of
+# the parts that are ported from mozjpeg, and would use the SPDX text instead.
+[jpeg-encoder.clarify]
+license = "(MIT OR Apache-2.0) AND IJG"
+
+[[jpeg-encoder.clarify.files]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "4d022727ea392ebba2fe5e9a5f78c610a0eae506b491f3db29c78b6d430d6503"
+
+[[jpeg-encoder.clarify.files]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "85a884980abd6032fc6b5439ba918ab16db9ac9051b5cf18db9c27c587df07c0"
+
+[[jpeg-encoder.clarify.files]]
+path = "LICENSE-IJG"
+license = "IJG"
+checksum = "a21e92ec88aefc6823f0c51994783571a849e8d9b43d9ade61ec9d886776721e"
+
+# These crates package no license file. cargo-about reads the file from the
+# repository of the crate, at the commit in .cargo_vcs_info.json.
+[alloc-stdlib.clarify]
+license = "BSD-3-Clause"
+
+[[alloc-stdlib.clarify.git]]
+path = "LICENSE"
+checksum = "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+
+[base64-simd.clarify]
+license = "MIT"
+
+[[base64-simd.clarify.git]]
+path = "LICENSE"
+checksum = "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
+
+[vsimd.clarify]
+license = "MIT"
+
+[[vsimd.clarify.git]]
+path = "LICENSE"
+checksum = "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
+
+[napi.clarify]
+license = "MIT"
+
+[[napi.clarify.git]]
+path = "LICENSE"
+checksum = "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+
+[napi-derive.clarify]
+license = "MIT"
+
+[[napi-derive.clarify.git]]
+path = "LICENSE"
+checksum = "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+
+[napi-derive-backend.clarify]
+license = "MIT"
+
+[[napi-derive-backend.clarify.git]]
+path = "LICENSE"
+checksum = "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+
+[napi-sys.clarify]
+license = "MIT"
+
+[[napi-sys.clarify.git]]
+path = "LICENSE"
+checksum = "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+
+# The license files of windows-rs are indented, and cargo-about does not
+# identify them.
+[windows-core.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-core.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-core.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+[windows-implement.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-implement.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-implement.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+[windows-interface.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-interface.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-interface.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+[windows-link.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-link.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-link.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+[windows-result.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-result.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-result.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+[windows-strings.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-strings.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-strings.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+
+[windows-sys.clarify]
+license = "MIT OR Apache-2.0"
+
+[[windows-sys.clarify.files]]
+path = "license-mit"
+license = "MIT"
+checksum = "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+
+[[windows-sys.clarify.files]]
+path = "license-apache-2.0"
+license = "Apache-2.0"
+checksum = "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"

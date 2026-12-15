@@ -269,6 +269,14 @@ you add a binding function, update the type stub and export the function from
 without a Python interpreter. maturin replaces that configuration when it
 builds wheels.
 
+Each binding has a `THIRD_PARTY_LICENSES.md` file: the licenses and copyright
+notices of the Rust crates in its native module. The npm platform packages and
+the Python wheels and sdists ship it. When a change adds or updates a Rust
+dependency, run `node .github/scripts/third-party-licenses.mjs` and commit the
+files. The script needs cargo-about 0.9.3
+(`cargo install cargo-about --version 0.9.3 --locked --features cli`) and the
+configuration in `about.toml`. CI fails when a file is not up to date.
+
 ### Benchmarks
 
 The Rust crates `anyfiles`, `anyfiles_archive`, `anyfiles_audio`,
