@@ -77,7 +77,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Pillow
 
-`convert("L")`, `convert("HSV")`, and the Lanczos resampling of Pillow 13.0.0 (`src/hash/pillow.rs`), and `Image.remap_palette` and the WEB palette (`src/palette/indexed.rs`, `src/palette/color.rs`). `Image.getcolors` (`src/palette/algorithm/exact.rs`), and the median cut, maximum coverage, fast octree, and k-means of `Image.quantize` from `src/libImaging/Quant.c`, `QuantHash.c`, `QuantHeap.c`, and `QuantOctree.c` (`src/palette/algorithm/pillow/`). License: MIT-CMU, and MIT for `src/libImaging/QuantOctree.c`.
+`convert("L")`, `convert("HSV")`, and the Lanczos resampling of Pillow 13.0.0 (`src/hash/pillow.rs`), and `Image.remap_palette` and the WEB palette (`src/palette/indexed.rs`, `src/palette/color.rs`). `Image.getcolors` (`src/palette/algorithm/exact.rs`), and the median cut, maximum coverage, fast octree, and k-means of `Image.quantize` from `src/libImaging/Quant.c`, `QuantHash.c`, `QuantHeap.c`, and `QuantOctree.c` (`src/palette/algorithm/pillow/`). License: MIT-CMU, and MIT for `src/libImaging/QuantOctree.c`. Toby J Sargeant wrote `src/libImaging/Quant.c`, `QuantHash.c`, and `QuantHeap.c`; their copyright notices follow the LICENSE file of Pillow.
 
 ```text
 The Python Imaging Library (PIL) is
@@ -110,6 +110,14 @@ INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
 LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
 OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
+
+src/libImaging/Quant.c:
+Copyright (c) 1998 by Toby J Sargeant
+Copyright (c) 1998-2004 by Secret Labs AB.  All rights reserved.
+
+src/libImaging/QuantHash.c and src/libImaging/QuantHeap.c:
+Copyright (c) 1998 by Toby J Sargeant
+Copyright (c) 1998 by Secret Labs AB
 
 src/libImaging/QuantOctree.c:
 Copyright (c) 2010 Oliver Tonnhofer <olt@bogosoft.com>, Omniscale
@@ -310,6 +318,49 @@ receive copies from any such party to do so, with the only requirement being
 that this copyright notice remain intact.
 ```
 
+## pngquant
+
+The color distance of image-q 4.0.0 `src/distance/pngQuant.ts` (`pngquant_channel` and `ColorDistance::Pngquant` in `src/palette/distance.rs`, and the `Pngquant` case of `src/palette/remap/search.rs`). image-q takes this formula from `lib/pam.h` of pngquant at commit `cc39b47799a7ff2ef17b529f9415ff6e6b213b8f` (https://github.com/kornelski/pngquant). License: BSD-2-Clause. The text is the `lib/COPYRIGHT` file of pngquant at that commit.
+
+```text
+© 1997-2002 by Greg Roelofs; based on an idea by Stefan Schneider.
+© 2009-2014 by Kornel Lesiński.
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+© 1989, 1991 by Jef Poskanzer.
+
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted, provided
+that the above copyright notice appear in all copies and that both that
+copyright notice and this permission notice appear in supporting
+documentation.  This software is provided "as is" without express or
+implied warranty.
+```
+
 ## gifenc
 
 `prequantize` of gifenc 1.0.3 `src/palettize.js` (`src/palette/sample.rs`). License: MIT.
@@ -463,6 +514,26 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+## Android Palette
+
+node-vibrant comes from Vibrant.js, a port of the `Palette` class of the Android support library. The default swatch targets (`DEFAULT_TARGETS` in `src/palette/swatch/vibrant.rs`: the luma values 0.26, 0.45, 0.55, 0.74, 0.3, 0.5, and 0.7, and the saturation values 0.3, 0.4, 1.0, and 0.35), the weights 3, 6.5, and 0.5, and the comparison value of `createComparisonValue`, `invertDiff`, and `weightedMean` (`comparison_value` and `invert_diff` in `src/palette/swatch/vibrant.rs`) come from `v7/palette/src/android/support/v7/graphics/Palette.java` of the Android Open Source Project, `platform/frameworks/support` commit `962314b896095275d1ac968b85aa39b9603ab1af` (https://android.googlesource.com/platform/frameworks/support). Later versions of `Palette` use other weights. License: Apache-2.0. The project has no NOTICE file. The full text of the Apache License 2.0 is the LICENSE file of anyfiles.
+
+```text
+Copyright 2014 The Android Open Source Project
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
 ## colorgram.py
 
 The color buckets of colorgram.py 1.2.0 `colorgram/colorgram.py` (`src/palette/algorithm/colorgram.rs`). License: MIT.
@@ -563,7 +634,7 @@ SOFTWARE.
 
 ## fdlibm
 
-`atan2`, `atan`, `exp`, `log`, and `cbrt` of fdlibm, as in FreeBSD msun `e_atan2.c`, `s_atan.c`, `e_exp.c`, `e_log.c`, and `s_cbrt.c` (`src/palette/fdlibm.rs`). V8 uses these functions for `Math.atan2`, `Math.exp`, `Math.log`, and `Math.cbrt`. Bruce D. Evans optimized `s_cbrt.c`. License: SunPro.
+`atan2`, `atan`, `exp`, `log`, and `cbrt` of fdlibm, as in FreeBSD msun `e_atan2.c`, `s_atan.c`, `e_exp.c`, `e_log.c`, and `s_cbrt.c` (`src/palette/fdlibm.rs`). V8 uses these functions for `Math.atan2`, `Math.exp`, `Math.log`, and `Math.cbrt`. Bruce D. Evans optimized `s_cbrt.c`. The constants `pio2_1`, `pio2_2`, `pio2_3`, and `pio2_3t` of `e_rem_pio2.c` (`PIO2_1`, `PIO2_2`, `PIO2_3`, and `PIO2_3T` in `src/hash/trig.rs`). License: SunPro.
 
 ```text
 ====================================================
@@ -635,6 +706,26 @@ have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
 
 Copyright notices are retained in src/* files where relevant.
+```
+
+## FPNGE
+
+The Paeth predictor of FPNGE by Luca Versari, which uses only 8-bit operations: `PredictVec` of `fpnge.cc` at commit `bbc7bdf23e7b85ce46381477e9240c1331d9cf43` (https://github.com/veluca93/fpnge) (`paeth` in `src/png/filter.rs`). License: Apache-2.0. FPNGE has no NOTICE file. The full text of the Apache License 2.0 is the LICENSE file of anyfiles.
+
+```text
+Copyright 2021 Google LLC
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
 ```
 
 ## Independent JPEG Group
