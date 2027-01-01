@@ -9,6 +9,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "adler32furious"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50728490b66730cd4c31f60e94bcc7e28cbbecd088a0896fa4356eae549dbcaf"
+
+[[package]]
 name = "aes"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -465,9 +471,9 @@ dependencies = [
 
 [[package]]
 name = "brotli"
-version = "9.1.5"
+version = "9.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
+checksum = "3f0a0059e8bade81e72d4f7f1c4a13f23b8463f325e2c847b0eb144fd795d8d2"
 dependencies = [
  "alloc-no-stdlib 3.0.0",
  "alloc-stdlib 0.3.0",
@@ -600,9 +606,9 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "codspeed"
-version = "6.1.0"
+version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4a421b41e765c0882236030e4431c948bb77f95e7b1c3252a95e03ac996f94e"
+checksum = "c44157ce389b5ec3087c621694694139b3e4b481f7afda05ef8ca4bb00dd3d09"
 dependencies = [
  "anyhow",
  "cc",
@@ -617,9 +623,9 @@ dependencies = [
 
 [[package]]
 name = "codspeed-divan-compat"
-version = "6.1.0"
+version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b0e00145ddda5104c5fd05e7616decaf37d0cc20a95ed35807425a1527b0e0c"
+checksum = "acce60706ea96de9916d04df7dba4779d6b6ed377454446f6bd9e71ebd01c59d"
 dependencies = [
  "clap",
  "codspeed",
@@ -630,9 +636,9 @@ dependencies = [
 
 [[package]]
 name = "codspeed-divan-compat-macros"
-version = "6.1.0"
+version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "104efbfd20145b66daa4b47308e3fc6ee65bfbcb9ce1295cf80e150903190067"
+checksum = "a9612a6f6977c2177824af2c775b2d50c357dd89d181843fd49c9a71074e9b99"
 dependencies = [
  "divan-macros",
  "itertools",
@@ -644,9 +650,9 @@ dependencies = [
 
 [[package]]
 name = "codspeed-divan-compat-walltime"
-version = "6.1.0"
+version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c56485a01ff5540bf409b6d42650df8facb9b19653a9fd424f9be7be55fb3dd"
+checksum = "8eed1e8673b93f46adc782cb8f493007b572af0922bb216129a90327c8f7f74d"
 dependencies = [
  "cfg-if",
  "clap",
@@ -850,9 +856,9 @@ dependencies = [
 
 [[package]]
 name = "fearless_simd"
-version = "1.3.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
 
 [[package]]
 name = "filetime"
@@ -872,12 +878,13 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "flate2"
-version = "1.1.11"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+checksum = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7"
 dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
+ "sirocco",
  "zlib-rs",
 ]
 
@@ -907,9 +914,9 @@ dependencies = [
 
 [[package]]
 name = "fontoxide-colorlib"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94ed6a0caa6cdf67640c128fa378aa43ed79d9c73e73c813efc68c36862a2b99"
+checksum = "6ae86825de17098548301b21d827d60be0ee37a94a02e13787073553f81074f6"
 dependencies = [
  "fontoxide-misc",
  "fontoxide-ttlib",
@@ -920,9 +927,9 @@ dependencies = [
 
 [[package]]
 name = "fontoxide-designspacelib"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef54ddf11f9df4fb43c52386205a7ef576d977dfb898aeb46972e1a9306719ed"
+checksum = "d1b63c462dc170cbb84a540f1c78f8a92280546757db943825b8285a89665fae"
 dependencies = [
  "fontoxide-misc",
  "indexmap",
@@ -932,15 +939,15 @@ dependencies = [
 
 [[package]]
 name = "fontoxide-encodings"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57bfb4bb583a12474ed5298acd42b85c2f0794f4b436f759a8c6d17a359d52e0"
+checksum = "ddf8db9f8663f84ca90347e403153999177431d037a4042ebbda3ade5eb49262"
 
 [[package]]
 name = "fontoxide-misc"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d0a07938709e6347b9b6e8e8494e1f0338d9cf83020313e6bacdc648e7808de"
+checksum = "9b8dbe335b90d9a9e6da1e965098ec5abb4094a7d7705fd4dbac6f732601d90a"
 dependencies = [
  "fontoxide-encodings",
  "indexmap",
@@ -951,9 +958,9 @@ dependencies = [
 
 [[package]]
 name = "fontoxide-otllib"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f24d33f8bd4c3398b405d3dc8e4d3ebd9691ecc054b9fbbd8ec637964276e363"
+checksum = "46a90bf0623ad442382f10b3ddaaa79a142179e4539af262590e81e2d4fe87b0"
 dependencies = [
  "fontoxide-misc",
  "fontoxide-ttlib",
@@ -964,9 +971,9 @@ dependencies = [
 
 [[package]]
 name = "fontoxide-pens"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35075c599012b21381718846b8b011d4ed49171e5aef302f45517e913d051c25"
+checksum = "33a02e286d6433bb884479f706244ef929a1ec68e3a616792d1d81e98abb4e62"
 dependencies = [
  "fontoxide-misc",
  "log",
@@ -975,9 +982,9 @@ dependencies = [
 
 [[package]]
 name = "fontoxide-subset"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24b832a61ad54999401129ab8e171abb59ccea85b282fcb97df7dbd3a960566f"
+checksum = "9b91afdccd0ffb445fb558173decdd96b41d0239e2aa2c3f93cc72174fde9623"
 dependencies = [
  "fontoxide-colorlib",
  "fontoxide-misc",
@@ -990,9 +997,9 @@ dependencies = [
 
 [[package]]
 name = "fontoxide-ttlib"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5acca66929b4a09603e9800ab0a536cd2446c2e329b2e55cd3dd3495adb86490"
+checksum = "7f41557c249aa7fd8a316da51af2a8dfb10b8a68b09cffaf94ad882a15a2c90d"
 dependencies = [
  "brotli",
  "flate2",
@@ -1007,9 +1014,9 @@ dependencies = [
 
 [[package]]
 name = "fontoxide-ufolib"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b0cc7e537915f97e0f830d09efc6d2eb8c1436cce87e6d7a19e85f12f1630ee"
+checksum = "eff8198fb7d0233c82b275abe767d6ed7922a06c9861731562e5973e5303adb3"
 dependencies = [
  "flate2",
  "fontoxide-misc",
@@ -1022,15 +1029,15 @@ dependencies = [
 
 [[package]]
 name = "fontoxide-unicodedata"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d80ecf7d26dd874a95fd6e8dfc44845f49a05a121f126f018f739899d16f6f65"
+checksum = "424f9ca53945f95e57ba124f3a7ae98a632fd9f49ec9a4c3f4ff9d5477bd03e6"
 
 [[package]]
 name = "fontoxide-varlib"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88b90faacc41f52e4f02372dbe62e50d855e363eb612f07f791f2be37423c4a1"
+checksum = "c99e4dc18520e418e38e116e9a1ba9d553a87390ad558f99209b673697c581a9"
 dependencies = [
  "fontoxide-colorlib",
  "fontoxide-designspacelib",
@@ -1249,9 +1256,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
@@ -1261,6 +1268,15 @@ checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
  "windows-link",
+]
+
+[[package]]
+name = "libmimalloc-sys"
+version = "3.7.3"
+source = "git+https://github.com/microsoft/mimalloc?tag=v3.7.3#b6d7aea7fb5715860553ed358d8beccab6de7902"
+dependencies = [
+ "cc",
+ "rustversion",
 ]
 
 [[package]]
@@ -1325,19 +1341,10 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "mimalloc"
-version = "3.7.2"
-source = "git+https://github.com/microsoft/mimalloc?tag=v3.7.2#d152301e379fd5040408a9a1f60b4b0db9811ab4"
+version = "3.7.3"
+source = "git+https://github.com/microsoft/mimalloc?tag=v3.7.3#b6d7aea7fb5715860553ed358d8beccab6de7902"
 dependencies = [
- "mimalloc-sys",
- "rustversion",
-]
-
-[[package]]
-name = "mimalloc-sys"
-version = "3.7.2"
-source = "git+https://github.com/microsoft/mimalloc?tag=v3.7.2#d152301e379fd5040408a9a1f60b4b0db9811ab4"
-dependencies = [
- "cc",
+ "libmimalloc-sys",
  "rustversion",
 ]
 
@@ -1369,9 +1376,9 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "napi"
-version = "3.17.0"
+version = "3.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6590f9ebfdb0a83d95f51418a2553ddc15351f56777059f63ef4f77f7453aa07"
+checksum = "375610d07c1152da6cb7c174ff8b472da3b0d0704f241ec7b5b249fc33574b92"
 dependencies = [
  "bitflags",
  "ctor",
@@ -1385,15 +1392,15 @@ dependencies = [
 
 [[package]]
 name = "napi-build"
-version = "2.7.0"
+version = "2.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adb4c45ca811160461dba7eccc68b66702ddb5c9f30afb16007caac3c0eb6e2a"
+checksum = "d4a94ab2e0453ba72a1b372760a03b5d39f4b618f55b3e1be1462e9b624adba8"
 
 [[package]]
 name = "napi-derive"
-version = "3.8.0"
+version = "3.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60484ef47346bd235846174aadcafbad82c419d269c77ad61e942bd2eb743897"
+checksum = "466a9ca9b2cda48ad5382a9fcef2d195e6653a0e3b9868b5e09c385020f33035"
 dependencies = [
  "convert_case",
  "napi-derive-backend",
@@ -1686,9 +1693,9 @@ checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags",
  "errno",
@@ -1786,6 +1793,16 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "sirocco"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe0bb60b4d32f2b470fe03345e9595395ea33f6ae1e41d2b2d83a8d7efe03fab"
+dependencies = [
+ "adler32furious",
+ "crc32fast",
+]
 
 [[package]]
 name = "slab"
@@ -2195,15 +2212,15 @@ dependencies = [
 
 [[package]]
 name = "zune-core"
-version = "0.5.4"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
 
 [[package]]
 name = "zune-jpeg"
-version = "0.5.15"
+version = "0.5.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
  "zune-core",
 ]
