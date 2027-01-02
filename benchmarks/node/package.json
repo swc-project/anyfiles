@@ -24,13 +24,13 @@
     "@swc/anyfiles-font": "workspace:*",
     "@swc/anyfiles-image": "workspace:*",
     "@swc/anyfiles-pdf": "workspace:*",
-    "adm-zip": "0.6.1",
+    "adm-zip": "0.7.2",
     "archiver": "8.0.0",
     "colorthief": "3.5.0",
     "gifenc": "1.0.3",
     "image-q": "4.0.0",
     "jpeg-js": "0.4.4",
-    "music-metadata": "13.0.5",
+    "music-metadata": "13.9.1",
     "node-vibrant": "4.0.4",
     "pdf-lib": "1.17.1",
     "pdf-merger-js": "5.1.2",
@@ -40,6 +40,6 @@
     "ssim.js": "5.0.1",
     "ssim.js-3": "npm:ssim.js@3.5.0",
     "subset-font": "2.10.0",
-    "tar": "8.1.5"
+    "tar": "8.2.3"
   }
 }
